@@ -1,0 +1,19 @@
+[package]
+name = "autoasset-render"
+description = "Headless model inspection and CPU thumbnail rendering for Autoasset"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow = "1"
+base64 = "0.23"
+gltf = { version = "1.4.1", default-features = false, features = ["utils", "names", "KHR_materials_pbrSpecularGlossiness"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "tga", "bmp", "webp"] }
+serde = { version = "1", features = ["derive"] }
+tobj = { version = "4.0.5", default-features = false }
+ufbx = "0.11.8"
+
+[dev-dependencies]
+serde_json = "1"

@@ -1,0 +1,88 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  # Builds the binaries without publishing, to check a release before tagging it.
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            name: linux-x86_64
+          - os: windows-2025
+            name: windows-x86_64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@1.100.0
+
+      - name: System libraries for the desktop app
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev libfontconfig-dev libfreetype-dev libvulkan-dev \
+            libwayland-dev libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-dev
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build
+        run: cargo build --release --locked -p autoasset -p autoasset-app
+
+      - name: Package
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          [[ "${GITHUB_REF_TYPE}" == "tag" ]] || version="dev"
+          dir="autoasset-${version}-${{ matrix.name }}"
+          mkdir "${dir}"
+          if [[ "${RUNNER_OS}" == "Windows" ]]; then
+            cp target/release/autoasset.exe target/release/autoasset-app.exe "${dir}/"
+            cp README.md LICENSE "${dir}/"
+            7z a "${dir}.zip" "${dir}" > /dev/null
+          else
+            cp target/release/autoasset target/release/autoasset-app README.md LICENSE "${dir}/"
+            tar czf "${dir}.tar.gz" "${dir}"
+          fi
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: autoasset-${{ matrix.name }}
+          path: |
+            autoasset-*.tar.gz
+            autoasset-*.zip
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${GITHUB_REF_NAME}" dist/* --repo "${GITHUB_REPOSITORY}" --title "Autoasset ${GITHUB_REF_NAME#v}" --generate-notes

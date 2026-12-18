@@ -1,0 +1,35 @@
+[package]
+name = "autoasset-app"
+description = "Autoasset desktop app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "autoasset-app"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1.0.105"
+autoasset-core = { path = "../autoasset-core" }
+autoasset-render = { path = "../autoasset-render" }
+gpui-kit = "1.0.0"
+image = { version = "0.25.10", default-features = false, features = ["webp", "png"] }
+parking_lot = "0.13.0"
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+smallvec = "1"
+futures = "0.3"
+ttf-parser = "0.25"
+# The same wgpu GPUI renders with; the 3D preview runs a second device on it.
+wgpu = { version = "31.0.1", default-features = false, features = ["std", "vulkan", "gles", "metal", "wgsl"] }
+
+# Playback needs the ALSA headers (alsa-lib-devel) to build on Linux. Build with
+# --no-default-features for a silent player.
+rodio = { version = "0.23", optional = true }
+
+[features]
+default = ["sound"]
+sound = ["dep:rodio"]

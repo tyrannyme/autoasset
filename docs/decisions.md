@@ -1,0 +1,87 @@
+# Decisions
+
+Settled while building v0. Newest at the bottom of each section.
+
+## Catalog
+
+- **SQLite with FTS5, not Tantivy or a search server.** One file, one dependency, transactions shared with the rest of the catalog, and query times well under the frame budget at 150k assets (see the benchmark in the README). FTS tables are contentless, so text isn't stored twice.
+- **Thumbnails live in a second SQLite file (`thumbs.sqlite`), keyed by content hash.** Same picture, one thumbnail, wherever it lives. Keeping them out of `catalog.sqlite` keeps the catalog small enough to stay in the page cache.
+- **Thumbnails are lossless WebP, at most 256 px.** Small enough to send a screen of them in one request, sharp enough for a 2x grid cell of 128 px. Lossless because pixel art is a big part of most libraries and lossy WebP smears it.
+- **Thumbnail order: pack previews, then images, then 3D models, then audio.** A pack's own preview picture is the fastest way to answer "what do I have", so those come first.
+
+## Identity
+
+- **A file's identity is its BLAKE3 content hash.** The same file in five folders or ZIPs is one blob with five locations.
+- **An asset's ID is a hash of its primary file's content hash**, written as 16 characters of Crockford base32. It is the same on every machine and survives moves and renames. Editing the primary file gives a new asset; its notes are carried over when the pack keeps the asset's name.
+- **A pack's ID is a hash of its root folder's name plus the sorted relative paths and sizes of its files**, taken from the first folder that holds more than one thing. A ZIP and the folder it was extracted to get the same pack ID and show as one pack with two locations. Sizes, not hashes, so the ID is known before any file is read.
+- **When the same asset appears in several packs, it is shown in the pack with the smallest pack ID.** The choice is arbitrary but stable on every machine. All locations are listed on the asset.
+
+## Indexing
+
+- **Packs are found top-down from folder shape, not from a list of publishers.** A folder is a pack when it holds assets directly, has a license file, or has format and role folders (`FBX`, `PNG`, `Textures`, `Sprites`…) below it. It is a collection when most of its children look like packs themselves (ZIPs, folders with their own license or preview). The real library gives 1,633 packs (1,607 with assets) from 2,327 folders and ZIPs; the October prototype had 1,678 (1,604 with assets).
+- **A format or role folder (`FBX`, `Sprites`, `Files`) makes its parent a pack, unless it is a bundle's folder**: 8 or more children that each carry their own license. One product with a few licensed uploads (an engine version, a bonus pack) stays one pack. The threshold comes from the real library: a 17-product bundle against single products with up to 6 uploads.
+- **A pack found in several places (a ZIP and its extracted folder) is indexed once**, over the files of every copy, with paths taken from each copy's own base folder.
+- **Size folders (`16x16`, `64px`) are variant folders**, like `1x` and `2x`: one icon at five sizes is one asset with five variants.
+- **Folders named for a format (`FBX format`, `GLB formats`, `OBJ version`) are variant folders too.** Kenney ships every 3D kit that way; before this, each model showed three times. On the real library: 193,752 assets down to 179,816.
+- **A pack's "added" date is when it landed in the library.** On a source's first scan that's the newest file time in the pack (a ZIP's members carry the ZIP's time), since the packs were added long before Autoasset saw them. On later scans it's the scan time, so a download that kept old file times still shows as new. A new pack's assets share its date. Before this, a first scan dated all 1,633 packs today.
+- **Slug pack names are shown readable; IDs keep the raw folder name.** A name with no spaces and `-` or `_` loses a trailing hash, gets `&` back for `amp` and title case (`kaykit-dungeon-pack-df512c9c2b1a40` → `Kaykit Dungeon Pack`). Names that already have spaces stay as written. On the real library this cleaned 417 names, 160 of them with hashes.
+- **Changes to pack discovery, naming or grouping bump `GROUPING_VERSION`.** A source last scanned with an older version re-indexes every pack on its next scan, from the stored file list without reading files again (about a minute for this library). Otherwise the no-change shortcut would keep old catalogs on the old grouping forever.
+- **Variants group into one asset**: the same name in different formats (`tree.fbx`, `tree.glb`), sizes (`1x`, `2x`) and numbered frames (`walk_01.png`…`walk_12.png`). The main file is picked by format (GLB, glTF, FBX, OBJ…; PNG first for images; WAV, FLAC, OGG for audio), never by folder.
+- **Engine leftovers are hidden, not indexed**: Unity `.meta`, `.prefab`, `.mat`, `.asset`; Godot `.import`, `.ctex`, `.tscn`; Unreal `.uasset`. They are counted in the scan report.
+- **License, readme and origin files stay with their pack.** A license in a collection folder above several packs applies to each of them, marked as inherited. Only files named as a license or readme are inherited: a page that just sits in a collection folder (notes, a shortlist) once marked 650 packs CC0 because it mentioned CC0.
+- **Rescans are incremental by path, size and modified time.** Only new and changed files are read. A ZIP whose size and time haven't changed isn't opened again. An interrupted scan resumes where it stopped: packs are marked ready only once all their files are read.
+- **Periodic rescans in `serve` (every 30 minutes by default), not file watching.** A no-change rescan of the real library takes about a second (see the README), and watchers on a 1M-file tree cost memory and break on network and FUSE mounts.
+- **Not read in v0:** `.unitypackage`, RAR, 7z and ZIPs inside ZIPs. They are listed as files of kind `archive` so the user can see they exist. v1.
+- **Notes follow an asset whose main file was edited** (a new content hash, so a new ID) when the pack still has an asset of the same kind and name.
+- **Blender files get version info but no thumbnail.** Reading `.blend` meshes means following Blender's own DNA format; deferred.
+
+## Rendering
+
+- **A material with no linked texture uses a pack texture named after it** (`PalmTree_Leaves` finds `Textures/PalmTree_Leaves.png`). Many packs ship OBJ and FBX files this way; without it their thumbnails are flat grey. `materialize` copies the texture too.
+- **3D thumbnails are rendered on the CPU.** A software rasterizer with simple lighting is fast enough for 256 px (milliseconds per model), never needs a GPU, a window or a display server, and gives the same picture on every machine. Models over 2M triangles are measured but not drawn.
+
+## APIs
+
+- **Asset lists find a page's rows from the indexes alone, then load just those rows**, and count the total on the first page only (`total` is null on later pages). A grid page anywhere in 194k assets takes 4 ms; the count costs as much as a page, and a scrolling UI already has it.
+- **A multi-word search returns assets with all the words first**, and falls back to any word when those don't fill the page. Ranking every asset with any one common word ("ui", "pixel") was the slowest part of search, and the all-words matches rank first anyway.
+- **A file named for nothing (`model.glb`, `scene.gltf`, `Untitled.png`) takes its folder's name**: `301-wooden-barrel/model.glb` is "Wooden barrel".
+- **An asset in several packs is shown in the one with a readable name** (spaces, not a `slug-with-a-hash`), then the smallest pack ID.
+- **A library folder that is itself one pack** (it has a license or preview file at its top, as Kenney and Quaternius packs do) is one pack named after the folder, not one pack per format folder inside it. A library folder without those is never one pack, so a stray `Textures` folder can't swallow a library.
+- **`serve` hands memory back after each indexing pass** (`malloc_trim` on Linux): an idle server sits at about 70 MiB instead of keeping the ~1 GiB a rescan of 1.3M entries uses.
+- **The HTTP API listens on loopback only, with no auth.** It is the local UI's backend. v1's remote use (a headless Autoasset next to the files over SSH or Tailscale) will add a token then.
+- **Thumbnails go out in batches**: `POST /v1/thumbs` with up to 2,000 hashes returns one binary response, so a grid fills a screen with one request instead of hundreds. `GET /v1/thumbs/{hash}` is cached forever by the browser because the key is the content.
+- **The MCP server has five tools**: `library` (packs, and an overview with no query), `search` (assets), `get` (one asset or pack, with its thumbnail as an image), `annotate` and `materialize`. Packs first: an agent asking "what do I have for a cozy farming game?" gets a short list of packs.
+- **`materialize` refuses any destination inside a library folder**, after resolving `..` and symlinks.
+
+## AI notes
+
+- **AI output is a layer of notes**, never written over scanned data. Each note says who wrote it (`ai` or `user`, and which model). The newest note that isn't reverted wins; reverting one shows the one before it. No approval queue.
+- **Packs are described before assets.** `autoasset ai` defaults to packs, biggest first, and sends a contact sheet (the pack's preview and seven sample thumbnails) plus its file counts, license scan and readme excerpt.
+- **The bulk runner uses a large model for packs and a small one for assets**. Packs are a few thousand requests where quality matters most; assets can be hundreds of thousands. `--model` overrides.
+
+  | Provider | Packs | Assets |
+  |---|---|---|
+  | Anthropic | `claude-opus-5-5` ($4/$20 per M tokens) | `claude-haiku-5-5` ($0.10/$0.50) |
+  | OpenAI | `gpt-6.3-astra` ($8/$40) | `gpt-6-luna` ($0.10/$0.50) |
+  | OpenRouter | `anthropic/claude-opus-5.5` | `anthropic/claude-haiku-5.5` |
+
+  Model names from each provider's model list on 2026-12-18. Anthropic requests turn on server-side fallbacks for Opus (Haiku has none). Estimated cost for a 1,600-pack library: about $40 to describe every pack with Opus, about $90 for every asset with Haiku.
+- **Search is full-text over names, path words, tags and descriptions. No embeddings, no local models in v0.** Descriptions written by the AI layer are what make natural-language queries work.
+
+## Counting the library
+
+- "The real library" in these notes is the test library behind the README's benchmark: about 840k files on disk plus about 485k members inside 954 ZIPs, 1.3M entries in all. A file manager reports more files there, because folders the scan was told to exclude (`--exclude`) don't count.
+
+## Desktop app
+
+- **GPUI 0.3 with GPUI Kit 1.0, dark only.** Neutral greys with no tint; the thumbnails carry the colour. Icons are Lucide vectors from GPUI Kit.
+- **The app reads the catalog in-process for v0, through one trait (`Library`).** No local HTTP hop: the app opens `catalog.sqlite` and `thumbs.sqlite` itself and gets the same JSON shapes the HTTP API returns (`query::*`), deserialized into typed records. A remote library in v1 implements `Library` over the HTTP API with the same records, so no page changes.
+- **Home is discovery first:** a Rediscover block (packs not opened in a year, shuffled), every kind in columns, Recently added, Shortlists. Search is a small box in the top bar.
+- **A pack counts as music when more than half its audio tracks are 30 s or longer**; otherwise its audio is sound effects.
+- **Kinds per pack:** a pack shows under a kind when that kind is its biggest or at least a quarter of its assets (fonts: a tenth, since a font pack often ships specimen images). Packs with the same name (versions of one pack) show once in lists, the biggest.
+- **Drag-out carries copies, never library files.** On selection the app `materialize`s the asset into `$XDG_CACHE_HOME/autoasset/drag/<asset id>/` and drags that folder's top-level entries (main file first, then its textures folder). Wayland offers copy and move, so a file manager's Shift-drag would otherwise move a library file. The cache is cleared at start.
+- **App state (shortlists, when each pack was last opened) is `app.json` beside the catalog**, written atomically. Shortlists hold assets and whole packs; "Copy all into…" materializes them into the shortlist's project folder.
+- **Thumbnails are decoded off the UI thread and kept in a bounded cache** (2,500 decoded, least recently used dropped and freed from the GPU). Transparent borders are trimmed and small sprites upscaled by whole factors with nearest-neighbour, so pixel art fills its tile and stays crisp. Waveforms are recoloured to the UI grey.
+- **The window draws its own title bar** (client-side decorations, GPUI Kit `TitleBar`): each page's top row carries the window controls and drags the window.
+- **Sound plays through rodio, on by default (the `sound` feature).** Building it on Linux needs the ALSA headers (`alsa-lib-devel`), chosen over a pure-Rust PulseAudio backend. The output device opens on the first sound and closes after 30 s of silence. `--no-default-features` builds a silent player.
+- **The 3D preview renders on a second wgpu device and reads each frame back as an image.** GPUI has no hook to draw into its own frame. The device runs on its own thread, keeps only the newest request, and draws `autoasset-render`'s scene (the same loaders as the thumbnails, so glTF, OBJ and FBX with textures) with the thumbnail's lighting and opening angle. About 0.3 ms per 612×496 frame with 4× MSAA on a desktop GPU. Drag orbits, scrolling zooms, a double-click resets.
