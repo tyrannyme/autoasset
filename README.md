@@ -1,148 +1,193 @@
-# Autoasset
-
-![Autoasset](.github/banner.png)
+<p align="center"><img alt="The Autoasset wordmark beside a grid of asset thumbnails showing a pixel sword, a wooden crate, a sound wave, a font, a pine tree, a slime, bricks, a potion, a coin and a ground tile." src=".github/banner.png"></p>
 
 <p align="center">
-  <a href="https://github.com/tyrannyme/autoasset/actions/workflows/ci.yml"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/github/tyrannyme/autoasset/ci.svg?variant=outline&amp;size=sm&amp;font=geist&amp;animate=glow&amp;mode=dark"><img alt="CI status" src="https://shieldcn.dev/github/tyrannyme/autoasset/ci.svg?variant=outline&amp;size=sm&amp;font=geist&amp;animate=glow&amp;mode=light"></picture></a>
-  <a href="LICENSE"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/license-MIT-71717A.svg?variant=secondary&amp;size=sm&amp;font=geist&amp;mode=dark"><img alt="MIT license" src="https://shieldcn.dev/badge/license-MIT-71717A.svg?variant=secondary&amp;size=sm&amp;font=geist&amp;mode=light"></picture></a>
-  <a href="https://www.rust-lang.org/"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/Rust-2024-B7410E.svg?variant=secondary&amp;size=sm&amp;font=geist&amp;logo=rust&amp;mode=dark"><img alt="Rust 2024" src="https://shieldcn.dev/badge/Rust-2024-B7410E.svg?variant=secondary&amp;size=sm&amp;font=geist&amp;logo=rust&amp;mode=light"></picture></a>
-  <a href="https://modelcontextprotocol.io/"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/MCP-server-71717A.svg?variant=secondary&amp;size=sm&amp;font=geist&amp;mode=dark"><img alt="MCP server" src="https://shieldcn.dev/badge/MCP-server-71717A.svg?variant=secondary&amp;size=sm&amp;font=geist&amp;mode=light"></picture></a>
+  <a href="https://github.com/tyrannyme/autoasset/actions/workflows/ci.yml"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/github/ci/tyrannyme/autoasset.svg?workflow=ci.yml&amp;branch=main&amp;variant=outline&amp;size=sm&amp;font=geist&amp;mode=dark"><img alt="CI status" src="https://shieldcn.dev/github/ci/tyrannyme/autoasset.svg?workflow=ci.yml&amp;branch=main&amp;variant=outline&amp;size=sm&amp;font=geist&amp;mode=light"></picture></a>
+  <a href="LICENSE"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/license-MIT.svg?variant=outline&amp;size=sm&amp;font=geist&amp;mode=dark"><img alt="MIT license" src="https://shieldcn.dev/badge/license-MIT.svg?variant=outline&amp;size=sm&amp;font=geist&amp;mode=light"></picture></a>
 </p>
 
-<p align="center"><a href="https://autoasset.tyranny.me"><b>autoasset.tyranny.me</b></a></p>
+Autoasset catalogs the game assets you already own. Point it at the folders where you keep your downloads and your own work. It finds the packs, including the ones still in ZIPs, and gives you
 
-Autoasset turns the game asset packs you already own into one catalog you can browse and search. That means Kenney, Quaternius, bundle and store downloads, and your own work, wherever they sit on disk.
+- **one entry per asset**, with its formats, sizes and every place you keep a copy,
+- **previews** of images and 3D models, and waveforms for sounds,
+- **the pack each asset came from**, with the license, readme and source links it could find.
 
-It finds the packs in your folders and ZIPs and groups each pack's files into assets. It reads each pack's license, makes thumbnails for images, 3D models and sounds, and lets you search all of it in milliseconds. People use it through the desktop app. Agents use the same catalog through a CLI and an MCP server.
+Search for "stone wall" and you get results in [milliseconds](#speed). Drag a wall into your game and its textures come with it. Autoasset only reads your library folders. The originals stay where they are.
 
-This repository holds all of it: the indexer and catalog, the desktop app, the CLI, the MCP server and an HTTP API.
+It's free and runs on your computer without an account or an internet connection. Only [AI descriptions](#ai-descriptions) need a provider and an API key.
 
-## What it costs
+[autoasset.tyranny.me](https://autoasset.tyranny.me)
 
-Nothing, and it needs no account. Everything runs on your machine and nothing is uploaded. The only part that uses the network is the optional `autoasset ai` command, which writes descriptions and tags with your own Anthropic, OpenAI or OpenRouter key and is billed by that provider.
+## Pick how to use it
 
-## Where it runs
+| To | Use | Run |
+|---|---|---|
+| Browse packs, listen to sounds and drag files into a game | [Desktop app](#the-desktop-app) | `autoasset-app` |
+| Find and copy assets from a terminal or script | [Command line](#quick-start) | `autoasset` |
+| Give an agent the same catalog | [MCP server](#for-agents) | `autoasset mcp` |
 
-Linux and Windows, and anywhere else Rust and GPUI build. The CLI, MCP server and HTTP API need no GPU and open no window; 3D thumbnails are drawn on the CPU. The desktop app needs a GPU with Vulkan (or Metal, or DirectX). The catalog lives in `~/.local/share/autoasset`, or `%LOCALAPPDATA%\autoasset` on Windows (`$AUTOASSET_HOME` overrides both).
+Whichever you pick, [scan your folders](#quick-start) from the command line first. All three read the same catalog. You can also serve it over [HTTP](#http-api) with `autoasset serve`.
 
 ## Install
 
-Each tagged version publishes Linux and Windows builds of `autoasset` and `autoasset-app` on [Releases](https://github.com/tyrannyme/autoasset/releases). Or build from source:
+For each tagged version, download the Linux or Windows archive from [GitHub Releases](https://github.com/tyrannyme/autoasset/releases). Unpack it and put `autoasset` and `autoasset-app` on your `PATH`. Until the first tag, build from source.
+
+**To build from source**, you need Rust 1.100 or newer, a C compiler and CMake. SQLite is bundled. On Linux, install the [development packages for the desktop app](CONTRIBUTING.md#setup) first.
 
 ```sh
 git clone https://github.com/tyrannyme/autoasset.git
 cd autoasset
-cargo build --release              # binaries land in target/release/
+cargo build --release
 ```
 
-On Linux, building the desktop app needs a few development packages; [CONTRIBUTING.md](CONTRIBUTING.md#setup) lists them.
+The two programs land in `target/release/`. Add that directory to your `PATH` for the commands below.
+
+The desktop app uses GPUI and needs a GPU. The CLI, MCP server and HTTP API open no window and need no GPU. Even the 3D thumbnails are drawn on the CPU.
 
 ## Quick start
 
+Replace `~/GameAssets` with a folder of yours. Repeat `add` for each folder you want to include.
+
 ```sh
-cargo build --release
-autoasset add ~/GameAssets            # add a folder; repeat for more
-autoasset scan                        # index it and make thumbnails
-autoasset overview                    # what you have, by kind, license and pack
-autoasset packs "farm"                # packs about farming
-autoasset search "stone wall" --kind image --license free
-autoasset show <id>                   # one asset or pack, with every place it lives
-autoasset materialize <id> ~/MyGame/assets --license
+autoasset add ~/GameAssets
+autoasset scan                       # index the files and make thumbnails
+autoasset overview                   # counts by kind and license, and the biggest packs
 ```
 
-Output is JSON when piped and readable text in a terminal (`--json` and `--text` force one).
+Now run `autoasset-app` to browse, or search from here.
 
-Then open the app with `autoasset-app`.
+```sh
+autoasset packs "farm"
+autoasset search "stone wall" --kind image --license free
+```
+
+Here `free` means CC0 or public domain. Replace `ASSET_ID` with the first column of a search result. You can also give `show` a pack ID.
+
+```sh
+autoasset show ASSET_ID
+autoasset materialize ASSET_ID ~/MyGame/assets --license
+```
+
+`materialize` copies the asset in its main format, along with the files it needs. An OBJ brings its `.mtl` and textures, a glTF its `.bin` and images, and an FBX its textures. The destination must be outside your library folders.
+
+Use `--format obj` to pick a format or `--all` for every file. `--license` includes the license file if it's in the pack.
+
+The CLI prints text in a terminal and JSON when piped. Use `--text` or `--json` to choose.
 
 ## The desktop app
 
-The home screen is for finding things again: a Rediscover block of packs you haven't opened in a year, every kind of asset in its own column, what you added recently, and your shortlists. Search is the small box at the top.
+Home shows packs in columns by kind, your recent additions and your shortlists. **Rediscover** picks out packs you haven't opened in a year. If you know what you want, type it in the search box at the top.
 
-- **Pack pages** show the pack's license, origin and readme, its assets in a grid you can filter, and a side panel for the selected asset.
-- **Live 3D preview.** Drag to orbit and scroll to zoom any glTF, OBJ or FBX model, textures included.
-- **Audition sounds without clicking.** Rest the pointer on a sound, or walk the grid with the arrow keys, and it plays.
-- **Drag an asset out** into Godot, Unity, Blender or a file manager. It arrives as a real file with its textures, copied from the library, never moved.
-- **Compare two packs** side by side before you pick one.
-- **Shortlists per game.** Collect assets and packs, then copy them all into the game's project folder in one go.
+- **Open a pack** to see where it came from, read its license and readme, and filter the grid. Select an asset to see it in the side panel. **Compare** puts two packs side by side.
+- **Turn a model around.** Drag to orbit, scroll to zoom and double-click to start over. The preview shows glTF, GLB, OBJ and FBX models with their textures.
+- **Listen to a row of sounds** by moving through it with the arrow keys. Resting the pointer on a sound plays it too.
+- **Drag an asset out** into Godot, Unity, Blender or a file manager. Even if you drop it somewhere that moves files, it's moving a copy.
+- **Keep a shortlist for each game.** Add individual assets or whole packs. **Copy all into…** copies the lot into the game's project folder.
 
 ## What it does
 
-- **Finds packs from folder shape.** A ZIP and the folder it was extracted to are the same pack, shown once with both locations. Collections of packs are split into their packs.
-- **Reads inside ZIPs without extracting them.**
-- **Groups files into assets.** `tree.fbx`, `tree.glb` and `tree.obj` make one asset with three formats. So do `walk_01.png` to `walk_12.png`, and the same sprite in `1x` and `2x`.
-- **Dedupes by content.** The same file in five places is one asset with five locations. Asset IDs come from content, so they're the same on every machine and survive renames.
-- **Knows licenses.** It reads each pack's license and readme files (CC0, CC-BY, OFL, MIT, store EULAs and others), and its origin links. A collection's license applies to its packs.
-- **Measures assets**: image size, triangle and material counts, audio length.
-- **Makes thumbnails**: images, glTF/GLB, OBJ and FBX models, and audio waveforms.
-- **Hides engine leftovers** such as Unity `.meta` and Godot `.import` files.
-- **Rescans incrementally.** Only new and changed files are read, and an interrupted scan picks up where it stopped.
-- **Materializes**: copies an asset into your project with the files it needs: `.mtl` and textures for OBJ, `.bin` and images for glTF, textures for FBX.
-- **Keeps AI notes in their own layer.** Descriptions, tags and license calls from an AI or from you are stored as notes saying who wrote them. You can edit and revert them, and scanned data is never overwritten.
+Autoasset works out where one pack ends and the next begins from the layout of the folders. It splits collections into packs and reads inside ZIPs without unpacking them.
 
-Not read yet: `.unitypackage`, RAR, 7z and ZIPs inside ZIPs (listed, not opened), and Blender meshes (no thumbnails for `.blend`).
+| On disk | In the catalog |
+|---|---|
+| A ZIP and the folder you unpacked it into | One pack with both locations |
+| `tree.fbx`, `tree.glb` and `tree.obj` | One tree in three formats |
+| `walk_01.png` through `walk_12.png` | One walk animation with all its frames |
+| The same sprite in `1x` and `2x` folders | One sprite in both sizes |
+| The same file in five places | One entry with five locations |
+| Unity `.meta` and Godot `.import` files | Left out of the catalog |
+
+An asset's ID comes from the contents of its main file. Move it, rename it or scan it on another machine and you get the same ID.
+
+- **Licenses.** Autoasset reads license files and readmes and looks for links back to the source. It recognizes CC0, CC-BY, OFL, MIT, the Unity Asset Store EULA and others. A pack can inherit its collection's license.
+- **Measurements.** It records image dimensions, triangle and material counts for models, and how long sounds last. It makes thumbnails for images, glTF/GLB, OBJ and FBX models, and waveforms for audio.
+- **Rescans.** Run `autoasset scan` again after adding files. It checks paths, sizes and modification times, reads new and changed files and resumes interrupted scans.
+- **Notes.** You or an agent can add descriptions, tags and a reading of the license. Each note says who wrote it. You can replace or revert a note without changing what the scan found.
+
+**Not read yet.** Autoasset lists `.unitypackage`, RAR, 7z and ZIPs inside ZIPs but doesn't open them. It reads the Blender version from a `.blend` file but doesn't read the meshes or make a thumbnail.
+
+The catalog and thumbnails live in `~/.local/share/autoasset` on Linux (`$XDG_DATA_HOME/autoasset` if set) and `%LOCALAPPDATA%\autoasset` on Windows. Set `$AUTOASSET_HOME` to use another folder on either system.
 
 ## For agents
 
-`autoasset mcp` runs an MCP server on stdin/stdout with five tools:
+`autoasset mcp` talks to your MCP client over standard input and output. Add this to the client's configuration with `autoasset` on its `PATH`.
+
+```json
+{
+  "mcpServers": {
+    "autoasset": { "command": "autoasset", "args": ["mcp"] }
+  }
+}
+```
+
+For "What do I have for a cozy farming game?", start with packs. Once you've picked a pack, search it for the particular tree or fence you need.
 
 | Tool | What it does |
 |---|---|
-| `library` | Packs matching a question ("cozy farming game"), or an overview of the whole library. Start here. |
-| `search` | Assets, filtered by kind, pack, license, format, size, triangles or length. |
-| `get` | One asset or pack in full, with its thumbnail as an image. |
-| `annotate` | Write a description, tags or a license call, saved as an AI note. |
-| `materialize` | Copy an asset and its dependencies into a folder. |
+| `library` | Finds packs matching a query. Leave the query out for an overview of the library too. |
+| `search` | Finds assets by text, kind, pack, license, format, width, triangle count or duration. |
+| `get` | Returns one asset or pack in full, with its thumbnail when available. |
+| `annotate` | Saves a description, tags or a license assessment as an AI note. |
+| `materialize` | Copies an asset and the files it needs into a project folder. |
 
-Example client config:
-
-```json
-{ "mcpServers": { "autoasset": { "command": "autoasset", "args": ["mcp"] } } }
-```
-
-The CLI does the same with JSON output, for agents that prefer shell commands.
+An agent with a shell can also use the [CLI](#quick-start) and read its JSON output.
 
 ## AI descriptions
 
+You can search by name and path without describing anything. Descriptions and tags give you more words to search for. Your agent can write them with `annotate` without a separate API call from Autoasset.
+
+To describe a library in bulk, `autoasset ai` uses your own key. Your provider bills you. For a library of 1,600 packs and 190k assets, describing every pack with Opus costs about $40 and describing every asset with Haiku costs about $90.
+
+| `--provider` | Key | Packs | Assets |
+|---|---|---|---|
+| `anthropic` | `ANTHROPIC_API_KEY` | Claude Opus 5.5 | Claude Haiku 5.5 |
+| `openai` | `OPENAI_API_KEY` | GPT-6.3 Astra | GPT-6 Luna |
+| `openrouter` | `OPENROUTER_API_KEY` | Claude Opus 5.5 | Claude Haiku 5.5 |
+
+These are the defaults. Use `--model` to choose another model. You can try `--dry-run` without a key.
+
 ```sh
-export ANTHROPIC_API_KEY=...          # or OPENAI_API_KEY / OPENROUTER_API_KEY with --provider
-autoasset ai --dry-run                # show what would be sent
-autoasset ai --limit 50               # describe the 50 biggest undescribed packs
-autoasset ai --scope assets --pack <id>
+autoasset ai --dry-run               # print the first prompt and image size, send nothing
+export ANTHROPIC_API_KEY=...
+autoasset ai --limit 50              # the 50 biggest packs still missing a description
+autoasset ai --scope assets --pack PACK_ID  # use an ID from autoasset packs
 ```
 
-Packs come first. Each request sends a contact sheet of the pack's thumbnails, its file counts, its license text and its readme excerpt. Nothing else leaves your machine. Packs use a large model and assets a small one by default: Claude Opus 5.5 and Haiku 5.5 (Anthropic, or through OpenRouter), or GPT-6.3 Astra and GPT-6 Luna (OpenAI). Pass `--model` to choose another. Describing every pack of a 1,600-pack library costs about $40 with Opus; every asset of 190k, about $90 with Haiku. You can also have your own agent write descriptions through the MCP `annotate` tool, which costs nothing extra.
+- **For a pack**, Autoasset sends its name, folder within the library, counts by kind and a sample of asset names and formats. It includes the license it found, the license filename, excerpts from the license and readme, and a contact sheet of the preview and sample thumbnails when available.
+- **For an asset**, it sends the pack name and description, the asset's catalog details (including its relative path, formats, license and measurements) and its thumbnail if it has one.
 
 ## HTTP API
 
-`autoasset serve` listens on `127.0.0.1:7878`, keeps the catalog current (rescans every 30 minutes, or on `POST /v1/scan`) and serves:
+`autoasset serve` listens on `127.0.0.1:7878` by default. It has no authentication. It scans at startup and every 30 minutes after that. Use `POST /v1/scan` to ask for a scan sooner.
 
-| Route | |
+| Route | What it does |
 |---|---|
 | `GET /v1/overview` | Counts by kind and license, biggest and newest packs, scan and thumbnail status. |
-| `GET /v1/packs?q=&kind=&license=&sort=&offset=&limit=` | Packs. |
-| `GET /v1/packs/{id}` | One pack: license, readme, documents, locations, sample assets. |
-| `GET /v1/assets?q=&kind=&pack=&license=&format=&sort=&offset=&limit=` | Assets, up to 5,000 a page. `sort` is relevance, name, added, random, size, triangles or duration. `total` comes with the first page (offset 0) and is null on later ones. |
-| `GET /v1/assets/{id}` | One asset with all its files and locations. |
-| `POST /v1/thumbs` | Up to 2,000 thumbnails in one binary response: for each, a 32-byte hash, a little-endian u32 length and the WebP bytes. |
-| `GET /v1/thumbs/{hash}` | One WebP thumbnail, cached forever. |
-| `GET /v1/files/{id}` | An asset's main file by asset ID, or any file by its number from `files_detail` (from disk or from inside its ZIP). |
-| `POST /v1/assets/{id}/materialize` | Copy into a folder. |
-| `POST /v1/notes`, `POST /v1/notes/{n}/revert`, `GET /v1/notes/for/{id}` | AI and user notes. |
-| `GET /v1/status`, `POST /v1/scan` | Indexer progress; scan now. |
+| `GET /v1/packs` | Lists packs. Use `q`, `kind`, `license`, `sort`, `offset` and `limit`. |
+| `GET /v1/packs/{id}` | One pack with license details, readme and document paths, locations and sample assets. |
+| `GET /v1/assets` | Lists assets. Takes the same parameters as packs, plus `pack` and `format`. |
+| `GET /v1/assets/{id}` | One asset with its files and locations. |
+| `POST /v1/assets/{id}/materialize` | Copies an asset into a folder. |
+| `GET /v1/files/{id}` | Reads a file from disk or inside a ZIP. Give an asset ID for its main file or a file number from `files_detail`. |
+| `GET /v1/thumbs/{hash}` | One WebP thumbnail, cacheable for a year. |
+| `POST /v1/thumbs` | Takes a JSON array of up to 2,000 hashes. For each match it returns a 32-byte hash, a little-endian u32 length and the WebP bytes in one binary response. |
+| `POST /v1/notes`, `POST /v1/notes/{note}/revert`, `GET /v1/notes/for/{id}` | Writes, reverts or lists notes. |
+| `GET /v1/status`, `POST /v1/scan` | Checks indexer progress or requests a scan. |
 
-It listens on loopback only and has no authentication.
+Asset pages hold up to 5,000 entries. The first page (offset 0) includes `total`. On later pages it's `null`. Sort assets by `relevance`, `name`, `added`, `random`, `size`, `triangles` or `duration`.
 
 ## Speed
 
-Measured on a 12-core desktop (8 worker threads, lowest CPU priority) with 64 GB of RAM, the library on a SATA SSD (btrfs with zstd). The library is 386 GB: 839k files on disk plus 485k files inside 954 ZIPs, 1.3M entries in all. It comes to 1,633 packs and about 180,000 assets.
+The test library takes 386 GB. It has 839k files on disk plus 485k files inside 954 ZIPs, 1.3M entries in all. They come to 1,633 packs and about 180,000 assets.
 
-| | Time | Peak memory |
+These measurements used a 12-core desktop with 64 GB of RAM and the library on a SATA SSD (btrfs with zstd). Autoasset ran with 8 worker threads at the lowest CPU priority.
+
+| Job | Time | Peak memory |
 |---|---|---|
-| First scan: list, hash and measure everything (376 GB read) | 14 min 6 s | 1.4 GiB |
-| Thumbnails: 245k images, models and waveforms | 6 min 46 s | 1.8 GiB |
+| First scan, including hashing and measurements (376 GB read) | 14 min 6 s | 1.4 GiB |
+| Thumbnails for 245k images, models and waveforms | 6 min 46 s | 1.8 GiB |
 | Rescan with nothing changed | 2.6–3.3 s | 1.0 GiB |
 
-The first scan reads every byte once, at about 450 MB/s, so the disk sets its speed.
+The first scan read about 450 MB/s, as fast as the disk could supply the data.
 
 | Query (in-process, 400 runs each) | p50 | p99 |
 |---|---|---|
@@ -152,32 +197,23 @@ The first scan reads every byte once, at about 450 MB/s, so the disk sets its sp
 | One asset in full | 0.05 ms | 2.9 ms |
 | A 200-asset grid page at a random place | 3.9 ms | 7.0 ms |
 
-| Memory of `autoasset serve` | |
+| `autoasset serve` | Memory |
 |---|---|
 | Idle, indexer off | 16 MiB, 21 MiB after serving a grid page, a pack list and 500 thumbnails |
 | Idle after its startup rescan | 68 MiB (about 1 GiB while the rescan runs) |
 
 The catalog takes 874 MB and the thumbnails 1.9 GB.
 
-`bench/run.sh <folder>` reproduces these numbers. It writes everything under `bench/out/` and runs at the lowest CPU priority with 8 worker threads, inside an 8 GiB memory cap.
+Run `bench/run.sh <folder>` on Linux to measure your own library. It clears `bench/out/` before each run and writes the results there. Scans and thumbnails run at the lowest CPU priority with 8 worker threads under an 8 GiB memory cap.
 
-## Building
+## Site
 
-```sh
-cargo build --release
-cargo test --workspace
-```
-
-Rust 1.100 or newer. SQLite is bundled. The `ai` command's Anthropic client builds `aws-lc-sys`, which needs a C compiler and CMake. [CONTRIBUTING.md](CONTRIBUTING.md) has the Linux packages the app needs and the checks CI runs.
-
-## The site
-
-[`site/`](site) is the static page at [autoasset.tyranny.me](https://autoasset.tyranny.me), served by a Cloudflare Worker. The [Site workflow](https://github.com/tyrannyme/autoasset/actions/workflows/site.yml) deploys it when `site/` changes on main; select **Run workflow** there to deploy by hand.
+[`site/`](site/) holds the static page at [autoasset.tyranny.me](https://autoasset.tyranny.me). A Cloudflare Worker serves it. The [Site workflow](https://github.com/tyrannyme/autoasset/actions/workflows/site.yml) deploys changes to `site/` on `main`. Choose **Run workflow** there to deploy by hand.
 
 ## Contributing and security
 
-Bug reports and pull requests are welcome; [CONTRIBUTING.md](CONTRIBUTING.md) says what fits and how to check your change. Use the repository's [security policy](SECURITY.md) instead of a public issue for suspected vulnerabilities.
+Bug reports and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers setup and checks. Please report suspected vulnerabilities privately through the process in [SECURITY.md](SECURITY.md).
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE).
