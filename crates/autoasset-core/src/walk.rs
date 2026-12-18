@@ -4,8 +4,19 @@ use crate::classify::{self, Kind};
 use anyhow::Result;
 use jwalk::{Parallelism, WalkDirGeneric};
 use std::fs::File;
-use std::os::unix::fs::MetadataExt;
 use std::path::Path;
+
+/// A file's modification time in nanoseconds since the epoch, negative before it; 0 if unknown.
+fn mtime_nanos(m: &std::fs::Metadata) -> i64 {
+    match m
+        .modified()
+        .map(|t| t.duration_since(std::time::UNIX_EPOCH))
+    {
+        Ok(Ok(d)) => d.as_nanos() as i64,
+        Ok(Err(e)) => -(e.duration().as_nanos() as i64),
+        Err(_) => 0,
+    }
+}
 
 /// Separator between an archive's path and a member's path inside it.
 pub const ARCHIVE_SEP: &str = "!/";
@@ -81,7 +92,7 @@ pub fn walk(root: &Path, exclude: &[String], threads: usize) -> Result<(Vec<Entr
                 if c.file_type.is_file()
                     && let Ok(m) = std::fs::symlink_metadata(c.path())
                 {
-                    c.client_state = Some((m.len(), m.mtime() * 1_000_000_000 + m.mtime_nsec()));
+                    c.client_state = Some((m.len(), mtime_nanos(&m)));
                 }
             }
         });

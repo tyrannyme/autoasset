@@ -1,0 +1,11 @@
+{
+  "$schema": "https://unpkg.com/wrangler/config-schema.json",
+  "name": "autoasset-site",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "public",
+    "not_found_handling": "404-page",
+  },
+  "routes": [{ "pattern": "autoasset.tyranny.me", "custom_domain": true }],
+  "workers_dev": false,
+}

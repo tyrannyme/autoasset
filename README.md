@@ -9,6 +9,8 @@
   <a href="https://modelcontextprotocol.io/"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/MCP-server-71717A.svg?variant=secondary&amp;size=sm&amp;font=geist&amp;mode=dark"><img alt="MCP server" src="https://shieldcn.dev/badge/MCP-server-71717A.svg?variant=secondary&amp;size=sm&amp;font=geist&amp;mode=light"></picture></a>
 </p>
 
+<p align="center"><a href="https://autoasset.tyranny.me"><b>autoasset.tyranny.me</b></a></p>
+
 Autoasset turns the game asset packs you already own into one catalog you can browse and search. That means Kenney, Quaternius, bundle and store downloads, and your own work, wherever they sit on disk.
 
 It finds the packs in your folders and ZIPs and groups each pack's files into assets. It reads each pack's license, makes thumbnails for images, 3D models and sounds, and lets you search all of it in milliseconds. People use it through the desktop app. Agents use the same catalog through a CLI and an MCP server.
@@ -21,7 +23,7 @@ Nothing, and it needs no account. Everything runs on your machine and nothing is
 
 ## Where it runs
 
-Linux and Windows, and anywhere else Rust and GPUI build. The CLI, MCP server and HTTP API need no GPU and open no window; 3D thumbnails are drawn on the CPU. The desktop app needs a GPU with Vulkan (or Metal, or DirectX). The catalog lives in `~/.local/share/autoasset` (or `$AUTOASSET_HOME`).
+Linux and Windows, and anywhere else Rust and GPUI build. The CLI, MCP server and HTTP API need no GPU and open no window; 3D thumbnails are drawn on the CPU. The desktop app needs a GPU with Vulkan (or Metal, or DirectX). The catalog lives in `~/.local/share/autoasset`, or `%LOCALAPPDATA%\autoasset` on Windows (`$AUTOASSET_HOME` overrides both).
 
 ## Install
 
@@ -167,6 +169,10 @@ cargo test --workspace
 ```
 
 Rust 1.100 or newer. SQLite is bundled. The `ai` command's Anthropic client builds `aws-lc-sys`, which needs a C compiler and CMake. [CONTRIBUTING.md](CONTRIBUTING.md) has the Linux packages the app needs and the checks CI runs.
+
+## The site
+
+[`site/`](site) is the static page at [autoasset.tyranny.me](https://autoasset.tyranny.me), served by a Cloudflare Worker. The [Site workflow](https://github.com/tyrannyme/autoasset/actions/workflows/site.yml) deploys it when `site/` changes on main; select **Run workflow** there to deploy by hand.
 
 ## Contributing and security
 

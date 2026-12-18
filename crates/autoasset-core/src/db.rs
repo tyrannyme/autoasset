@@ -151,11 +151,15 @@ CREATE TABLE IF NOT EXISTS thumbs(
 );
 "#;
 
-/// Where Autoasset keeps its catalog: `$AUTOASSET_HOME`, else `$XDG_DATA_HOME/autoasset`,
-/// else `~/.local/share/autoasset`.
+/// Where Autoasset keeps its catalog: `$AUTOASSET_HOME`, else `%LOCALAPPDATA%\autoasset` on
+/// Windows, else `$XDG_DATA_HOME/autoasset`, else `~/.local/share/autoasset`.
 pub fn default_home() -> PathBuf {
     if let Some(h) = std::env::var_os("AUTOASSET_HOME") {
         return PathBuf::from(h);
+    }
+    #[cfg(windows)]
+    if let Some(x) = std::env::var_os("LOCALAPPDATA") {
+        return PathBuf::from(x).join("autoasset");
     }
     if let Some(x) = std::env::var_os("XDG_DATA_HOME") {
         return PathBuf::from(x).join("autoasset");

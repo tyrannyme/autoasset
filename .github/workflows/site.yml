@@ -1,0 +1,37 @@
+name: Site
+
+# Deploys https://autoasset.tyranny.me when site/ changes on main. It needs the CLOUDFLARE_API_TOKEN
+# and CLOUDFLARE_ACCOUNT_ID secrets. Without them (in a fork, say) it does nothing.
+on:
+  push:
+    branches: [main]
+    paths: ["site/**", ".github/workflows/site.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - if: env.CLOUDFLARE_API_TOKEN == ''
+        run: echo "::notice::CLOUDFLARE_API_TOKEN isn't set, so there is nothing to deploy to."
+      - if: env.CLOUDFLARE_API_TOKEN != ''
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - if: env.CLOUDFLARE_API_TOKEN != ''
+        run: npm install --global wrangler@4.176.0
+      # The site's address is autoasset.tyranny.me, so the log leaves the workers.dev one out.
+      - if: env.CLOUDFLARE_API_TOKEN != ''
+        shell: bash # adds pipefail, so a failed deploy still fails the job
+        working-directory: site
+        run: wrangler deploy 2>&1 | sed -E 's#(https://)?[^ ]*\.workers\.dev#<workers.dev URL>#g'

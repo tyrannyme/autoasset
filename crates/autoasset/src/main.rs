@@ -21,7 +21,7 @@ use std::sync::atomic::AtomicBool;
     about = "A fast, local, license-aware catalog of the game assets you own."
 )]
 struct Cli {
-    /// Where the catalog lives (default: $AUTOASSET_HOME or ~/.local/share/autoasset).
+    /// Where the catalog lives (default: $AUTOASSET_HOME, else ~/.local/share/autoasset or %LOCALAPPDATA%\autoasset).
     #[arg(long, global = true)]
     home: Option<PathBuf>,
     /// Print JSON (the default when output is not a terminal).

@@ -3,3 +3,4 @@
 /bench/out.log
 *.sqlite-wal
 *.sqlite-shm
+.wrangler/
