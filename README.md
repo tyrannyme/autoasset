@@ -19,6 +19,8 @@ It's free and runs on your computer without an account or an internet connection
 
 ## Pick how to use it
 
+<p align="center"><img alt="Three ways to find the same wooden crate in Dungeon Kit. The desktop app shows it beside the pack grid, autoasset search crate lists its formats, and an agent uses MCP search and get to show the crate and its license." src=".github/readme/interfaces.png" width="900"></p>
+
 | To | Use | Run |
 |---|---|---|
 | Browse packs, listen to sounds and drag files into a game | [Desktop app](#the-desktop-app) | `autoasset-app` |
@@ -86,6 +88,8 @@ Home shows packs in columns by kind, your recent additions and your shortlists. 
 ## What it does
 
 Autoasset works out where one pack ends and the next begins from the layout of the folders. It splits collections into packs and reads inside ZIPs without unpacking them.
+
+<p align="center"><img alt="Forest Kit.zip and the unpacked Forest Kit folder appear as one pack. The FBX, GLB and OBJ files for a pine tree form one model. The twelve numbered walk images form one animation." src=".github/readme/grouping.png" width="900"></p>
 
 | On disk | In the catalog |
 |---|---|
@@ -176,6 +180,8 @@ autoasset ai --scope assets --pack PACK_ID  # use an ID from autoasset packs
 Asset pages hold up to 5,000 entries. The first page (offset 0) includes `total`. On later pages it's `null`. Sort assets by `relevance`, `name`, `added`, `random`, `size`, `triangles` or `duration`.
 
 ## Speed
+
+<p align="center"><img alt="Median in-process query times over 400 runs each were 0.5 ms for a pack search, 1.7 ms for a text search returning 50 results and 3.9 ms for a 200-asset grid page." src=".github/readme/speed.png" width="900"></p>
 
 The test library takes 386 GB. It has 839k files on disk plus 485k files inside 954 ZIPs, 1.3M entries in all. They come to 1,633 packs and about 180,000 assets.
 
