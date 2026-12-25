@@ -1,0 +1,195 @@
+/// The little of SQLite's own C interface that Autoasset needs. Blood has a SQLite package, but it doesn't have FTS5's
+/// weighted `bm25` or `UNINDEXED` columns, which search and the catalog's format depend on.
+namespace autoasset.sqlite
+
+pub extern service Sqlite {
+    fn open(path: std.ffi.CStr, @ptr mut db: [u64], flags: i32, vfs: u64) -> i32 = "sqlite3_open_v2";
+    fn close(db: u64) -> i32 = "sqlite3_close_v2";
+    fn busy_timeout(db: u64, ms: i32) -> i32 = "sqlite3_busy_timeout";
+    fn exec(db: u64, sql: std.ffi.CStr, callback: u64, arg: u64, error: u64) -> i32 = "sqlite3_exec";
+    fn errmsg(db: u64) -> u64 = "sqlite3_errmsg";
+    fn db_of(stmt: u64) -> u64 = "sqlite3_db_handle";
+    fn last_rowid(db: u64) -> i64 = "sqlite3_last_insert_rowid";
+    fn prepare(db: u64, @ptr sql: [u8], len: i32, flags: u32, @ptr mut stmt: [u64], tail: u64) -> i32 = "sqlite3_prepare_v3";
+    fn bind_text(stmt: u64, at: i32, @ptr s: [u8], len: u64, free: u64, encoding: u8) -> i32 = "sqlite3_bind_text64";
+    fn bind_blob(stmt: u64, at: i32, @ptr s: [u8], len: u64, free: u64) -> i32 = "sqlite3_bind_blob64";
+    fn bind_i64(stmt: u64, at: i32, n: i64) -> i32 = "sqlite3_bind_int64";
+    fn bind_f64(stmt: u64, at: i32, n: f64) -> i32 = "sqlite3_bind_double";
+    fn bind_null(stmt: u64, at: i32) -> i32 = "sqlite3_bind_null";
+    fn step(stmt: u64) -> i32 = "sqlite3_step";
+    fn reset(stmt: u64) -> i32 = "sqlite3_reset";
+    fn finalize(stmt: u64) -> i32 = "sqlite3_finalize";
+    fn column_type(stmt: u64, column: i32) -> i32 = "sqlite3_column_type";
+    fn column_i64(stmt: u64, column: i32) -> i64 = "sqlite3_column_int64";
+    fn column_f64(stmt: u64, column: i32) -> f64 = "sqlite3_column_double";
+    fn column_blob(stmt: u64, column: i32) -> u64 = "sqlite3_column_blob";
+    fn column_text(stmt: u64, column: i32) -> u64 = "sqlite3_column_text";
+    fn column_bytes(stmt: u64, column: i32) -> i32 = "sqlite3_column_bytes";
+    fn copy(@ptr mut to: [u8], from: u64, len: std.ffi.CSize) -> u64 = "memcpy";
+}
+
+/// SQLite's own words for what went wrong.
+pub struct Failed { code: i32, message: str }
+
+/// A connection. Statements stay prepared until it closes, so running the same SQL again costs nothing extra.
+pub struct Db { raw: u64, priv ready: Map<str, u64> }
+
+/// A prepared statement, owned by its connection.
+@derive(Copy) pub struct Stmt { raw: u64 }
+
+const ROW: i32 = 100
+const DONE: i32 = 101
+const NULL: i32 = 5
+const UTF8: u8 = 1
+const PERSISTENT: u32 = 1
+/// Tells SQLite to copy what it's given.
+const COPY: u64 = 0xFFFFFFFFFFFFFFFF
+
+pub fn Db.open(path: str) -> Db needs { Sqlite } fails { Failed } {
+    let raw: Vec<u64> = [0]
+    let code = provide { std.mem.Arena } {
+        // Read, write and create.
+        try { Sqlite.open(std.ffi.CStr.from_str(path)?, mut raw.slice_mut(0, 1), 6, 0) } catch { std.Malformed { .. } => 14i32 }
+    }
+    let db = Db { raw: raw[0], ready: Map.new() }
+    if code != 0 {
+        let message = error_of(db.raw)
+        Sqlite.close(db.raw)
+        fail Failed { code, message: "$message: $path" }
+    }
+    Sqlite.busy_timeout(db.raw, 10000)
+    db
+}
+
+pub fn Db.close(move db: Db) needs { Sqlite } {
+    for s in db.ready.values_view() { Sqlite.finalize(s) }
+    let _ = Sqlite.close(db.raw)
+}
+
+/// Runs statements that take nothing and answer nothing.
+pub fn Db.exec(db: Db, sql: str) needs { Sqlite } fails { Failed } {
+    let code = provide { std.mem.Arena } {
+        try { Sqlite.exec(db.raw, std.ffi.CStr.from_str(sql)?, 0, 0, 0) } catch { std.Malformed { .. } => 1i32 }
+    }
+    if code != 0 { fail Failed { code, message: error_of(db.raw) } }
+}
+
+/// The statement for `sql`, reset and ready for its values. One text gives one statement, so don't run it inside itself.
+pub fn Db.prepare(mut db: Db, sql: str) -> Stmt needs { Sqlite } fails { Failed } {
+    if db.ready.get_view_str(sql) is .Some(s) {
+        let old = Stmt { raw: s.to_owned() }
+        Sqlite.reset(old.raw)
+        return old
+    }
+    let raw: Vec<u64> = [0]
+    let code = Sqlite.prepare(db.raw, sql, sql.len().to_i32(), PERSISTENT, mut raw.slice_mut(0, 1), 0)
+    if code != 0 { fail Failed { code, message: "${error_of(db.raw)} in: $sql" } }
+    let stmt = Stmt { raw: raw[0] }
+    db.ready.insert(sql.clone(), stmt.raw)
+    stmt
+}
+
+/// The number SQLite gave the row it last added.
+pub fn Db.last_rowid(db: Db) -> i64 needs { Sqlite } { Sqlite.last_rowid(db.raw) }
+
+/// Runs `body` in one transaction: all of it happens, or none.
+pub fn Db.transaction<T>(mut db: Db, body: |mut Db| -> T from { body } fails E) -> T needs { Sqlite } fails { Failed, E } {
+    db.exec("BEGIN IMMEDIATE")?
+    errdefer { let _ = try db.exec("ROLLBACK") }
+    let out = body(mut db)?
+    db.exec("COMMIT")?
+    out
+}
+
+/// A value for a statement.
+pub enum Val { Null, Int(i64), Real(f64), Text(str), Blob(Vec<u8>) }
+
+pub fn Val.maybe_int(v: Option<i64>) -> Val { if v is .Some(n) { Val.Int(n) } else { Val.Null } }
+pub fn Val.maybe_text(v: Option<str>) -> Val { if v is .Some(s) { Val.Text(s.clone()) } else { Val.Null } }
+
+// Binding. Values count from 1, as in the SQL.
+pub fn Stmt.text(s: Stmt, at: i32, v: str) needs { Sqlite } {
+    // An empty slice can be a null pointer, which SQLite would take as NULL.
+    if v.len() == 0 { bound(Sqlite.bind_text(s.raw, at, b"\0", 0, COPY, UTF8)) } else { bound(Sqlite.bind_text(s.raw, at, v, v.len(), COPY, UTF8)) }
+}
+pub fn Stmt.blob(s: Stmt, at: i32, v: [u8]) needs { Sqlite } {
+    if v.len() == 0 { bound(Sqlite.bind_blob(s.raw, at, b"\0", 0, COPY)) } else { bound(Sqlite.bind_blob(s.raw, at, v, v.len(), COPY)) }
+}
+pub fn Stmt.int(s: Stmt, at: i32, v: i64) needs { Sqlite } { bound(Sqlite.bind_i64(s.raw, at, v)) }
+pub fn Stmt.real(s: Stmt, at: i32, v: f64) needs { Sqlite } { bound(Sqlite.bind_f64(s.raw, at, v)) }
+pub fn Stmt.null(s: Stmt, at: i32) needs { Sqlite } { bound(Sqlite.bind_null(s.raw, at)) }
+/// Only a wrong place in the SQL can fail here, which is a mistake in this program.
+fn bound(code: i32) { assert code == 0 }
+
+pub fn Stmt.val(s: Stmt, at: i32, v: Val) needs { Sqlite } {
+    match v {
+        .Null => s.null(at),
+        .Int(n) => s.int(at, n),
+        .Real(n) => s.real(at, n),
+        .Text(t) => s.text(at, t),
+        .Blob(b) => s.blob(at, b),
+    }
+}
+pub fn Stmt.all(s: Stmt, vals: [Val]) needs { Sqlite } { for i in 0..vals.len() { s.val((i + 1).to_i32(), vals[i]) } }
+
+/// Goes to the next row, and says if there is one.
+pub fn Stmt.step(s: Stmt) -> bool needs { Sqlite } fails { Failed } {
+    let code = Sqlite.step(s.raw)
+    if code == ROW { return true }
+    let message = if code == DONE { "" } else { error_of(Sqlite.db_of(s.raw)) }
+    Sqlite.reset(s.raw)
+    if code != DONE { fail Failed { code, message } }
+    false
+}
+
+/// Runs a statement for what it does, then makes it ready for the next values.
+pub fn Stmt.run(s: Stmt) needs { Sqlite } fails { Failed } { while s.step()? { } }
+
+/// Leaves a statement before its last row, so it stops holding the database.
+pub fn Stmt.done(s: Stmt) needs { Sqlite } { let _ = Sqlite.reset(s.raw) }
+
+// Reading the current row. Columns count from 0.
+pub fn Stmt.is_null(s: Stmt, c: i32) -> bool needs { Sqlite } { Sqlite.column_type(s.raw, c) == NULL }
+pub fn Stmt.get_int(s: Stmt, c: i32) -> i64 needs { Sqlite } { Sqlite.column_i64(s.raw, c) }
+pub fn Stmt.get_real(s: Stmt, c: i32) -> f64 needs { Sqlite } { Sqlite.column_f64(s.raw, c) }
+pub fn Stmt.get_text(s: Stmt, c: i32) -> str needs { Sqlite } {
+    let from = Sqlite.column_text(s.raw, c) // before its length, as SQLite asks
+    std.text.from_utf8_lossy(bytes_at(from, Sqlite.column_bytes(s.raw, c)))
+}
+pub fn Stmt.get_blob(s: Stmt, c: i32) -> Vec<u8> needs { Sqlite } {
+    let from = Sqlite.column_blob(s.raw, c)
+    bytes_at(from, Sqlite.column_bytes(s.raw, c))
+}
+pub fn Stmt.maybe_int(s: Stmt, c: i32) -> Option<i64> needs { Sqlite } { if s.is_null(c) { .None } else { .Some(s.get_int(c)) } }
+pub fn Stmt.maybe_real(s: Stmt, c: i32) -> Option<f64> needs { Sqlite } { if s.is_null(c) { .None } else { .Some(s.get_real(c)) } }
+pub fn Stmt.maybe_text(s: Stmt, c: i32) -> Option<str> needs { Sqlite } { if s.is_null(c) { .None } else { .Some(s.get_text(c)) } }
+pub fn Stmt.maybe_blob(s: Stmt, c: i32) -> Option<Vec<u8>> needs { Sqlite } { if s.is_null(c) { .None } else { .Some(s.get_blob(c)) } }
+
+/// The first column of the first row as a number, or 0.
+pub fn Db.number(mut db: Db, sql: str) -> i64 needs { Sqlite } fails { Failed } {
+    let s = db.prepare(sql)?
+    let n = if s.step()? { s.get_int(0) } else { 0i64 }
+    s.done()
+    n
+}
+
+fn bytes_at(from: u64, len: i32) -> Vec<u8> needs { Sqlite } {
+    if from == 0 || len <= 0 { return [] }
+    let n = len.to_u64()
+    let out = std.bytes.Bytes.zeroed(n)
+    Sqlite.copy(mut out.slice_mut(0, n), from, std.ffi.CSize.from_u64(n))
+    out.into_vec()
+}
+
+fn error_of(db: u64) -> str needs { Sqlite } {
+    let from = Sqlite.errmsg(db)
+    if from == 0 { return "SQLite is out of memory" }
+    let out = std.bytes.Bytes.new()
+    let one = std.bytes.Bytes.zeroed(1)
+    for i in 0..500u64 {
+        Sqlite.copy(mut one.slice_mut(0, 1), from + i, std.ffi.CSize.from_u64(1))
+        if one.byte(0) == 0 { break }
+        out.push_byte(one.byte(0))
+    }
+    std.text.from_utf8_lossy(out)
+}

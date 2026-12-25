@@ -92,3 +92,13 @@ Settled while building v0. Newest at the bottom of each section.
 - **Tags publish builds.** A `v*` tag runs `release.yml`: Linux (tar.gz) and Windows (zip) builds of `autoasset` and `autoasset-app`, published as a GitHub release with generated notes. Running it by hand builds without publishing, which checks the Windows build before tagging.
 - **The site is static files on a Cloudflare Worker** at autoasset.tyranny.me (`site/`), with self-hosted fonts and no scripts. It shows the app as a drawing, never a screenshot, so no one's library appears. `site.yml` deploys it when `site/` changes on main, and does nothing without the Cloudflare secrets (in forks).
 - **README and site pictures are drawn and rendered headlessly** from the same pixel and low-poly tile art as the banner, for the same reason.
+
+## The Blood version
+
+`blood/` is Autoasset rewritten in [Blood](https://github.com/anomalyco/blood). The Rust version stays the product until the Blood one is better. The product decisions above hold for both.
+
+- **SQLite's own C code, not Blood's `bsqlite`.** `bsqlite` 0.0.23 has no `UNINDEXED` columns, no `bm25()`, no correlated `EXISTS` in a select list and no `PRAGMA optimize`, and search needs the first three. With the same SQLite the Rust version bundles, both programs can open one catalog.
+- **ufbx reads FBX, through a small C shim** (`c/fbx.c`), as in the Rust version. 400 random files gave the same counts in both.
+- **The `zip` package isn't used to list archives**: it needs the whole archive and copies every member, and libraries hold archives of 2 GB. We read the central directory ourselves and inflate one member at a time with `std.compress`.
+- **The grid uploads one picture per row of thumbnails.** `ui` allows 256 uploaded images, fewer than a full screen plus its margins on a large display.
+- **`ui` can't drag files out to other programs.** The Rust app can. Open.

@@ -1,0 +1,44 @@
+namespace autoasset
+
+pub extern service Fbx {
+    fn load(data: [u8]) -> u64 = "aa_fbx_load";
+    fn counts(scene: u64, @ptr mut out: [u64]) = "aa_fbx_counts";
+    fn free(scene: u64) = "aa_fbx_free";
+}
+
+/// Throwaway: step 1's checks of SQLite and ufbx.
+pub fn main() -> u8 {
+    provide { std.sys.Host, autoasset.sqlite.Sqlite, Fbx } {
+        try { risk(std.os.args())?; 0 } catch {
+            std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("can't read $path"); 1 }
+            std.Malformed { .. } => { std.sys.Stdio.eprintln("not text"); 1 }
+            autoasset.sqlite.Failed { message, .. } => { std.sys.Stdio.eprintln(message); 1 }
+        }
+    }
+}
+
+fn risk(a: Vec<str>) needs { std.sys.Fs, std.sys.Stdio, autoasset.sqlite.Sqlite, Fbx } fails { std.sys.IoError, std.Malformed, autoasset.sqlite.Failed } {
+    if a[0] == "fbx" {
+        for p in a.view_of()[1..] {
+            let d = std.sys.Fs.read(p)?
+            let t = std.perf.now_ns()
+            let s = Fbx.load(d)
+            if s == 0 { std.sys.Stdio.write_out("fail\t$p\n")?; continue }
+            let n: Vec<u64> = Vec.filled(6, 0)
+            Fbx.counts(s, mut n.slice_mut(0, 6))
+            Fbx.free(s)
+            std.sys.Stdio.write_out("${n[0]} ${n[1]} ${n[2]} ${n[3]} ${n[4]} ${n[5]}\t${(std.perf.now_ns() - t) / 1000} us\t$p\n")?
+        }
+        return
+    }
+    let db = autoasset.sqlite.Db.open(a[1])?
+    for sql in std.sys.Fs.read_text(a[2])?.split("\n---\n") {
+        let t = std.perf.now_ns()
+        let s = db.prepare(sql)?
+        let rows: u64 = 0
+        let first = "-"
+        while s.step()? { if rows == 0 { first = s.get_text(0) }; rows += 1 }
+        std.sys.Stdio.write_out("${(std.perf.now_ns() - t) / 1000} us\t$rows rows\t$first\n")?
+    }
+    db.close()
+}
