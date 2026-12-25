@@ -1,0 +1,231 @@
+/// What a file is, from its name alone.
+namespace autoasset.classify
+
+/// In the order the catalog sorts them.
+@derive(Copy, Eq, Hash)
+pub enum Kind { Model, Image, Audio, Font, Video, Doc, Archive, Engine, Other }
+
+const KINDS: [str; 9] = ["model", "image", "audio", "font", "video", "doc", "archive", "engine", "other"]
+
+pub fn Kind.at(k: Kind) -> u64 {
+    match k { .Model => 0, .Image => 1, .Audio => 2, .Font => 3, .Video => 4, .Doc => 5, .Archive => 6, .Engine => 7, .Other => 8 }
+}
+pub fn Kind.name(k: Kind) -> str { KINDS[k.at()].clone() }
+/// Takes the catalog's names, and `3d`, `2d` and `sound` as people type them.
+pub fn Kind.parse(s: str) -> Option<Kind> {
+    match s {
+        "model" | "3d" => .Some(Kind.Model),
+        "image" | "2d" => .Some(Kind.Image),
+        "audio" | "sound" => .Some(Kind.Audio),
+        "font" => .Some(Kind.Font),
+        "video" => .Some(Kind.Video),
+        "doc" => .Some(Kind.Doc),
+        "archive" => .Some(Kind.Archive),
+        "engine" => .Some(Kind.Engine),
+        "other" => .Some(Kind.Other),
+        _ => .None,
+    }
+}
+/// Whether files of this kind become assets to browse.
+pub fn Kind.is_asset(k: Kind) -> bool { k.at() < 5 }
+
+/// What a file does inside its pack.
+@derive(Copy, Eq)
+pub enum Role {
+    /// Shown as an asset, or as part of one.
+    Asset
+    /// A license, terms or credits.
+    License
+    /// A readme or another document.
+    Doc
+    /// Where the pack came from, such as a link to its store page.
+    Origin
+    /// A picture of the pack.
+    Preview
+    /// A texture that a model uses, found through the model.
+    Dependency
+    /// A ZIP, whose files are listed by themselves.
+    Archive
+    Other
+}
+
+pub fn Role.name(r: Role) -> str {
+    match r {
+        .Asset => "asset", .License => "license", .Doc => "doc", .Origin => "origin",
+        .Preview => "preview", .Dependency => "dependency", .Archive => "archive", .Other => "other",
+    }
+}
+/// Whether a file with this role is read and hashed.
+pub fn Role.is_read(r: Role) -> bool { r is .Asset | .Preview | .Dependency }
+
+/// The last part of a path.
+pub fn name_of(path: str) -> view str {
+    let i = path.len()
+    while i > 0 && path.byte(i - 1) != '/' { i -= 1 }
+    path[i..]
+}
+/// A path without its last part.
+pub fn parent_of(path: str) -> view str {
+    let i = path.len()
+    while i > 0 { i -= 1; if path.byte(i) == '/' { return path[..i] } }
+    path[..0]
+}
+fn dot(name: str) -> u64 {
+    let i = name.len()
+    while i > 1 { i -= 1; if name.byte(i) == '.' { return i } }
+    0
+}
+/// A file's extension in lower case, or nothing. `.hidden` has none.
+pub fn ext_of(name: str) -> str {
+    let i = dot(name)
+    if i == 0 || i + 1 == name.len() { "" } else { std.text.ascii_lower_str(name[i + 1..].clone()) }
+}
+pub fn stem_of(name: str) -> view str {
+    let i = dot(name)
+    if i == 0 { name[..] } else { name[..i] }
+}
+pub fn kind_of(name: str) -> Kind { kind_of_ext(ext_of(name)) }
+
+pub fn kind_of_ext(ext: str) -> Kind {
+    match ext {
+        "glb" | "gltf" | "fbx" | "obj" | "dae" | "blend" | "stl" | "ply" | "3ds" | "vox" | "usd" | "usda" | "usdc" | "usdz"
+        | "x3d" | "max" | "ma" | "mb" | "c4d" | "3mf" | "x" => Kind.Model,
+        "png" | "jpg" | "jpeg" | "webp" | "gif" | "tga" | "bmp" | "tif" | "tiff" | "psd" | "exr" | "hdr" | "dds" | "ktx"
+        | "ktx2" | "svg" | "aseprite" | "ase" | "kra" | "xcf" | "qoi" | "ico" | "pcx" | "avif" | "jxl" | "ai" | "eps"
+        | "pyxel" => Kind.Image,
+        "wav" | "ogg" | "mp3" | "flac" | "aiff" | "aif" | "m4a" | "opus" | "wma" | "mid" | "midi" | "xm" | "mod" | "it"
+        | "s3m" => Kind.Audio,
+        "ttf" | "otf" | "woff" | "woff2" | "ttc" => Kind.Font,
+        "mp4" | "webm" | "mov" | "avi" | "mkv" | "m4v" => Kind.Video,
+        "txt" | "md" | "html" | "htm" | "pdf" | "rtf" | "doc" | "docx" | "url" | "webloc" | "odt" | "nfo" => Kind.Doc,
+        "zip" | "rar" | "7z" | "gz" | "tgz" | "tar" | "bz2" | "xz" | "unitypackage" => Kind.Archive,
+        // Useful inside a game engine, but nothing to browse.
+        "meta" | "import" | "ctex" | "stex" | "ctexarray" | "scn" | "res" | "tscn" | "tres" | "gd" | "godot" | "uid"
+        | "asset" | "mat" | "prefab" | "controller" | "anim" | "overridecontroller" | "unity" | "physicmaterial"
+        | "physicsmaterial2d" | "shader" | "shadergraph" | "shadersubgraph" | "cginc" | "hlsl" | "cs" | "asmdef" | "asmref"
+        | "mask" | "mixer" | "playable" | "spriteatlas" | "lighting" | "terrainlayer" | "rendertexture" | "flare"
+        | "guiskin" | "fontsettings" | "brush" | "preset" | "uasset" | "umap" | "uproject" | "uplugin" | "ubulk" | "uexp"
+        | "dll" | "pdb" | "so" | "dylib" | "exe" | "lib" | "a" => Kind.Engine,
+        _ => Kind.Other,
+    }
+}
+
+/// Files that are never shown: what systems and engines leave lying around.
+pub fn is_junk(name: str) -> bool {
+    match std.text.ascii_lower_str(name) {
+        "thumbs.db" | "desktop.ini" | ".ds_store" | "ehthumbs.db" | "icon\r" | ".gdignore" => true,
+        l => l.starts_with("._"),
+    }
+}
+
+/// Folders that aren't looked into.
+pub fn is_skipped_dir(name: str) -> bool {
+    name.starts_with(".") || (name is "__MACOSX" | "node_modules" | "$$RECYCLE.BIN" | "System Volume Information")
+}
+
+/// Whether any of `words` is in `s`.
+pub fn has_any(s: str, words: [str]) -> bool {
+    for w in words { if s.contains(w) { return true } }
+    false
+}
+
+/// A file's name in lower case, without its extension and with spaces between the words.
+fn words(name: str) -> str { std.text.ascii_lower_str(stem_of(name).to_owned()).replace("_", " ").replace("-", " ").replace(".", " ") }
+
+pub fn is_license(name: str) -> bool {
+    (ext_of(name) is "txt" | "md" | "html" | "htm" | "pdf" | "rtf" | "" | "docx" | "odt")
+        && has_any(words(name), ["license", "licence", "licens", "copying", "terms", "eula", "copyright", "credits", "attribution", "legal"])
+}
+
+pub fn is_readme(name: str) -> bool {
+    (ext_of(name) is "txt" | "md" | "html" | "htm" | "pdf" | "rtf" | "" | "nfo")
+        && has_any(words(name), ["readme", "read me", "info", "instruction", "guide", "about", "description", "manual", "changelog", "notes", "documentation", "overview"])
+}
+
+pub fn is_origin(name: str) -> bool { ext_of(name) is "url" | "webloc" }
+
+/// How much a picture looks like it shows the whole pack, from its name. 0 is not at all.
+pub fn preview_score(name: str) -> i64 {
+    let w = words(name)
+    // The best first.
+    let known: Vec<(str, i64)> = [
+        ("preview", 100), ("overview", 95), ("cover", 90), ("showcase", 85), ("thumbnail", 70), ("sample", 65),
+        ("screenshot", 60), ("banner", 45), ("promo", 45), ("example", 40),
+    ]
+    for (k, n) in known { if w.contains(k) { return n } }
+    0
+}
+
+/// Folders that sort one pack's files by format, size or purpose. A folder with one of these inside is a pack, not a
+/// collection of packs, and they don't count when files are grouped into assets.
+pub fn is_role_dir(name: str) -> bool {
+    let l = std.text.ascii_lower_str(name).trim()
+    let known = match l {
+        "fbx" | "obj" | "gltf" | "glb" | "dae" | "stl" | "blend" | "blends" | "blender" | "blend files" | "fbx files"
+        | "obj files" | "gltf files" | "glb files" | "fbx (unity)" | "fbx(unity)" | "png" | "pngs" | "jpg" | "jpeg" | "svg"
+        | "psd" | "tga" | "webp" | "gif" | "wav" | "ogg" | "mp3" | "flac" | "ttf" | "otf" | "vector" | "vectors" | "source"
+        | "sources" | "src" | "source files" | "raw" | "export" | "exports" | "exported" | "assets" | "art" | "content"
+        | "files" | "data" | "models" | "meshes" | "mesh" | "textures" | "texture" | "materials" | "material" | "maps"
+        | "sprites" | "spritesheet" | "spritesheets" | "sprite sheets" | "sprite sheet" | "sheets" | "tilesheet"
+        | "tilesheets" | "tilemap" | "tilemaps" | "tileset" | "tilesets" | "tiles" | "frames" | "animations" | "anims"
+        | "animation" | "previews" | "preview" | "renders" | "render" | "screenshots" | "samples" | "unity" | "godot"
+        | "unreal" | "gamemaker" | "rpg maker" | "rpgmaker" | "default size" | "double size" | "default" | "double" | "1x"
+        | "2x" | "3x" | "4x" | "@1x" | "@2x" | "hd" | "sd" | "retina" | "high res" | "low res" | "hi-res" | "lo-res"
+        | "individual sprites" | "individual" | "separated" | "separate" | "singles" | "aseprite" | "ase" | "prefabs"
+        | "scenes" | "audio files" | "sound files" => true,
+        _ => false,
+    }
+    known || is_size_dir(l) || is_format_dir(l)
+}
+
+/// `fbx format` or `obj version`: the same models in one format, as Kenney's packs have them.
+fn is_format_dir(l: str) -> bool {
+    let i = l.rfind(" ") ?? { return false }
+    (l[i + 1..] is "format" | "formats" | "version" | "versions")
+        && (l[..i].trim() is "fbx" | "obj" | "gltf" | "glb" | "dae" | "stl" | "blend" | "usd" | "usdz" | "3ds")
+}
+
+/// `16x16`, `32 x 32`, `64×64`, `128px` or `256x256px`: the same art at another size.
+fn is_size_dir(l: str) -> bool {
+    let px = l.ends_with("px")
+    let core = if px { l[..l.len() - 2].trim() } else { l.clone() }
+    let x = core.find("x") ?? core.len()
+    let times = core.find("×") ?? core.len()
+    if x == core.len() && times == core.len() { return px && is_small_number(core) }
+    let at = std.num.min(x, times)
+    is_small_number(core[..at]) && is_small_number(core[at + (if x < times { 1u64 } else { 2u64 })..])
+}
+fn is_small_number(s: str) -> bool {
+    let s = s.trim()
+    s.len() > 0 && s.len() <= 5 && all_digits(s)
+}
+/// Whether there's nothing but digits, which is also true of nothing.
+pub fn all_digits(s: str) -> bool {
+    for i in 0..s.len() { if !is_digit(s.byte(i)) { return false } }
+    true
+}
+pub fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+/// Folders whose pictures belong to models.
+pub fn is_texture_dir(name: str) -> bool {
+    std.text.ascii_lower_str(name).trim() is "textures" | "texture" | "materials" | "material" | "maps" | "tex" | "texturas"
+}
+
+/// Which format of an asset to prefer as its main file. The lowest comes first.
+pub fn format_rank(ext: str) -> u64 {
+    match ext {
+        "glb" | "png" | "wav" | "ttf" => 0,
+        "gltf" | "webp" | "flac" | "otf" => 1,
+        "fbx" | "jpg" | "jpeg" | "ogg" | "woff2" => 2,
+        "obj" | "gif" | "opus" | "woff" => 3,
+        "dae" | "tga" | "mp3" => 4,
+        "vox" | "bmp" | "m4a" => 5,
+        "stl" | "qoi" | "aiff" | "aif" => 6,
+        "ply" | "tif" | "tiff" => 7,
+        "blend" | "exr" | "hdr" => 8,
+        "dds" | "ktx" | "ktx2" => 9,
+        "svg" => 10,
+        "psd" | "aseprite" | "ase" | "kra" | "xcf" | "ai" | "eps" => 12,
+        _ => 20,
+    }
+}

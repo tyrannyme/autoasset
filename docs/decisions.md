@@ -95,7 +95,7 @@ Settled while building v0. Newest at the bottom of each section.
 
 ## The Blood version
 
-`blood/` is Autoasset rewritten in [Blood](https://github.com/anomalyco/blood). The Rust version stays the product until the Blood one is better. The product decisions above hold for both.
+`blood/` is a start on rewriting Autoasset in [Blood](https://github.com/anomalyco/blood), paused on 2026-12-25: `blood/STATUS.md` says why and what comes next. The Rust version is the product. The product decisions above hold for both.
 
 - **SQLite's own C code, not Blood's `bsqlite`.** `bsqlite` 0.0.23 has no `UNINDEXED` columns, no `bm25()`, no correlated `EXISTS` in a select list and no `PRAGMA optimize`, and search needs the first three. With the same SQLite the Rust version bundles, both programs can open one catalog.
 - **ufbx reads FBX, through a small C shim** (`c/fbx.c`), as in the Rust version. 400 random files gave the same counts in both.

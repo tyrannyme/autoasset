@@ -1,0 +1,29 @@
+namespace autoasset.classify_tests
+
+test "kinds and roles come from names" {
+    assert autoasset.classify.ext_of("Tree.FBX") == "fbx"
+    assert autoasset.classify.ext_of(".hidden") == ""
+    assert autoasset.classify.is_license("License.txt")
+    assert autoasset.classify.is_license("LICENSE")
+    assert !autoasset.classify.is_license("license_plate.png")
+    assert autoasset.classify.is_readme("Readme.html")
+    assert autoasset.classify.kind_of_ext("meta") == autoasset.classify.Kind.Engine
+    assert autoasset.classify.preview_score("Preview.png") > 0
+    assert autoasset.classify.is_role_dir("FBX")
+}
+
+test "folders for sizes and formats don't name an asset" {
+    for d in ["16x16", "24X24", "32 x 32", "64×64", "128px", "256x256px", "FBX format", "GLB Format", "OBJ formats"] {
+        if !autoasset.classify.is_role_dir(d) { dbg(d.clone()); assert false }
+    }
+    for d in ["128", "x", "box", "2024", "16x", "Pixel", "Car format", "format"] {
+        if autoasset.classify.is_role_dir(d) { dbg(d.clone()); assert false }
+    }
+}
+
+test "licenses are told apart" {
+    assert (autoasset.license.identify("License: (Creative Commons Zero, CC0)") ?? "") == "CC0-1.0"
+    assert (autoasset.license.identify("Licensed under CC BY 4.0") ?? "") == "CC-BY"
+    assert autoasset.license.identify("hello") is .None
+    assert autoasset.license.plain(b"<p>Hi&nbsp;<b>there</b></p>", "html") == "Hi there"
+}

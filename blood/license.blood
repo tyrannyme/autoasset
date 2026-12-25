@@ -1,0 +1,64 @@
+/// A first call on a pack's license, from its own files. Notes from people or AI go over it.
+namespace autoasset.license
+
+/// The words of a document, without HTML tags or RTF commands, with one space between them.
+pub fn plain(raw: [u8], ext: str) -> str {
+    let s = std.text.from_utf8_lossy(raw)
+    if ext is "html" | "htm" {
+        let out = ""
+        let tag = false
+        let from: u64 = 0
+        for i in 0..s.len() {
+            let b = s.byte(i)
+            if b == '<' {
+                if !tag { out.push(s[from..i]) }
+                tag = true
+            } else if b == '>' && tag {
+                tag = false
+                out.push(" ")
+                from = i + 1
+            }
+        }
+        if !tag { out.push(s[from..]) }
+        s = out.replace("&nbsp;", " ").replace("&amp;", "&")
+    } else if ext == "rtf" {
+        s = std.text.join([p.clone() for p in s.replace("}", "{").split("{") if !p.starts_with("\\")], " ")
+    }
+    std.text.join(std.text.split_whitespace(s), " ")
+}
+
+fn has(t: str, words: [str]) -> bool { autoasset.classify.has_any(t, words) }
+
+/// Names the well-known license a text describes.
+pub fn identify(text: str) -> Option<str> {
+    let t = std.text.lower(text)
+    // The narrow ones come before those that would also fit.
+    if has(t, ["cc0", "creative commons zero", "publicdomain/zero", "public domain dedication"]) { return .Some("CC0-1.0") }
+    if has(t, ["creativecommons.org/licenses/by-nc-sa", "cc by-nc-sa", "cc-by-nc-sa"]) { return .Some("CC-BY-NC-SA") }
+    if has(t, ["creativecommons.org/licenses/by-nc", "cc by-nc", "cc-by-nc", "attribution-noncommercial"]) { return .Some("CC-BY-NC") }
+    if has(t, ["creativecommons.org/licenses/by-sa", "cc by-sa", "cc-by-sa", "attribution-sharealike"]) { return .Some("CC-BY-SA") }
+    if has(t, ["creativecommons.org/licenses/by/", "cc by 4", "cc by 3", "cc-by", "creative commons attribution"]) { return .Some("CC-BY") }
+    if has(t, ["open font license", "scripts.sil.org/ofl"]) { return .Some("OFL-1.1") }
+    if has(t, ["public domain"]) { return .Some("Public domain") }
+    if has(t, ["permission is hereby granted, free of charge"]) { return .Some("MIT") }
+    if has(t, ["apache license"]) { return .Some("Apache-2.0") }
+    if has(t, ["gnu general public license"]) { return .Some("GPL") }
+    if has(t, ["unity asset store"]) && has(t, ["eula", "end user license"]) { return .Some("Unity Asset Store EULA") }
+    if has(t, ["royalty-free", "royalty free"]) { return .Some("Royalty-free (custom terms)") }
+    if has(t, ["commercial"]) && has(t, ["you can use", "you may use", "allowed", "permitted"]) { return .Some("Custom (commercial use allowed)") }
+    if has(t, ["license", "licence", "terms"]) { .Some("Custom") } else { .None }
+}
+
+/// A few lines around the most telling words, to show as evidence.
+pub fn excerpt(text: str, max: u64) -> str {
+    let lower = std.text.lower(text)
+    let at = lower.len()
+    for k in ["cc0", "creative commons", "public domain", "royalty", "commercial", "license", "licence", "permission"] {
+        at = std.num.min(at, lower.find(k) ?? lower.len())
+    }
+    if at == lower.len() { at = 0 }
+    let from = text.floor_char_boundary(std.num.min(if at > 80 { at - 80 } else { 0 }, text.len()))
+    let to = std.num.min(from + max, text.len())
+    while !text.is_char_boundary(to) { to += 1 }
+    "${if from > 0 { "…" } else { "" }}${text[from..to].trim()}${if to < text.len() { "…" } else { "" }}"
+}

@@ -1,0 +1,53 @@
+/// Names that stay the same on any computer and in any folder.
+///
+/// An asset's ID comes from the hash of its main file, so copies of it collapse into one. A pack's comes from its
+/// folder's name and the paths and sizes of its files, so a ZIP and the folder it was extracted to are the same pack.
+namespace autoasset.ids
+
+/// Base32 without the letters that look like others: no i, l, o or u.
+const LETTERS: str = "0123456789abcdefghjkmnpqrstvwxyz"
+
+/// The first 80 bits of a hash, in 16 letters.
+pub fn short(hash: [u8]) -> str {
+    let out = std.bytes.Bytes.with_capacity(16)
+    let bits: u64 = 0
+    let have: u64 = 0
+    for i in 0..10u64 {
+        bits = (bits << 8 | hash[i].to_u64()) & 0xFFFF
+        have += 8
+        while have >= 5 {
+            have -= 5
+            out.push_byte(LETTERS.byte(bits >> have & 31))
+        }
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+pub fn of_asset(main: [u8]) -> str {
+    let h = std.hash.Blake3.new()
+    h.update(b"autoasset/asset/v1\0")
+    h.update(main)
+    short(h.finish())
+}
+
+/// Starts a pack's ID. Then comes each file, sorted by path, and `short(h.finish())`.
+pub fn pack(name: str) -> std.hash.Blake3 {
+    let h = std.hash.Blake3.new()
+    h.update(b"autoasset/pack/v1\0")
+    h.update(std.text.lower(name))
+    h
+}
+
+pub fn pack_file(mut h: std.hash.Blake3, path: str, size: u64) {
+    h.update(b"\0")
+    h.update(std.text.lower(path))
+    let n = std.bytes.Bytes.with_capacity(8)
+    n.push_u64_le(size)
+    h.update(n)
+}
+
+pub fn hex(hash: [u8]) -> str {
+    let out = std.bytes.Bytes.with_capacity(hash.len() * 2)
+    for b in hash { out.push_hex(b.to_u64(), 2, std.enc.Case.Lower) }
+    std.text.from_utf8_lossy(out)
+}
