@@ -161,10 +161,13 @@ fn search(mut db: Db, r: Request, compact: bool) -> str needs { Sqlite } fails {
     let sql = "SELECT $cols FROM $from $wh ORDER BY $order LIMIT ? OFFSET ?"
     let rows: Vec<str> = []
     let stmt = db.query(sql,args)?
-    stmt.int(args.len().to_i32()+1,limit)
+    // one more than asked for: is there a next page?
+    stmt.int(args.len().to_i32()+1,limit+1)
     stmt.int(args.len().to_i32()+2,offset)
     let one=asset_lookup(mut db,r)?
+    let next=""
     while stmt.step()? {
+        if rows.len()==limit.to_u64() { next=",\"next_offset\":${offset+limit}"; break }
         if packs {
             let row = stmt.get_text(0)
             if compact && !stmt.is_null(2) { append_field(mut row,"origin",std.json.encode(stmt.get_text(2))) }
@@ -177,7 +180,8 @@ fn search(mut db: Db, r: Request, compact: bool) -> str needs { Sqlite } fails {
         }
     }
     let key = if compact && packs { "packs" } else { "items" }
-    "{\"total\":$total,\"offset\":$offset,\"${key}\":${array(rows)}}"
+    stmt.done()
+    "{\"total\":$total,\"offset\":$offset$next,\"${key}\":${array(rows)}}"
 }
 
 const COMPACT: str = r#"json_object('id',p.id,'name',p.name,'assets',p.asset_count,

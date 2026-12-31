@@ -156,6 +156,8 @@ fn thumbs(mut db: Db, home: str, r: Request,progress: Progress,scans: [Report]=[
 needs { std.sys.Process,Sqlite,std.tasks.Tasks,std.sys.Fs,std.sys.Clock,auto.formats.Reader } fails { Failed } {
     progress.check()?
     let start=std.sys.Clock.now()
+    // Those that failed get another try, as when a newer version can read more.
+    if r.get("retry")=="true" { db.exec("UPDATE blobs SET thumb=0 WHERE thumb=2")? }
     let offline=offline_sources(mut db,scans)?
     let q=db.prepare(r#"WITH wanted(hash,pri) AS (
         SELECT preview_hash,0 FROM packs WHERE preview_hash IS NOT NULL UNION ALL

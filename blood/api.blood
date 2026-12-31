@@ -80,6 +80,7 @@ fn route(home: str,signal: Progress,method: http.Method,target: str,body: str) -
     } else if get && path.len()==5 && parts.before.starts_with("/v1/notes/for/") {
         out=notes(mut db,Request { cmd:"notes",args:[path[4].clone()] })?
     } else if post && parts.before=="/v1/notes" {
+        refuse_unknown("",body,["id","field","value","origin","author"])?
         let p=parameters(body,"annotate")?
         let r=Request { cmd:"annotate",args:[p.get("id")] }
         r.opt.insert(p.get("field"),p.get("value"))
@@ -90,10 +91,12 @@ fn route(home: str,signal: Progress,method: http.Method,target: str,body: str) -
     } else if post && path.len()==5 && parts.before.starts_with("/v1/notes/") && path[4]=="revert" {
         out=notes(mut db,Request { cmd:"revert",args:[id.clone()] })?.replace("reverted_note","reverted")
     } else if post && path.len()==5 && parts.before.starts_with("/v1/assets/") && path[4]=="materialize" {
+        refuse_unknown("materialize",body)?
         let r=parameters(body,"materialize")?
         let dest=r.get("dest")
         r.args=[id.clone(),dest]
         out=materialize(mut db,r)?
+        if halfway(out) { return json_response(500,out) }
     } else if post && parts.before=="/v1/scan" {
         let started=signal.state.compare_exchange(0,1,.AcqRel,.Acquire).1
         out="{\"started\":$started}"

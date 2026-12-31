@@ -1,6 +1,6 @@
 namespace autoasset
 
-const INSTRUCTIONS: str = r#"Call `guide` with no arguments for a first job. Autoasset is a catalog of the game assets this user owns: bought and downloaded packs (Kenney, Quaternius, store and bundle packs) and their own work. Start with `library` to see which packs fit a need (it returns packs, not files), then `search` for assets, optionally inside one pack. `show` an id for its license, size and the files it needs, `get` it for every file, all metadata and the thumbnail. Check the license before using an asset in a project. `materialize` copies an asset and the files it needs into a folder. To help organize the library, use `library` or `search` with missing=description, look at each item with `get`, and write what you see with `annotate`; pack descriptions come first."#
+const INSTRUCTIONS: str = r#"Call `guide` with no arguments for a first job. Autoasset is a catalog of the game assets this user owns: bought and downloaded packs (Kenney, Quaternius, store and bundle packs) and their own work. Start with `library` to see which packs fit a need (it returns packs, not files), then `search` for assets, optionally inside one pack. `show` an id for its license, size and the files it needs, `get` it for every file and all metadata, with thumbnail:true to see it. Check the license before using an asset in a project. `materialize` copies an asset and the files it needs into a folder. To help organize the library, use `library` or `search` with missing=description, look at each item with `get` and thumbnail:true, and write what you see with `annotate`; pack descriptions come first."#
 
 const TOOLS: str = r#"[
   {
@@ -55,7 +55,8 @@ const TOOLS: str = r#"[
         },
         "offset": {
           "type": "integer",
-          "default": 0
+          "default": 0,
+          "description": "Where to go on: the next_offset of the answer before. An answer without it was the last."
         }
       }
     }
@@ -135,14 +136,15 @@ const TOOLS: str = r#"[
         },
         "offset": {
           "type": "integer",
-          "default": 0
+          "default": 0,
+          "description": "Where to go on: the next_offset of the answer before. An answer without it was the last."
         }
       }
     }
   },
   {
     "name": "get",
-    "description": "Show one asset or pack by id: every file and location, formats, measured metadata, license evidence, readme, descriptions and tags. Includes the thumbnail image unless thumbnail is false.",
+    "description": "Show one asset or pack by id: every file and location, formats, measured metadata, license evidence, readme, descriptions and tags. Text only: set thumbnail to true for its picture too.",
     "inputSchema": {
       "type": "object",
       "required": [
@@ -154,7 +156,8 @@ const TOOLS: str = r#"[
         },
         "thumbnail": {
           "type": "boolean",
-          "default": true
+          "default": false,
+          "description": "Also send its picture, up to 256 pixels wide."
         }
       }
     }

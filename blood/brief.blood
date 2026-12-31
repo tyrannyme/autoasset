@@ -68,6 +68,18 @@ fn brief(mut db: Db,r: Request,to: str,remote: bool) -> str needs { Sqlite,std.s
 
 @derive(std.Json) struct Trouble { code: str, message: str, blocks: bool, count: u64, places: Vec<str>, next: str }
 
+/// Every small picture that something in the library shows, once, with a file it is made from.
+const WANTED: str = r#"(SELECT preview_hash h FROM packs WHERE preview_hash NOT NULL UNION SELECT thumb_hash FROM assets WHERE thumb_hash NOT NULL) w
+    JOIN blobs b ON b.hash=w.h LEFT JOIN files f ON f.id=(SELECT id FROM files WHERE hash=b.hash LIMIT 1) LEFT JOIN sources s ON s.id=f.source_id WHERE 1"#
+/// How many small pictures are still to be made, and how many could not be.
+pub fn lacking(mut db: Db) -> (u64,u64) needs { Sqlite } fails { Failed } {
+    let q=db.query(r#"SELECT coalesce(sum(thumb=0),0),coalesce(sum(thumb=2),0) FROM blobs WHERE thumb IN (0,2)
+        AND (+hash IN (SELECT thumb_hash FROM assets) OR +hash IN (SELECT preview_hash FROM packs))"#,[])?
+    defer { q.done() }
+    let _=q.step()?
+    (q.get_int(0).to_u64(),q.get_int(1).to_u64())
+}
+
 fn hand(remote: bool,line: str) -> str { if remote { "Ask the person to run `autoasset $line`" } else { "autoasset $line" } }
 fn check(mut db: Db,remote: bool) -> str needs { Sqlite,std.sys.Fs } fails { Failed } {
     let all: Vec<Trouble> = []
@@ -81,10 +93,12 @@ fn check(mut db: Db,remote: bool) -> str needs { Sqlite,std.sys.Fs } fails { Fai
     for (code,message,blocks,from,name,next) in [
         ("unfinished","Packs that aren't read to the end",true,"packs WHERE state!='ready'","name",hand(remote,"scan"))
         ("unreadable","Files that can't be read",false,"files f JOIN sources s ON s.id=f.source_id WHERE error NOT NULL","s.path||'/'||f.path||': '||error",hand(remote,"scan"))
+        ("no_picture","Pictures not made yet",false,"$WANTED AND b.thumb=0","s.path||'/'||f.path",hand(remote,"thumbs"))
+        ("failed_picture","Files that gave no picture",false,"$WANTED AND b.thumb=2","s.path||'/'||f.path",hand(remote,"thumbs --retry"))
         ("no_license","Packs without a known license",false,"packs WHERE asset_count>0 AND coalesce(license_note,license) IS NULL","id||'  '||name",way(remote,"annotate PACK_ID --license NAME",r#"annotate {"id":"PACK_ID","license":"NAME"}"#))
     ] {
         let n=db.number("SELECT count(*) FROM $from")?.to_u64()
-        if n>0 { all.push(Trouble { code:code.clone(),message:message.clone(),blocks,count:n,places:[if code=="unreadable" { written(p) } else { p.clone() } for p in db.list("SELECT $name FROM $from ORDER BY 1 LIMIT 5",[])?],next:next.clone() }) }
+        if n>0 { all.push(Trouble { code:code.clone(),message:message.clone(),blocks,count:n,places:[if code is "unreadable" | "no_picture" | "failed_picture" { written(p) } else { p.clone() } for p in db.list("SELECT $name FROM $from ORDER BY 1 LIMIT 5",[])?],next:next.clone() }) }
     }
     let ok=true
     for t in all { if t.blocks { ok=false } }

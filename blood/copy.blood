@@ -92,6 +92,21 @@ fn prepare_copy(mut db: Db,root: str,folder: str,mut queue: Vec<Transfer>,overwr
     conflicts
 }
 
+/// What broke off, and why.
+@derive(std.Json) struct Broken { from: str, to: str, why: str }
+/// The copy broke off after it had begun to write.
+fn halfway(json: str) -> bool { json.contains("\"failed\":[{") }
+const GO_BACK: str = "Copy again when that is solved: the files that are there are skipped. To go back, delete the files in new and nothing else."
+
+/// Whole or not at all: a file cut short would stand in the way of the next try.
+fn write_new(out: str,data: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd=std.sys.Fs.open(out,.CreateNew)?
+    errdefer { let _=try std.sys.Fs.remove(out) }
+    let written=try std.sys.Fs.write_all(fd,data)
+    std.sys.Fs.close(fd)?
+    written?
+}
+
 fn copy_group(mut db: Db,root: str,base: str,paths: [str],own: u64,dest: str,pack: bool,overwrite: bool,dry: bool,
               progress: Progress,mut report: Materialized) -> str needs { Sqlite,std.sys.Fs } fails { Failed } {
     progress.files_total.store(paths.len(),.Relaxed)
@@ -111,6 +126,10 @@ fn copy_group(mut db: Db,root: str,base: str,paths: [str],own: u64,dest: str,pac
     // Record a finished write before observing cancellation. Undo needs
     // every new destination, including the one being written at Stop.
     progress.set("copying files")
+    let new: Vec<str> = []
+    let replaced: Vec<str> = []
+    let failed: Vec<Broken> = []
+    let left: Vec<str> = []
     for i in 0..queue.len() {
         if progress.cancelled() { break }
         let item=queue[i]
@@ -121,18 +140,24 @@ fn copy_group(mut db: Db,root: str,base: str,paths: [str],own: u64,dest: str,pac
             report.copied.push(Copied { from:"$root/${item.input.path}",to:canonical(out),dependency:i>=own })
         }
         else {
-            let data=try { contents(root,item.input)? } catch { _ => { fail bad("cannot read ${item.input.path}") } }
+            // Files are there by now, so from here on an error is part of the answer.
+            let why=""
+            let was=std.sys.Fs.exists(out) ?? true
+            let data=try { contents(root,item.input)? } catch { _ => { why="cannot read ${item.input.path}"; [] } }
             if progress.cancelled() { break }
-            if output_path(mut db,out)?!=out { fail bad("output path changed: $out") }
-            try {
-                std.sys.Fs.make_dir_all(std.path.parent_in(std.path.host_flavor(),out) ?? folder.clone())?
-                if overwrite { std.sys.Fs.write(out,data)? }
-                else {
-                    let fd=std.sys.Fs.open(out,.CreateNew)?
-                    defer { let _=try std.sys.Fs.close(fd) }
-                    std.sys.Fs.write_all(fd,data)?
-                }
-            } catch { _ => { fail bad("cannot write $out") } }
+            if why=="" && (output_path(mut db,out) ?? "")!=out { why="output path changed: $out" }
+            if why=="" {
+                try {
+                    std.sys.Fs.make_dir_all(std.path.parent_in(std.path.host_flavor(),out) ?? folder.clone())?
+                    if overwrite && was { std.sys.Fs.write_atomic(out,data)? } else { write_new(out,data)? }
+                } catch { _ => { why="cannot write $out" } }
+            }
+            if why!="" {
+                failed.push(Broken { from:"$root/${item.input.path}",to:canonical(out),why })
+                for x in queue[i+1..] { if !x.skip { left.push(canonical(x.output)) } else { report.skipped_existing.push(canonical(x.output)) } }
+                break
+            }
+            if was { replaced.push(canonical(out)) } else { new.push(canonical(out)) }
             report.bytes+=data.len()
             report.copied.push(Copied { from:"$root/${item.input.path}",to:canonical(out),dependency:i>=own })
         }
@@ -140,7 +165,15 @@ fn copy_group(mut db: Db,root: str,base: str,paths: [str],own: u64,dest: str,pac
         progress.bytes_done.fetch_add(item.input.size,.Relaxed)
     }
     let done=report.copied.len()+report.skipped_existing.len()
-    let json=copy_report(report,done<queue.len())
+    let json=copy_report(report,done<queue.len() && failed.is_empty())
+    if !replaced.is_empty() { append_field(mut json,"replaced",std.json.encode(replaced)) }
+    if !failed.is_empty() {
+        append_field(mut json,"error",std.json.encode("The copy broke off: ${failed[0].why}"))
+        append_field(mut json,"new",std.json.encode(new))
+        append_field(mut json,"failed",std.json.encode(failed))
+        append_field(mut json,"left_out",std.json.encode(left))
+        append_field(mut json,"next",std.json.encode(GO_BACK))
+    }
     if dry { append_field(mut json,"dry_run","true") }
     if !conflicts.is_empty() {
         append_field(mut json,"conflicts",std.json.encode(conflicts))

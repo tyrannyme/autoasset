@@ -50,7 +50,7 @@ fn options(cmd: str) -> str fails { Failed } {
         "reframe" | "remove" | "sources" | "overview" | "notes" | "thumb" | "mcp" | "guide" | "check"=>"",
         "show"=>"brief to pack format",
         "scan"=>"threads no_thumbs",
-        "thumbs"=>"threads kind",
+        "thumbs"=>"threads kind retry",
         "search"=>"kind pack license format min_triangles max_triangles min_width max_width min_duration max_duration missing sort limit offset",
         "counts"=>"pack license format min_triangles max_triangles min_width max_width missing sort limit offset",
         "packs"=>"kind license sort missing limit offset",
@@ -110,7 +110,7 @@ fn parse(args: Vec<str>) -> Request fails { Failed } {
                 fail e
             }
         }
-        let flag=k is "json" | "text" | "no_thumbs" | "no_index" | "dry_run" | "brief" | "overwrite" | "plan" | "all" | "ai" | "help" | "version" ||
+        let flag=k is "json" | "text" | "no_thumbs" | "no_index" | "dry_run" | "brief" | "overwrite" | "plan" | "all" | "retry" | "ai" | "help" | "version" ||
             (k=="license" && r.cmd=="materialize")
         let v="true"
         if short && option.before.len()>2 { v=a[2..].clone() }

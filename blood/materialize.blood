@@ -143,29 +143,34 @@ fn materialize_pack(mut db: Db,r: Request,progress: Progress,mut report: Materia
     // A pack can have several locations. Prefer one extracted tree to a ZIP.
     let q=db.query(r#"SELECT p.name,coalesce(p.license_note,p.license),s.id,s.path,r.root,r.loose
         FROM packs p JOIN pack_roots r ON r.pack_id=p.id JOIN sources s ON s.id=r.source_id
-        WHERE p.id=? ORDER BY instr(r.root,'!')>0,s.id,r.root LIMIT 1"#,[txt(id)])?
+        WHERE p.id=? ORDER BY instr(r.root,'!')>0,s.id,r.root"#,[txt(id)])?
     if !q.step()? { fail Failed { code:MISSING,message:"no asset or pack with id $id" } }
     report.name=q.get_text(0)
     report.pack=report.name.clone()
     report.license=q.maybe_text(1)
-    let src=q.get_int(2)
-    let root=q.get_text(3)
-    let base=q.get_text(4)
-    let loose=q.get_int(5)!=0
+    let places: Vec<(i64,str,str,bool)> = []
+    loop {
+        places.push((q.get_int(2),q.get_text(3),q.get_text(4),q.get_int(5)!=0))
+        if !q.step()? { break }
+    }
     q.done()
     if r.arg(1)=="" { fail bad("dest is required") }
     if !r.formats.is_empty() { fail bad("format selection requires an asset ID") }
     let dest=output_path(mut db,r.arg(1))?
-    let paths: Vec<str> = []
-    let files=db.query("SELECT path FROM files WHERE source_id=? AND pack_id=? AND ext!='zip' ORDER BY path",[Val.Int(src),txt(id)])?
-    defer { files.done() }
-    while files.step()? {
-        progress.check()?
-        let path=files.get_text(0)
-        if base!="" && !path.starts_with("$base/") { continue }
-        if loose && classify.parent_of(path)!=base { continue }
-        paths.push(path)
+    let found=false
+    for (src,root,base,loose) in places {
+        let paths: Vec<str> = []
+        for path in db.list("SELECT path FROM files WHERE source_id=? AND pack_id=? AND ext!='zip' ORDER BY path",[Val.Int(src),txt(id)])? {
+            progress.check()?
+            if base!="" && !path.starts_with("$base/") { continue }
+            if loose && classify.parent_of(path)!=base { continue }
+            paths.push(path.clone())
+        }
+        if paths.is_empty() { continue }
+        found=true
+        // As for one thing: a place that isn't there now must not hide another.
+        if !readable_copy(root,paths[0]) { continue }
+        return copy_group(mut db,root,base,paths,paths.len(),dest,true,r.get("overwrite")=="true",r.get("dry_run")=="true",progress,mut report)?
     }
-    if paths.is_empty() { fail bad("pack has no files") }
-    copy_group(mut db,root,base,paths,paths.len(),dest,true,r.get("overwrite")=="true",r.get("dry_run")=="true",progress,mut report)?
+    fail bad(if found { "pack has no readable files" } else { "pack has no files" })
 }

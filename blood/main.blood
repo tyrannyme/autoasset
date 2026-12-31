@@ -75,7 +75,7 @@ fn run() -> Said needs { Digest,Sqlite,auto.formats.Reader,std.tasks.Tasks,std.s
     if r.cmd=="mcp" { mcp(mut db,home)?; return Said { text:"" } }
     if r.cmd is "show" | "materialize" && r.get("plan")!="true" { r.args[0]=named(mut db,r.args[0])? }
     let out=if r.cmd=="ai" { describe(mut db,home,r)? } else { dispatch(mut db,home,r,Progress {})? }
-    let code: u8=if r.cmd=="check" && out.starts_with("{\"ok\":false") { 1 } else { 0 }
+    let code: u8=if r.cmd=="check" && out.starts_with("{\"ok\":false") || r.cmd=="materialize" && halfway(out) { 1 } else { 0 }
     if !r.opt.contains("json") && (r.opt.contains("text") || std.sys.Stdio.is_tty(1)) {
         return Said { code,text:human(if r.get("brief")=="true" { "brief" } else { r.cmd.clone() },out) ?? out.clone() }
     }

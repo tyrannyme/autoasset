@@ -69,6 +69,8 @@ enum Job {
     /// The folders it leaves empty in `to` go too.
     Uncopy { what: str, files: Vec<(str,u64)>, to: str }
     Save { path: str, text: str }
+    /// How many small pictures are missing, and how many could not be made.
+    Lacking
     /// A copy to drag out of the window.
     Stage { ids: Vec<str>, to: str }
     /// Show a file in the computer's own window of files.
@@ -89,6 +91,8 @@ enum Chore {
     Give { paths: Vec<str> }
     Add { folders: Vec<Taken>, way: Asked }
     Scan
+    /// Make the small pictures that are missing, and with `retry` those that failed too.
+    Pictures { retry: bool }
     Remove { paths: Vec<str>, way: Asked }
 }
 enum Got {
@@ -109,12 +113,14 @@ enum Got {
     Font { seq: u64, bytes: Vec<u8> }
     /// It can't be shown.
     Shut { seq: u64, why: str }
-    Copied { seq: u64, what: str, ids: Vec<str>, to: str, files: Vec<(str,u64)>, there: u64, missing: u64, failed: u64, why: str, aside: str, stopped: bool }
+    Copied { seq: u64, what: str, ids: Vec<str>, to: str, files: Vec<(str,u64)>, there: u64, missing: u64, failed: u64, why: str, aside: str, stopped: bool, left: u64 = 0 }
     Weighed { big: Big }
     /// Small pictures of old models are new: a floor left in the file is gone from them.
     Reframed
     /// The catalog of 0.1 is open, or why it isn't.
     Brought { why: str, old: bool }
+    Lacking { missing: u64, failed: u64 }
+    Pictured { made: u64, failed: u64, why: str }
     Uncopied { what: str, taken: u64, kept: u64 }
     Staged { to: str, paths: Vec<str> }
     Text { title: str, text: str }
@@ -317,6 +323,14 @@ fn reader(home: str, host: u64, gate: std.sync.Atomic<u64>, signal: autoasset.Pr
             .Give { paths } => gives(home,paths,signal)
             .Add { folders, way } => adds(home,folders,way,signal)
             .Remove { paths, way } => removes(home,paths,way,signal)
+            .Pictures { retry } => {
+                let made = 0u64; let failed = 0u64
+                let why = try {
+                    let db = autoasset.catalog(home,false)?; defer { db.close() }; let r = autoasset.Request { cmd: "thumbs" }; if retry { r.opt.insert("retry","true") }
+                    let v = parsed(autoasset.dispatch(mut db,home,r,signal)?); made = count_of(v,"made"); failed = count_of(v,"failed"); ""
+                } catch { autoasset.Failed { message, .. } => message }
+                Got.Pictured { made, failed, why }
+            }
             .Scan => {
                 let gone: Vec<str> = []
                 let why = try {
@@ -365,6 +379,7 @@ fn hand(home: str, host: u64, gate: std.sync.Atomic<u64>, copy: autoasset.Progre
             .Warm => warm()
             .Copy { seq, what, ids, to } => { let _ = got.send(copied(mut db,copy,seq,what,ids,to)); Wake.wake(host) }
             .Weigh { what, ids, to } => { let _ = got.send(.Weighed { big: weighed(mut db,what,ids,to) }); Wake.wake(host) }
+            .Lacking => { let (missing,failed) = autoasset.lacking(mut db) ?? (0u64,0u64); let _ = got.send(.Lacking { missing, failed }); Wake.wake(host) }
             .Uncopy { what, files, to } => {
                 let (taken,kept) = uncopied(files,to)
                 let _ = got.send(.Uncopied { what, taken, kept }); Wake.wake(host)
@@ -382,7 +397,7 @@ fn hand(home: str, host: u64, gate: std.sync.Atomic<u64>, copy: autoasset.Progre
                 let paths: Vec<str> = []; let nr: u64 = 0
                 for id in ids {
                     let r = autoasset.Request { cmd: "materialize", args: [id.clone(),"$to/$nr"] }; r.opt.insert("overwrite","true")
-                    let l = try { rows_of(parsed(autoasset.materialize(mut db,r)?),"copied") } catch { _ => [] }
+                    let l = try { let s = autoasset.materialize(mut db,r)?; if autoasset.halfway(s) { [] } else { rows_of(parsed(s),"copied") } } catch { _ => [] }
                     for x in l { let p = text_of(x,"to").replace("\\","/"); let mark = "/drag/${to.split("/")[to.split("/").len()-1]}/$nr/"; let a = p.find(mark) ?? p.len(); if a < p.len() { let from = a+mark.len(); let end = from+(p[from..].find("/") ?? p.len()-from); let top = p[0..end].clone(); if !paths.contains(top) { paths.push(top) } } }
                     nr += 1
                 }
@@ -544,20 +559,24 @@ fn shaped(scene: auto.formats.Scene, job: autoasset.Job, paths: autoasset.PackPa
 
 // ---- copying into a project
 fn copied(mut db: autoasset.Db, copy: autoasset.Progress, seq: u64, what: str, ids: Vec<str>, to: str) -> Got needs { autoasset.Sqlite, std.sys.Fs } {
-    let files: Vec<(str,u64)> = []; let there: u64 = 0; let missing: u64 = 0; let failed: u64 = 0; let why = ""; let aside = ""; let stopped = false
+    let files: Vec<(str,u64)> = []; let there: u64 = 0; let missing: u64 = 0; let failed: u64 = 0; let why = ""; let aside = ""; let stopped = false; let left: u64 = 0
     copy.packs_total.store(ids.len(),.Relaxed); copy.packs_done.store(0,.Relaxed)
     for id in ids {
         let r = autoasset.Request { cmd: "materialize", args: [id.clone(),to.clone()] }
         let done = try autoasset.materialize(mut db,r,copy)
         if done is .Ok(s) {
             let v = parsed(s); there += rows_of(v,"skipped_existing").len(); missing += rows_of(v,"missing_references").len(); let l = rows_of(v,"copied"); if l.len() > 0 && text_of(v,"redirected_to") != "" { aside = text_of(v,"redirected_to") }
-            for f in l { let path = text_of(f,"to"); files.push((path.clone(),try { std.sys.Fs.lstat(path)?.len } catch { _ => 0u64 })) }
+            for f in l { let path = text_of(f,"to"); files.push((path.clone(),stamp(path))) }
+            // it broke off: what is there can be taken back, and the rest is counted
+            let broke = rows_of(v,"failed"); if broke.len() > 0 { failed += 1; left += rows_of(v,"left_out").len()+1; why = text_of(broke[0],"why") }
             if (v.get("stopped") ?? .Null) is .Bool(_) { stopped = true; break }
         } else if done is .Err(e) { failed += 1; why = e.message.clone() }
         copy.packs_done.fetch_add(1,.Relaxed)
     }
-    .Copied { seq, what: what.clone(), ids: ids.clone(), to: to.clone(), files, there, missing, failed, why, aside, stopped }
+    .Copied { seq, what: what.clone(), ids: ids.clone(), to: to.clone(), files, there, missing, failed, why, aside, stopped, left }
 }
+/// What a file is now, to see later whether someone changed it. 0 when it isn’t there.
+fn stamp(path: str) -> u64 needs { std.sys.Fs } { try { let m = std.sys.Fs.lstat(path)?; if m.kind is .File { (m.len.wrapping_mul(1000003) ^ std.num.max(0i64,m.modified.ns).to_u64()) | 1 } else { 0u64 } } catch { _ => 0u64 } }
 /// The core says how much a copy will be: never less than it is. Without its answer the copy itself says what is wrong.
 fn weighed(mut db: autoasset.Db, what: str, ids: Vec<str>, to: str) -> Big needs { autoasset.Sqlite, std.sys.Fs } {
     let r = autoasset.Request { cmd: "materialize" }; for id in ids { r.args.push(id.clone()) }; r.args.push(to.clone()); r.opt.insert("plan","true")
@@ -567,7 +586,7 @@ fn weighed(mut db: autoasset.Db, what: str, ids: Vec<str>, to: str) -> Big needs
 /// Take a copy back: how many files went, and how many changed since and stay.
 fn uncopied(files: Vec<(str,u64)>, to: str) -> (u64,u64) needs { std.sys.Fs } {
     let taken: u64 = 0; let kept: u64 = 0
-    for (path,size) in files { let same = try { let m = std.sys.Fs.lstat(path)?; m.kind is .File && m.len == size } catch { _ => false }; if same && (try std.sys.Fs.remove(path)) is .Ok(_) { taken += 1 } else { kept += 1 } }
+    for (path,was) in files { let same = was != 0 && stamp(path) == was; if same && (try std.sys.Fs.remove(path)) is .Ok(_) { taken += 1 } else { kept += 1 } }
     // a folder goes only when it is empty
     let below = "${to.replace("\\","/")}/"
     for (path,_) in files { let up = path.replace("\\","/"); loop { let cut = up.rfind("/") ?? 0; up = up[0..cut].clone(); if up.len() <= below.len() || !up.starts_with(below) || (try std.sys.Fs.remove(up)) is .Err(_) { break } } }

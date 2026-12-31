@@ -127,7 +127,10 @@ test "a font is drawn with letters of its own" {
 test "undoing a copy leaves what the person put beside it" {
     provide { std.sys.SystemFs } {
         let at = "build/undo-test"; let made = try { std.sys.Fs.make_dir_all("$at/Pack/a/b")?; std.sys.Fs.make_dir_all("$at/Pack/c")?; for (p,s) in [("a/b/1.txt","one"),("a/2.txt","two"),("c/3.txt","three"),("c/mine.txt","mine")] { std.sys.Fs.write("$at/Pack/$p",std.bytes.of_str(s))? }; true } catch { _ => false }; assert made
-        let (taken,kept) = uncopied([("$at/Pack/a/b/1.txt",3),("$at/Pack/a/2.txt",9),("$at/Pack/c/3.txt",5)],at)
+        let files: Vec<(str,u64)> = [("$at/Pack/a/b/1.txt",stamp("$at/Pack/a/b/1.txt")),("$at/Pack/a/2.txt",stamp("$at/Pack/a/2.txt")),("$at/Pack/c/3.txt",stamp("$at/Pack/c/3.txt"))]
+        // changed since, and just as long as before
+        provide { std.sys.Clock.Live } { std.sys.Clock.sleep(std.time.millis(20)) }; let _ = try std.sys.Fs.write("$at/Pack/a/2.txt",std.bytes.of_str("TWO"))
+        let (taken,kept) = uncopied(files,at)
         assert taken == 2 && kept == 1
         assert !(std.sys.Fs.exists("$at/Pack/a/b") ?? true) && (std.sys.Fs.exists("$at/Pack/a/2.txt") ?? false) && (std.sys.Fs.exists("$at/Pack/c/mine.txt") ?? false)
         empty_out(at); assert !(std.sys.Fs.exists(at) ?? true)

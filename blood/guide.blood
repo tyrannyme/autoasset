@@ -24,7 +24,7 @@ fn book(remote: bool) -> auto.command.Book {
             auto.command.Topic { name:"license",about:"May I use it",body:"$look\n\nThe name is what Autoasset read in the pack, and the words come from the pack's own file. Unknown means that it found none: ask the person before you use it.\nCopy the text along: ${if remote { "\"license\":true" } else { "--license" }}.\nWhen you know it: ${way(remote,"annotate PACK_ID --license CC0-1.0",r#"annotate {"id":"PACK_ID","license":"CC0-1.0"}"#)}" }
             auto.command.Topic { name:"notes",about:"Describe and tag",body:"${way(remote,"annotate ID --description \"A red barrel\" --tags harbor,wood --origin ai",r#"annotate {"id":"ID","description":"A red barrel","tags":["harbor","wood"]}"#)}\n\nSearch finds the words from then on. Say what is to be seen. Packs without one: ${way(remote,"list --missing description --text",r#"library {"missing":"description"}"#)}\nThe person can take a note back${if remote { "" } else { ": autoasset revert NOTE" }}." }
             auto.command.Topic { name:"check",about:"What is wrong with the library",body:"${way(remote,"check --text","check {}")}\n\nFolders that are gone, files that can't be read and packs without a license, all at once, each with what to do.\n${if remote { "Only the person adds folders and looks for new files, in the window or with `autoasset add FOLDER` and `autoasset scan`." } else { "autoasset add FOLDER, then autoasset scan. Your files stay as they are." }}" }
-            auto.command.Topic { name:"answers",about:"JSON, errors, codes",body:if remote { "Answers are JSON, only these pages are text. An error has isError and says what to call next. An argument that no tool knows is named in \"ignored\"." } else { "Into a pipe or file it writes JSON, in a terminal text. --json or --text chooses.\nAn error is {\"error\",\"code\",\"next\"}. Codes: 0 done, 1 it didn't work, 2 the command was wrong." } }
+            auto.command.Topic { name:"answers",about:"JSON, errors, codes",body:if remote { "Answers are JSON, only these pages are text. An error has isError and says what to call next. An argument that no tool knows is refused before anything is done. A copy that breaks off has isError too, and says what was copied, what failed and what was left out." } else { "Into a pipe or file it writes JSON, in a terminal text. --json or --text chooses.\nAn error is {\"error\",\"code\",\"next\"}. Codes: 0 done, 1 it didn't work, 2 the command was wrong." } }
         ]
         operations:[
             auto.command.Operation { name:"show",about:"One asset or pack, short and without a picture: license with its words, size, the files it needs, what is missing. Use this before materialize; get gives everything.",fields:[
@@ -42,8 +42,12 @@ fn guide(topic: str,remote: bool) -> str fails { Failed } {
     a.text
 }
 
+fn flat(name: str) -> str { ids.lower(name).replace("_","").replace("-","") }
 /// ". Did you mean 'search'?" or nothing
 fn meant(word: str,names: [str]) -> str {
+    // dryRun and dry-run are dry_run, however far apart the letters are
+    let bare=flat(word)
+    for n in names { if flat(n)==bare { return ". Did you mean '$n'?" } }
     if auto.command.nearest(word,names) is .Some(n) { ". Did you mean '$n'?" } else { "" }
 }
 

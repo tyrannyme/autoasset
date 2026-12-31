@@ -73,6 +73,44 @@ with tempfile.TemporaryDirectory() as temp:
         assert word in said["error"] and said["next"] == following, said
         assert "unknown command" not in cli(*said["next"].split()[1:], code=0)
 
+    for wrong in ["--dryRun", "--dry_run", "--dryrun"]:
+        assert "Did you mean '--dry-run'?" in cli("materialize", ship["id"], "untouched", wrong, code=2)
+        assert not (project/"untouched").exists()
+
+    # a copy that breaks off at its second file: what is there, what failed, what was left out
+    if os.name == "posix" and os.geteuid() != 0:
+        half = project/"half"
+        (half/"Textures").mkdir(parents=True)
+        (half/"OBJ").mkdir()
+        (half/"OBJ/mine.txt").write_text("mine")
+        second = kit/"Textures/sail.png"
+        second.chmod(0)
+        said = data("materialize", ship["id"], "half", "--license", code=1)
+        second.chmod(0o644)
+        assert said["error"].startswith("The copy broke off: cannot read") and "stopped" not in said
+        assert [Path(p).name for p in said["new"]] == ["ship.obj"] and Path(said["new"][0]).exists()
+        assert [Path(f["to"]).name for f in said["failed"]] == ["sail.png"]
+        assert [Path(p).name for p in said["left_out"]] == ["ship.mtl", "License.md"]
+        # a place that can't be written, and one of its own that is replaced: that one is not called new
+        (half/"OBJ/ship.obj").write_text("older")
+        (half/"OBJ").chmod(0o555)
+        said = json.loads(cli("materialize", ship["id"], "half", "--overwrite", "--json", code=1))
+        (half/"OBJ").chmod(0o755)
+        assert said["new"] == [] and (half/"OBJ/ship.obj").read_text() == "older", said
+        said = data("materialize", ship["id"], "half", "--overwrite")
+        assert [Path(p).name for p in said["replaced"]] == ["ship.obj"] and "failed" not in said
+        (half/"OBJ/ship.obj").unlink(); (half/"Textures/sail.png").unlink()
+        (half/"Textures").chmod(0o555)
+        with mcp(binary, home) as call:
+            r = call("tools/call", {"name": "materialize", "arguments": {"id": ship["id"], "dest": str(half)}})["result"]
+        (half/"Textures").chmod(0o755)
+        said = json.loads(r["content"][0]["text"])
+        assert r["isError"] and [Path(p).name for p in said["new"]] == ["ship.obj"] and said["left_out"] == []
+        assert "delete the files in new and nothing else" in said["next"]
+        assert not list((half/"Textures").iterdir()) and (half/"OBJ/mine.txt").read_text() == "mine"
+        again = data("materialize", ship["id"], "half")
+        assert [Path(f["to"]).name for f in again["copied"]] == ["sail.png"] and len(again["skipped_existing"]) == 2
+
     with mcp(binary, home) as call:
         def tool(name, wrong=False, **args):
             r = call("tools/call", {"name": name, "arguments": args})["result"]
@@ -93,8 +131,29 @@ with tempfile.TemporaryDirectory() as temp:
         assert json.loads(tool("materialize", id=ship["id"], dest=dest, license=True))["copied"] == plan["copied"]
         assert json.loads(tool("check"))["ok"]
         assert json.loads(tool("list"))["packs"] == json.loads(tool("library"))["packs"]
-        assert json.loads(tool("search", query="ship", limt=1))["ignored"] == ["limt. Did you mean 'limit'?"]
-        assert "ignored" not in json.loads(tool("search", query="ship", limit=1))
+        # a field nobody knows stops the call before anything is written, with its right name
+        untouched = project/"untouched"
+        for wrong, right in [("dryRun", "dry_run"), ("dry-run", "dry_run"), ("dryrun", "dry_run"), ("DRY_RUN", "dry_run"),
+                             ("licence", "license"), ("overWrite", "overwrite"), ("format", "formats")]:
+            said = tool("materialize", True, id=ship["id"], dest=str(untouched), **{wrong: True})
+            assert f"Unknown '{wrong}'. Did you mean '{right}'?" in said and "Nothing was done." in said, said
+            assert not untouched.exists(), wrong
+        for value in ["yes", 1, ["true"]]:
+            assert "'dry_run' is true or false" in tool("materialize", True, id=ship["id"], dest=str(untouched), dry_run=value)
+            assert not untouched.exists(), value
+        assert "Did you mean 'tags'?" in tool("annotate", True, id=ship["id"], tag=["boat"], description="A boat")
+        assert "boat" not in tool("get", id=ship["id"])
+        assert "Did you mean 'limit'?" in tool("search", True, query="ship", limt=1)
+        # pages by number, and no picture unless it is asked for
+        first = json.loads(tool("search", limit=2))
+        seen, at = [i["id"] for i in first["items"]], first["next_offset"]
+        while at:
+            page = json.loads(tool("search", limit=2, offset=at))
+            seen += [i["id"] for i in page["items"]]
+            at = page.get("next_offset")
+        assert len(seen) == len(set(seen)) == first["total"], seen
+        assert "next_offset" not in json.loads(tool("search", limit=first["total"]))
+        assert "thumbnail" not in json.loads(tool("get", id=ship["id"])).get("ignored", [])
         for name, args, word, following in [
                 ("serach", {}, "'search'", "guide {\"topic\":\"list\"}"), ("show", {"idd": "x"}, "'idd'", "guide {\"topic\":\"show\"}"),
                 ("get", {"id": "absent"}, "no asset or pack with id absent", "search {\"query\":\"absent\"}"),

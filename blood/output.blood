@@ -49,6 +49,12 @@ fn human(cmd: str,s: str) -> str fails { std.json.Bad } {
         for m in missing { lines.push("  ! missing reference: $m") }
         let there: Vec<str> = std.json.decode(raw(v,"skipped_existing"))?
         for p in there { lines.push("  = $p, the same is there already") }
+        if halfway(s) {
+            for f in std.json.decode<Vec<Broken>>(raw(v,"failed"))? { lines.push("  x ${f.to}: ${f.why}") }
+            let left: Vec<str> = std.json.decode(raw(v,"left_out"))?
+            for p in left { lines.push("  - $p, left out") }
+            lines.push(field(v,"next"))
+        }
         lines.push("License: ${v.str_or("license","unknown") ?? "unknown"}")
     } else if cmd is "packs" | "search" {
         let items=v.field("items")?
@@ -70,8 +76,9 @@ fn human(cmd: str,s: str) -> str fails { std.json.Bad } {
                 lines.push("$id  ${pad(field(row,"kind"),6,false)} $name  (${std.text.join(formats,"/")})  ${std.text.join(facts,", ")}  — ${field(row.field("pack")?,"name")}")
             }
         }
-        let to=count(v,"offset")+shown
-        lines.push("($shown of ${count(v,"total")}${if shown>0 && to<count(v,"total") { ", next: --offset $to" } else { "" }})")
+        // the total is counted for the first page only
+        let from=count(v,"offset")
+        lines.push("(${if raw(v,"total")=="null" { "${from+1} to ${from+shown}" } else { "$shown of ${count(v,"total")}" }}${if count(v,"next_offset")>0 { ", next: --offset ${count(v,"next_offset")}" } else { "" }})")
     } else if cmd=="overview" {
         lines.push("${count(v,"assets")} assets in ${count(v,"packs")} packs (${count(v,"files")} files, ${decimal(count(v,"bytes").to_f64()/1e9)} GB)")
         if count(v,"packs_indexing")>0 { lines.push("${count(v,"packs_indexing")} packs still indexing") }

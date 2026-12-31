@@ -53,7 +53,7 @@ struct Where { what: u32, text: str = "", wrong: bool = false }
 /// Letters that were keys of an open thing, and how it was before them: they may begin a word.
 struct Typed { keys: str, at: u64, facts: bool, lines: bool }
 const RUN: u64 = 700000000               // so soon after the last one a letter belongs to the same word
-const BROWSE: u32 = 134; const ADD_AROUND: u32 = 135; const ONLY_FOLDERS: u32 = 136
+const BROWSE: u32 = 134; const ADD_AROUND: u32 = 135; const ONLY_FOLDERS: u32 = 136; const PICTURES: u32 = 137; const RETRY: u32 = 138
 /// A wall as it was before a pack on it was opened.
 struct Came { words: str = "", kind: Option<Kind> = .None, order: Order = .Usual, id: str = "", stood: Stood = Stood {} }
 /// How far a wall was scrolled, and its shape then: in another shape the same place shows something else.
@@ -115,6 +115,8 @@ struct Auto {
     carried: Vec<Item> = []               // as the drag began; what is picked can change on the way
     used: Map<str,u64> = Map.new<str,u64>()
     soon: Set<str> = Set.new<str>()
+    lack: u64 = 0                         // small pictures of the library that are missing
+    broke: u64 = 0                        // and those that could not be made
     fresh: Set<str> = Set.new<str>()     // loaded since the last scan
     none: Set<str> = Set.new<str>()
     wanted: Set<str> = Set.new<str>()
@@ -432,7 +434,7 @@ fn Auto.dress(mut t: Auto, k: auto.look.Look) -> bool {
         if y+tall >= low && y <= high {
             let a = std.num.max<f32>(0.0,(low-y)/z).to_u64()*c; let b = std.num.min<u64>(n,(std.num.max<f32>(0.0,(high-y)/z).to_u64()+1)*c)
             for i in a..b {
-                let m = t.wall.groups[g].tiles[i].n; let key = t.key_of(m); if key == "" || t.none.contains(key) { if !t.scanning && !t.soon.contains(key) { let (icon,why) = if m < PACK { sign(t.things[m]) } else { (auto.look.icon.EYEOFF,"No pictures in it") }; t.wall.groups[g].tiles[i].sign = icon; t.wall.groups[g].tiles[i].words = why }; continue }
+                let m = t.wall.groups[g].tiles[i].n; let key = t.key_of(m); if key == "" || t.none.contains(key) { if !t.scanning { let (icon,why) = if t.soon.contains(key) { (auto.look.icon.NONE,"No picture yet") } else if m < PACK { sign(t.things[m]) } else { (auto.look.icon.EYEOFF,"No pictures in it") }; t.wall.groups[g].tiles[i].sign = icon; t.wall.groups[g].tiles[i].words = why }; continue }
                 if t.pictures.get_cloned(key) is .Some(p) { t.wall.groups[g].tiles[i].picture = p; t.dressed.push((g,i)); t.used.insert(key.clone(),t.turn) }
                 // one from before a scan stays until the new one is here
                 if (!t.fresh.contains(key) || t.pictures.get_cloned(key) is .None) && !t.wanted.contains(key) && t.wanted.len() < 96 {
@@ -697,7 +699,7 @@ fn Auto.take(mut t: Auto, mut k: auto.look.Look, move g: Got) {
             let was: Vec<str> = []; for p in t.packs { was.push(p.id.clone()) }; t.packs = move all; t.packs_moved(was); t.sources = move sources; t.total = things; t.ready = true
             if t.pack != "" && t.pack_at(t.pack) is .None { t.pack = ""; t.other = ""; t.close() }
             // a scan may have made pictures that weren't there
-            t.none.clear(); t.soon.clear(); t.fresh.clear(); if t.place == LISTS || t.at_rest() { t.hang() }; if t.place == LIBRARY && (!t.at_rest() || t.few()) { t.ask() } else { t.tally() }
+            t.jobs.push(.Lacking); t.none.clear(); t.soon.clear(); t.fresh.clear(); if t.place == LISTS || t.at_rest() { t.hang() }; if t.place == LIBRARY && (!t.at_rest() || t.few()) { t.ask() } else { t.tally() }
         }
         .Found { seq, packs, all, total } => if seq == t.seq { t.answered = seq; let was = std.mem.replace(mut t.things,move all); t.moved(was); t.matching = t.also_called(move packs); t.found = total; t.hang(); if std.mem.replace(mut t.back_at,.None) is .Some((n,s)) { t.stand(mut k,n,s) } }
         .Looked { seq, all } => if seq == t.look_turn { t.look_turn = 0; t.look_got = all }
@@ -717,13 +719,19 @@ fn Auto.take(mut t: Auto, mut k: auto.look.Look, move g: Got) {
         .Detail { id, value } => if t.pack == id && !t.is_open() { t.about = value } else if t.other == id && !t.is_open() { t.about_two = value } else if t.open is .Some(o) { if o.thing.id == id { t.open = .Some(Opened { detail: value, ..o.clone() }) } }
         .NoPicture { key, soon } => { let _ = t.wanted.remove(key); t.none.insert(key.clone()); if soon { t.soon.insert(key) }; t.turn += 1 }
         .Shut { seq, why } => t.show_as(seq,.Shut { why })
-        .Copied { seq, what, ids, to, files, there, missing, failed, why, aside, stopped } => {
+        .Copied { seq, what, ids, to, files, there, missing, failed, why, aside, stopped, left } => {
             t.copying = false; if t.later.len() > 0 { let j = t.later[0].clone(); t.later = t.later.slice(1,t.later.len()); t.copies(j) }; let n = files.len(); let at = short(to)
             if n > 0 { t.back.push(.Copy { what: "copying $what", ids, to, files }); if seq == 0 { t.forth.clear() } }
             if stopped { t.later.clear(); k.tell(if n > 0 { "Stopped. ${many(n,"file is","files are")} in **$at**." } else { "Stopped. What was copied so far stays in **$at**." },if n > 0 { "Undo" } else { "" },UNDO) }
-            else if failed > 0 { t.trouble = "${if n > 0 { "Not everything was copied" } else { "$what wasn’t copied" }}: $why." }
+            else if failed > 0 { t.trouble = "${if n > 0 { "${many(n,"file was","files were")} copied, ${if left == 0 { "not everything" } else { "$left not" }}" } else { "$what wasn’t copied" }}: $why." }
             else if n == 0 { k.tell(if there > 0 { "$what is in **$at** already." } else { "Nothing was copied." },"",0) }
             else { k.tell("$what copied to **$at**${if missing > 0 { ", but ${many(missing,"file","files")} it uses can’t be found" } else { "" }}${if there > 0 { ". ${many(there,"file was","files were")} there already and stayed" } else { "" }}${if aside != "" { ". Others had these names, so they are in **${aside.replace("\\","/").split("/")[aside.replace("\\","/").split("/").len()-1]}**" } else { "" }}.","Undo",UNDO) }
+        }
+        .Lacking { missing, failed } => { t.lack = missing; t.broke = failed }
+        .Pictured { made, failed, why } => {
+            t.scanning = false; t.stop = false; t.scan_line = ""; t.none.clear(); t.soon.clear(); t.turn += 1; t.jobs.push(.Lacking); if t.at_rest() { t.asks.push(.Packs) }
+            if why == "cancelled" { k.tell("Stopped. The pictures made so far stay.","",0) } else if why != "" { t.trouble = "The pictures can’t be made: $why." }
+            else { k.tell(if made+failed == 0 { "Every picture is there." } else if failed == 0 { "${many(made,"picture","pictures")} made." } else if made == 0 { "${many(failed,"file still gives","files still give")} no picture." } else { "${many(made,"picture","pictures")} made. ${many(failed,"file still gives","files still give")} none." },"",0) }
         }
         .Weighed { big } => t.weighed(mut k,big)
         .Uncopied { what, taken, kept } => k.tell(if taken == 0 && kept > 0 { "${if kept == 1 { "The file was" } else { "The files were" }} changed since the copy, so ${if kept == 1 { "it stays" } else { "they stay" }}." } else if kept > 0 { "Undone: $what. ${many(taken,"file","files")} taken back, $kept changed since, so ${if kept == 1 { "it stays" } else { "they stay" }}." } else { "Undone: $what. ${many(taken,"file","files")} taken back." },"",0)
@@ -994,6 +1002,7 @@ fn Auto.run(mut t: Auto, mut k: auto.look.Look, id: u32) {
         READ => t.reading = .None
         LIST => if t.kept.shortlists.len() == 0 { t.run(mut k,NEW_LIST) } else { k.open_at(M_LISTS,k.w*0.5-60.0,k.h-150.0-31.0*std.num.min<u64>(12,t.kept.shortlists.len()).to_f32()) }
         SCAN => if !t.scanning { t.chores.push(.Scan) }
+        PICTURES | RETRY => if !t.scanning { t.chores.push(.Pictures { retry: id == RETRY }) }
         TAKE_BACK => if t.its_copy() is .Some(i) { t.unstep(mut k,true,.Some(i)) }
         UPDATES | UPDATE | LATER => t.run_newer(mut k,id)
         UNDO => t.unstep(mut k,true), REDO => t.unstep(mut k,false)

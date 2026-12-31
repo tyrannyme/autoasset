@@ -24,24 +24,43 @@ fn parameters(body: str,cmd: str) -> Request fails { Failed } {
     r
 }
 
-/// Arguments that the old tools let pass without a word, so that a slip of the pen is seen.
-fn ignored(name: str,r: Request) -> str {
-    let out: Vec<str> = []
+/// What a tool takes, as its description in TOOLS says.
+fn fields_of(name: str) -> Vec<(str,str)> {
+    let out: Vec<(str,str)> = []
     let all=std.json.Value.parse(TOOLS) ?? .Null
     for i in 0..all.len() {
         let .Ok(t)=try all.at(i) else { continue }
         if ((t.get("name") ?? .Null).as_str() ?? "")!=name { continue }
         let .Ok(p)=try (t.get("inputSchema") ?? .Null).get("properties") else { continue }
         if p is .Object { keys,.. } {
-            let names: Vec<str> = []
-            for j in 0..keys.len() { names.push(keys.get(j).clone()) }
-            for k in r.opt.keys_view() {
-                let key=if k=="q" { "query" } else { k.clone() }
-                if !names.contains(key) { out.push("$key${meant(key,names)}") }
-            }
+            for j in 0..keys.len() { out.push((keys.get(j).clone(),((p.get(keys.get(j)) ?? .Null).get("type") ?? .Null).as_str() ?? "")) }
         }
     }
-    if out.is_empty() { "" } else { std.json.encode(out) }
+    out
+}
+/// Before anything is done: a field nobody knows, or one that isn't what it should be, stops the call.
+/// `dryRun` for `dry_run` would otherwise be a real copy.
+fn refuse_unknown(name: str,body: str,also: [str]=[]) fails { Failed } {
+    let fields=fields_of(name)
+    let names=[f.0.clone() for f in fields]
+    for k in also { names.push(k.clone()) }
+    let wrong: Vec<str> = []
+    let obj=std.json.Cursor.new(body)
+    try {
+        while obj.next_field()? is .Some(f) {
+            let key=std.text.from_utf8_lossy(f.key_raw)
+            if !names.contains(key) && !(key=="q" && names.contains("query")) { wrong.push("Unknown '$key'${meant(key,names)}"); continue }
+            let value=std.text.from_utf8_lossy(f.value.raw()?)
+            let plain=f.value.as_str() ?? value.clone()
+            for (n,kind) in fields {
+                if n!=key || value=="null" { continue }
+                if kind=="boolean" && !(plain is "true" | "false") { wrong.push("'$key' is true or false") }
+                if kind=="integer" && (try std.json.Cursor.new(plain).as_i64()) is .Err(_) { wrong.push("'$key' is a whole number") }
+                if kind=="number" && (try std.json.Cursor.new(plain).as_f64()) is .Err(_) { wrong.push("'$key' is a number") }
+            }
+        }
+    } catch { _ => { fail bad("invalid arguments") } }
+    if !wrong.is_empty() { fail bad("${std.text.join(wrong,". ")}${if wrong[wrong.len()-1].ends_with("?") { "" } else { "." }} Nothing was done.") }
 }
 fn said(text: str) -> str { "{\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(text)}}]}" }
 
@@ -61,11 +80,13 @@ fn newer(mut db: Db,name: str,body: str) -> str needs { Sqlite,std.sys.Fs } fail
 fn tool(mut db: Db,home: str,name: str,body: str) -> str needs { Sqlite,std.sys.Fs } fails { Failed } {
     if name is "guide" | "show" | "check" { return newer(mut db,name,body)? }
     let cmd=if name=="library" { "packs" } else { name.clone() }
-    let r=parameters(if body=="" { "{}" } else { body.clone() },cmd)?
+    let given=if body=="" { "{}" } else { body.clone() }
+    if !fields_of(name).is_empty() { refuse_unknown(name,given)? }
+    let r=parameters(given,cmd)?
     let id=r.get("id")
-    let other=ignored(name,r)
     let extra=""
     let text=""
+    let broken=false
     if name is "library" | "search" {
         let packs=name=="library"
         let browse=packs && !r.opt.contains("q")
@@ -82,7 +103,7 @@ fn tool(mut db: Db,home: str,name: str,body: str) -> str needs { Sqlite,std.sys.
         r.args.push(id.clone())
         if name=="get" {
             text=detail(mut db,id)?
-            if r.get("thumbnail")!="false" {
+            if r.get("thumbnail")=="true" {
                 let png=thumb_png(mut db,home,id)?
                 if !png.is_empty() {
                     extra=",{\"type\":\"image\",\"mimeType\":\"image/png\",\"data\":\"${std.enc.base64_str(png,.Standard)}\"}"
@@ -99,10 +120,10 @@ fn tool(mut db: Db,home: str,name: str,body: str) -> str needs { Sqlite,std.sys.
             let dest=r.get("dest")
             r.args.push(dest)
             text=materialize(mut db,r)?
+            broken=halfway(text)
         }
     } else { fail bad("unknown tool $name${meant(name,["guide","library","search","show","get","annotate","materialize","check"])}") }
-    if other!="" { append_field(mut text,"ignored",other) }
-    "{\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(text)}}$extra]}"
+    "{\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(text)}}$extra]${if broken { ",\"isError\":true" } else { "" }}}"
 }
 
 fn rpc(mut db: Db,home: str,line: str) -> str needs { Sqlite,std.sys.Fs } {

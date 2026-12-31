@@ -102,6 +102,10 @@ fn Auto.show_panel(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: 
                 let l = t.licenses(); for i in 0..l.len() { auto.look.row(mut v,k,"l ${l[i].0}",auto.look.icon.NONE,license_name(l[i].0),if t.at_rest() { many(l[i].1,"pack","packs") } else { "" },t.license == l[i].0,w,nth(LICENSE,i)) }
             }
             auto.look.section(mut v,"old","Forgotten",false) { mut v => auto.look.row(mut v,k,"y",auto.look.icon.NONE,"Not opened for a year","",t.unseen,w,a(k,UNSEEN)) }
+            if !t.scanning && t.lack+t.broke > 0 { auto.look.section(mut v,"small","Pictures",false) { mut v =>
+                if t.lack > 0 { auto.look.row(mut v,k,"missing",auto.look.icon.NONE,"Make them","${auto.look.thousands(t.lack)} missing",false,w,a(k,PICTURES)) }
+                if t.broke > 0 { auto.look.row(mut v,k,"failed",auto.look.icon.TURN,"Try again","${auto.look.thousands(t.broke)} failed",false,w,a(k,RETRY)) }
+            } }
             auto.look.section(mut v,"folders","Folders",true) { mut v =>
                 for i in 0..t.sources.len() { auto.look.row(mut v,k,"f ${t.sources[i].path}",auto.look.icon.FOLDER,short(t.sources[i].path),"",false,w,auto.look.opens(M_FOLDER+i.to_u32(),.Below,"")) }
                 auto.look.row(mut v,k,"add",auto.look.icon.ADD,"Add a folder","",false,w,a(k,ADD_FOLDER)); auto.look.row(mut v,k,"again",auto.look.icon.TURN,if t.scanning { "Stop looking" } else { "Look for new files" },"",false,w,a(k,if t.scanning { STOP_SCAN } else { SCAN }))
