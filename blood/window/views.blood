@@ -29,6 +29,8 @@ fn Auto.many(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
     v.col("all",ui.Box { h: .Fill }) { mut v =>
         let hint = if lists { "Find in your lists" } else if t.other != "" { "Find in both packs" } else if t.pack != "" { "Find in this pack" } else { "Find models, pictures, sounds" }
         auto.wall.strip(mut v,k,"strip",WORDS,hint,t.words,w,auto.look.Handle { id: PANEL, sub: t.narrowed(), on: t.panel, icon: if lists || t.pack != "" { auto.look.icon.NONE } else { auto.look.icon.FILTER } },if t.leads() == "" { 0u32 } else { OUT },t.leads()); if k.has_focus(strip_id()) { v.key(.Down,ui.Mods {},auto.look.Do.Run { id: DOWN }) }
+        // nothing to press while it looks: there is nothing to go back to yet
+        if !lists && t.wall.groups.len() == 0 && (!t.ready || t.answered != t.seq) { v.stack("wall",ui.Box { h: .Fill }) { mut v => ground(mut v); v.col("why",ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top: std.f32.round(k.h*0.3) } }) { mut v => auto.look.words(mut v,"t","Looking…",auto.look.type.HINT,auto.look.color.soft()) } }; return }
         let (none,clear) = t.nothing(k); auto.wall.wall(mut v,k,"wall",HUNG,t.wall,none,clear)
     }
     let n = t.wall.chosen.len()
@@ -50,7 +52,6 @@ fn Auto.narrowed(t: Auto) -> str {
 fn license_name(l: str) -> str { if l == "unknown" { "Not known" } else { l.clone() } }
 fn Auto.nothing(t: Auto, k: auto.look.Look) -> (str,auto.look.Few) {
     if t.place == LISTS { if t.words != "" { return ("Nothing in your lists is called that.",auto.look.Few { name: "Show all", does: a(k,CLEAR) }) }; return (if t.kept.shortlists.len() == 0 { "Put things aside for a game: pick them, then Add to list." } else { "This list is empty. Add things to it from the library." },auto.look.Few { name: "To the library", does: a(k,LIBRARY) }) }
-    if !t.ready || t.answered != t.seq { return ("Looking…",auto.look.Few { name: "Back", does: a(k,BACK) }) }
     (if t.words.trim() != "" && t.words.trim().len() < 3 { "Type a little more." } else if t.words.trim() != "" { "Nothing is called “${t.words.trim()}”." } else { "Nothing here fits what the panel asks for." },auto.look.Few { name: "Show everything", does: a(k,CLEAR) })
 }
 /// Before there is anything: the one thing to do.
@@ -103,6 +104,8 @@ fn Auto.list_rows(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: f
     }
     if t.one_list() is .Some(i) { auto.look.section(mut v,"this",l[i].name,true) { mut v => auto.look.row(mut v,k,"name",auto.look.icon.WRITE,"Rename","",false,w,a(k,RENAME)); auto.look.row(mut v,k,"copy",auto.look.icon.FOLDER,"Copy to project","",false,w,a(k,COPY_LIST)); auto.look.row(mut v,k,"drop",auto.look.icon.BIN,"Delete","",false,w,a(k,DROP_LIST)) } }
 }
+/// A length in the model's own measure, with no more places than it needs.
+fn side(x: f32) -> str { if x >= 10.0 { return auto.look.thousands(std.f32.round(x).to_u64()) }; let n = std.f32.round(x*100.0).to_u64(); if n%100 == 0 { "${n/100}" } else if n%10 == 0 { "${n/100}.${n%100/10}" } else { "${n/100}.${if n%100 < 10 { "0" } else { "" }}${n%100}" } }
 /// One line of facts, cut to what fits.
 fn tell(mut v: ui.View<auto.look.Do>, key: str, name: str, value: str, w: f32) { if value == "" { return }; let s = auto.look.cut(mut v,value,auto.look.type.BODY,w-102.0); auto.look.told(mut v,key,name,s) }
 fn day(at: i64) -> str {
@@ -205,6 +208,7 @@ fn Auto.fact_panel(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: 
             let v2 = rows_of(o.detail,"formats"); let formats = x.formats.clone(); if formats == "" { for f in v2 { if formats != "" { formats.push(", ") }; formats.push(std.text.ascii_upper_str(f.as_str() ?? "")) } }
             tell(mut v,"kind","Kind",match x.kind { .Model => "3D model", .Picture => "Picture", .Sound => "Sound", .Music => "Music", .Font => "Font", .Other => "Other" },w); tell(mut v,"form","Format",formats,w)
             let tri = std.num.max<u64>(x.triangles,count_of(o.detail,"triangles")); if tri > 0 { tell(mut v,"tri","Triangles",auto.look.thousands(tri),w) }; let m = std.num.max<u64>(x.materials,count_of(o.detail,"materials")); if m > 0 { tell(mut v,"mat","Materials",auto.look.thousands(m),w) }
+            if o.floor[0] > 0.0 { tell(mut v,"floor","Floor","${side(o.floor[0])} × ${side(o.floor[1])}, not shown",w) }
             if x.kind is .Picture && rw > 0 { tell(mut v,"dots","Dots","$rw × $rh",w) }; if sec > 0.0 { tell(mut v,"long","Length",length(sec),w) }
             let b = std.num.max<u64>(x.bytes,count_of(o.detail,"bytes")); if b > 0 { tell(mut v,"size","Size",weight(b),w) }
             tell(mut v,"license","License",{ let l = if x.license != "" { x.license.clone() } else { text_of(o.detail,"license") }; if l == "" { "Not known" } else { l } },w); tell(mut v,"pack","Pack",x.of,w)

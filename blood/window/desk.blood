@@ -98,6 +98,8 @@ enum Got {
     Shut { seq: u64, why: str }
     Copied { seq: u64, what: str, ids: Vec<str>, to: str, files: Vec<(str,u64)>, there: u64, missing: u64, failed: u64, why: str, aside: str, stopped: bool }
     Weighed { big: Big }
+    /// Small pictures of old models are new: a floor left in the file is gone from them.
+    Reframed
     Uncopied { what: str, taken: u64, kept: u64 }
     Staged { to: str, paths: Vec<str> }
     Text { title: str, text: str }
@@ -111,7 +113,8 @@ enum Got {
 /// A model as the card takes it, made away from the card.
 struct Paint { w: u64, h: u64, px: Vec<u8> }
 struct Part { first: u64, count: u64, r: f32, g: f32, b: f32, cut: bool, paint: Option<u64> }
-struct Shape { corners: Vec<f32>, order: Vec<u32>, parts: Vec<Part>, paints: Vec<Paint> }
+/// `floor`: how large a floor was that its maker left in the file. It isn't drawn.
+struct Shape { corners: Vec<f32>, order: Vec<u32>, parts: Vec<Part>, paints: Vec<Paint>, floor: [f32; 2] = [0.0,0.0] }
 
 const SMALL: u64 = 192            // a small picture is this wide and high
 /// So many come at once; the rest follows when nobody types on.
@@ -246,6 +249,18 @@ fn reader(home: str, host: u64, signal: autoasset.Progress, closing: std.sync.At
 
 // ---- the hands
 /// Every call waits for the same card, so a model that is read first waits here and the window never does.
+/// Models read before the core left forgotten floors out: it goes through them once, while nobody does anything.
+/// `hold` is set before `frame` is cancelled, so a new start can't miss it. What is done stays done.
+fn framer(home: str, host: u64, frame: autoasset.Progress, hold: std.sync.Atomic<bool>, closing: std.sync.Atomic<bool>, got: std.sync.Channel<Got>)
+    needs { std.sys.Process, autoasset.Sqlite, auto.formats.Reader, std.sys.Clock, std.sys.Fs, Wake } {
+    while !closing.load(.SeqCst) {
+        if hold.load(.SeqCst) { std.sys.Clock.sleep(std.time.millis(250)); continue }
+        frame.stop.store(false,.SeqCst); if hold.load(.SeqCst) || closing.load(.SeqCst) { continue }
+        let made = try { let db = autoasset.catalog(home,false)?; defer { db.close() }; count_of(parsed(autoasset.reframe(mut db,home,frame)?),"made") } catch { autoasset.Failed { code, .. } => { if code != 9 { return }; let _ = got.send(.Reframed); Wake.wake(host); continue } }
+        if made > 0 { let _ = got.send(.Reframed); Wake.wake(host) }
+        return
+    }
+}
 fn warm() needs { auto.stage.Startup } { if auto.stage.Startup.open(0) <= 0 { let _ = auto.stage.Startup.open(1) } }
 fn hand(home: str, host: u64, copy: autoasset.Progress, jobs: std.sync.Channel<Job>, got: std.sync.Channel<Got>) needs { std.sys.Process, autoasset.Sqlite, std.sys.Fs, auto.formats.Reader, auto.stage.Startup, Wake } {
     let db = try { autoasset.catalog(home,false)? } catch { _ => return }; defer { db.close() }
@@ -370,7 +385,7 @@ fn opened(mut db: autoasset.Db, seq: u64, id: str, kind: Kind) -> Got needs { st
             let paths = autoasset.pack_paths(db.list("SELECT path FROM files WHERE source_id=? AND pack_id=?",[.Int(source),autoasset.txt(pack)])?)
             if !autoasset.can_thumb(job.ext) { fail autoasset.bad("${std.text.ascii_upper_str(job.ext)} models can’t be shown yet. You can still copy it.") }
             let scene = try { autoasset.geometry(job,paths)? } catch { auto.formats.Error.Limit => fail autoasset.bad("This model is too big to show. You can still copy it."), _ => fail autoasset.bad("This model can’t be read") }
-            .Model { seq, mesh: shaped(scene,job,paths)? }
+            let (rest,floor) = autoasset.unfloored(move scene); .Model { seq, mesh: Shape { floor, ..shaped(rest,job,paths)? } }
         }
         .Picture => {
             let data = autoasset.load(job.root,job.path)?

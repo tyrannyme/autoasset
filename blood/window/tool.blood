@@ -35,7 +35,7 @@ enum Shown {
     Font
     Shut { why: str }
 }
-struct Opened { thing: Asset, shown: Shown = .Waits, detail: std.json.Value = .Null, order: Vec<u64> = [], at: u64 = 0, since: u64 = 0 }
+struct Opened { thing: Asset, shown: Shown = .Waits, floor: [f32; 2] = [0.0,0.0], detail: std.json.Value = .Null, order: Vec<u64> = [], at: u64 = 0, since: u64 = 0 }
 /// What of the wall the pictures were last given to.
 @derive(Copy, Eq) struct Seen { off: f32 = -1.0, w: f32 = 0.0, h: f32 = 0.0, size: f32 = 0.0, turn: u64 = 0 }
 /// Samples from the start, while the sound plays.
