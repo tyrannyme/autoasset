@@ -146,6 +146,11 @@ CREATE INDEX IF NOT EXISTS notes_target ON notes(target, field, id);
 "#
 
 const THUMB_SCHEMA: str = r#"
+CREATE TABLE IF NOT EXISTS model_frames(
+  hash BLOB PRIMARY KEY,
+  version INTEGER NOT NULL
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS thumbs(
   hash BLOB PRIMARY KEY,
   width INTEGER NOT NULL,

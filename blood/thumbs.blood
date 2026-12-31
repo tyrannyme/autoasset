@@ -275,6 +275,7 @@ needs { Sqlite } fails { Failed } {
             put.int(3,batch[i].h.to_i64())
             put.blob(4,batch[i].data)
             put.run()?
+            if kind=="model" { mark_frame(mut store,jobs[base+i].hash)? }
         }
         report.by_kind.insert(kind,pair)
     }

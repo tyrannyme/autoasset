@@ -51,6 +51,18 @@ Model thumbnails now use the open view's studio sun and hemisphere, with an esti
 
 A Linux test timed six runs each on 192 distinct copies of a two-triangle square with four workers and fresh catalogs. With varying corner normals the old light took a median 176 ms, the direct studio power curve 290 ms and the optimized curve 194 ms. Flat faces took 63, 72 and 75 ms respectively. These timings include cache writes. The new light costs some throughput. A sweep of 7,726 intensities checked the optimized factor against the direct formula within 0.000001. The full-library timings below predate this change.
 
+### Reviewing old model thumbnails
+
+Run `autoasset reframe` separately from a scan. The window can call `reframe(mut db,home,progress)?` on an idle worker with its own catalog connection and a fresh progress token. Cancel before starting another scan. The phase is `checking models`. The report counts successful checks in `checked`, replacements in `made` and unavailable inputs or failed renders in `failed`. Replacements are included in successful checks.
+
+The worker visits ready model pictures from accessible sources. It checks pack covers and the first four samples of packs without covers first. A mesh count cannot tell whether a plate shares a mesh with the subject. Each old model is decoded once per check. Only a change reported by the shared framing rule causes rendering, using that same scene. New renders record their revision immediately. Reviews run serially and keep the path lookup for only the current pack and the directory of one ZIP.
+
+The old picture stays readable. The replacement and its revision in `model_frames` commit together in the thumbnail cache. Unchanged pictures get only a revision. Offline sources wait for reconnection. Stale, unreadable or undecodable inputs stay eligible for retry. A stop returns code 9 and leaves completed checks committed. Drop in-memory model tiles after replacements.
+
+On Linux and Windows, a two-model check replaced only the archived model with a plate. Its new WebP matched the same model without a plate byte for byte. A second check stopped the process during review of 800 archive members. Restarting reviewed exactly the remaining members. A simulated database error between updating a picture and marking it reviewed rolled back both writes.
+
+### Scan progress
+
 Use a fresh `Progress {}` per scan and share it with the worker by reference. Call `progress.cancel()` to stop and check `progress.cancelled()` when handling `Failed { code:9,message:"cancelled" }`. Cancellation is cooperative. A running decoder, a filesystem call or a SQLite operation can finish before the next check. During indexing, cancellation rolls back the entire scan. During thumbnail generation, the catalog and completed batches remain available. A later scan resumes outstanding thumbnails.
 
 Show progress during indexing. The first results become visible when the catalog transaction commits, before thumbnail generation. Pack ownership, note reassignment and full-text indexes change together, including when two sources contain the same asset. Note writes from another connection can still hit the ten-second busy timeout during indexing. Keep edits pending until the scan commits or rolls back.
@@ -81,6 +93,7 @@ check_autoasset tests/parity.py "$R" "$B"
 check_autoasset tests/search_words.py "$R" "$B"
 check_autoasset tests/models.py "$R" "$B"
 check_autoasset tests/studio.py "$B"
+check_autoasset tests/reframe.py "$B"
 check_autoasset tests/formats.py "$R" "$B"
 check_autoasset tests/engine.py "$B"
 check_autoasset tests/remove.py "$B"
