@@ -108,15 +108,17 @@ fn copy_group(mut db: Db,root: str,base: str,paths: [str],own: u64,dest: str,pac
         let more=prepare_copy(mut db,root,folder,mut queue,false,progress)?
         if !more.is_empty() { fail bad("different files already exist in $folder") }
     }
+    // Record a finished write before observing cancellation. Undo needs
+    // every new destination, including the one being written at Stop.
     progress.set("copying files")
     for i in 0..queue.len() {
-        progress.check()?
+        if progress.cancelled() { break }
         let item=queue[i]
         let out=item.output.clone()
         if item.skip { report.skipped_existing.push(canonical(out)) }
         else {
             let data=try { contents(root,item.input)? } catch { _ => { fail bad("cannot read ${item.input.path}") } }
-            progress.check()?
+            if progress.cancelled() { break }
             if output_path(mut db,out)?!=out { fail bad("output path changed: $out") }
             try {
                 std.sys.Fs.make_dir_all(std.path.parent_in(std.path.host_flavor(),out) ?? folder.clone())?
@@ -133,7 +135,8 @@ fn copy_group(mut db: Db,root: str,base: str,paths: [str],own: u64,dest: str,pac
         progress.files_done.fetch_add(1,.Relaxed)
         progress.bytes_done.fetch_add(item.input.size,.Relaxed)
     }
-    let json=std.json.encode(report)
+    let done=report.copied.len()+report.skipped_existing.len()
+    let json=copy_report(report,done<queue.len())
     if !conflicts.is_empty() {
         append_field(mut json,"conflicts",std.json.encode(conflicts))
         append_field(mut json,"redirected_to",std.json.encode(canonical(folder)))

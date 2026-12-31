@@ -45,7 +45,7 @@ Show progress during indexing. The first results become visible when the catalog
 
 An identical file goes in `skipped_existing`. A different file at the same path moves the entire **new copy** into a sibling folder named from the item and ID. The result then includes `conflicts` (original destination paths) and `redirected_to` (the actual folder). Existing project files stay in place. Repeating the copy checks the alternate folder for identical files. If that folder also has conflicting content, the operation fails before writing. Explicit `--overwrite` replaces files at the requested paths.
 
-Progress has `checking files` and `copying files` phases. Files and bytes done include identical files. The report's `bytes` counts newly written data. Cancellation takes effect between files, leaves completed files in place and returns the same cancellation error as scanning. A retry checks existing files again. Each member or loose file must fit the 512 MiB copy limit.
+Progress has `checking files` and `copying files` phases. Files and bytes done include identical files. The report's `bytes` counts newly written data. Cancellation returns the regular report with `stopped: true` when work remains. A write in progress finishes first. Only the completed writes appear in `copied`, so Undo can use those destinations for a default copy. Leave skipped files alone. Overwriting cannot restore earlier contents. A retry checks existing files again. Each member or loose file must fit the 512 MiB copy limit.
 
 ## Reproduce the comparison
 

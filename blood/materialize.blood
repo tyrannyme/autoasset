@@ -20,13 +20,32 @@ fn output_path(mut db: Db, path: str) -> str needs { Sqlite,std.sys.Fs } fails {
 }
 
 fn materialize(mut db: Db,r: Request,progress: Progress=Progress {}) -> str needs { Sqlite,std.sys.Fs } fails { Failed } {
-    progress.check()?
+    let report=Materialized { asset:r.arg(0),name:"",pack:"",license:.None }
+    try {
+        materialize_item(mut db,r,progress,mut report)?
+    } catch {
+        // Cancellation during discovery or preflight has no written files.
+        Failed { code:9,.. } => copy_report(report,true),
+        _ => ?
+    }
+}
+
+fn copy_report(report: Materialized,stopped: bool) -> str {
+    let json=std.json.encode(report)
+    if stopped { append_field(mut json,"stopped","true") }
+    json
+}
+
+fn materialize_item(mut db: Db,r: Request,progress: Progress,mut report: Materialized) -> str
+needs { Sqlite,std.sys.Fs } fails { Failed } {
     let id = r.arg(0)
     let q = db.query(r#"SELECT a.name,p.id,p.name,coalesce(p.license_note,p.license),p.license_file,
         (SELECT ext FROM files WHERE hash=a.primary_hash LIMIT 1)
         FROM assets a JOIN packs p ON p.id=a.pack_id WHERE a.id=?"#,[txt(id)])?
-    if !q.step()? { return materialize_pack(mut db,r,progress)? }
-    let report = Materialized { asset: id.clone(), name: q.get_text(0), pack: q.get_text(2), license: q.maybe_text(3) }
+    if !q.step()? { return materialize_pack(mut db,r,progress,mut report)? }
+    report.name=q.get_text(0)
+    report.pack=q.get_text(2)
+    report.license=q.maybe_text(3)
     let pack = q.get_text(1)
     let lic = q.get_text(4)
     let formats = [ids.lower(ext) for ext in r.formats]
@@ -80,14 +99,16 @@ fn materialize(mut db: Db,r: Request,progress: Progress=Progress {}) -> str need
     copy_group(mut db,root,base,copy,own,dest,false,r.get("overwrite")=="true",progress,mut report)?
 }
 
-fn materialize_pack(mut db: Db,r: Request,progress: Progress) -> str needs { Sqlite,std.sys.Fs } fails { Failed } {
+fn materialize_pack(mut db: Db,r: Request,progress: Progress,mut report: Materialized) -> str needs { Sqlite,std.sys.Fs } fails { Failed } {
     let id=r.arg(0)
     // A pack can have several locations. Prefer one extracted tree to a ZIP.
     let q=db.query(r#"SELECT p.name,coalesce(p.license_note,p.license),s.id,s.path,r.root,r.loose
         FROM packs p JOIN pack_roots r ON r.pack_id=p.id JOIN sources s ON s.id=r.source_id
         WHERE p.id=? ORDER BY instr(r.root,'!')>0,s.id,r.root LIMIT 1"#,[txt(id)])?
     if !q.step()? { fail bad("no asset or pack with id $id") }
-    let report=Materialized { asset:id.clone(),name:q.get_text(0),pack:q.get_text(0),license:q.maybe_text(1) }
+    report.name=q.get_text(0)
+    report.pack=report.name.clone()
+    report.license=q.maybe_text(1)
     let src=q.get_int(2)
     let root=q.get_text(3)
     let base=q.get_text(4)
