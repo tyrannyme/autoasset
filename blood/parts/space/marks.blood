@@ -1,0 +1,150 @@
+// Marks: what someone draws on the work to show what they mean. A mark hangs on a spot of the
+// work, so it stays there while the view turns.
+namespace auto.space
+
+@derive(Copy, Eq) pub enum Shape { Pin, Ring, Line, Arrow }
+/// `at` is the spot it hangs on, `dir` how you looked when it was drawn, `points` are round the
+/// spot in the work's own measure.
+pub struct Mark { pub shape: Shape, pub at: auto.stage.V3, pub dir: auto.stage.V3, pub points: Vec<(f32,f32)>, pub auto: bool = false }
+
+fn box_of(p: Vec<(f32,f32)>) -> ui.Rect {
+    if p.len() == 0 { return ui.Rect.new(0.0,0.0,0.0,0.0) }
+    let (x0,y0) = p[0]; let x1 = x0; let y1 = y0
+    for (x,y) in p { x0 = std.num.min<f32>(x0,x); y0 = std.num.min<f32>(y0,y); x1 = std.num.max<f32>(x1,x); y1 = std.num.max<f32>(y1,y) }
+    ui.Rect.new(x0,y0,x1-x0,y1-y0)
+}
+/// The spot of the work under a point of the stage, or the one beside it at the work's own depth.
+pub fn Space.spot(s: Space, x: f32, y: f32) -> auto.stage.V3 {
+    if s.under(x,y) is .Some((_,h)) { return h.at }
+    let r = s.lens().ray(x,y); let n = s.cam.at.minus(s.cam.eye).unit(); let k = s.cam.at.minus(r.from).dot(n)/r.dir.dot(n)
+    if k > 0.0 { r.from.plus(r.dir.times(k)) } else { s.cam.at }
+}
+/// Hang what was drawn on the work.
+pub fn Space.hang(s: Space, shape: Shape, points: Vec<(f32,f32)>) -> Mark {
+    let b = box_of(points); let c = if shape is .Arrow { points[1] } else { (b.x+b.w*0.5,b.y+b.h*0.5) }
+    let at = s.spot(c.0,c.1); let l = s.lens(); let p = l.pixel(at); let g = l.grain(at); let out: Vec<(f32,f32)> = []
+    for (x,y) in points { out.push(((x-p.x)/g,(y-p.y)/g)) }
+    Mark { shape, at, dir: s.cam.eye.minus(s.cam.at).unit(), points: out }
+}
+/// Where a mark stands on the stage now.
+pub fn Space.points(s: Space, m: Mark) -> Vec<(f32,f32)> {
+    let l = s.lens(); let p = l.pixel(m.at); let g = l.grain(m.at); let out: Vec<(f32,f32)> = []
+    for (x,y) in m.points { out.push((p.x+x*g,p.y+y*g)) }
+    out
+}
+/// Whether the view still faces the side it was drawn on.
+pub fn Space.faces(s: Space, m: Mark) -> bool { s.cam.eye.minus(s.cam.at).unit().dot(m.dir) >= 0.35 }
+
+/// What the hand meant: a dot, a clean ring round something, or a line.
+pub fn tidy(shape: Shape, p: Vec<(f32,f32)>) -> (Shape,Vec<(f32,f32)>) {
+    let n = p.len(); let end = p[n-1]
+    if shape is .Arrow { return if n < 2 || away(p[0],end) < 8.0 { (.Pin,[end]) } else { (.Arrow,p.clone()) } }
+    if shape is .Pin { return (.Pin,[end]) }
+    let b = box_of(p); let big = std.num.max<f32>(b.w,b.h)
+    if big < 5.0 { return (.Pin,[p[0]]) }
+    let gap = std.num.max<f32>(2.0,big/14.0); let q: Vec<(f32,f32)> = [p[0]]
+    for a in p { if away(a,q[q.len()-1]) >= gap { q.push(a) } }
+    let turn: f32 = 0.0
+    for i in 2..q.len() {
+        let a = std.f32.atan2(q[i-1].1-q[i-2].1,q[i-1].0-q[i-2].0); let c = std.f32.atan2(q[i].1-q[i-1].1,q[i].0-q[i-1].0)
+        turn += std.f32.atan2(std.f32.sin(c-a),std.f32.cos(c-a))
+    }
+    let t = std.f32.abs(turn)
+    if std.num.min<f32>(b.w,b.h) > big*0.12 && (t > 5.2 || (t > 3.9 && away(p[0],end) < big*0.45)) { return (.Ring,oval(b.x+b.w*0.5,b.y+b.h*0.5,b.w*0.5,b.h*0.5)) }
+    if q.len() > 1 { q.push(end) } else { q = p.clone() }
+    (.Line,q)
+}
+pub fn oval(x: f32, y: f32, a: f32, b: f32) -> Vec<(f32,f32)> {
+    let out: Vec<(f32,f32)> = []
+    for i in 0..48 { let (s,c) = std.f32.sin_cos(i.to_f32()/24.0*std.f32.PI); out.push((x+c*a,y+s*b)) }
+    out
+}
+/// Marks over the stage: yellow with a dark edge. `quiet` ones step back behind an open one.
+pub fn marks(mut v: ui.View<auto.look.Do>, key: str, s: Space, all: Vec<Mark>, quiet: bool) {
+    for i in 0..all.len() { if s.faces(all[i]) { ink(mut v,"$key$i",s,all[i].shape,s.points(all[i]),quiet) } }
+}
+/// The line under the mouse while someone draws.
+pub fn drawing(mut v: ui.View<auto.look.Do>, key: str, s: Space) { if s.line.len() > 0 { ink(mut v,key,s,if s.hold == .Some(Shape.Arrow) { .Arrow } else if s.line.len() == 1 { .Pin } else { .Line },s.line,false) } }
+fn ink(mut v: ui.View<auto.look.Do>, key: str, s: Space, shape: Shape, p: Vec<(f32,f32)>, quiet: bool) {
+    let size = ui.Size { w: s.w, h: s.h }; let wide: [(f32,ui.Color); 2] = [(if quiet { 4.0 } else { 5.5 },auto.look.color.mark_edge()),(if quiet { 2.0 } else { 3.0 },auto.look.color.mark())]
+    v.canvas(key,size) { mut c, _t =>
+        for (w,color) in wide {
+            match shape {
+                .Pin => { let (x,y) = p[0]; closed(mut c,oval(x,y,7.0,7.0),w,color) }
+                .Ring => closed(mut c,p,w,color)
+                .Line => open(mut c,p,w,color)
+                .Arrow => {
+                    if p.len() < 2 { continue }
+                    let a = p[0]; let b = p[1]; let t = std.f32.atan2(b.1-a.1,b.0-a.0); let n = std.num.min<f32>(18.0,away(a,b)); open(mut c,p,w,color)
+                    for d in [0.55f32,-0.55] { open(mut c,[(b.0-n*std.f32.cos(t+d),b.1-n*std.f32.sin(t+d)),b],w,color) }
+                }
+            }
+        }
+    }
+}
+
+fn held_in(most: f32, y: f32) -> f32 { std.f32.round(std.num.max<f32>(10.0,std.num.min<f32>(most,y))) }
+/// Where a box of `w` by `h` stands beside a mark: next to it, inside the stage, never on it.
+/// `keep` is what the edges need: left, right, bottom.
+pub fn Space.beside(s: Space, p: Vec<(f32,f32)>, w: f32, h: f32, keep: (f32,f32,f32)) -> (f32,f32) {
+    let (left,right,foot) = keep; let W = s.w; let H = s.h
+    if p.len() == 0 {
+        let (_,e) = s.edges()
+        return if e+26.0+w < W-right { (std.f32.round(e+26.0),held_in(H-h-foot,H*0.42)) } else { (std.f32.round(W*0.5-w*0.5),held_in(H-h-foot,H-h-16.0)) }
+    }
+    let b = box_of(p); let x1 = b.x+b.w; let y1 = b.y+b.h; let l = b.x-w-22.0; let r = x1+22.0; let can_l = l > left; let can_r = r+w < W-right
+    if can_l || can_r { return (std.f32.round(if can_l && (b.x+x1 < W || !can_r) { l } else { r }),held_in(H-h-foot,b.y-4.0)) }
+    (std.f32.round(std.num.max<f32>(left,std.num.min<f32>(W-w-right,(b.x+x1-w)*0.5))),held_in(H-h-foot,if y1+22.0+h < H-foot { y1+22.0 } else { b.y-22.0-h }))
+}
+
+/// A remark that stands on the stage: its number and its words beside the mark, or only the
+/// number when there is no room or the mark is on the far side.
+pub struct Said { pub no: u64, pub text: str, pub state: str, pub marks: Vec<Mark>, pub does: auto.look.Does }
+/// All remarks of what is on the stage. `only_numbers` while one of them is open.
+pub fn says(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, s: Space, all: Vec<Said>, only_numbers: bool, keep: (f32,f32)) {
+    let taken: Vec<ui.Rect> = []; let W = s.w; let H = s.h; let t = auto.look.type.SAID; let small = auto.look.type.SMALL
+    for r in all {
+        let p: Vec<(f32,f32)> = []
+        for m in r.marks { if s.faces(m) { for q in s.points(m) { p.push(q) } } }
+        let gone = p.len() == 0 && r.marks.len() > 0
+        if p.len() == 0 { if r.marks.len() > 0 { let q = s.lens().pixel(r.marks[0].at); p = [(q.x,q.y)] } else { p = [(W*0.5,30.0)] } }
+        let b = box_of(p); let x1 = b.x+b.w; let mid = b.y+b.h*0.5
+        if x1 < 0.0 || b.x > W || mid < 0.0 || mid > H { continue }
+        // the words: as wide as they are, or broken at the widest a box may be
+        let most = auto.look.size.SAID-22.0-22.0; let ww = std.f32.ceil(std.num.max<f32>(v.measure_text(r.text,auto.look.font(t)),v.measure_text(r.state,auto.look.font(small)))); ww = std.num.min<f32>(most,ww)
+        let n = auto.look.breaks(mut v,r.text,t,ww).len(); let w = ww+44.0; let h = n.to_f32()*17.0+28.0
+        let left = b.x+x1 < W; let x = if left { b.x-w-10.0 } else { x1+10.0 }
+        if gone || only_numbers || x < keep.0-4.0 || x+w > W-keep.1 {
+            let d = auto.look.Does { tip: "Remark ${r.no}|${r.text}", ..r.does.clone() }
+            auto.look.at(mut v,"$key n${r.no}",std.f32.round(if gone { b.x } else { x1 }),std.f32.round(mid-9.0)) { mut v => number(mut v,k,r.no,d) }
+            continue
+        }
+        let y = mid-h*0.5
+        for o in taken { if x < o.x+o.w && o.x < x+w && y < o.y+o.h+4.0 && o.y < y+h+4.0 { y = o.y+o.h+4.0 } }
+        taken.push(ui.Rect.new(x,y,w,h))
+        auto.look.at(mut v,"$key b${r.no}",std.f32.round(x),std.f32.round(y)) { mut v => said(mut v,k,r,w,h,left) }
+    }
+}
+fn number(mut v: ui.View<auto.look.Do>, k: auto.look.Look, n: u64, d: auto.look.Does) {
+    let words = "$n"; let w = std.num.max<f32>(20.0,std.f32.ceil(v.measure_text(words,auto.look.font(auto.look.type.MARK)))+4.0); let edge = auto.look.color.mark_edge()
+    auto.look.press(mut v,k,"no",ui.Box { w: .Fixed(w+2.0), h: .Fixed(22.0), justify: .Center },auto.look.Face { ground: .Some(edge), radii: auto.look.round(4.0) },d) { mut v =>
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(1.0,1.0,w,20.0), fill: auto.look.color.mark(), radius: auto.look.corner.KEY })
+        auto.look.words(mut v,"t",words,auto.look.type.MARK_BIG,auto.look.color.on_answer())
+    }
+}
+fn said(mut v: ui.View<auto.look.Do>, k: auto.look.Look, r: Said, w: f32, h: f32, left: bool) {
+    let plate = auto.look.color.plate(); let F = auto.look.corner.FLOAT
+    let f = auto.look.Face { ground: .Some(plate), over: .Some(auto.look.color.part(plate,auto.look.color.text(),0.1)), radii: auto.look.round(F), shade: .Some(auto.look.shade.SAID) }
+    auto.look.press(mut v,k,"said",ui.Box { w: .Fixed(w), h: .Fixed(h) },f,r.does.clone()) { mut v =>
+        if !left { side(mut v,r.no,h,left) }
+        v.col("w",ui.Box { h: .Fixed(h), pad: ui.Insets { left: 11.0, right: 11.0, top: 6.0 }, gap: 1.0 }) { mut v =>
+            let _ = auto.look.lines(mut v,"t",r.text,auto.look.type.SAID,auto.look.color.text(),w-44.0,0)
+            auto.look.words(mut v,"s",r.state,auto.look.type.SMALL,auto.look.color.soft())
+        }
+        if left { side(mut v,r.no,h,left) }
+    }
+}
+fn side(mut v: ui.View<auto.look.Do>, n: u64, h: f32, left: bool) {
+    let F = auto.look.corner.FLOAT; let st = v.style(ui.Style { bg: .Some(auto.look.color.mark()), radii: .Some(if left { ui.CornerRadii.new(0.0,F,F,0.0) } else { ui.CornerRadii.new(F,0.0,0.0,F) }) })
+    v.row("no",ui.Box { w: .Fixed(22.0), h: .Fixed(h), align: .Center, justify: .Center, style: st }) { mut v => auto.look.words(mut v,"t","$n",auto.look.type.MARK_BIG,auto.look.color.on_answer()) }
+}

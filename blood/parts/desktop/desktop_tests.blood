@@ -1,0 +1,13 @@
+namespace auto.desktop
+test "no portal result before request" {
+    provide { Desktop } {
+        let scratch=Vec.filled(128,0u8)
+        assert poll(mut scratch) is .Waiting
+    }
+}
+test "window controls require a valid host" {
+    provide { Desktop } {
+        assert Desktop.window(0,4)==0
+        assert Desktop.window(0,20)==0
+    }
+}

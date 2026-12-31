@@ -1,0 +1,7 @@
+namespace auto.space
+test "the numbers of a place give the same place back" {
+    for t in [auto.stage.v3(0.0,0.0,0.0),auto.stage.v3(20.0,130.0,-45.0),auto.stage.v3(-170.0,10.0,80.0),auto.stage.v3(0.0,90.0,0.0)] {
+        let m = Numbers { at: auto.stage.v3(3.0,-2.0,1.0), turn: t, size: 1.5 }.place(); let again = numbers(m).place()
+        for i in 0..16u64 { assert std.f32.abs(m[i]-again[i]) < 0.001 }
+    }
+}

@@ -1,0 +1,25 @@
+--- a/pkg/ui/linux/wayland_linux.c
++++ b/pkg/ui/linux/wayland_linux.c
+@@ -1449,7 +1449,7 @@
+             zxdg_toplevel_decoration_v1_add_listener(s->deco, &deco_l, s);
+             uint32_t mode = s->is_panel
+                 ? ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE
+-                : ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE;
++                : ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE;
+             zxdg_toplevel_decoration_v1_set_mode(s->deco, mode);
+         }
+     }
+--- a/pkg/ui/linux/x11_linux.c
++++ b/pkg/ui/linux/x11_linux.c
+@@ -1425,6 +1425,11 @@
+     if (s->wm_protocols != XCB_ATOM_NONE && s->wm_delete != XCB_ATOM_NONE) {
+         xcb_change_property(s->xcb, XCB_PROP_MODE_REPLACE, s->xwin, s->wm_protocols, XCB_ATOM_ATOM, 32, 1, &s->wm_delete);
+     }
++    if (!override_redirect && !s->is_panel) {     // the tool draws its own bar: ask for no frame
++        xcb_atom_t motif = intern(s->xcb, "_MOTIF_WM_HINTS");
++        const uint32_t bare[5] = {2u, 0u, 0u, 0u, 0u};     // flags: decorations; decorations: none
++        if (motif != XCB_ATOM_NONE) xcb_change_property(s->xcb, XCB_PROP_MODE_REPLACE, s->xwin, motif, motif, 32, 5, bare);
++    }
+     if (override_redirect || s->is_panel) {
+         const char *type_name = override_redirect ? "_NET_WM_WINDOW_TYPE_NOTIFICATION"
+                               : (!s->activating ? "_NET_WM_WINDOW_TYPE_UTILITY" : NULL);

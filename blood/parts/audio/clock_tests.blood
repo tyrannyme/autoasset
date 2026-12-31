@@ -1,0 +1,8 @@
+namespace auto.audio
+test "device sample at boundaries and after 30 minutes" {
+    assert picture(799,48000,60)==0
+    assert picture(800,48000,60)==1
+    assert picture(24000,48000,60)==30
+    assert picture(86400000,48000,60)==108000
+    assert picture(44100*20,44100,24)==480
+}

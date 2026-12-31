@@ -1,0 +1,49 @@
+namespace auto.stage
+fn near(a: f32, b: f32, by: f32 = 0.01) -> bool { std.f32.abs(a-b) < by }
+fn box() -> Bounds { Bounds { lo: v3(-0.5,0.0,-0.25), hi: v3(0.5,1.6,0.25) } }
+fn lens(tall: f32) -> Lens {
+    let b = box(); let points: Vec<V3> = []
+    for i in 0..8u64 { points.push(v3(if i%2 == 0 { b.lo.x } else { b.hi.x },if (i/2)%2 == 0 { b.lo.y } else { b.hi.y },if i/4 == 0 { b.lo.z } else { b.hi.z })) }
+    Lens { cam: fit(points,b,Side.Corner.dir(),1600.0,956.0,Pads {}), w: 1600.0, h: 956.0, radius: b.radius(), tall }
+}
+test "a pixel leads back to the point it shows, in both kinds of view" {
+    for tall in [0.0f32,3.0] {
+        let l = lens(tall); let p = v3(0.3,1.2,0.1); let q = l.pixel(p); let r = l.ray(q.x,q.y)
+        let along = p.minus(r.from).dot(r.dir)
+        assert r.from.plus(r.dir.times(along)).minus(p).len() < 0.001
+    }
+}
+test "a fitted model stays between the bars" {
+    let l = lens(0.0); let b = box()
+    for i in 0..8u64 {
+        let q = l.pixel(v3(if i%2 == 0 { b.lo.x } else { b.hi.x },if (i/2)%2 == 0 { b.lo.y } else { b.hi.y },if i/4 == 0 { b.lo.z } else { b.hi.z }))
+        assert q.y > l.pads.top && q.y < l.h-l.pads.bottom && q.x > 0.0 && q.x < l.w
+    }
+    assert l.cam.side() is .Some(.Corner)
+}
+test "undoing a place gives the point back" {
+    let m = placed(v3(3.0,-2.0,1.0),v3(20.0,130.0,-45.0),v3(2.0,0.5,1.5)); let p = v3(0.4,-0.7,1.1)
+    assert at(undone(m),at(m,p)).minus(p).len() < 0.0001
+}
+test "a turn takes the short way and ends where it should" {
+    let a = Camera { eye: v3(0.1,0.0,-3.0), at: V3 {} }; let b = Camera { eye: v3(-0.1,0.0,-3.0), at: V3 {} }
+    let t = Turn { from: a, to: b, start_ms: 100.0 }
+    let (half,over) = t.now(150.0); assert !over && half.eye.z < -2.9
+    let (last,done) = t.now(100.0+TURN_MS); assert done && near(last.eye.x,-0.1)
+}
+test "dragging and the wheel" {
+    let l = lens(0.0); let c = l.cam.orbit(0.0,5000.0,l.h) // never over the top
+    assert c.eye.y > c.at.y && near(c.eye.minus(c.at).len(),l.cam.eye.minus(l.cam.at).len())
+    assert l.zoom(1.0).eye.minus(l.cam.at).len() < l.cam.eye.minus(l.cam.at).len()
+    let p = l.pixel(l.cam.at); let s = Lens { cam: l.slide(40.0,-25.0), ..l }; let q = s.pixel(l.cam.at)
+    assert near(q.x-p.x,40.0,0.1) && near(q.y-p.y,-25.0,0.1)
+}
+test "pointing hits the front of a mesh, not the back, and misses beside it" {
+    let corners: Vec<f32> = []
+    for z in [0.0f32,-1.0] { for (x,y) in [(-1.0f32,-1.0f32),(1.0,-1.0),(0.0,1.0)] { for k in [x,y,z,0.0,0.0,1.0,0.0,0.0,1.0,1.0,1.0,1.0] { corners.push(k) } } }
+    let m = Mesh { id: 0, corners, order: [0,1,2,3,4,5], points: [], bounds: Bounds { lo: v3(-1.0,-1.0,-1.0), hi: v3(1.0,1.0,0.0) } }
+    let place = placed(v3(5.0,0.0,0.0),V3 {},v3(1.0,1.0,1.0))
+    let .Some(h) = m.hit(place,Ray { from: v3(5.0,0.0,4.0), dir: v3(0.0,0.0,-1.0) }) else { assert false; return }
+    assert near(h.at.z,0.0) && near(h.normal.z,1.0) && near(h.far,4.0)
+    assert m.hit(place,Ray { from: v3(5.9,0.9,4.0), dir: v3(0.0,0.0,-1.0) }) is .None
+}

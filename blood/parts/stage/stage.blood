@@ -1,0 +1,161 @@
+namespace auto.stage
+pub extern service Card {
+    fn open(low: u32) -> i32 = "stage_open"
+    fn card(mut name: [u8]) = "stage_card"
+    fn texture(px: [u8], w: u32, h: u32, color: u32) -> i32 = "stage_texture"
+    fn drop_texture(id: u32) = "stage_drop_texture"
+    fn mesh(corners: [f32], order: [u32]) -> i32 = "stage_mesh"
+    fn part(mesh: u32, first: u32, count: u32, skin: [f32], maps: [u32]) -> i32 = "stage_part"
+    fn drop_mesh(id: u32) = "stage_drop_mesh"
+    fn draw(view: [f32], items: [f32], which: [u32], picked: u32, over: u32, w: u32, h: u32, what: u32) -> i32 = "stage_draw"
+    fn take(mut out: [u8], mut w: u32, mut h: u32, wait: u32) -> i32 = "stage_take"
+    fn waiting() -> u32 = "stage_waiting"
+}
+/// Loaded textures: 0 is plain white, 1 is a flat bump map.
+pub const WHITE: u32 = 0
+pub const FLAT: u32 = 1
+@derive(Copy) pub struct Skin {
+    r: f32 = 1.0, g: f32 = 1.0, b: f32 = 1.0, a: f32 = 1.0
+    rough: f32 = 1.0, metal: f32 = 0.0 // metal below 0: no shine at all, for land
+    glow: V3 = V3 {}
+    bump: f32 = 0.0
+    occlusion: f32 = 0.0 // how much of the red of `roughness` counts: 0 shut corners stay light, 1 all of it
+    cut: f32 = 0.0      // above 0: holes where the paint is clearer than this; below 0: see-through
+    both: bool = false  // show the inside too
+    casts: bool = true  // throws a shadow
+    paint: u32 = WHITE, roughness: u32 = WHITE, bumps: u32 = FLAT, glowing: u32 = WHITE
+}
+/// Twelve numbers for each corner: place, normal, texture place, colour.
+pub struct Mesh { id: u32, corners: Vec<f32>, order: Vec<u32>, points: Vec<V3>, bounds: Bounds }
+pub const CORNER: u64 = 12
+pub fn load(move corners: Vec<f32>, move order: Vec<u32>, both: bool = false) -> Option<Mesh> needs { Card } {
+    if corners.len() < CORNER || corners.len()%CORNER != 0 { return .None }
+    let id = Card.mesh(corners,order)
+    if id < 0 { return .None }
+    let first = v3(corners[0],corners[1],corners[2]); let bounds = Bounds { lo: first, hi: first }; let n = corners.len()/CORNER
+    for i in 0..n { bounds = bounds.around(v3(corners[i*CORNER],corners[i*CORNER+1],corners[i*CORNER+2])) }
+    // a sparse cloud of its real points: a tight fit, where the corners of a box would leave air
+    let points: Vec<V3> = []; let i: u64 = 0
+    while i < n { points.push(v3(corners[i*CORNER],corners[i*CORNER+1],corners[i*CORNER+2])); i += std.num.max(1u64,n/700) }
+    .Some(Mesh { id: id.to_u32(), corners, order, points, bounds })
+}
+pub fn Mesh.part(m: Mesh, first: u32, count: u32, s: Skin) -> bool needs { Card } {
+    Card.part(m.id,first,count,[s.r,s.g,s.b,s.a, s.glow.x,s.glow.y,s.glow.z,s.rough, s.metal,s.cut,s.bump,if s.both { 1.0 } else { 0.0 }, LINED,LINED,LINED_BLUE,if s.casts { 1.0 } else { 0.0 }, s.occlusion,0.0,0.0,0.0],[s.paint,s.roughness,s.bumps,s.glowing]) == 1
+}
+@derive(Copy) pub struct Hit { at: V3, normal: V3, far: f32 }
+/// The nearest spot on the mesh under a ray.
+pub fn Mesh.hit(m: Mesh, place: [f32; 16], r: Ray) -> Option<Hit> {
+    let back = undone(place); let o = at(back,r.from); let d = turned(back,r.dir)
+    if !m.bounds.met(Ray { from: o, dir: d }) { return .None }
+    let best = std.f32.MAX; let normal = V3 {}
+    for t in 0..m.order.len()/3 {
+        let a = m.corner(t*3); let e = m.corner(t*3+1).minus(a); let f = m.corner(t*3+2).minus(a)
+        let p = d.cross(f); let det = e.dot(p)
+        if std.f32.abs(det) < 0.000000000001 { continue }
+        let s = o.minus(a); let u = s.dot(p)/det
+        if u < 0.0 || u > 1.0 { continue }
+        let q = s.cross(e); let v = d.dot(q)/det
+        if v < 0.0 || u+v > 1.0 { continue }
+        let k = f.dot(q)/det
+        if k > 0.0 && k < best { best = k; normal = e.cross(f) }
+    }
+    if best == std.f32.MAX { return .None }
+    let n = turned(place,normal).unit()
+    .Some(Hit { at: r.from.plus(r.dir.times(best)), normal: if n.dot(r.dir) > 0.0 { n.times(-1.0) } else { n }, far: best })
+}
+/// The nearest of many copies under a ray: which one, and where.
+pub fn under(items: [Item], meshes: [Mesh], r: Ray) -> Option<(u64, Hit)> {
+    let best: Option<(u64, Hit)> = .None; let far = std.f32.MAX
+    for i in 0..items.len() {
+        let .Some(k) = meshes.find_index { m => m.id == items[i].mesh } else { continue }
+        if meshes[k].hit(items[i].place,r) is .Some(h) { let d = h.at.minus(r.from).len(); if d < far { far = d; best = .Some((i,h)) } }
+    }
+    best
+}
+fn Mesh.corner(m: Mesh, i: u64) -> V3 { let k = m.order[i].to_u64()*CORNER; v3(m.corners[k],m.corners[k+1],m.corners[k+2]) }
+
+/// One copy of a mesh. Keep copies of the same mesh next to each other: they are drawn in one go.
+/// a is how solid a handle is, or how strong an outline: 1 for picked, 0.4 for under the pointer.
+@derive(Copy) pub struct Item { mesh: u32, place: [f32; 16], r: f32 = 1.0, g: f32 = 1.0, b: f32 = 1.0, a: f32 = 1.0 }
+/// What stands behind the work.
+@derive(Copy) pub enum Behind { Ground, Color(V3), Sky(V3,V3), Nothing } // Sky: straight up, then the horizon. Nothing: the work is cut out; use it with bare. All in linear light: see tint.
+@derive(Copy) pub struct Light {
+    middle: V3, radius: f32          // the ball everything stands in
+    floor: f32                       // height of the ground
+    to_sun: V3, sun: V3 = v3(2.05,2.05,2.05)
+    sky: V3 = v3(1.0,1.0,1.0), earth: V3 = v3(0.39675623,0.39675623,0.42326766)
+    room: f32 = 0.32                 // strength of the room's shine
+    exposure: f32 = 1.0
+    crisp: f32 = 0.0                 // above 0: small sharp shadows for a scene, this many dots soft. 0: one wide soft shadow
+    behind: Behind = .Ground
+}
+fn one(c: u32) -> f32 { let x = (c & 255u32).to_f32()/255.0; if x <= 0.04045 { x/12.92 } else { std.f32.pow((x+0.055)/1.055,2.4) } }
+/// A web colour in linear light.
+pub fn tint(rgb: u32) -> V3 {
+    v3(one(rgb >> 16u32),one(rgb >> 8u32),one(rgb))
+}
+/// The light one model is looked at in. Every tool uses this one.
+pub fn studio(b: Bounds) -> Light { Light { middle: b.middle(), radius: b.radius(), floor: b.lo.y-0.002, to_sun: v3(-0.55,1.15,0.8).unit() } }
+/// The light of a scene: the sun by its compass and height in degrees, softness as the scene file has it.
+pub fn outdoors(middle: V3, radius: f32, compass: f32, height: f32, strength: f32 = 2.0, softness: f32 = 1.0) -> Light {
+    let d = std.f32.PI/180.0; let (sa,ca) = std.f32.sin_cos(compass*d); let (se,ce) = std.f32.sin_cos(height*d)
+    Light { middle, radius, floor: 0.0, to_sun: v3(sa*ce,se,ca*ce), sun: v3(strength,strength,strength), sky: v3(1.3,1.3,1.3), earth: tint(0xc3c4c7).times(1.3), room: 0.08, crisp: 1.0+softness, behind: .Color(tint(0xd9d9dc)) }
+}
+@derive(Copy) pub struct Look { grid: bool = false, lines: bool = false, bare: bool = false } // lines: the triangles. bare: no shadow on the ground
+const LINED: f32 = 0.58408418      // #c9c9cc, what the triangles are drawn on
+const LINED_BLUE: f32 = 0.60382734
+/// Everything the picture needs to know besides its meshes: see View in stage.wgsl.
+fn view(l: Lens, t: Light) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(112)
+    let r = t.radius; let c = t.middle; let eye = l.cam.view(); let lens = l.projection(); let crisp = t.crisp > 0.0
+    for x in mul(lens,eye) { out.push(x) }
+    // from a corner of the picture, on the near side, back to the world
+    let (x,y,z) = frame(l.cam.eye.minus(l.cam.at)); let n = l.radius/100.0
+    let u = x.times(n/lens[0]); let w = y.times(n/lens[5]); let o = l.cam.eye.minus(z.times(n)).plus(y.times(n*lens[9]/lens[5]))
+    for k in [u.x,u.y,u.z,0.0, w.x,w.y,w.z,0.0, 0.0,0.0,0.0,0.0, o.x,o.y,o.z,1.0] { out.push(k) }
+    for k in eye { out.push(k) }
+    let (away,wide,near,far) = if crisp { (r*3.0,r,r*0.5,r*6.0) } else { (r*4.0,r*1.7,r,r*8.0) }
+    let sun = Camera { eye: c.plus(t.to_sun.times(away)), at: c }
+    for k in mul([1.0/wide,0.0,0.0,0.0, 0.0,1.0/wide,0.0,0.0, 0.0,0.0,-1.0/(far-near),0.0, 0.0,0.0,-(near/(far-near)),1.0],sun.view()) { out.push(k) }
+    let step = std.f32.pow(10.0,std.f32.round(std.f32.log10(r/4.0)))
+    let (back,top,low) = match t.behind { .Ground => (0.0f32,V3 {},V3 {}), .Color(p) => (1.0f32,p,p), .Sky(p,q) => (2.0f32,p,q), .Nothing => (3.0f32,V3 {},V3 {}) }
+    for k in [l.cam.eye.x,l.cam.eye.y,l.cam.eye.z,if crisp { 0.03 } else { r*0.006 }, t.to_sun.x,t.to_sun.y,t.to_sun.z,t.room,
+        t.sky.x,t.sky.y,t.sky.z,0.42, t.earth.x,t.earth.y,t.earth.z,t.floor, t.sun.x,t.sun.y,t.sun.z,0.285, c.x,c.z,r,0.13,
+        l.w,l.h,step,r*11.0, 1.0,1.0,1.0,0.05, 14.0,t.crisp,t.exposure,if crisp { 0.0003 } else { 0.0004 },
+        -(z.x),-(z.y),-(z.z),if l.tall > 0.0 { 1.0 } else { 0.0 }, top.x,top.y,top.z,back, low.x,low.y,low.z,0.0] { out.push(k) }
+    move out
+}
+/// The work, what to put an outline around, and handles in plain colours in front of everything.
+pub struct Set { items: Vec<Item> = [], picked: Vec<Item> = [], over: Vec<Item> = [] }
+/// Asks the card for one picture. False when it is still busy with the last ones: ask again next frame.
+/// shadows: false when only the camera moved since the last picture. The shadow is then kept.
+pub fn draw(l: Lens, t: Light, s: Set, look: Look, shadows: bool = true) -> bool needs { Card } {
+    let all = s.items.len()+s.picked.len()+s.over.len()
+    let numbers: Vec<f32> = Vec.with_capacity(all*36); let which: Vec<u32> = Vec.with_capacity(all)
+    for i in s.items { i.write(mut numbers,mut which) }
+    for i in s.picked { i.write(mut numbers,mut which) }
+    for i in s.over { i.write(mut numbers,mut which) }
+    let what: u32 = 0
+    if shadows { what += 1 }
+    if look.grid { what += 2 }
+    if look.lines { what += 4 }
+    if look.bare { what += 8 }
+    if t.crisp > 0.0 { what += 16 }
+    Card.draw(view(l,t),numbers,which,s.picked.len().to_u32(),s.over.len().to_u32(),l.w.to_u32(),l.h.to_u32(),what) == 1
+}
+fn Item.write(i: Item, mut numbers: Vec<f32>, mut which: Vec<u32>) {
+    which.push(i.mesh)
+    for k in i.place { numbers.push(k) }
+    let u = undone(i.place)
+    for k in [u[0],u[4],u[8],0.0, u[1],u[5],u[9],0.0, u[2],u[6],u[10],0.0, 0.0,0.0,0.0,1.0, i.r,i.g,i.b,i.a] { numbers.push(k) }
+}
+/// One finished picture as RGBA, with no window: what a command or a service needs. The same light as on the stage.
+pub fn picture(l: Lens, t: Light, s: Set, look: Look = Look {}) -> Option<Vec<u8>> needs { Card } {
+    let out = Vec.filled(l.w.to_u64()*l.h.to_u64()*4,0u8); let w: u32 = 0; let h: u32 = 0
+    while Card.waiting() > 0 { if Card.take(mut out,mut w,mut h,1) < 0 { break } } // older ones first
+    if !draw(l,t,s,look) || Card.take(mut out,mut w,mut h,1) != 1 { return .None }
+    if t.behind is .Nothing { // an edge is half there: its colour is whole, and its opacity says how much
+        for i in 0..out.len()/4 { let a = out[i*4+3].to_u32(); if a > 0 && a < 255 { for k in i*4..i*4+3 { out[k] = std.num.min<u32>(255,(out[k].to_u32()*255+a/2)/a).to_u8() } } }
+    }
+    .Some(move out)
+}

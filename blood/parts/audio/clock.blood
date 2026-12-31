@@ -1,0 +1,20 @@
+namespace auto.audio
+pub extern service Device {
+    fn play(samples: [i16], offset: u32) -> i32 = "studio_play"
+    fn clock() -> u64 = "studio_clock"
+    fn stop() = "studio_stop"
+}
+pub fn picture(sample: u64, rate: u64, fps: u64) -> u64 {
+    assert rate>0
+    sample/rate*fps + sample%rate*fps/rate
+}
+
+pub const RATE: u64 = 48000
+pub fn frame(fps: u64, loop_samples: u64) -> Option<u64> needs { Device } {
+    let sample = Device.clock()
+    if sample==std.u64.MAX || loop_samples==0 { return .None }
+    .Some(picture(sample%loop_samples,RATE,fps))
+}
+pub fn play(pcm: [i16], sample: u32) -> bool needs { Device } {
+    Device.play(pcm,sample)==1
+}

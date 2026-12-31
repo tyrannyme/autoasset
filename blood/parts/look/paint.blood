@@ -1,0 +1,65 @@
+/// The smallest things: words, icons, grounds. Parts are made from these.
+namespace auto.look.icon
+@derive(Copy) pub struct Icon { face: u8, ink: u32, under: u32 }
+@derive(Copy) pub struct Mark { face: u8, sheet: u32, fold: u32 }
+
+namespace auto.look
+pub extern service Fonts {
+    fn font(n: i32,mut out: [u8]) -> i32 = "look_font"
+    fn font_of(bytes: [u8],n: i32,mut out: [u8]) -> i32 = "look_font_of"
+}
+pub fn fonts(mut sh: ui.Window) -> bool needs { ui.WindowHost, Fonts } {
+    let path = Vec.filled(512,0u8)
+    for i in 0..4 {
+        let n = Fonts.font(i.to_i32(),mut path)
+        if n < 1 { return false }
+        let name = try { std.bytes.to_str(path[0..n.to_u64()])? } catch { _ => return false }
+        if !sh.font((16+i).to_u8(),name,1) { return false }
+    }
+    true
+}
+
+/// A character of an icon font as text.
+fn letter(code: u32) -> str {
+    let b: Vec<u8> = []
+    b.push((0xe0u32|(code>>12u32)).to_u8()); b.push((0x80u32|((code>>6u32)&63u32)).to_u8()); b.push((0x80u32|(code&63u32)).to_u8())
+    try { std.bytes.to_str(b.view_of())? } catch { _ => "" }
+}
+/// The font of a kind of type. Letters stand on the same pixel row as in a browser: there the
+/// parts above and below the row are whole pixels, and what is left of the line is halved.
+pub fn font(t: auto.look.type.Type) -> ui.Font {
+    let up = t.size*0.97; let all = t.size*1.22; let a = std.f32.round(up); let d = std.f32.round(t.size*0.25)
+    // Linux centres letters in whole pixels, which moves the row by this much. Aim halfway, so
+    // that the row rounds to the same pixel where a system doesn't.
+    let A = std.f32.ceil(up); let D = std.f32.ceil(t.size*0.25); let moved = (all-A-D)*0.5+A-up
+    let off = a+std.f32.floor((t.line-a-d)*0.5)-moved*0.5-up         // how far lower the row is than the font puts it
+    let line = all+off/(if off > 0.0 { up/all } else { 1.0-up/all })
+    ui.Font { face: t.face, explicit_face: true, size_pt: t.size, line_height: std.f32.round(line*16.0)/16.0, trim_line_height: false }
+}
+/// Paint one line of words at a spot. The line is `t.line` high.
+pub fn paint_words<M>(mut v: ui.View<M>,text: str,t: auto.look.type.Type,c: ui.Color,x: f32,y: f32,w: f32) {
+    let f = font(t); let _ = v.paint_text(text,ui.PaintText { at: ui.Rect.new(x,y,w,f.line_height), color: c, font: f })
+}
+/// How words look: a kind of type and a colour.
+pub fn ink(t: auto.look.type.Type,c: ui.Color) -> ui.Style { ui.Style { font: font(t), color: .Some(c) } }
+pub fn words<M>(mut v: ui.View<M>,key: str,text: str,t: auto.look.type.Type,c: ui.Color) {
+    let s = v.style(ink(t,c)); v.row(key,ui.Box { w: .Hug, h: .Fixed(t.line), align: .Start }) { mut v => v.text("w",text,s) }
+}
+/// An icon in a square of `size`, in the colour of `c`.
+pub fn icon<M>(mut v: ui.View<M>,key: str,i: auto.look.icon.Icon,size: f32,c: ui.Color) {
+    let f = ui.Font { face: i.face, explicit_face: true, size_pt: size, line_height: size, trim_line_height: false }
+    let at = ui.Rect.new(0.0,0.0,size,size)
+    v.stack(key,ui.Box.fixed(size,size)) { mut v =>
+        if i.under != 0 { let _ = v.paint_text(letter(i.under),ui.PaintText { at, color: c.with_alpha(c.a*0.45), font: f }) }
+        let _ = v.paint_text(letter(i.ink),ui.PaintText { at, color: c, font: f })
+    }
+}
+/// A tool's mark: a white sheet with one corner folded over in the tool's colour.
+pub fn mark<M>(mut v: ui.View<M>,key: str,m: auto.look.icon.Mark,fold: ui.Color,size: f32) {
+    let f = ui.Font { face: m.face, explicit_face: true, size_pt: size, line_height: size, trim_line_height: false }
+    let at = ui.Rect.new(0.0,0.0,size,size)
+    v.stack(key,ui.Box.fixed(size,size)) { mut v =>
+        let _ = v.paint_text(letter(m.sheet),ui.PaintText { at, color: auto.look.color.answer_over(), font: f })
+        let _ = v.paint_text(letter(m.fold),ui.PaintText { at, color: fold, font: f })
+    }
+}

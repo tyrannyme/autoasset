@@ -1,0 +1,15 @@
+#!/usr/bin/python3
+"""Save what the hidden desktop shows: picture FILE.png [X Y W H]. Runs only inside tools/hidden."""
+import os, subprocess, sys, threading
+from gi.repository import Gio, GLib
+assert os.environ["XDG_RUNTIME_DIR"].startswith("/tmp/ab.")
+bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+r, w = os.pipe(); fds = Gio.UnixFDList.new(); n = fds.append(w); os.close(w)
+got = []; t = threading.Thread(target=lambda: got.append(os.fdopen(r, "rb").read())); t.start()
+area = [int(a) for a in sys.argv[2:6]] or [0, 0, 1840, 980]
+o, k = "/org/kde/KWin/ScreenShot2", "org.kde.KWin.ScreenShot2"
+say = GLib.Variant("(iiuua{sv}h)", (*area, {"include-cursor": GLib.Variant("b", True)}, n))
+out, _ = bus.call_with_unix_fd_list_sync("org.kde.KWin", o, k, "CaptureArea", say, None, 0, 9000, fds, None)
+del fds; m = out.unpack()[0]; t.join()
+print("format", m["format"])
+subprocess.run(["magick", "-size", f"{m['stride']//4}x{m['height']}", "-depth", "8", "rgba:-" if m["format"] in (16, 17, 18) else "bgra:-", "-alpha", "off", sys.argv[1]], input=got[0], check=True)

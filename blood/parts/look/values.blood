@@ -1,0 +1,179 @@
+// Every value of the look, once. A part takes its value from here by the name of its job.
+// There is one theme, and it is dark.
+
+/// Colours. The ground a thing stands on decides which one it takes.
+namespace auto.look.color
+fn hex(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb,1.0) }
+
+// Grounds, from the back to the front
+pub fn work() -> ui.Color { hex(0x212123) }        // behind the work
+pub fn ground() -> ui.Color { hex(0x29292a) }      // panels, menus, boxes
+pub fn plate() -> ui.Color { hex(0x28282a) }       // under a tool's icon
+pub fn head() -> ui.Color { hex(0x1d1d1e) }        // the head of a panel or a group
+pub fn field() -> ui.Color { hex(0x161617) }       // where you type or set a value
+pub fn bar() -> ui.Color { hex(0x333334) }         // the title bar
+pub fn tile() -> ui.Color { hex(0x232324) }        // a picture on the wall
+pub fn tile_on() -> ui.Color { hex(0x3f3f42) }     // the same, picked
+pub fn tip() -> ui.Color { hex(0x0d0d0e) }
+// Lines between grounds
+pub fn line() -> ui.Color { hex(0x0b0b0c) }        // the dark one, 1 px
+pub fn tip_line() -> ui.Color { hex(0x4a4a4d) }
+pub fn rim() -> ui.Color { hex(0x000000) }         // round what floats
+// Text and icons
+pub fn text() -> ui.Color { hex(0xf1f1f2) }
+pub fn soft() -> ui.Color { hex(0xa4a4a7) }        // second to the text
+pub fn thumb(ground: ui.Color) -> ui.Color { ui.Color.over_srgb(ground,hex(0x7b7b80),0.4) }   // what a list scrolls with
+pub fn dim() -> ui.Color { hex(0x717175) }         // off, or an empty field
+pub fn tip_soft() -> ui.Color { hex(0xbdbdc0) }
+// Buttons
+pub fn button() -> ui.Color { hex(0x464648) }
+pub fn button_over() -> ui.Color { hex(0x545456) }
+pub fn answer() -> ui.Color { hex(0xececee) }      // the big answers, a menu's chosen row, a tick
+pub fn answer_over() -> ui.Color { hex(0xffffff) }
+pub fn answer_down() -> ui.Color { hex(0xcfcfd4) }
+pub fn on_answer() -> ui.Color { hex(0x101014) }   // text on it
+pub fn picked() -> ui.Color { hex(0x55555a) }      // the place you are in, a tool that is on
+pub fn chosen() -> ui.Color { hex(0x3b5f8f) }       // words picked in a field
+pub fn close_over() -> ui.Color { hex(0xc93a34) }
+// The one colour that calls: remarks
+pub fn mark() -> ui.Color { hex(0xffd91a) }
+pub fn mark_edge() -> ui.Color { hex(0x101014) }
+// Directions: x red, y green, z blue
+pub fn axis(i: u64) -> ui.Color { hex([0xe87a76u32,0x6fb877,0x7ba4f5][i%3]) }         // in fields
+pub fn cube_axis(i: u64) -> ui.Color { hex([0xe05252u32,0x5aa75f,0x5b8def][i%3]) }    // at the view cube
+pub fn handle(i: u64) -> u32 { [0xe5484du32,0x3f9b4b,0x3e7bfa,0xffffff][i%4] }        // on the stage
+// The view cube's sides, from away from the light to straight on
+pub fn cube_side(lit: f32) -> ui.Color { ui.Color.mix_srgb(hex(0x3a3a3d),hex(0x8a8a90),lit) }
+pub fn cube_line() -> ui.Color { hex(0x101012) }
+pub fn cube_over() -> ui.Color { hex(0xf0f0f2) }
+
+/// White laid over a ground: under the pointer, held down, or as the light edge.
+pub fn over(ground: ui.Color) -> ui.Color { ui.Color.over_srgb(ground,hex(0xffffff),0.078) }
+pub fn down(ground: ui.Color) -> ui.Color { ui.Color.over_srgb(ground,hex(0xffffff),0.141) }
+pub fn edge(ground: ui.Color) -> ui.Color { ui.Color.over_srgb(ground,hex(0xffffff),0.071) }
+/// `top` at `share` over `ground`, the way a browser mixes them.
+pub fn part(ground: ui.Color,top: ui.Color,share: f32) -> ui.Color { ui.Color.over_srgb(ground,top,share) }
+
+/// Each tool's own colour. It is on the fold of its mark and nowhere else. A tool that has none yet gets grey.
+pub fn tool(name: str) -> ui.Color {
+    hex(match name { "automedia" => 0xe8302cu32, "autoasset" => 0xeba04a, "automocap" => 0x7f55f2, "automusic" => 0x12b5a5, "automodel" => 0xffd91a, _ => 0x9c9ca0 })
+}
+
+/// Sizes, in points.
+namespace auto.look.size
+// The window
+pub const BAR: f32 = 44.0
+pub const LOGO: f32 = 20.0
+pub const WINDOW_BUTTON: f32 = 44.0
+pub const PLACES: f32 = 30.0       // the box round the places
+pub const PLACE: f32 = 26.0
+// What you press
+pub const ANSWER: f32 = 48.0
+pub const ANSWER_ICON: f32 = 46.0  // the square before its words
+pub const BUTTON: f32 = 24.0
+pub const SMALL: f32 = 26.0        // an icon alone: 28 wide, this high
+pub const TOOL: f32 = 36.0
+pub const TOOL_LOW: f32 = 32.0     // in a window up to LOW high
+pub const TOOL_WIDE: f32 = 38.0
+pub const LOW: f32 = 760.0
+// Rows
+pub const ROW: f32 = 24.0          // menus, lists, objects
+pub const PICTURE_ROW: f32 = 34.0  // found things, with a picture
+pub const SCENE_ROW: f32 = 54.0    // a menu row with a picture
+pub const FACT: f32 = 26.0
+pub const HEAD: f32 = 30.0         // the head of a panel or a group
+pub const FIELD: f32 = 26.0        // a search field
+pub const VALUE: f32 = 22.0        // a field in a row
+// What floats or stands beside the work
+pub const PANEL: f32 = 272.0
+pub const PANEL_MIN: f32 = 220.0
+pub const FIND: f32 = 380.0
+pub const FIND_TALL: f32 = 640.0
+pub const NOTE: f32 = 280.0
+pub const SAID: f32 = 244.0
+pub const TIP: f32 = 240.0
+pub const DIALOG: f32 = 380.0
+// Icons
+pub const ICON_ANSWER: f32 = 22.0
+pub const ICON_TOOL: f32 = 20.0
+pub const ICON: f32 = 16.0         // in the bar
+pub const ICON_WAY: f32 = 15.0
+pub const ICON_ROW: f32 = 14.0
+pub const ICON_CHECK: f32 = 13.0
+pub const ICON_TINY: f32 = 12.0
+pub const ICON_MORE: f32 = 11.0    // a menu row that opens another
+// 3D
+pub const CUBE: f32 = 88.0
+pub const CUBE_HALF: f32 = 19.0    // from its middle to a side
+pub const RING: f32 = 26.0         // the ring under the pointer
+// The wall
+pub const STRIP: f32 = 44.0
+pub const TILE: f32 = 160.0
+pub const TILE_MIN: f32 = 84.0
+pub const TILE_MAX: f32 = 280.0
+pub const TICK: f32 = 20.0
+pub const DOT: f32 = 8.0
+pub const GHOST: f32 = 64.0
+
+/// Corners grow with size. An inner corner is the outer one minus the gap between them.
+/// What is docked to the window or to the next row stays straight. Dots are round.
+namespace auto.look.corner
+pub const KEY: f32 = 3.0           // up to 20 high
+pub const TOOL: f32 = 5.0          // buttons, fields, tiles
+pub const BIG: f32 = 8.0           // the answers
+pub const FLOAT: f32 = 8.0         // what floats over the work
+pub fn inside(outer: f32,gap: f32) -> f32 { if outer > gap { outer-gap } else { 0.0 } }
+
+/// Gaps.
+namespace auto.look.gap
+pub const EDGE: f32 = 8.0          // from the window's edge to what stands there, and between groups
+pub const DOCK: f32 = 18.0         // under the answers
+pub const UNDER: f32 = 122.0       // what must stay in sight ends this far above the window's foot: the answers and their line are there
+pub const LINE: f32 = 10.0         // between the line of words and the answers
+pub const ANSWERS: f32 = 6.0
+pub const ROW: f32 = 10.0          // left and right in a row
+pub const MENU: f32 = 4.0          // round a menu's rows
+pub const TIP: f32 = 8.0
+pub const NOTE: f32 = 12.0
+
+/// Type: Instrument Sans in three weights. A size always comes with its line.
+namespace auto.look.type
+@derive(Copy) pub struct Type { face: u8, size: f32, line: f32 }
+pub const BODY: Type = Type { face: 16, size: 12.0, line: 16.0 }
+pub const SMALL: Type = Type { face: 16, size: 11.0, line: 14.0 }     // the second line of a thing
+pub const KEY: Type = Type { face: 16, size: 11.0, line: 16.0 }       // a shortcut
+pub const TINY: Type = Type { face: 16, size: 10.5, line: 13.0 }      // under a small picture
+pub const CAPTION: Type = Type { face: 16, size: 11.5, line: 14.0 }   // under a picture
+pub const PLAIN: Type = Type { face: 16, size: 11.5, line: 15.0 }     // running text in a list
+pub const NOTE: Type = Type { face: 16, size: 13.0, line: 18.0 }      // words you read or write
+pub const SAID: Type = Type { face: 16, size: 13.0, line: 17.0 }
+pub const TOLD: Type = Type { face: 16, size: 13.0, line: 20.0 }      // what just happened
+pub const HINT: Type = Type { face: 16, size: 14.0, line: 20.0 }      // what to do here
+pub const STRONG: Type = Type { face: 17, size: 12.0, line: 16.0 }
+pub const HEAD: Type = Type { face: 17, size: 11.0, line: 16.0 }      // over a part of a list
+pub const NAME: Type = Type { face: 16, size: 12.5, line: 16.0 }      // beside the name in the bar
+pub const BAR: Type = Type { face: 17, size: 12.5, line: 16.0 }       // Menu, places, the name
+pub const TOOL: Type = Type { face: 17, size: 13.0, line: 14.0 }
+pub const ANSWER: Type = Type { face: 17, size: 15.0, line: 16.0 }
+pub const MARK: Type = Type { face: 18, size: 11.0, line: 18.0 }      // a remark's number
+pub const MARK_BIG: Type = Type { face: 18, size: 12.0, line: 18.0 }  // the same on a remark's box
+pub const CUBE: Type = Type { face: 17, size: 9.5, line: 12.0 }
+pub const AXIS: Type = Type { face: 17, size: 8.0, line: 10.0 }
+
+/// Shadows. Only what floats has one.
+namespace auto.look.shade
+@derive(Copy) pub struct Shade { down: f32, blur: f32, dark: f32 }
+pub const FLOAT: Shade = Shade { down: 6.0, blur: 20.0, dark: 0.6 }   // menus, boxes, search
+pub const ANSWER: Shade = Shade { down: 6.0, blur: 22.0, dark: 0.4 }
+pub const SAID: Shade = Shade { down: 3.0, blur: 12.0, dark: 0.333 }
+pub const TIP: Shade = Shade { down: 4.0, blur: 14.0, dark: 0.533 }
+
+/// Movement, in milliseconds. Everything else changes at once.
+namespace auto.look.time
+pub const TURN: u64 = 220          // to another view, easing out
+pub const TURN_SCENE: u64 = 260
+pub const TIP: u64 = 650           // before the first tip
+pub const TIP_NEXT: u64 = 60       // before the next one
+pub const TIP_WARM: u64 = 250      // how long "the next one" lasts
+pub const TOLD: u64 = 7000         // how long a line of news stays
+pub const WINK: u64 = 1600         // the agent's light, in two steps

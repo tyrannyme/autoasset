@@ -1,0 +1,16 @@
+namespace auto.look
+test "every way a key is written leads to that key" {
+    for (s,want) in [("A",ui.KeyIn.Char { ch: 'a' }),("F2",.F { n: 2 }),("Esc",.Escape),("↵",.Enter),("←",.Left),("Del",.Delete),("Home",.Home),("Space",.Space)] {
+        let .Some((k,_)) = key_of(s) else { assert false; return }
+        assert k == want; assert is_key(s,want,ui.Mods {})
+    }
+    assert is_key("Ctrl K",.Char { ch: 'k' },ui.Mods { cmd: true }) && !is_key("Ctrl K",.Char { ch: 'k' },ui.Mods {}) && !is_key("K",.Char { ch: 'k' },ui.Mods { cmd: true })
+}
+test "a slider's ends are its ends" {
+    assert Touch { hand: .Down, x: 0.0, y: 0.0, w: 100.0, h: 16.0, left: 0.0, top: 0.0 }.share() == 0.0
+    assert Touch { hand: .Drag, x: 100.0, y: 0.0, w: 100.0, h: 16.0, left: 0.0, top: 0.0 }.share() == 1.0
+}
+test "a box's own button reaches the tool, and no command at all does nothing" {
+    let k = Look { w: 960.0, h: 600.0 }; assert !k.command(77).off && k.command(0).off
+}
+test "nobody knows where the mouse is before it moves" { let k = Look { w: 960.0, h: 600.0 }; assert k.x < 0.0 && k.y < 0.0 }

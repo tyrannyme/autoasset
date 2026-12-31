@@ -1,0 +1,200 @@
+// Words in several lines, and the box you write them in.
+namespace auto.look
+
+/// Where a text breaks when it is `w` wide: from and to, in bytes, a pair for each line. The
+/// first line begins `indent` further in.
+pub fn breaks<M>(mut v: ui.View<M>, text: str, t: auto.look.type.Type, w: f32, indent: f32 = 0.0) -> Vec<(u64,u64)> {
+    let out: Vec<(u64,u64)> = []; let f = font(t); let n = text.len()
+    let from: u64 = 0; let fit: u64 = 0; let i: u64 = 0
+    loop {
+        // the next word, with the spaces before it
+        let j = i
+        while j < n && text.byte(j) == 32 { j += 1 }
+        while j < n && text.byte(j) != 32 && text.byte(j) != 10 { j += 1; if j < n && j > 1 && text.byte(j-1) == 45 && of_word(text.byte(j-2)) && of_word(text.byte(j)) { break } }
+        if j > i && fit > from && v.measure_text(text[from..j],f) > (if out.len() == 0 { w-indent } else { w })+0.01 {
+            out.push((from,fit)); from = fit
+            while from < n && text.byte(from) == 32 { from += 1 }
+            i = from; fit = from; continue
+        }
+        fit = j
+        if j >= n { out.push((from,n)); return out }
+        if text.byte(j) == 10 { out.push((from,j)); from = j+1; fit = from; i = from; continue }
+        i = j
+    }
+}
+// A line may end after the - of knee-bump and of P2-2026, but not in front of a -5.
+fn of_word(b: u8) -> bool { b >= 48 && b <= 57 || b >= 65 && b <= 90 || b >= 97 && b <= 122 }
+/// The start of a text that fits in `w`, with three dots if some is missing.
+pub fn cut<M>(mut v: ui.View<M>, text: str, t: auto.look.type.Type, w: f32) -> str {
+    let f = font(t)
+    if v.measure_text(text,f) <= w+0.01 { return text.clone() }
+    dots(mut v,text,t,w)
+}
+fn dots<M>(mut v: ui.View<M>, text: str, t: auto.look.type.Type, w: f32) -> str {
+    let f = font(t); let whole = "${text.trim_end()}…"
+    if v.measure_text(whole,f) <= w { return whole }
+    // Blood remembers the widths of a thousand strings and guesses the rest. So add up letters first, which it
+    // knows, and measure only the few whole pieces round the end.
+    let n: u64 = 0; let x: f32 = v.measure_text("…",f)
+    while n < text.len() { let q = text.next_grapheme(n); x += v.measure_text(text[n..q],f); if x > w+6.0 { break }; n = q }
+    if n < text.len() { n = text.next_grapheme(n) }
+    while n > 0 {
+        n = text.prev_grapheme(n)
+        let s = "${text[0..n].trim_end()}…"
+        if v.measure_text(s,f) <= w { return s }
+    }
+    "…"
+}
+/// Words in as many lines as they need, or `most`. Says how high they are.
+pub fn lines<M>(mut v: ui.View<M>, key: str, text: str, t: auto.look.type.Type, c: ui.Color, w: f32, most: u64, indent: f32 = 0.0) -> f32 {
+    let at = breaks(mut v,text,t,w,indent); let n = if most > 0 && at.len() > most { most } else { at.len() }
+    let h = n.to_f32()*t.line
+    v.stack(key,ui.Box.fixed(w,h)) { mut v =>
+        for i in 0..n {
+            let (a,b) = at[i]
+            let s = if i+1 == n && n < at.len() { dots(mut v,text[a..b],t,w) } else { text[a..b].clone() }
+            paint_words(mut v,s,t,c,if i == 0 { indent } else { 0.0 },i.to_f32()*t.line,w)
+        }
+    }
+    h
+}
+
+/// What someone writes in a box of several lines, and where they are in it.
+pub struct Text {
+    pub text: str = ""
+    at: u64 = 0
+    other: u64 = 0                   // the other end of what is picked
+    back: Vec<(str,u64)> = []
+    forth: Vec<(str,u64)> = []
+    typed: bool = false
+    top: u64 = 0                     // the first line in view
+    loose: bool = false              // the wheel took it away from where they are
+    tall: f32 = 0.0                  // how high the box was pulled
+}
+pub enum Edit { Put { text: str }, Cut { from: u64, to: u64 }, Go { at: u64, keep: bool }, Undo, Redo, Copy, Taken, Paste, Enter, Top { line: u64, loose: bool }, Tall { h: f32 } }
+pub fn Text.of(s: str) -> Text { Text { text: s.clone(), at: 0, other: 0 } }
+pub fn Text.is_empty(t: Text) -> bool { t.text.trim().len() == 0 }
+fn Text.low(t: Text) -> u64 { if t.at < t.other { t.at } else { t.other } }
+fn Text.high(t: Text) -> u64 { if t.at < t.other { t.other } else { t.at } }
+pub fn Text.picked(t: Text) -> str { t.text[t.low()..t.high()].clone() }
+fn Text.put(mut t: Text, from: u64, to: u64, s: str, typed: bool) {
+    if !typed || !t.typed || s == " " { t.back.push((t.text.clone(),t.at)); if t.back.len() > 200 { t.back = t.back.slice(100,t.back.len()) } }
+    t.typed = typed; t.forth.clear()
+    t.text = "${t.text[0..from]}$s${t.text[to..t.text.len()]}"; t.at = from+s.len(); t.other = t.at
+}
+/// Make a change that came with Do.Edit. True when the words changed.
+pub fn Text.edit(mut t: Text, mut k: Look, id: u32, e: Edit) -> bool {
+    if e is .Top { line, loose } { t.top = line; t.loose = loose; return false }
+    if e is .Tall { h } { t.tall = h; return false }
+    k.blink = k.now; t.loose = false
+    match e {
+        .Put { text } => t.put(t.low(),t.high(),text,text.len() <= 4)
+        .Cut { from, to } => { if from == to { return false }; t.put(from,to,"",false) }
+        .Go { at, keep } => { t.at = at; if !keep { t.other = at }; t.typed = false; return false }
+        .Undo => { let (s,at) = try { t.back.pop()? } catch { _ => return false }; t.forth.push((t.text.clone(),t.at)); t.text = s; t.at = at; t.other = at; t.typed = false }
+        .Redo => { let (s,at) = try { t.forth.pop()? } catch { _ => return false }; t.back.push((t.text.clone(),t.at)); t.text = s; t.at = at; t.other = at; t.typed = false }
+        .Copy => { let s = t.picked(); if s.len() > 0 { k.want.push(.Copy { text: s }) }; return false }
+        .Taken => { let s = t.picked(); if s.len() == 0 { return false }; k.want.push(.Copy { text: s }); t.put(t.low(),t.high(),"",false) }
+        .Paste => { k.want.push(.Paste { id }); return false }
+        _ => return false
+    }
+    true
+}
+fn spot(stops: Vec<Vec<(u64,f32)>>, x: f32, line: f32) -> u64 {
+    if stops.len() == 0 { return 0 }
+    let i = if line > 0.0 { std.num.min<u64>(stops.len()-1,line.to_u64()) } else { 0 }; let l = stops[i]
+    for j in 1..l.len() { if x < (l[j-1].1+l[j].1)*0.5 { return l[j-1].0 } }
+    l[l.len()-1].0
+}
+/// The box itself. It grows with its words between `least` and `most` lines. Enter sends
+/// Edit.Enter when `send` is set, and Shift Enter makes a new line; without it Enter does.
+pub fn area(mut v: ui.View<Do>, k: Look, key: str, id: u32, t: Text, hint: str, f: auto.look.type.Type, w: f32, least: u64, most: u64, send: bool, fixed: bool = false) {
+    let me = v.scope_id().child(key); let on = k.focus == me
+    let at = breaks(mut v,t.text,f,w); let n = at.len()
+    let show = if fixed { most } else if n < least { least } else if n > most { most } else { n }
+    let here: u64 = 0
+    for i in 0..n { if at[i].0 <= t.at { here = i } }
+    let last = if n > show { n-show } else { 0 }; let skip = std.num.min<u64>(last,t.top)
+    if !t.loose { if here < skip { skip = here } else if here >= skip+show { skip = here+1-show } }
+    let ft = font(f); let more: u64 = if fixed { 1 } else { 0 }
+    v.stack(key,ui.Box.fixed(w,show.to_f32()*f.line)) { mut v =>
+        if t.text.len() == 0 { paint_words(mut v,hint,f,auto.look.color.dim(),0.0,0.0,w) }
+        for i in skip..n {
+            if i-skip >= show+more { break }
+            let (a,b) = at[i]; let y = (i-skip).to_f32()*f.line
+            if on && t.low() < t.high() && t.low() <= b && t.high() > a {
+                let p = if t.low() > a { t.low() } else { a }; let q = if t.high() < b { t.high() } else { b }
+                let x0 = v.measure_text(t.text[a..p],ft); let x1 = v.measure_text(t.text[a..q],ft)
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x0,y,x1-x0+(if t.high() > b { 4.0 } else { 0.0 }),f.line), fill: auto.look.color.chosen() })
+            }
+        }
+        for i in skip..n {
+            if i-skip >= show+more { break }
+            let (a,b) = at[i]; let y = (i-skip).to_f32()*f.line
+            paint_words(mut v,t.text[a..b],f,auto.look.color.text(),0.0,y,w+2.0)
+            if on && i == here && ((k.now-k.blink)/530000000)%2 == 0 {
+                let x = v.measure_text(t.text[a..t.at],ft)
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(std.f32.floor(x),y+(f.line-f.size-3.0)*0.5,1.0,f.size+3.0), fill: auto.look.color.text() })
+            }
+        }
+    }
+    // where each letter of the lines in view stands
+    let stops: Vec<Vec<(u64,f32)>> = []
+    for i in skip..n {
+        if i-skip >= show { break }
+        let (a,b) = at[i]; let l: Vec<(u64,f32)> = [(a,0.0f32)]; let p = a; let x: f32 = 0.0
+        while p < b { let q = t.text.next_grapheme(p); x += v.measure_text(t.text[p..q],ft); l.push((q,x)); p = q }
+        let whole = v.measure_text(t.text[a..b],ft)
+        if x > 0.0 { for j in 0..l.len() { l[j] = (l[j].0,l[j].1*whole/x) } }
+        stops.push(move l)
+    }
+    let col = v.measure_text(t.text[at[here].0..t.at],ft); let held = k.held
+    v.on_input(|move e| {
+        let shift = e.mods.shift; let ctrl = e.mods.cmd || e.mods.ctrl
+        match move e.kind {
+            .Focus => .Send(Do.Base { act: .Writing { id: me, on: true } })
+            .Blur => .Send(Do.Base { act: .Writing { id: me, on: false } })
+            .Down { button: _, clicks } => {
+                let p = spot(stops,e.x,e.y/f.line)
+                if clicks >= 2 { let (_,b) = ui.edit_run(t.text,0,t.text.len(),p); .Send(Do.Edit { id, edit: .Go { at: b, keep: false } }) }
+                else { .Send(Do.Edit { id, edit: .Go { at: p, keep: shift } }) }
+            }
+            .Leave => .Send(Do.Base { act: .Cursor { id: ui.NO_KEY, to: .Default } })
+            .Move => if k.cursor_of != me { .Send(Do.Base { act: .Cursor { id: me, to: .Text } }) } else if held { .Send(Do.Edit { id, edit: .Go { at: spot(stops,e.x,e.y/f.line), keep: true } }) } else { .Pass }
+            .Wheel { dx: _, dy, precise: _ } => { let to = std.num.max<f32>(0.0,std.num.min<f32>(last.to_f32(),skip.to_f32()+std.f32.round(dy/40.0))).to_u64(); if to == skip { .Pass } else { .Send(Do.Edit { id, edit: .Top { line: to, loose: true } }) } }
+            .Text { text } => .Send(Do.Edit { id, edit: .Put { text } })
+            .Key { key, repeat: _ } => {
+                let some = t.low() < t.high(); let unit: ui.CaretUnit = if ctrl { .Word } else { .Grapheme }
+                let before = ui.edit_step(t.text,0,t.text.len(),t.at,false,unit); let after = ui.edit_step(t.text,0,t.text.len(),t.at,true,unit)
+                let (a,b) = at[here]
+                let ed: Edit = match key {
+                    .Space => .Put { text: " " }
+                    .Enter => if send && !shift { .Enter } else { .Put { text: "\n" } }
+                    .Backspace => if some { .Cut { from: t.low(), to: t.high() } } else { .Cut { from: before, to: t.at } }
+                    .Delete => if some { .Cut { from: t.low(), to: t.high() } } else { .Cut { from: t.at, to: after } }
+                    .Left => .Go { at: if some && !shift { t.low() } else { before }, keep: shift }
+                    .Right => .Go { at: if some && !shift { t.high() } else { after }, keep: shift }
+                    .Home => .Go { at: if ctrl { 0 } else { a }, keep: shift }
+                    .End => .Go { at: if ctrl { t.text.len() } else { b }, keep: shift }
+                    .Up =>  .Go { at: if here == 0 { 0 } else { if here == skip { let (p,q) = at[here-1]; std.num.min<u64>(p+t.at-a,q) } else { spot(stops,col,(here-1-skip).to_f32()) } }, keep: shift }
+                    .Down => .Go { at: if here+1 == n { t.text.len() } else { spot(stops,col,(here+1-skip).to_f32()) }, keep: shift }
+                    .Char { ch } => {
+                        if !ctrl { return .Pass }
+                        match lower(ch) {
+                            97 => .Go { at: t.text.len(), keep: true }
+                            99 => .Copy
+                            118 => .Paste
+                            120 => .Taken
+                            121 => .Redo
+                            122 => if shift { .Redo } else { .Undo }
+                            _ => return .Pass
+                        }
+                    }
+                    _ => return .Pass
+                }
+                .Send(Do.Edit { id, edit: ed })
+            }
+            _ => .Pass
+        }
+    })
+}

@@ -1,0 +1,35 @@
+namespace auto.desktop
+pub extern service Desktop {
+    fn drag(host: u64, file: [u8]) -> i32 = "studio_drag"
+    fn take(host: u64, mut out: [u8]) -> i32 = "studio_take"
+    fn portal(save: i32, name: [u8]) -> i32 = "studio_portal"
+    fn result(mut out: [u8]) -> i32 = "studio_result"
+    /// 1 move, 2 bottom-right resize, 3 minimize, 4 maximize/restore, 6 fullscreen.
+    /// 10..17 resize left/right/top/bottom/top-left/top-right/bottom-left/bottom-right.
+    /// 20 reads maximized state. Other requests return 1 if dispatched, 0 if unavailable.
+    fn window(host: u64, action: i32) -> i32 = "studio_window"
+}
+pub fn receive(sh: ui.Window,mut buffer: [u8]) -> Option<str> needs { Desktop } {
+    let n = Desktop.take(sh.host_handle(),mut buffer)
+    if n<=0 { return .None }
+    try { .Some(std.bytes.to_str(buffer[0..n.to_u64()])?) } catch { _ => .None }
+}
+pub fn send(sh: ui.Window, path: str) -> bool needs { Desktop } {
+    let file = ui.engine.shell_bytes(path)
+    Desktop.drag(sh.host_handle(),file.view_of())==1
+}
+
+pub enum Choice { Waiting, Cancelled, Path(str), Failed }
+pub fn choose(save: bool, name: str) -> bool needs { Desktop } {
+    let bytes = ui.engine.shell_bytes(name)
+    Desktop.portal(if save { 1 } else { 0 },bytes.view_of())==1
+}
+pub fn poll(mut bytes: [u8]) -> Choice needs { Desktop } {
+    let n = Desktop.result(mut bytes)
+    if n==0 { return .Waiting }
+    if n== -1 { return .Cancelled }
+    if n<0 { return .Failed }
+    try { .Path(std.bytes.to_str(bytes[0..n.to_u64()])?) } catch { _ => .Failed }
+}
+pub fn copy(sh: ui.Window,text: str) -> bool needs { ui.WindowHost } { sh.clipboard_write(text) }
+pub fn paste(sh: ui.Window) -> Option<str> needs { ui.WindowHost } { sh.clipboard_read() }

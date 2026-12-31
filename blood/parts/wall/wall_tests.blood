@@ -1,0 +1,22 @@
+namespace auto.wall
+fn hung() -> Wall {
+    let s = Wall { size: 100.0, w: 450.0, h: 300.0 }; let n: u64 = 0
+    for (name,many) in [("Waiting",3u64),("Done",6u64)] { let g = Group { name: name.clone(), state: .Waits, tiles: [] }; for _ in 0..many { g.tiles.push(Tile { n, name: "t$n" }); n += 1 }; s.groups.push(move g) }
+    s
+}
+test "a spot leads to the picture under it, across heads and rows" {
+    let s = hung()                                       // four in a row, each 112.5 wide
+    assert s.at(5.0,HEAD-1.0) is .None                   // on a head
+    let .Some((a,x,y)) = s.at(120.0,HEAD+10.0) else { assert false; return }
+    assert a == 1 && x == 7.5 && y == 10.0
+    assert s.at(400.0,HEAD+10.0) is .None                // the empty end of a row
+    let .Some((b,_,_)) = s.at(5.0,HEAD*2.0+112.5*2.0+1.0) else { assert false; return }
+    assert b == 7                                        // the second row of the second group
+}
+test "Shift takes a stretch, Ctrl one more or one less, and what is gone is forgotten" {
+    let s = hung(); s.choose(1,false,false); s.choose(4,true,false)
+    assert s.all_chosen() == [1u64,2,3,4]
+    s.choose(2,false,true); assert s.all_chosen() == [1u64,3,4]
+    s.groups = [s.groups[1].clone()]; s.tidy(); assert s.chosen == [3u64,4] && s.picking
+    s.choose_none(); assert !s.picking
+}

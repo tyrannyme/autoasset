@@ -1,0 +1,8 @@
+Package {
+    name: "auto.look"
+    caps: []
+    deps: [Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }, Dep { name: "auto.desktop", allow_ffi: true }]
+    ffi: .Some { value: Ffi { symbols: ["look_*"]
+        common: Link { c_sources: ["fonts.c"], c_flags: ["-std=gnu23"] }
+    } }
+}

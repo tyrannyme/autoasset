@@ -1,0 +1,70 @@
+--- a/pkg/ui/linux/shell_linux.h
++++ b/pkg/ui/linux/shell_linux.h
+@@ -247,6 +247,9 @@
+     uint8_t           x11_above_mode;     // 0 = default (panel/override-redirect), 1 = off, 2 = on
+     uint8_t           x11_withdraw_state; // 0 = idle, 1 = pending, 2 = show pending
+     bool              x11_mapped;         // non-synthetic MapNotify seen since open or last hide
++    xcb_atom_t        studio_max_h, studio_max_v;
++    bool              studio_maximized;
++    bool              studio_pending_max;
+     bool              x11_acked_full;     // last WM-observed _NET_WM_STATE_FULLSCREEN while mapped
+ 
+     pthread_mutex_t mu;
+--- a/pkg/ui/linux/x11_linux.c
++++ b/pkg/ui/linux/x11_linux.c
+@@ -1295,6 +1295,7 @@
+     }
+     if (r->type == XCB_ATOM_NONE) {
+         free(r);
++        s->studio_maximized = false;
+         x11_observe_fullscreen(s, false);
+         return;
+     }
+@@ -1302,15 +1303,15 @@
+         && r->value_len <= r->length && r->value_len <= X11_NET_WM_STATE_MAX_ATOMS) {
+         const uint8_t *raw = (const uint8_t *)xcb_get_property_value(r);
+         if (r->value_len == 0u || raw) {
+-            bool found = false;
++            bool found = false, horz = false, vert = false;
+             for (uint32_t i = 0u; i < r->value_len; i++) {
+                 xcb_atom_t atom = XCB_ATOM_NONE;
+                 memcpy(&atom, raw + (size_t)i * sizeof(atom), sizeof(atom));
+-                if (atom == s->net_full) {
+-                    found = true;
+-                    break;
+-                }
++                if (atom == s->net_full) found = true;
++                if (atom == s->studio_max_h) horz = true;
++                if (atom == s->studio_max_v) vert = true;
+             }
++            if (!r->bytes_after) s->studio_maximized = horz && vert;
+             if (found || r->bytes_after == 0u) x11_observe_fullscreen(s, found);
+         }
+     }
+@@ -1401,6 +1402,8 @@
+     }
+     s->wm_protocols = intern(s->xcb, "WM_PROTOCOLS");
+     s->wm_delete = intern(s->xcb, "WM_DELETE_WINDOW");
++    s->studio_max_h = intern(s->xcb, "_NET_WM_STATE_MAXIMIZED_HORZ");
++    s->studio_max_v = intern(s->xcb, "_NET_WM_STATE_MAXIMIZED_VERT");
+     s->net_state = intern(s->xcb, "_NET_WM_STATE");
+     s->net_full = intern(s->xcb, "_NET_WM_STATE_FULLSCREEN");
+     s->net_above = intern(s->xcb, "_NET_WM_STATE_ABOVE");
+@@ -1490,6 +1493,9 @@
+     while ((ev = xcb_poll_for_event(s->xcb)) != NULL) {
+         uint8_t type = ev->response_type & 0x7Fu;
+         bool synthetic = (ev->response_type & 0x80u) != 0u;
++        extern void studio_x11_event(uint32_t, const void *) __attribute__((weak));
++        if (studio_x11_event && (type == XCB_CLIENT_MESSAGE || type == XCB_SELECTION_NOTIFY))
++            studio_x11_event(s->xwin,ev);
+         if (type == XCB_CLIENT_MESSAGE) {
+             const xcb_client_message_event_t *cm = (const xcb_client_message_event_t *)ev;
+             if (s->wm_protocols != XCB_ATOM_NONE && s->wm_delete != XCB_ATOM_NONE
+@@ -1629,6 +1635,7 @@
+                        && s->net_state != XCB_ATOM_NONE && s->net_full != XCB_ATOM_NONE
+                        && pn->window == s->xwin && pn->atom == s->net_state) {
+                 if (pn->state == XCB_PROPERTY_DELETE) {
++                    s->studio_maximized = false;
+                     x11_observe_fullscreen(s, false);
+                 } else if (pn->state == XCB_PROPERTY_NEW_VALUE) {
+                     x11_sync_net_wm_state(s);

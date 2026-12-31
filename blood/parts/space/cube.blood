@@ -1,0 +1,144 @@
+// The cube in the corner: it shows how you look at the work. A click on a side turns the view there.
+namespace auto.space
+
+// The letters of the axes reach out past the cube's own square, by this much at each side.
+const OUT: f32 = 20.0
+const MID: f32 = 64.0
+
+pub fn name(s: auto.stage.Side) -> str { match s { .Corner => "Corner", .Front => "Front", .Right => "Side", .Top => "Top", .Back => "Back", .Left => "Left", .Bottom => "Bottom" } }
+struct Plane { side: auto.stage.Side, word: u64, face: auto.stage.V3, right: auto.stage.V3, up: auto.stage.V3 }
+fn plane(side: auto.stage.Side, word: u64, face: (f32,f32,f32), right: (f32,f32,f32), up: (f32,f32,f32)) -> Plane {
+    Plane { side, word, face: auto.stage.v3(face.0,face.1,face.2), right: auto.stage.v3(right.0,right.1,right.2), up: auto.stage.v3(up.0,up.1,up.2) }
+}
+fn planes() -> [Plane; 6] {
+    [plane(.Front,0,(0.0,0.0,1.0),(1.0,0.0,0.0),(0.0,1.0,0.0))
+     plane(.Back,3,(0.0,0.0,-1.0),(-1.0,0.0,0.0),(0.0,1.0,0.0))
+     plane(.Right,1,(1.0,0.0,0.0),(0.0,0.0,-1.0),(0.0,1.0,0.0))
+     plane(.Left,4,(-1.0,0.0,0.0),(0.0,0.0,1.0),(0.0,1.0,0.0))
+     plane(.Top,2,(0.0,1.0,0.0),(1.0,0.0,0.0),(0.0,0.0,-1.0))
+     plane(.Bottom,5,(0.0,-1.0,0.0),(1.0,0.0,0.0),(0.0,0.0,1.0))]
+}
+fn corners(c: auto.stage.V3, r: auto.stage.V3, u: auto.stage.V3) -> Vec<(f32,f32)> {
+    let S = auto.look.size.CUBE_HALF; let out: Vec<(f32,f32)> = []
+    for (a,b) in [(-1.0f32,-1.0f32),(1.0,-1.0),(1.0,1.0),(-1.0,1.0)] { out.push(((c.x+r.x*a+u.x*b)*S+MID,MID-(c.y+r.y*a+u.y*b)*S)) }
+    out
+}
+fn holds(p: Vec<(f32,f32)>, x: f32, y: f32) -> bool {
+    let some = false; let other = false
+    for i in 0..p.len() { let a = p[i]; let b = p[(i+1)%p.len()]; if (b.0-a.0)*(y-a.1)-(b.1-a.1)*(x-a.0) > 0.0 { some = true } else { other = true } }
+    !(some && other)
+}
+fn Space.cube_side(s: Space, x: f32, y: f32) -> Option<auto.stage.Side> {
+    let m = s.cam.view()
+    for f in planes() { let c = auto.stage.turned(m,f.face); if c.z > 0.02 && holds(corners(c,auto.stage.turned(m,f.right),auto.stage.turned(m,f.up)),x+OUT,y+OUT) { return .Some(f.side) } }
+    .None
+}
+/// The mouse on the cube. A side: go there.
+pub fn Space.touch_cube(mut s: Space, t: auto.look.Touch) -> Option<auto.stage.Side> {
+    match t.hand {
+        .Leave => { s.cube_over = .None; .None }
+        .Up => { let to = s.cube_side(t.x,t.y); if t.right || t.middle { .None } else { to } }
+        _ => { s.cube_over = s.cube_side(t.x,t.y); .None }
+    }
+}
+pub fn cube(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, id: u32, s: Space) {
+    let d = auto.look.size.CUBE
+    v.col(key,ui.Box { w: .Fixed(d), h: .Fixed(d), align: .Center, justify: .Center }) { mut v => if !s.cube_picture.is_none() { v.image("picture",ui.Size { w: d+OUT*2.0, h: d+OUT*2.0 },s.cube_picture) } }
+    auto.look.touched(mut v,k,id)
+}
+fn Space.draw_cube(mut s: Space, mut sh: ui.Window) -> bool needs { ui.WindowHost } {
+    let d = s.cam.eye.minus(s.cam.at).unit(); let over: f32 = 0.0
+    for f in planes() { if s.cube_over == .Some(f.side) { over = f.word.to_f32()+1.0 } }
+    let now = [d.x,d.y,d.z,over*10.0+s.scale]
+    if now == s.cube_sig && !s.cube_picture.is_none() { return false }
+    s.cube_sig = now
+    let n = std.f32.round((auto.look.size.CUBE+OUT*2.0)*s.scale).to_u64(); let p = Sheet { n, k: s.scale, dots: Vec.filled(n*n*4,0.0f32) }
+    let m = s.cam.view(); let S = auto.look.size.CUBE_HALF; let o = auto.stage.turned(m,auto.stage.v3(-1.0,-1.0,-1.0))
+    let along = [auto.stage.v3(1.0,0.0,0.0),auto.stage.v3(0.0,1.0,0.0),auto.stage.v3(0.0,0.0,1.0)]
+    for i in 0..3 {
+        let a = auto.stage.turned(m,along[i]); let c = auto.look.color.cube_axis(i)
+        let from = (o.x*S+MID,MID-o.y*S)
+        p.stroke([from,((o.x+a.x*2.7)*S+MID,MID-(o.y+a.y*2.7)*S)],false,1.3,c)
+        p.write(6+i,(8.0,0.0,0.0,8.0,(o.x+a.x*3.0)*S+MID,MID-(o.y+a.y*3.0)*S),c)
+    }
+    for f in planes() {
+        let c = auto.stage.turned(m,f.face); let r = auto.stage.turned(m,f.right); let u = auto.stage.turned(m,f.up)
+        if c.z <= 0.02 { continue }
+        let on = s.cube_over == .Some(f.side); let q = corners(c,r,u)
+        p.fill([q.clone()],if on { auto.look.color.cube_over() } else { auto.look.color.cube_side(if f.side is .Top { 1.0 } else { 0.35+c.z*0.5 }) })
+        p.stroke(q,true,1.0,auto.look.color.cube_line())
+        let z = auto.look.type.CUBE.size
+        p.write(f.word,(r.x*z,-(r.y*z),-(u.x*z),u.y*z,c.x*S+MID,MID-c.y*S),if on { auto.look.color.on_answer() } else { auto.look.color.answer_over() })
+    }
+    s.cube_picture = sh.replace_image(s.cube_picture,p.bytes(),n,n)
+    true
+}
+
+// A small sheet that shapes with soft edges are drawn on, the way a browser would.
+struct Sheet { n: u64, k: f32, dots: Vec<f32> }
+fn Sheet.put(mut p: Sheet, i: u64, c: (f32,f32,f32), a: f32) {
+    if a <= 0.0 { return }
+    let q = i*4; let b = 1.0-a
+    p.dots[q] = c.0*a+p.dots[q]*b; p.dots[q+1] = c.1*a+p.dots[q+1]*b; p.dots[q+2] = c.2*a+p.dots[q+2]*b; p.dots[q+3] = a+p.dots[q+3]*b
+}
+fn web(c: ui.Color) -> (f32,f32,f32) { (ui.linear_to_srgb_u8(c.r).to_f32()/255.0,ui.linear_to_srgb_u8(c.g).to_f32()/255.0,ui.linear_to_srgb_u8(c.b).to_f32()/255.0) }
+fn Sheet.stroke(mut p: Sheet, l: Vec<(f32,f32)>, shut: bool, wide: f32, ink: ui.Color) {
+    let c = web(ink); let b = box_of(l); let m = wide+1.0; let last = (p.n-1).to_f32()
+    let x0 = std.num.max<f32>(0.0,(b.x-m)*p.k).to_u64(); let y0 = std.num.max<f32>(0.0,(b.y-m)*p.k).to_u64()
+    let x1 = std.num.min<f32>(last,(b.x+b.w+m)*p.k).to_u64(); let y1 = std.num.min<f32>(last,(b.y+b.h+m)*p.k).to_u64()
+    for y in y0..y1+1 { for x in x0..x1+1 {
+        let px = (x.to_f32()+0.5)/p.k; let py = (y.to_f32()+0.5)/p.k; let d: f32 = 999.0
+        for i in 0..(if shut { l.len() } else { l.len()-1 }) {
+            let a = l[i]; let e = l[(i+1)%l.len()]; let ex = e.0-a.0; let ey = e.1-a.1; let t = ((px-a.0)*ex+(py-a.1)*ey)/std.num.max<f32>(0.0001,ex*ex+ey*ey)
+            t = std.num.max<f32>(0.0,std.num.min<f32>(1.0,t)); d = std.num.min<f32>(d,std.f32.hypot(px-a.0-ex*t,py-a.1-ey*t))
+        }
+        p.put(y*p.n+x,c,std.num.max<f32>(0.0,std.num.min<f32>(1.0,(wide*0.5-d)*p.k+0.5)))
+    } }
+}
+// Outlines filled where they wind: eight lines to a row of dots, exact along each.
+fn Sheet.fill(mut p: Sheet, all: Vec<Vec<(f32,f32)>>, ink: ui.Color) {
+    let c = web(ink); let row = Vec.filled(p.n,0.0f32); let wide = p.n.to_f32()
+    let y0 = wide; let y1: f32 = 0.0
+    for l in all { for (_,y) in l { y0 = std.num.min<f32>(y0,y*p.k); y1 = std.num.max<f32>(y1,y*p.k) } }
+    if y1 <= 0.0 || y0 >= wide { return }
+    for y in std.num.max<f32>(0.0,y0).to_u64()..std.num.min<f32>(wide-1.0,y1).to_u64()+1 {
+        for i in 0..p.n { row[i] = 0.0 }
+        for e in 0..8u64 {
+            let at = (y.to_f32()+(e.to_f32()+0.5)/8.0)/p.k; let cuts: Vec<(f32,f32)> = []
+            for l in all { for i in 0..l.len() {
+                let a = l[i]; let b = l[(i+1)%l.len()]
+                if (a.1 <= at) == (b.1 <= at) { continue }
+                cuts.push(((a.0+(at-a.1)/(b.1-a.1)*(b.0-a.0))*p.k,if b.1 > a.1 { 1.0 } else { -1.0 }))
+            } }
+            for i in 1..cuts.len() { let j = i; while j > 0 && cuts[j].0 < cuts[j-1].0 { let t = cuts[j]; cuts[j] = cuts[j-1]; cuts[j-1] = t; j -= 1 } }
+            let wind: f32 = 0.0
+            for i in 0..cuts.len() {
+                if wind != 0.0 {
+                    let a = std.num.max<f32>(0.0,cuts[i-1].0); let b = std.num.min<f32>(wide,cuts[i].0)
+                    if b > a { for x in a.to_u64()..std.num.min<u64>(p.n-1,b.to_u64())+1 { let q = std.num.min<f32>(b,x.to_f32()+1.0)-std.num.max<f32>(a,x.to_f32()); if q > 0.0 { row[x] += q/8.0 } } }
+                }
+                wind += cuts[i].1
+            }
+        }
+        for x in 0..p.n { if row[x] > 0.0 { p.put(y*p.n+x,c,std.num.min<f32>(1.0,row[x])) } }
+    }
+}
+// A word of letters.blood through a matrix, as a, b, c, d, x, y.
+fn Sheet.write(mut p: Sheet, word: u64, m: (f32,f32,f32,f32,f32,f32), ink: ui.Color) {
+    let i = LETTERS_FROM[word]; let all: Vec<Vec<(f32,f32)>> = []
+    while i < LETTERS_FROM[word+1] {
+        let n = LETTERS[i].to_u64(); i += 1; let l: Vec<(f32,f32)> = []
+        for j in 0..n { let x = LETTERS[i+j*2].to_f32()/1000.0; let y = LETTERS[i+j*2+1].to_f32()/1000.0; l.push((m.0*x+m.2*y+m.4,m.1*x+m.3*y+m.5)) }
+        i += n*2; all.push(move l)
+    }
+    p.fill(all,ink)
+}
+fn Sheet.bytes(p: Sheet) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(p.dots.len())
+    for i in 0..p.n*p.n {
+        let a = p.dots[i*4+3]
+        for j in 0..3u64 { out.push(if a > 0.0 { std.f32.round(std.num.min<f32>(1.0,p.dots[i*4+j]/a)*255.0).to_u8() } else { 0 }) }
+        out.push(std.f32.round(std.num.min<f32>(1.0,a)*255.0).to_u8())
+    }
+    out
+}

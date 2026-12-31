@@ -1,0 +1,345 @@
+// The handles of the 3D set: what is chosen gets arrows, rings or blocks to move, turn and size
+// it by, and can be pulled along the ground without any of them.
+namespace auto.space
+
+@derive(Copy, Eq) pub enum Tool { Pick, Move, Turn, Size }
+/// Where something stands, in numbers a person reads. Turns are in degrees about X, Y and Z.
+@derive(Copy) pub struct Numbers { pub at: auto.stage.V3, pub turn: auto.stage.V3, pub size: f32 }
+
+// Which handle: X 1, Y 2, Z 4, and the ring round all of them 8. Two together make a plane.
+struct Part { which: u32, mesh: u64, reach: u64 }
+struct Grip {
+    meshes: Vec<auto.stage.Mesh> = []
+    reach: Vec<auto.stage.Mesh> = []     // wider ones, that the mouse feels
+    part: u32 = 0                        // under the mouse
+    held: bool = false
+    slides: bool = false                 // along the ground
+    start: auto.stage.V3 = auto.stage.V3 {}
+    pivot: [f32; 16] = [1.0,0.0,0.0,0.0, 0.0,1.0,0.0,0.0, 0.0,0.0,1.0,0.0, 0.0,0.0,0.0,1.0]
+    now: [f32; 16] = [1.0,0.0,0.0,0.0, 0.0,1.0,0.0,0.0, 0.0,0.0,1.0,0.0, 0.0,0.0,0.0,1.0]
+    which: Vec<u64> = []
+    was: Vec<[f32; 16]> = []
+    many: u64 = 0                        // how many things stood there when it was taken
+    tool: Tool = .Pick
+}
+const NEAR: f32 = 0.95           // how big the handles are on the stage
+
+// ---- small matrices
+fn col(m: [f32; 16], i: u64) -> auto.stage.V3 { auto.stage.v3(m[i*4],m[i*4+1],m[i*4+2]) }
+fn cols(a: auto.stage.V3, b: auto.stage.V3, c: auto.stage.V3, p: auto.stage.V3) -> [f32; 16] { [a.x,a.y,a.z,0.0, b.x,b.y,b.z,0.0, c.x,c.y,c.z,0.0, p.x,p.y,p.z,1.0] }
+fn moved(m: [f32; 16], p: auto.stage.V3) -> [f32; 16] { cols(col(m,0),col(m,1),col(m,2),p) }
+fn unit(i: u32) -> auto.stage.V3 { match i { 0 => auto.stage.v3(1.0,0.0,0.0), 1 => auto.stage.v3(0.0,1.0,0.0), _ => auto.stage.v3(0.0,0.0,1.0) } }
+// only its turn, without its size
+fn straight(m: [f32; 16]) -> [f32; 16] { cols(col(m,0).unit(),col(m,1).unit(),col(m,2).unit(),col(m,3)) }
+fn about(axis: auto.stage.V3, angle: f32) -> [f32; 16] {
+    let a = axis.unit(); cols(round(a,angle,unit(0)),round(a,angle,unit(1)),round(a,angle,unit(2)),auto.stage.V3 {})
+}
+fn round(a: auto.stage.V3, angle: f32, p: auto.stage.V3) -> auto.stage.V3 { let (s,c) = std.f32.sin_cos(angle); p.times(c).plus(a.cross(p).times(s)).plus(a.times(a.dot(p)*(1.0-c))) }
+/// The numbers of a place, and the place of numbers.
+pub fn numbers(m: [f32; 16]) -> Numbers {
+    let a = col(m,0).unit(); let b = col(m,1).unit(); let c = col(m,2).unit(); let d = 180.0/std.f32.PI
+    let y = std.f32.asin(std.f32.clamp(c.x,-1.0,1.0))
+    let (x,z) = if std.f32.abs(c.x) < 0.9999999 { (std.f32.atan2(-(c.y),c.z),std.f32.atan2(-(b.x),a.x)) } else { (std.f32.atan2(b.z,b.y),0.0f32) }
+    Numbers { at: col(m,3), turn: auto.stage.v3(x*d,y*d,z*d), size: col(m,0).len() }
+}
+pub fn Numbers.place(n: Numbers) -> [f32; 16] {
+    let r = std.f32.PI/180.0; let m = auto.stage.mul(auto.stage.mul(about(unit(0),n.turn.x*r),about(unit(1),n.turn.y*r)),about(unit(2),n.turn.z*r)); let s = n.size
+    cols(col(m,0).times(s),col(m,1).times(s),col(m,2).times(s),n.at)
+}
+
+// ---- what the handles are made of. Each is made along X; the other two are the same, turned
+struct Clay { corners: Vec<f32> = [], order: Vec<u32> = [] }
+fn Clay.dot(mut c: Clay, p: auto.stage.V3) -> u32 { let n = (c.corners.len()/12).to_u32(); for k in [p.x,p.y,p.z,0.0,1.0,0.0,0.0,0.0,1.0,1.0,1.0,1.0] { c.corners.push(k) }; n }
+fn Clay.four(mut c: Clay, a: u32, b: u32, d: u32, e: u32) { for k in [a,b,d,b,e,d] { c.order.push(k) } }
+// round the X axis: (how far along, how thick)
+fn Clay.tube(mut c: Clay, line: [(f32,f32)], sides: u64) {
+    let first = (c.corners.len()/12).to_u32(); let n = sides.to_u32()+1
+    for (x,r) in line { for i in 0..sides+1 { let (s,k) = std.f32.sin_cos(std.f32.TAU*i.to_f32()/sides.to_f32()); let _ = c.dot(auto.stage.v3(x,k*r,s*r)) } }
+    for j in 0..(line.len()-1).to_u32() { for i in 0..sides.to_u32() { let a = first+j*n+i; c.four(a,a+1,a+n,a+n+1) } }
+}
+fn Clay.block(mut c: Clay, m: auto.stage.V3, s: auto.stage.V3) {
+    let first = (c.corners.len()/12).to_u32()
+    for i in 0..8u32 { let _ = c.dot(auto.stage.v3(m.x+(if i&1 == 0 { -0.5 } else { 0.5 })*s.x,m.y+(if i&2 == 0 { -0.5 } else { 0.5 })*s.y,m.z+(if i&4 == 0 { -0.5 } else { 0.5 })*s.z)) }
+    for (a,b,d,e) in [(0u32,1u32,2u32,3u32),(4,5,6,7),(0,1,4,5),(2,3,6,7),(0,2,4,6),(1,3,5,7)] { c.four(first+a,first+b,first+d,first+e) }
+}
+fn Clay.gem(mut c: Clay, r: f32) {
+    let p = [c.dot(auto.stage.v3(r,0.0,0.0)),c.dot(auto.stage.v3(0.0,r,0.0)),c.dot(auto.stage.v3(0.0,0.0,r)),c.dot(auto.stage.v3(-r,0.0,0.0)),c.dot(auto.stage.v3(0.0,-r,0.0)),c.dot(auto.stage.v3(0.0,0.0,-r))]
+    for x in [0u64,3] { for y in [1u64,4] { for z in [2u64,5] { for k in [p[x],p[y],p[z]] { c.order.push(k) } } } }
+}
+// a ring round X, of which `part` is there, with its middle at +Z
+fn Clay.ring(mut c: Clay, R: f32, r: f32, sides: u64, steps: u64, part: f32) {
+    let first = (c.corners.len()/12).to_u32(); let n = sides.to_u32()+1
+    for j in 0..steps+1 { for i in 0..sides+1 {
+        let (sa,ca) = std.f32.sin_cos((j.to_f32()/steps.to_f32()-0.5)*part*std.f32.TAU); let (s,k) = std.f32.sin_cos(std.f32.TAU*i.to_f32()/sides.to_f32())
+        let q = R+k*r; let _ = c.dot(auto.stage.v3(s*r,sa*q,ca*q))
+    } }
+    for j in 0..steps.to_u32() { for i in 0..sides.to_u32() { let a = first+j*n+i; c.four(a,a+1,a+n,a+n+1) } }
+}
+const ARROW: u64 = 0; const LEAF: u64 = 1; const GEM: u64 = 2; const HALF: u64 = 3; const ROUND: u64 = 4; const WIDE: u64 = 5; const CLUB: u64 = 6; const DIE: u64 = 7
+fn clay(which: u64) -> Clay {
+    let c = Clay {}
+    match which {
+        ARROW => { c.tube([(0.0f32,0.0075f32),(0.5,0.0075)],3); c.tube([(0.5f32,0.0f32),(0.5,0.04),(0.6,0.0)],12); c.tube([(-0.5f32,0.0f32),(-0.5,0.04),(-0.6,0.0)],12) }
+        LEAF => c.block(auto.stage.v3(0.15,0.15,0.0),auto.stage.v3(0.15,0.15,0.01))
+        GEM => c.gem(0.1)
+        HALF => c.ring(0.5,0.0075,3,64,0.5)
+        ROUND => c.ring(0.5,0.0075,3,64,1.0)
+        WIDE => c.ring(0.75,0.0075,3,64,1.0)
+        CLUB => { c.tube([(0.0f32,0.0075f32),(0.5,0.0075)],3); c.block(auto.stage.v3(0.54,0.0,0.0),auto.stage.v3(0.08,0.08,0.08)); c.block(auto.stage.v3(-0.54,0.0,0.0),auto.stage.v3(0.08,0.08,0.08)) }
+        _ => c.block(auto.stage.V3 {},auto.stage.v3(0.1,0.1,0.1))
+    }
+    move c
+}
+const FEEL_ARROW: u64 = 0; const FEEL_LEAF: u64 = 1; const FEEL_GEM: u64 = 2; const FEEL_BALL: u64 = 3; const FEEL_RING: u64 = 4; const FEEL_WIDE: u64 = 5; const FEEL_DIE: u64 = 6
+fn feel(which: u64) -> auto.stage.Mesh {
+    let c = Clay {}
+    match which {
+        FEEL_ARROW => { c.tube([(0.0f32,0.0f32),(0.6,0.2),(0.6,0.0)],4); c.tube([(0.0f32,0.0f32),(-0.6,0.2),(-0.6,0.0)],4) }
+        FEEL_LEAF => c.block(auto.stage.v3(0.15,0.15,0.0),auto.stage.v3(0.2,0.2,0.01))
+        FEEL_GEM => c.gem(0.2)
+        FEEL_BALL => c.tube([(-0.25f32,0.0f32),(-0.18,0.18),(0.0,0.25),(0.18,0.18),(0.25,0.0)],10)
+        FEEL_RING => c.ring(0.5,0.1,4,24,1.0)
+        FEEL_WIDE => c.ring(0.75,0.1,2,24,1.0)
+        _ => c.block(auto.stage.V3 {},auto.stage.v3(0.2,0.2,0.2))
+    }
+    let b = auto.stage.Bounds { lo: auto.stage.v3(-0.9,-0.9,-0.9), hi: auto.stage.v3(0.9,0.9,0.9) }
+    auto.stage.Mesh { id: 0, corners: move c.corners, order: move c.order, points: [], bounds: b }
+}
+fn parts(t: Tool) -> Vec<Part> {
+    match t {
+        .Pick => []
+        .Move => [Part { which: 1, mesh: ARROW, reach: FEEL_ARROW },Part { which: 2, mesh: ARROW, reach: FEEL_ARROW },Part { which: 4, mesh: ARROW, reach: FEEL_ARROW },Part { which: 7, mesh: GEM, reach: FEEL_GEM },Part { which: 3, mesh: LEAF, reach: FEEL_LEAF },Part { which: 6, mesh: LEAF, reach: FEEL_LEAF },Part { which: 5, mesh: LEAF, reach: FEEL_LEAF }]
+        .Turn => [Part { which: 15, mesh: ROUND, reach: FEEL_BALL },Part { which: 1, mesh: HALF, reach: FEEL_RING },Part { which: 2, mesh: HALF, reach: FEEL_RING },Part { which: 4, mesh: HALF, reach: FEEL_RING },Part { which: 8, mesh: WIDE, reach: FEEL_WIDE }]
+        .Size => [Part { which: 1, mesh: CLUB, reach: FEEL_ARROW },Part { which: 2, mesh: CLUB, reach: FEEL_ARROW },Part { which: 4, mesh: CLUB, reach: FEEL_ARROW },Part { which: 3, mesh: LEAF, reach: FEEL_LEAF },Part { which: 6, mesh: LEAF, reach: FEEL_LEAF },Part { which: 5, mesh: LEAF, reach: FEEL_LEAF },Part { which: 7, mesh: DIE, reach: FEEL_DIE }]
+    }
+}
+// from X, or the plane of X and Y, to the part it is
+fn spun(which: u32) -> [f32; 16] {
+    let i: u32 = match which { 2 | 6 => 1, 4 | 5 => 2, _ => 0 }
+    cols(unit(i),unit((i+1)%3),unit((i+2)%3),auto.stage.V3 {})
+}
+fn tone(which: u32) -> u64 { match which { 1 | 6 => 0, 2 | 5 => 1, 4 | 3 => 2, _ => 3 } }
+
+/// What is chosen and may be changed, by where it is in `set.items`.
+pub fn Space.can_move(s: Space) -> Vec<u64> { let l: Vec<u64> = []; for i in s.chosen { if i < s.set.items.len() && !s.fixed.contains(i) { l.push(i) } }; l }
+/// The box round some of the things on the stage.
+pub fn Space.box_of(s: Space, which: Vec<u64>) -> auto.stage.Bounds {
+    let b: Option<auto.stage.Bounds> = .None
+    for i in which { for m in s.meshes { if m.id == s.set.items[i].mesh { let one = m.bounds.moved(s.set.items[i].place); b = if b is .Some(a) { .Some(a.join(one)) } else { .Some(one) } } } }
+    b ?? s.bounds
+}
+// Where the handles stand: on the one thing that is chosen, auto.stage.turned as it is, or in the middle of many.
+fn Space.pivot(s: Space) -> Option<[f32; 16]> {
+    if s.grip.held { return .Some(s.grip.now) }
+    let l = s.can_move(); if s.tool == .Pick || l.len() == 0 { return .None }
+    if l.len() == 1 { return .Some(straight(s.set.items[l[0]].place)) }
+    .Some(moved(auto.stage.still(),s.box_of(l).middle()))
+}
+fn Space.toward(s: Space, p: auto.stage.V3) -> auto.stage.V3 { if s.tall > 0.0 { s.cam.eye.minus(s.cam.at).unit() } else { s.cam.eye.minus(p).unit() } }
+// Every handle that can be seen from here, with its place on the stage.
+fn Space.shown_parts(s: Space) -> Vec<(Part,[f32; 16])> {
+    let out: Vec<(Part,[f32; 16])> = []; let .Some(p) = s.pivot() else { return out }
+    let o = col(p,3); let eye = s.toward(o); let own = s.tool != .Move || s.own
+    let t = if own { moved(p,auto.stage.V3 {}) } else { auto.stage.still() }
+    let big = (if s.tall > 0.0 { s.tall } else { s.cam.eye.minus(o).len()*std.num.min<f32>(1.9*std.f32.tan(s.fov*std.f32.PI/360.0),7.0) })*NEAR/4.0
+    for q in parts(s.tool) {
+        let w = q.which; let m = auto.stage.mul(t,spun(w))
+        if s.tool == .Turn {
+            let axis = if w >= 8 { eye } else { col(m,0) }
+            let face = if w >= 8 { auto.stage.v3(0.0,1.0,0.0) } else { eye }; let z = face.minus(axis.times(axis.dot(face)))
+            z = if z.len() < 0.0001 { col(m,2) } else { z.unit() }
+            m = cols(axis,z.cross(axis),z,auto.stage.V3 {})
+        } else if w == 1 || w == 2 || w == 4 { if std.f32.abs(col(m,0).dot(eye)) > 0.99 { continue } }
+        else if w != 7 { if std.f32.abs(col(m,2).dot(eye)) < 0.2 { continue } }
+        out.push((q,cols(col(m,0).times(big),col(m,1).times(big),col(m,2).times(big),o)))
+    }
+    out
+}
+/// Load the handles once, and lay them, and the outlines, over the work as it stands now.
+fn Space.lay(mut s: Space) needs { auto.stage.Card } {
+    s.set.over.clear(); s.set.picked.clear()
+    for i in s.chosen { if i < s.set.items.len() { s.set.picked.push(auto.stage.Item { a: 1.0, ..s.set.items[i] }) } }
+    if s.beneath is .Some(i) { if i < s.set.items.len() && !s.chosen.contains(i) { s.set.picked.push(auto.stage.Item { a: 0.4, ..s.set.items[i] }) } }
+    if s.tool == .Pick || s.chosen.len() == 0 { return }
+    if s.grip.meshes.len() == 0 {
+        for i in 0..8u64 { let c = clay(i); if auto.stage.load(move c.corners,move c.order) is .Some(m) { s.grip.meshes.push(move m) } else { return } }
+    }
+    let over = s.grip.part
+    for (q,m) in s.shown_parts() {
+        let w = q.which; let lit = over != 0 && (w == over || ((w == 1 || w == 2 || w == 4 || w == 8) && over&w != 0))
+        let c = auto.stage.tint(if lit { auto.look.color.handle(3) } else if w == 15 { 0x787878 } else { auto.look.color.handle(tone(w)) })
+        let a: f32 = if lit { 1.0 } else if w == 7 || w == 8 { 0.25 } else if w == 3 || w == 5 || w == 6 { 0.5 } else { 1.0 }
+        s.set.over.push(auto.stage.Item { mesh: s.grip.meshes[q.mesh].id, place: m, r: c.x, g: c.y, b: c.z, a })
+    }
+}
+// The handle under a spot of the stage, or 0.
+fn Space.part_at(mut s: Space, x: f32, y: f32) -> u32 {
+    if s.tool == .Pick || s.chosen.len() == 0 { return 0 }
+    if s.grip.reach.len() == 0 { for i in 0..7u64 { s.grip.reach.push(feel(i)) } }
+    let r = s.lens().ray(x,y); let far = std.f32.MAX; let best: u32 = 0
+    for (q,m) in s.shown_parts() {
+        let feels = if q.reach == FEEL_BALL { cols(col(m,2),col(m,1),col(m,0),col(m,3)) } else { m }
+        if s.grip.reach[q.reach].hit(feels,r) is .Some(h) { let d = h.at.minus(r.from).len(); if d < far { far = d; best = q.which } }
+    }
+    best
+}
+fn meets(r: auto.stage.Ray, o: auto.stage.V3, n: auto.stage.V3) -> Option<auto.stage.V3> { let d = r.dir.dot(n); if std.f32.abs(d) < 0.000001 { return .None }; let k = o.minus(r.from).dot(n)/d; if k <= 0.0 { .None } else { .Some(r.from.plus(r.dir.times(k))) } }
+// Where the mouse is on the plane a handle moves in.
+fn Space.on_plane(s: Space, x: f32, y: f32) -> Option<auto.stage.V3> {
+    let p = s.grip.pivot; let o = col(p,3); let eye = s.toward(o); let w = s.grip.part; let n = eye
+    if s.tool != .Turn && w != 7 {
+        let t = if s.tool == .Size || s.own { p } else { auto.stage.still() }
+        n = match w { 1 => col(t,0), 2 => col(t,1), 4 => col(t,2), 3 => col(t,2), 6 => col(t,0), _ => col(t,1) }
+        if w == 1 || w == 2 || w == 4 { n = n.cross(eye.cross(n)); if n.len() < 0.000001 { n = eye } }
+    } else if s.tall <= 0.0 { n = s.cam.eye.minus(s.cam.at).unit() }
+    meets(s.lens().ray(x,y),o,n)
+}
+fn Space.take(mut s: Space, start: auto.stage.V3, slides: bool) {
+    let .Some(p) = s.pivot() else { return }
+    s.grip.pivot = p; s.grip.now = p; s.grip.start = start; s.grip.slides = slides; s.grip.which = s.can_move(); s.grip.was.clear()
+    for i in s.grip.which { s.grip.was.push(s.set.items[i].place) }
+    s.grip.held = true; s.grip.many = s.set.items.len(); s.grip.tool = s.tool
+}
+fn step(v: f32, by: f32) -> f32 { std.f32.round(v/by)*by }
+// Pull what is held to where the mouse is.
+fn Space.pull(mut s: Space, x: f32, y: f32, ctrl: bool) {
+    let p = s.grip.pivot; let o = col(p,3); let snap = s.snap != ctrl; let w = s.grip.part; let to = p; let change = auto.stage.still()
+    if s.grip.slides {
+        let .Some(q) = s.lens().ray(x,y).level(s.grip.start.y) else { return }
+        let dx = q.x-s.grip.start.x; let dz = q.z-s.grip.start.z
+        if snap { dx = step(dx,s.step); dz = step(dz,s.step) }
+        to = moved(p,auto.stage.v3(o.x+dx,o.y,o.z+dz)); change = moved(auto.stage.still(),auto.stage.v3(dx,0.0,dz))
+    } else {
+        let .Some(q) = s.on_plane(x,y) else { return }
+        let by = q.minus(s.grip.start)
+        match s.tool {
+            .Move => {
+                let t = if s.own { p } else { auto.stage.still() }; let d = auto.stage.V3 {}
+                for i in 0..3u32 { if w&(1u32 << i) != 0 { let a = col(t,i.to_u64()); let k = by.dot(a); if snap { k = step(o.dot(a)+k,s.step)-o.dot(a) }; d = d.plus(a.times(k)) } }
+                to = moved(p,o.plus(d)); change = moved(auto.stage.still(),d)
+            }
+            .Size => {
+                let a = s.grip.start.minus(o); let b = q.minus(o); let k: f32 = 1.0
+                if w == 7 { k = b.len()/a.len()*(if a.dot(b) < 0.0 { -1.0 } else { 1.0 }) }
+                else { for i in 0..3u32 { if w&(1u32 << i) != 0 { let e = col(p,i.to_u64()); let c = b.dot(e)/a.dot(e); if std.f32.abs(c-1.0) > std.f32.abs(k-1.0) { k = c } } } }
+                if snap { k = step(k,0.25) }
+                k = std.num.max<f32>(0.02,k); change = cols(auto.stage.v3(k,0.0,0.0),auto.stage.v3(0.0,k,0.0),auto.stage.v3(0.0,0.0,k),o.times(1.0-k))
+            }
+            _ => {
+                let eye = s.toward(o); let speed = 20.0/s.cam.eye.minus(o).len(); let axis = eye; let angle: f32 = 0.0
+                if w == 15 { axis = by.cross(eye); if axis.len() < 0.000001 { return }; axis = axis.unit(); angle = by.dot(axis.cross(eye))*speed }
+                else {
+                    let i: u64 = match w { 1 => 0, 2 => 1, _ => 2 }; let t = col(p,i).cross(eye)
+                    if w != 8 && t.len() > 0.000001 { axis = col(p,i); angle = by.dot(t.unit())*speed }
+                    else { let a = s.grip.start.minus(o).unit(); let b = q.minus(o).unit(); angle = std.f32.acos(std.f32.clamp(a.dot(b),-1.0,1.0))*(if b.cross(a).dot(eye) < 0.0 { 1.0 } else { -1.0 }) }
+                }
+                if snap { angle = step(angle,std.f32.PI/12.0) }
+                let m = about(axis,angle); to = moved(auto.stage.mul(m,moved(p,auto.stage.V3 {})),o); change = moved(m,o.minus(auto.stage.turned(m,o)))
+            }
+        }
+    }
+    s.grip.now = to
+    for j in 0..s.grip.which.len() { s.set.items[s.grip.which[j]].place = auto.stage.mul(change,s.grip.was[j]) }
+    s.changed()
+}
+/// What the mouse draws over the stage while it picks and pulls: the box round what it takes in,
+/// and the line a handle runs along.
+pub fn pulling(mut v: ui.View<auto.look.Do>, key: str, s: Space) {
+    if s.drag == .Box && s.far {
+        let x = std.num.min<f32>(s.from.x,s.last.x); let y = std.num.min<f32>(s.from.y,s.last.y); let w = std.f32.abs(s.last.x-s.from.x); let h = std.f32.abs(s.last.y-s.from.y)
+        v.stack(key,ui.Box { h: .Fill }) { mut v =>
+            let r = auto.look.corner.KEY
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x-1.0,y-1.0,w+2.0,h+2.0), fill: ui.Color.clear(), radius: r+1.0, border_w: 1.0, border_color: ui.Color.clear().with_alpha(auto.look.dark(0.533)) })
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x,y,w,h), fill: ui.Color.srgb(255,255,255,0.05), radius: r, border_w: 1.0, border_color: auto.look.color.answer_over() })
+        }
+        return
+    }
+    if s.tool == .Pick || s.tool == .Turn || s.grip.part == 0 || s.grip.slides { return }
+    let .Some(p) = s.pivot() else { return }
+    let l = s.lens(); let base = if s.grip.held { s.grip.pivot } else { p }; let o = col(base,3); let t = if s.tool == .Size || s.own { base } else { auto.stage.still() }
+    v.canvas(key,ui.Size { w: s.w, h: s.h }) { mut c, _t =>
+        for i in 0..3u32 {
+            if s.grip.part&(1u32 << i) == 0 || s.grip.part == 7 { continue }
+            // as far as it can be seen: a line stops where it comes too near the eye
+            let a = col(t,i.to_u64()); let far = s.cam.eye.minus(o).len(); let run: [f32; 2] = [-(far*20.0),far*20.0]
+            if s.tall <= 0.0 { let z = l.pixel(o).z; let dz = l.pixel(o.plus(a)).z-z; let near = far*0.02; if dz > 0.0001 { run[0] = std.num.max<f32>(run[0],(near-z)/dz) } else if dz < -0.0001 { run[1] = std.num.min<f32>(run[1],(near-z)/dz) } }
+            let e = l.pixel(o.plus(a.times(run[0]))); let f = l.pixel(o.plus(a.times(run[1])))
+            c.line(pt((e.x,e.y)),pt((f.x,f.y)),ui.canvas.StrokeStyle { width: 1.0, ink: ui.Color.srgb(255,255,255,0.25) })
+        }
+    }
+}
+
+// ---- the seven numbers of what is chosen
+/// What someone is typing into one of them, until it is a number.
+pub struct Exact { typing: Option<(u32,str)> = .None, from: f32 = 0.0, x: f32 = 0.0 }
+/// One of the numbers of what is chosen: 0 to 2 its place, 3 to 5 its turn, 6 its size. Of
+/// several things it is their middle, no turn, and size 1.
+pub fn Space.number(s: Space, which: u32) -> f32 {
+    let l = s.can_move(); if l.len() == 0 { return 0.0 }
+    let n = if l.len() == 1 { numbers(s.set.items[l[0]].place) } else { Numbers { at: s.box_of(l).middle(), turn: auto.stage.V3 {}, size: 1.0 } }
+    match which { 0 => n.at.x, 1 => n.at.y, 2 => n.at.z, 3 => n.turn.x, 4 => n.turn.y, 5 => n.turn.z, _ => n.size }
+}
+pub fn Space.set_number(mut s: Space, which: u32, to: f32) {
+    let l = s.can_move(); if l.len() == 0 { return }
+    let v = if which == 6 { std.num.max<f32>(0.01,to) } else { to }
+    if l.len() == 1 {
+        let n = numbers(s.set.items[l[0]].place)
+        match which { 0 => n.at.x = v, 1 => n.at.y = v, 2 => n.at.z = v, 3 => n.turn.x = v, 4 => n.turn.y = v, 5 => n.turn.z = v, _ => n.size = v }
+        s.set.items[l[0]].place = n.place()
+    } else {
+        let o = s.box_of(l).middle(); let m = auto.stage.still()
+        if which < 3 { m = moved(m,unit(which).times(v-s.number(which))) }
+        else if which < 6 { m = about(unit(which-3),v*std.f32.PI/180.0); m = moved(m,o.minus(auto.stage.turned(m,o))) }
+        else { m = cols(auto.stage.v3(v,0.0,0.0),auto.stage.v3(0.0,v,0.0),auto.stage.v3(0.0,0.0,v),o.times(1.0-v)) }
+        for i in l { s.set.items[i].place = auto.stage.mul(m,s.set.items[i].place) }
+    }
+    s.changed()
+}
+fn written(v: f32) -> str {
+    let n = std.f32.round(v*1000.0).to_i64(); let a = if n < 0 { -n } else { n }; let part = "${a%1000+1000}"[1..].clone()
+    while part.ends_with("0") { part = part[..part.len()-1].clone() }
+    "${if n < 0 { "-" } else { "" }}${a/1000}${if part.len() > 0 { "." } else { "" }}$part"
+}
+/// Handle Do.Write or Do.Touch of the numbers. `first` is the id of the first of seven. True when
+/// what is chosen changed. For undo, save the places before you call it.
+pub fn Exact.on(mut e: Exact, mut s: Space, first: u32, d: auto.look.Do) -> bool {
+    match d {
+        .Write { id, text } => {
+            if id < first || id > first+6 { return false }
+            e.typing = .Some((id,text.clone())); let v = try { std.num.parse_f64(text.trim())?.to_f32() } catch { _ => return false }
+            s.set_number(id-first,v); true
+        }
+        .Touch { id, touch } => {
+            if id < first || id > first+6 { return false }
+            let w = id-first
+            match touch.hand {
+                .Down => { e.typing = .None; e.from = s.number(w); e.x = touch.x; false }
+                .Drag => {
+                    let v = e.from+(touch.x-e.x)*(if w >= 3 && w < 6 { 1.0 } else { 0.02 })
+                    if s.snap { v = step(v,if w == 6 { 0.25 } else if w >= 3 { 15.0 } else { s.step }) }
+                    s.set_number(w,v); true
+                }
+                _ => false
+            }
+        }
+        _ => false
+    }
+}
+/// The numbers at the foot of a panel `w` wide. `name` says what is chosen.
+pub fn exact(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, first: u32, s: Space, e: Exact, name: str, w: f32) {
+    v.col(key,ui.Box { h: .Hug, pad: ui.Insets { top: 1.0, bottom: 8.0 } }) { mut v =>
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,0.0,w,1.0), fill: auto.look.color.line() })
+        auto.look.head(mut v,k,name,"",w,0); v.spacer("g",.Fixed(1.0),.Fixed(8.0))
+        let each = (w-20.0-38.0-12.0)/3.0
+        for (row,title) in [(0u32,"Place"),(1,"Turn"),(2,"Size")] {
+            v.row("r$row",ui.Box { h: .Fixed(26.0), align: .Center, gap: 4.0, pad: ui.Insets.xy(10.0,2.0) }) { mut v =>
+                v.row("t",ui.Box { w: .Fixed(38.0), h: .Fixed(16.0) }) { mut v => auto.look.words(mut v,"t",title,auto.look.type.BODY,auto.look.color.soft()) }
+                for i in 0..(if row == 2 { 1u32 } else { 3 }) {
+                    let id = first+row*3+i; let me = v.scope_id().child("n$i").child("words"); let text = written(s.number(row*3+i))
+                    if e.typing is .Some((at,t)) { if at == id && k.has_focus(me) { text = t.clone() } }
+                    auto.look.value(mut v,k,"n$i",id,if row == 2 { "×" } else { ["X","Y","Z"][i.to_u64()] },if row == 2 { auto.look.color.soft() } else { auto.look.color.axis(i.to_u64()) },text,each)
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,90 @@
+--- a/pkg/ui/linux/shell_linux.c
++++ b/pkg/ui/linux/shell_linux.c
+@@ -868,6 +868,22 @@
+     key_down_repeat(s, key, false);
+ }
+ 
++// One key let go, as the Windows shell tells it: a named key by its code, any other by the
++// character it has without Shift. Shift, Ctrl and the like come as EV_MODS.
++UI_LINUX_INTERNAL void studio_key_up(LinuxShell *s, uint32_t key) {
++    if (!s->xkb_st || !s->xkb_map) return;
++    int32_t code = named_key_code(xkb_state_key_get_one_sym(s->xkb_st, key));
++    if (code == 0) {
++        const xkb_keysym_t *syms = NULL;
++        xkb_layout_index_t lay = xkb_state_key_get_layout(s->xkb_st, key);
++        if (lay != XKB_LAYOUT_INVALID && xkb_keymap_key_get_syms_by_level(s->xkb_map, key, lay, 0u, &syms) == 1 && syms) {
++            uint32_t ch = xkb_keysym_to_utf32(syms[0]);
++            if (linux_is_chord_scalar(ch)) code = (int32_t)ch;
++        }
++    }
++    if (code != 0) push(s, (HostEvent){ .kind = UI_EV_KEY_UP, .mods = xkb_mods(s->xkb_st), .a = code, .t_ns = mono_ns() });
++}
++
+ #ifdef UI_LINUX_SHELL_UNITY
+ #include "wayland_linux.c"
+ #include "x11_linux.c"
+--- a/pkg/ui/linux/shell_linux.h
++++ b/pkg/ui/linux/shell_linux.h
+@@ -250,6 +250,8 @@
+     xcb_atom_t        studio_max_h, studio_max_v;
+     bool              studio_maximized;
+     bool              studio_pending_max;
++    uint8_t           studio_let;         // X11: a key let go that may still turn out to repeat
++    uint32_t          studio_let_time;
+     bool              x11_acked_full;     // last WM-observed _NET_WM_STATE_FULLSCREEN while mapped
+ 
+     pthread_mutex_t mu;
+@@ -323,6 +325,7 @@
+ UI_LINUX_INTERNAL uint32_t xkb_mods(struct xkb_state *st);
+ UI_LINUX_INTERNAL void     compose_reset(LinuxShell *s);
+ UI_LINUX_INTERNAL void     key_down(LinuxShell *s, uint32_t key);
++UI_LINUX_INTERNAL void     studio_key_up(LinuxShell *s, uint32_t key);
+ UI_LINUX_INTERNAL void     key_down_sym_repeat(LinuxShell *s, xkb_keysym_t sym, uint32_t text_ch, bool is_repeat);
+ UI_LINUX_INTERNAL void     key_down_repeat(LinuxShell *s, uint32_t key, bool is_repeat);
+ #if UI_LINUX_HAS_TEXT_INPUT
+--- a/pkg/ui/linux/wayland_linux.c
++++ b/pkg/ui/linux/wayland_linux.c
+@@ -808,8 +808,9 @@
+             s->rep_key = kc;
+             s->rep_next_ns = mono_ns() + (uint64_t)s->rep_delay_ms * 1000000uLL;
+         }
+-    } else if (s->rep_active && s->rep_key == kc) {
+-        s->rep_active = false;
++    } else {
++        if (s->rep_active && s->rep_key == kc) s->rep_active = false;
++        if (state == WL_KEYBOARD_KEY_STATE_RELEASED) studio_key_up(s, kc);
+     }
+ }
+ static void kbd_mods(void *d, struct wl_keyboard *k, uint32_t ser, uint32_t dep, uint32_t lat, uint32_t lock, uint32_t grp) {
+--- a/pkg/ui/linux/x11_linux.c
++++ b/pkg/ui/linux/x11_linux.c
+@@ -1493,6 +1493,13 @@
+     while ((ev = xcb_poll_for_event(s->xcb)) != NULL) {
+         uint8_t type = ev->response_type & 0x7Fu;
+         bool synthetic = (ev->response_type & 0x80u) != 0u;
++        // A key that repeats comes as let go and pressed in one moment. Only the real end is told.
++        if (s->studio_let != 0u) {
++            const xcb_key_press_event_t *next = (const xcb_key_press_event_t *)ev;
++            uint32_t let = s->studio_let;
++            s->studio_let = 0u;
++            if (type != XCB_KEY_PRESS || next->detail != let || next->time != s->studio_let_time) studio_key_up(s, let);
++        }
+         extern void studio_x11_event(uint32_t, const void *) __attribute__((weak));
+         if (studio_x11_event && (type == XCB_CLIENT_MESSAGE || type == XCB_SELECTION_NOTIFY))
+             studio_x11_event(s->xwin,ev);
+@@ -1534,6 +1541,7 @@
+             x11_repeat_record_release(
+                 &s->x11_has_rel, &s->x11_last_rel_detail, &s->x11_last_rel_time,
+                 s->no_key, synthetic, (uint8_t)kr->detail, (uint32_t)kr->time, (uint32_t)XCB_CURRENT_TIME);
++            if (!s->no_key && !synthetic) { s->studio_let = kr->detail; s->studio_let_time = kr->time; }
+         } else if (type == XCB_FOCUS_IN || type == XCB_FOCUS_OUT) {
+             s->x11_has_rel = false;
+             compose_reset(s);
+@@ -1712,6 +1720,7 @@
+         free(ev);
+         if (s->dead) break;
+     }
++    if (s->studio_let != 0u) { uint32_t let = s->studio_let; s->studio_let = 0u; studio_key_up(s, let); }
+     if (s->x11_withdraw_state == X11_WITHDRAW_SHOW_PENDING && !s->dead
+         && mono_ns() >= s->x11_withdraw_deadline_ns) {
+         x11_finish_withdraw(s);

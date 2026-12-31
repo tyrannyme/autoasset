@@ -1,0 +1,15 @@
+--- a/pkg/ui/win/shell_win.c
++++ b/pkg/ui/win/shell_win.c
+@@ -4254,6 +4254,12 @@
+ }
+ 
+ // 8. blood_ui_toggle_fullscreen
++// Host handles are generation-tagged registry keys, never HWNDs.
++HWND studio_hwnd(uint64_t host) {
++    BORROW_SHELL(s, host);
++    return s && !s->headless && !s->is_panel && !ui_shell_core_is_closing(&s->core) ? s->hwnd : NULL;
++}
++
+ uint64_t blood_ui_toggle_fullscreen(uint64_t host) {
+     if (tl_win_in_live_cb) return 0uLL;
+     BORROW_SHELL(s, host);

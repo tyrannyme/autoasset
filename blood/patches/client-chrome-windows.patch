@@ -1,0 +1,24 @@
+--- a/pkg/ui/win/shell_win.c
++++ b/pkg/ui/win/shell_win.c
+@@ -1359,7 +1359,7 @@
+     float ly = (float)pt.y / es;
+     float ww = (float)cw / es;
+ 
+-    if (ly < WIN_CAPTION_BTN_H) {
++    if ((s->titlebar_flags & BLOOD_WIN_TITLEBAR_CUSTOM_BUTTONS) == 0u && ly < WIN_CAPTION_BTN_H) {
+         if (lx >= ww - WIN_CAPTION_BTN_W) return HTCLOSE;
+         if (lx >= ww - 2.0f * WIN_CAPTION_BTN_W) return HTMAXBUTTON;
+         if (lx >= ww - 3.0f * WIN_CAPTION_BTN_W) return HTMINBUTTON;
+@@ -3810,8 +3810,10 @@
+     s->hidden = (kind & UI_WINDOW_START_HIDDEN) != 0uLL;
+     s->is_overlay = (base_kind == UI_WINDOW_OVERLAY_HUD);
+     s->is_panel = (base_kind == UI_WINDOW_FLOATING_PANEL) || s->is_overlay;
+-    s->unified_toolbar = ((kind & UI_WINDOW_UNIFIED_TOOLBAR) != 0uLL) && !s->is_panel && !s->is_overlay;
+-    s->titlebar_h_pt = BLOOD_WIN_TITLEBAR_DEFAULT_HEIGHT_PT;
++    // The program draws its own bar and window buttons, and moves the window from it.
++    s->unified_toolbar = !s->is_panel && !s->is_overlay;
++    s->titlebar_h_pt = 0.0f;
++    s->titlebar_flags = BLOOD_WIN_TITLEBAR_CUSTOM_BUTTONS;
+     s->no_key = ((kind & UI_WINDOW_NO_KEY) != 0uLL) || s->is_overlay;
+     s->activating = ((kind & UI_WINDOW_ACTIVATING) != 0uLL) && !s->no_key;
+     s->ignores_mouse = (kind & UI_WINDOW_IGNORES_MOUSE) != 0uLL;

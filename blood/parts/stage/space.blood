@@ -1,0 +1,173 @@
+namespace auto.stage
+// Points, turns and the camera. Right-handed, Y up, one unit is one metre.
+@derive(Copy) pub struct V3 { x: f32 = 0.0, y: f32 = 0.0, z: f32 = 0.0 }
+pub fn v3(x: f32, y: f32, z: f32) -> V3 { V3 { x, y, z } }
+pub fn V3.plus(a: V3, b: V3) -> V3 { v3(a.x+b.x, a.y+b.y, a.z+b.z) }
+pub fn V3.minus(a: V3, b: V3) -> V3 { v3(a.x-b.x, a.y-b.y, a.z-b.z) }
+pub fn V3.times(a: V3, k: f32) -> V3 { v3(a.x*k, a.y*k, a.z*k) }
+pub fn V3.dot(a: V3, b: V3) -> f32 { a.x*b.x + a.y*b.y + a.z*b.z }
+pub fn V3.cross(a: V3, b: V3) -> V3 { v3(a.y*b.z-a.z*b.y, a.z*b.x-a.x*b.z, a.x*b.y-a.y*b.x) }
+pub fn V3.len(a: V3) -> f32 { std.f32.sqrt(a.dot(a)) }
+pub fn V3.unit(a: V3) -> V3 { let n = a.len(); if n > 0.0 { a.times(1.0/n) } else { a } }
+pub fn V3.toward(a: V3, b: V3, k: f32) -> V3 { a.plus(b.minus(a).times(k)) }
+
+@derive(Copy) pub struct Bounds { lo: V3, hi: V3 }
+pub fn Bounds.middle(b: Bounds) -> V3 { b.lo.plus(b.hi).times(0.5) }
+/// Half of the diagonal: the size every light, shadow and distance is measured in.
+pub fn Bounds.radius(b: Bounds) -> f32 { let r = b.hi.minus(b.lo).len()*0.5; if r > 0.0 { r } else { 1.0 } }
+pub fn Bounds.join(b: Bounds, o: Bounds) -> Bounds { b.around(o.lo).around(o.hi) }
+/// The box around a box that was moved and turned.
+pub fn Bounds.moved(b: Bounds, m: [f32; 16]) -> Bounds {
+    let first = at(m,b.lo); let r = Bounds { lo: first, hi: first }
+    for i in 0..8u64 { r = r.around(at(m,v3(if i%2 == 0 { b.lo.x } else { b.hi.x },if (i/2)%2 == 0 { b.lo.y } else { b.hi.y },if i/4 == 0 { b.lo.z } else { b.hi.z }))) }
+    r
+}
+/// Whether a ray goes through, and how soon.
+fn Bounds.met(b: Bounds, r: Ray) -> bool {
+    let near: f32 = 0.0; let far = std.f32.MAX
+    for (lo,hi,o,d) in [(b.lo.x,b.hi.x,r.from.x,r.dir.x),(b.lo.y,b.hi.y,r.from.y,r.dir.y),(b.lo.z,b.hi.z,r.from.z,r.dir.z)] {
+        if std.f32.abs(d) < 0.0000000001 { if o < lo || o > hi { return false }; continue }
+        let a = (lo-o)/d; let c = (hi-o)/d; near = std.f32.max(near,std.f32.min(a,c)); far = std.f32.min(far,std.f32.max(a,c))
+    }
+    near <= far
+}
+pub fn Bounds.around(b: Bounds, p: V3) -> Bounds {
+    Bounds { lo: v3(std.f32.min(b.lo.x,p.x), std.f32.min(b.lo.y,p.y), std.f32.min(b.lo.z,p.z)), hi: v3(std.f32.max(b.hi.x,p.x), std.f32.max(b.hi.y,p.y), std.f32.max(b.hi.z,p.z)) }
+}
+
+// Matrices are [f32; 16], column by column, as the graphics card reads them.
+pub fn still() -> [f32; 16] { [1.0,0.0,0.0,0.0, 0.0,1.0,0.0,0.0, 0.0,0.0,1.0,0.0, 0.0,0.0,0.0,1.0] }
+pub fn mul(a: [f32; 16], b: [f32; 16]) -> [f32; 16] {
+    let m: [f32; 16] = still()
+    for c in 0..4u64 { for r in 0..4u64 { m[c*4+r] = a[r]*b[c*4] + a[4+r]*b[c*4+1] + a[8+r]*b[c*4+2] + a[12+r]*b[c*4+3] } }
+    m
+}
+pub fn at(m: [f32; 16], p: V3) -> V3 { v3(m[0]*p.x+m[4]*p.y+m[8]*p.z+m[12], m[1]*p.x+m[5]*p.y+m[9]*p.z+m[13], m[2]*p.x+m[6]*p.y+m[10]*p.z+m[14]) }
+pub fn turned(m: [f32; 16], p: V3) -> V3 { v3(m[0]*p.x+m[4]*p.y+m[8]*p.z, m[1]*p.x+m[5]*p.y+m[9]*p.z, m[2]*p.x+m[6]*p.y+m[10]*p.z) }
+/// The inverse of a matrix whose last row is 0 0 0 1.
+pub fn undone(m: [f32; 16]) -> [f32; 16] {
+    let a = v3(m[0],m[1],m[2]); let b = v3(m[4],m[5],m[6]); let c = v3(m[8],m[9],m[10])
+    let x = b.cross(c); let y = c.cross(a); let z = a.cross(b)
+    let d = a.dot(x); let k = if d == 0.0 { 0.0 } else { 1.0/d }
+    let t = v3(m[12],m[13],m[14])
+    [x.x*k,y.x*k,z.x*k,0.0, x.y*k,y.y*k,z.y*k,0.0, x.z*k,y.z*k,z.z*k,0.0, -(x.dot(t))*k, -(y.dot(t))*k, -(z.dot(t))*k, 1.0]
+}
+/// Move, turn about Y, X and Z in degrees, and size.
+pub fn placed(move_to: V3, turn: V3, size: V3) -> [f32; 16] {
+    let d = std.f32.PI/180.0
+    let (sx,cx) = std.f32.sin_cos(turn.x*d); let (sy,cy) = std.f32.sin_cos(turn.y*d); let (sz,cz) = std.f32.sin_cos(turn.z*d)
+    [(cy*cz+sy*sx*sz)*size.x, cx*sz*size.x, (cy*sx*sz-sy*cz)*size.x, 0.0,
+     (sy*sx*cz-cy*sz)*size.y, cx*cz*size.y, (sy*sz+cy*sx*cz)*size.y, 0.0,
+     sy*cx*size.z, -(sx*size.z), cy*cx*size.z, 0.0, move_to.x, move_to.y, move_to.z, 1.0]
+}
+
+pub const FOV: f32 = 28.0
+pub const FIT: f32 = 1.04
+/// The sides a view can be taken from. The names on the view cube.
+@derive(Copy, Eq) pub enum Side { Corner, Front, Right, Top, Back, Left, Bottom }
+pub fn Side.dir(s: Side) -> V3 {
+    match s { .Corner => v3(0.62,0.42,1.0), .Front => v3(0.0,0.0,1.0), .Right => v3(1.0,0.0,0.0), .Top => v3(0.0,1.0,0.0001), .Back => v3(0.0,0.0,-1.0), .Left => v3(-1.0,0.0,0.0), .Bottom => v3(0.0,-1.0,0.0001) }.unit()
+}
+/// What stands over the picture above and below, in pixels. The work is centred between them.
+@derive(Copy, Eq) pub struct Pads { top: f32 = 18.0, bottom: f32 = 92.0 }
+@derive(Copy) pub struct Camera { eye: V3, at: V3 }
+/// A camera and the picture it fills. radius is the size of what it looks at. tall, in metres, makes the view flat: no perspective.
+@derive(Copy) pub struct Lens { cam: Camera, w: f32, h: f32, pads: Pads = Pads {}, radius: f32, fov: f32 = FOV, tall: f32 = 0.0 }
+fn Lens.half(l: Lens) -> f32 { let t = std.f32.tan(l.fov*std.f32.PI/360.0); if l.w >= l.h { t } else { t*l.h/l.w } }
+fn frame(back: V3) -> (V3, V3, V3) {
+    let z = back.unit(); let x = v3(0.0,1.0,0.0).cross(z)
+    x = if x.len() < 0.000001 { v3(1.0,0.0,0.0) } else { x.unit() }
+    (x, z.cross(x), z)
+}
+/// World to camera.
+pub fn Camera.view(c: Camera) -> [f32; 16] {
+    let (x,y,z) = frame(c.eye.minus(c.at))
+    [x.x,y.x,z.x,0.0, x.y,y.y,z.y,0.0, x.z,y.z,z.z,0.0, -(x.dot(c.eye)), -(y.dot(c.eye)), -(z.dot(c.eye)), 1.0]
+}
+fn Lens.projection(l: Lens) -> [f32; 16] {
+    let t = l.half(); let near = l.radius/100.0; let far = l.radius*200.0
+    let rise = (l.pads.bottom-l.pads.top)/l.h // what stands below the work pushes it up
+    if l.tall > 0.0 {
+        let k = 2.0/l.tall; let deep = l.radius*200.0
+        return [k*l.h/l.w,0.0,0.0,0.0, 0.0,k,0.0,0.0, 0.0,0.0,-0.5/deep,0.0, 0.0,rise,0.5,1.0]
+    }
+    let q = far/(near-far)
+    [l.h/(l.w*t),0.0,0.0,0.0, 0.0,1.0/t,0.0,0.0, 0.0,-rise,q,-1.0, 0.0,0.0,q*near,0.0]
+}
+/// Where a point lands, in pixels from the top left. z is how far in front it is.
+pub fn Lens.pixel(l: Lens, p: V3) -> V3 {
+    let e = at(l.cam.view(),p); let m = l.projection(); let w = if l.tall > 0.0 { 1.0 } else { -(e.z) }
+    if std.f32.abs(w) < 0.0000001 { return v3(-99999.0,-99999.0,0.0) }
+    v3((m[0]*e.x/w+1.0)*0.5*l.w, (1.0-(m[5]*e.y+m[9]*e.z+m[13])/w)*0.5*l.h, -(e.z))
+}
+@derive(Copy) pub struct Ray { from: V3, dir: V3 }
+/// The line of sight through a pixel.
+pub fn Lens.ray(l: Lens, px: f32, py: f32) -> Ray {
+    let m = l.projection(); let (x,y,z) = frame(l.cam.eye.minus(l.cam.at))
+    let a = (px/l.w*2.0-1.0)/m[0]; let b = (1.0-py/l.h*2.0+m[9]-m[13])/m[5]
+    let side = x.times(a).plus(y.times(b))
+    if l.tall > 0.0 { return Ray { from: l.cam.eye.plus(side).plus(z.times(l.radius*100.0)), dir: z.times(-1.0) } }
+    Ray { from: l.cam.eye, dir: side.minus(z).unit() }
+}
+/// Where a line of sight meets a flat, level ground.
+pub fn Ray.level(r: Ray, height: f32) -> Option<V3> {
+    let k = (height-r.from.y)/r.dir.y
+    if std.f32.abs(r.dir.y) < 0.000001 || k <= 0.0 { .None } else { .Some(r.from.plus(r.dir.times(k))) }
+}
+/// Pixels for one unit of length at a point: keeps a mark's size right while the view moves.
+pub fn Lens.grain(l: Lens, p: V3) -> f32 {
+    let (_,y,_) = frame(l.cam.eye.minus(l.cam.at)); let a = l.pixel(p); let b = l.pixel(p.plus(y.times(l.radius*0.001)))
+    std.f32.hypot(a.x-b.x,a.y-b.y)*1000.0/l.radius
+}
+/// The nearest camera from one side that keeps every point inside the picture.
+pub fn fit(points: [V3], b: Bounds, dir: V3, w: f32, h: f32, pads: Pads, margin: f32 = FIT) -> Camera {
+    let c = b.middle(); let z = dir.unit(); let (x,y,_) = frame(z)
+    let room = std.f32.min(1.0,(h-pads.top-pads.bottom)/std.f32.min(w,h)); let t = std.f32.tan(FOV*std.f32.PI/360.0)
+    let far: f32 = 0.0
+    for p in points {
+        let q = p.minus(c); let side = std.f32.max(std.f32.abs(q.dot(x))/1.15,std.f32.abs(q.dot(y)))
+        far = std.f32.max(far,q.dot(z)+side/t/std.f32.max(0.05,room))
+    }
+    Camera { eye: c.plus(z.times(far*margin)), at: c }
+}
+
+/// A turn of the camera, 220 ms, fast first and slowing down.
+@derive(Copy) pub struct Turn { from: Camera, to: Camera, start_ms: f32 }
+pub const TURN_MS: f32 = 220.0
+@derive(Copy) struct Ball { r: f32, down: f32, round: f32 }
+fn ball(v: V3) -> Ball { let r = v.len(); Ball { r, down: if r > 0.0 { std.f32.acos(std.f32.clamp(v.y/r,-1.0,1.0)) } else { 0.0 }, round: std.f32.atan2(v.x,v.z) } }
+fn unball(b: Ball) -> V3 {
+    let d = std.f32.clamp(b.down,0.000001,std.f32.PI-0.000001); let s = std.f32.sin(d)*b.r
+    v3(s*std.f32.sin(b.round),std.f32.cos(d)*b.r,s*std.f32.cos(b.round))
+}
+/// The camera at a moment, and whether the turn is over.
+pub fn Turn.now(t: Turn, ms: f32) -> (Camera, bool) {
+    let k0 = std.f32.clamp((ms-t.start_ms)/TURN_MS,0.0,1.0); let k = 1.0-(1.0-k0)*(1.0-k0)*(1.0-k0)
+    if k0 >= 1.0 { return (t.to,true) }
+    let a = ball(t.from.eye.minus(t.from.at)); let b = ball(t.to.eye.minus(t.to.at))
+    let d = b.round-a.round; d = std.f32.atan2(std.f32.sin(d),std.f32.cos(d))
+    let c = t.from.at.toward(t.to.at,k)
+    (Camera { eye: c.plus(unball(Ball { r: a.r+(b.r-a.r)*k, down: a.down+(b.down-a.down)*k, round: a.round+d*k })), at: c },false)
+}
+/// Drag to turn: a drag as tall as the picture is one full turn.
+pub fn Camera.orbit(c: Camera, dx: f32, dy: f32, h: f32) -> Camera {
+    let b = ball(c.eye.minus(c.at)); let k = std.f32.TAU/h
+    Camera { eye: c.at.plus(unball(Ball { r: b.r, down: b.down-dy*k, round: b.round-dx*k })), at: c.at }
+}
+/// Drag to slide, keeping the point under the pointer.
+pub fn Lens.slide(l: Lens, dx: f32, dy: f32) -> Camera {
+    let (x,y,_) = frame(l.cam.eye.minus(l.cam.at)); let k = if l.tall > 0.0 { l.tall/l.h } else { 2.0*l.cam.eye.minus(l.cam.at).len()*l.half()/l.h }
+    let by = x.times(-(dx*k)).plus(y.times(dy*k))
+    Camera { eye: l.cam.eye.plus(by), at: l.cam.at.plus(by) }
+}
+/// One notch of the wheel is 1.0; away from you is closer.
+pub fn Lens.zoom(l: Lens, notches: f32) -> Camera {
+    let o = l.cam.eye.minus(l.cam.at); let d = std.f32.clamp(o.len()*std.f32.pow(0.95,notches*1.1),l.radius*0.4,l.radius*40.0)
+    Camera { eye: l.cam.at.plus(o.unit().times(d)), at: l.cam.at }
+}
+/// The side the camera looks from, when it is exactly one of them.
+pub fn Camera.side(c: Camera) -> Option<Side> {
+    let d = c.eye.minus(c.at).unit()
+    for s in [Side.Corner,Side.Front,Side.Right,Side.Top,Side.Back,Side.Left,Side.Bottom] { if d.dot(s.dir()) > 0.99995 { return .Some(s) } }
+    .None
+}

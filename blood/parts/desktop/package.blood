@@ -1,0 +1,10 @@
+Package {
+    name: "auto.desktop"
+    caps: []
+    deps: [Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }]
+    ffi: .Some { value: Ffi { symbols: ["studio_*"]
+        common: Link { c_sources: ["drop.c"] }
+        linux: Link { c_sources: ["portal.c"], c_flags: ["-I/usr/include/glib-2.0","-Icompat"], libs: ["X11","gio-2.0","glib-2.0","gobject-2.0"] }
+        windows: Link { c_sources: ["windows.c"], libs: ["shell32","uuid","ole32","comctl32","comdlg32"] }
+    } }
+}

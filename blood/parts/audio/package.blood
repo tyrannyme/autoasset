@@ -1,0 +1,10 @@
+Package {
+    name: "auto.audio"
+    caps: []
+    deps: []
+    ffi: .Some { value: Ffi { symbols: ["studio_*"]
+        common: Link { c_sources: ["device.c"] }
+        linux: Link { libs: ["asound","pthread"] }
+        windows: Link { libs: ["winmm"] }
+    } }
+}
