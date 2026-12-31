@@ -69,7 +69,7 @@ fn nth(id: u32, n: u64) -> auto.look.Does { auto.look.Does { what: .Nth { id, n 
 fn Auto.show_panel(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: f32) {
     let lists = t.place == LISTS
     if t.reading is .Some(r) { t.read_panel(k,mut v,w,r.0,r.1); return }
-    auto.look.head(mut v,k,if lists { "Lists" } else if t.other != "" { "Two packs" } else if t.pack != "" { "About this pack" } else { "Kinds" },"",w,PANEL)
+    auto.look.head(mut v,k,if lists { "Lists" } else if t.other != "" { "Two packs" } else if t.pack != "" { "About this pack" } else { "Kinds and folders" },"",w,PANEL)
     auto.look.list(mut v,k,"show") { mut v =>
         if lists { t.list_rows(k,mut v,w); return }
         if t.pack != "" { t.about_pack(k,mut v,w) }

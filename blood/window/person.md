@@ -9,13 +9,14 @@ Saved things: **lists** and **opened** live in `app.json` beside the catalog, in
 The main job: find the thing I own, see or hear it, get it into my project.
 
 - **Library** is the first place and one wall. At rest it hangs every pack, by kind. Words in the search turn it into what matches: packs called so, then things by kind. A kind with something that has all the words comes before the others, and what has no picture stands behind what has one. A click on a pack hangs that pack's things on the same wall. A click on a thing shows it as large as the window.
+- **"Library" always leads to every pack**, from anywhere. One step out is the button at the top left, Backspace or Esc.
 - **Lists** is the second place: what was put aside for a game, each list a group on the wall.
 - The keyboard stands in the search at the start, because the first thing a person does is type. Later a letter on the wall begins a new search. Single letters are commands only on an open thing or with something picked.
 - Every number counts what matches: the bar, the heads on the wall and the panel say the same.
 - A copy of more than 2,000 files or 1 GB says how much it is and asks first. If the disk has no room for it, it says so and doesn’t start.
 - **The one big answer is "Copy to project"**, on an open thing and on what is picked. It copies at once to the last folder used, says where, and offers Undo. The second is "Add to list".
 - With no folders yet, the wall is empty and says what to do: "Add a folder" is the only answer.
-- Everything else is one step away: the panel at the right ("Kinds", or "About" in a pack) filters, sorts and sets picture size; "More tools" on an open thing has facts, the pack, the folder; the rest is in the menu and in Search.
+- Everything else is one step away: the panel at the right ("Kinds and folders", or "About" in a pack) filters, sorts and sets picture size; "More tools" on an open thing has facts, the pack, the folder; the rest is in the menu and in Search.
 
 ## Finding
 

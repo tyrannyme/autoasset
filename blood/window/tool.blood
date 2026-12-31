@@ -706,8 +706,7 @@ fn Auto.licenses(t: Auto) -> Vec<(str,u64)> {
 fn Auto.run(mut t: Auto, mut k: auto.look.Look, id: u32) {
     match id {
         LIBRARY => {
-            // from a thing back to its wall, from a pack back to all of them
-            if t.place == LIBRARY && t.is_open() { t.step_back(mut k); return }
+            // always every pack; one step out is Back
             let was = t.place; t.close(); t.place = LIBRARY; if was == LISTS || t.pack != "" || t.words != "" { t.pack = ""; t.other = ""; t.words = ""; t.things.clear(); t.matching.clear(); t.order = .Usual; t.kind = .None; t.again(mut k) }
             k.focus_on(strip_id())
         }
