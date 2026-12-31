@@ -51,7 +51,9 @@ struct Big { what: str, ids: Vec<str>, to: str, files: u64, bytes: u64, free: u6
 /// The path of a folder being written: to add it, or to copy there.
 struct Where { what: u32, text: str = "" }
 /// A wall as it was before a pack on it was opened.
-struct Came { words: str = "", kind: Option<Kind> = .None, order: Order = .Usual }
+struct Came { words: str = "", kind: Option<Kind> = .None, order: Order = .Usual, id: str = "", stood: Stood = Stood {} }
+/// How far a wall was scrolled, and its shape then: in another shape the same place shows something else.
+struct Stood { off: f32 = -1.0, w: f32 = 0.0, h: f32 = 0.0, size: f32 = 0.0 }
 
 struct Auto {
     home: str = ""
@@ -73,7 +75,8 @@ struct Auto {
     matching: Vec<str> = []               // packs that match the words
     found: u64 = 0
     came: Came = Came {}                  // the wall that this pack was opened from
-    back_at: Option<u64> = .None          // where to stand on it, once it hangs again
+    back_at: Option<(u64,Stood)> = .None  // where to stand on it, once it hangs again
+    goes: Option<(f32,u64)> = .None       // how far the wall scrolls as soon as it is long enough, and until when it may
     counts: Counts = Counts {}            // how many of each kind match
     shown_packs: u64 = 0                  // packs on the wall
     words: str = ""
@@ -215,7 +218,7 @@ fn Auto.ask(mut t: Auto) {
 fn Auto.tally(mut t: Auto) { t.asks.push(.Count { seq: t.seq, query: Query { license: t.license.clone() } }) }
 /// What is asked of the wall changed: hang what is known, ask for the rest.
 fn Auto.again(mut t: Auto, mut k: auto.look.Look) {
-    k.scroll_to(list_id(),0.0); t.wall.choose_none(); t.wall.last = .None; t.wall.from = .None; k.hush()
+    k.scroll_to(list_id(),0.0); t.wall.choose_none(); t.wall.last = .None; t.wall.from = .None; t.back_at = .None; t.goes = .None; k.hush()
     if t.place == LIBRARY && t.at_rest() { t.things.clear() }
     if t.place == LISTS || t.at_rest() { t.seq += 1; t.answered = t.seq; t.hang() }
     if t.place == LIBRARY { if !t.at_rest() || t.few() { t.ask() } else { t.tally() } }
@@ -423,10 +426,22 @@ fn Auto.too_many(mut t: Auto) -> Vec<ui.ImageId> {
     t.dress_at = Seen {}; out
 }
 
+fn Auto.stands(t: Auto, k: auto.look.Look) -> Stood { Stood { off: k.scroll_of(list_id()), w: t.wall.w, h: t.wall.h, size: t.wall.size } }
+/// Back on a wall: where the person left it, or else where picture `n` is in sight.
+fn Auto.stand(mut t: Auto, mut k: auto.look.Look, n: u64, s: Stood) {
+    if s.off >= 0.0 && s.w == t.wall.w && s.h == t.wall.h && s.size == t.wall.size { t.goes = .Some((s.off,k.now+500000000)); let _ = t.returns(mut k) } else { t.wall.show(mut k,wall_id(),n) }
+}
+/// A list scrolls no further than what hung in it a frame ago, and that can be a small pack.
+fn Auto.returns(mut t: Auto, mut k: auto.look.Look) -> bool {
+    let .Some((y,end)) = t.goes else { return false }
+    for s in k.scrolls { if s.id == list_id() && s.most+0.5 >= y { t.goes = .None; k.scroll_to(s.id,y); return true } }
+    if k.now > end { t.goes = .None }; false
+}
+
 // ---- opening
 fn Auto.open_pack(mut t: Auto, mut k: auto.look.Look, id: str) {
     if t.pack_at(id) is .None { k.tell("That pack is no longer in your library.","",0); return }
-    if t.place != LIBRARY { t.came = Came {} } else if t.pack == "" { t.came = Came { words: t.words.trim(), kind: t.kind, order: t.order.clone() } }
+    if t.place != LIBRARY { t.came = Came {} } else if t.pack == "" { t.came = Came { words: t.words.trim(), kind: t.kind, order: t.order.clone(), id: id.clone(), stood: t.stands(k) } }
     t.close(); t.place = LIBRARY; t.pack = id.clone(); t.other = ""; t.words = ""; t.things.clear(); t.order = .Usual; t.kind = .None
     t.kept.opened.insert(id.clone(),t.now); t.dirty = true; t.again(mut k); t.hang(); t.about = .Null; t.reading = .None; t.asks.push(.Detail { id: id.clone() })
 }
@@ -546,7 +561,7 @@ fn Auto.take(mut t: Auto, mut k: auto.look.Look, move g: Got) {
             // a scan may have made pictures that weren't there
             t.none.clear(); t.soon.clear(); t.fresh.clear(); if t.place == LISTS || t.at_rest() { t.hang() }; if t.place == LIBRARY && (!t.at_rest() || t.few()) { t.ask() } else { t.tally() }
         }
-        .Found { seq, packs, all, total } => if seq == t.seq { t.answered = seq; let was = std.mem.replace(mut t.things,move all); t.moved(was); t.matching = t.also_called(move packs); t.found = total; t.hang(); if std.mem.replace(mut t.back_at,.None) is .Some(n) { t.wall.show(mut k,wall_id(),n) } }
+        .Found { seq, packs, all, total } => if seq == t.seq { t.answered = seq; let was = std.mem.replace(mut t.things,move all); t.moved(was); t.matching = t.also_called(move packs); t.found = total; t.hang(); if std.mem.replace(mut t.back_at,.None) is .Some((n,s)) { t.stand(mut k,n,s) } }
         .Counted { seq, counts } => if seq == t.seq { t.counts = counts }
         .Text { title, text } => { t.reading = .Some((title,text)); t.panel = true }
         .Removed { path, why } => if why != "" { t.trouble = "That folder can’t be removed: $why." } else { t.back.push(.Folder { path: path.clone() }); t.forth.clear(); t.asks.push(.Packs); k.tell("**${short(path)}** is out of your library. Its files stay.","Undo",UNDO) }
@@ -679,7 +694,7 @@ fn Auto.step_back(mut t: Auto, mut k: auto.look.Look) {
     if t.wall.chosen.len() > 0 { t.wall.choose_none(); return }
     if t.words != "" { t.words = ""; t.things.clear(); t.matching.clear(); t.again(mut k); return }
     if t.other != "" { t.other = ""; t.again(mut k); return }
-    if t.pack != "" { let was = t.pack.clone(); t.pack = ""; t.things.clear(); t.words = t.came.words.clone(); t.order = t.came.order.clone(); t.kind = t.came.kind; t.came = Came {}; t.again(mut k); if t.pack_at(was) is .Some(i) { t.back_at = .Some(PACK+i); t.wall.last = .Some(PACK+i); t.wall.show(mut k,wall_id(),PACK+i) }; return }
+    if t.pack != "" { let was = t.pack.clone(); t.pack = ""; t.things.clear(); t.words = t.came.words.clone(); t.order = t.came.order.clone(); t.kind = t.came.kind; let s = if t.came.id == was { t.came.stood.clone() } else { Stood {} }; t.came = Came {}; t.again(mut k); if t.pack_at(was) is .Some(i) { t.back_at = .Some((PACK+i,s.clone())); t.wall.last = .Some(PACK+i); t.stand(mut k,PACK+i,s) }; return }
     if t.kind is .Some(_) || t.license != "" || t.unseen { t.kind = .None; t.license = ""; t.unseen = false; t.again(mut k) }
 }
 /// Where the way back leads, by its name: the search, the pack or the list this was opened from. Nothing when that is

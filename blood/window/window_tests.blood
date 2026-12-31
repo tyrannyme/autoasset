@@ -53,6 +53,20 @@ test "the way back says where it leads, and goes there" {
     // from a thing in a pack it goes all the way, whatever was typed there
     t.open_pack(mut k,"b"); t.words = "crate"; t.open = .Some(Opened { thing: Asset { id: "1", name: "Barrel", kind: .Model, pack: "b", of: "Meadow" } }); t.run(mut k,HOME); assert t.at_rest() && !t.is_open()
 }
+test "the way out of a pack leads to where the wall stood" {
+    let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; t.wall.w = 960.0; t.wall.h = 500.0; let list = list_id()
+    k.scrolls = [auto.look.Scrolled { id: list, off: 700.0, most: 9000.0, tall: 500.0 }]; t.open_pack(mut k,"a")
+    // the pack hangs, and it is short: the way back waits until the long wall hangs again
+    k.scrolls = [auto.look.Scrolled { id: list, off: 0.0, most: 40.0, tall: 500.0 }]; t.out(mut k); assert t.goes is .Some(_) && !t.returns(mut k)
+    k.scrolls = [auto.look.Scrolled { id: list, off: 0.0, most: 9000.0, tall: 500.0 }]; assert t.returns(mut k) && t.goes is .None
+    // a new search begins at its top
+    t.goes = .Some((700.0,0)); t.words = "tree"; t.again(mut k); assert t.goes is .None
+}
+test "a long path keeps the file's own name" {
+    assert narrow("/home/me/assets/barrel.png",84) == "/home/me/assets/barrel.png"
+    let long = narrow("/mnt/disk/game-assets/20_Library/Visuals/2D/Downloaded Packs/Humble Pixel/Pixel Buttons [1176196]/files/9854015/Pixel Buttons v1.0/5 SpriteSheet/7.png",84); assert long.starts_with("/mnt/disk/game-assets/…/") && long.ends_with("/Pixel Buttons v1.0/5 SpriteSheet/7.png") && long.char_count() <= 84
+    let win = narrow("D:\\Assets\\A folder with a rather long name\\Another one that is long as well\\And one more\\barrel.png",60); assert win.starts_with("D:\\Assets\\…\\") && win.ends_with("\\barrel.png")
+}
 test "the arrow keys begin at the first result of a new search" {
     let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; t.hang()
     for _ in 0..2 { t.wall.step(mut k,wall_id(),0,1) }; let first = t.wall.order()[0]; assert t.wall.chosen != [first]

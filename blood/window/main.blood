@@ -239,6 +239,7 @@ fn Live.round(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channel
     let n: u64 = 0; while n < 48 { let .Ok(g) = got.try_recv() else { break }; l.hear(mut w,move g); n += 1 }
     if n == 48 { w.changed() }
     if w.app.tool.wall.stands(w.place(wall_id())) { w.changed() }
+    if w.app.tool.returns(mut w.app.look) { w.changed() }
     let k = w.app.look.clone(); if w.app.tool.dress(k) || l.wall_painted { l.wall_painted = false; w.changed() }
     if w.app.tool.unlend(k) { w.changed() }
     for p in w.app.tool.too_many() { w.sh.release_image(p); w.changed() }
