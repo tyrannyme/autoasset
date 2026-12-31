@@ -174,16 +174,16 @@ fn desk(home: str, host: u64, asks: std.sync.Channel<Ask>, got: std.sync.Channel
     let db = try { autoasset.catalog(home,false)? } catch { autoasset.Failed { message, .. } => { let _ = got.send(.Trouble { why: "The catalog can’t be opened: $message." }); Wake.wake(host); return } }
     defer { db.close() }
     let next: Option<Ask> = .None
+    let rest: Option<Ask> = .None       // the search whose first things are up, and that has more
     loop {
-        let a = if std.mem.replace(mut next,.None) is .Some(a) { a } else { try { asks.recv()? } catch { _ => return } }
+        let whole = false
+        let a = if std.mem.replace(mut next,.None) is .Some(a) { a } else if asks.try_recv() is .Ok(a) { a } else if std.mem.replace(mut rest,.None) is .Some(a) { whole = true; a } else { try { asks.recv()? } catch { _ => return } }
         // of several searches only the last one still matters
-        while a is .Find { seq: _, query: _ } { match asks.try_recv() { .Ok(b) => { if b is .Find { seq: _, query: _ } { let _ = got.send(.Skipped); a = b } else { next = .Some(b); break } }, .Err(_) => break } }
-        let g = try { match a.clone() { .Packs => all_packs(mut db)?, .Find { seq, query } => found(mut db,seq,query,FIRST_FOUND)?, .Detail { id } => Got.Detail { id: id.clone(), value: parsed(autoasset.detail(mut db,id)?) } } } catch { autoasset.Failed { message, .. } => Got.Trouble { why: "The catalog can’t be read: $message." } }
-        let more = if g is .Found { all, total, .. } { all.len() < total } else { false }
+        while !whole && a is .Find { seq: _, query: _ } { match asks.try_recv() { .Ok(b) => { if b is .Find { seq: _, query: _ } { let _ = got.send(.Skipped); a = b } else { next = .Some(b); break } }, .Err(_) => break } }
+        if a is .Find { seq: _, query: _ } { rest = .None }
+        let g = try { match a.clone() { .Packs => all_packs(mut db)?, .Find { seq, query } => found(mut db,seq,query,if whole { MOST_FOUND } else { FIRST_FOUND })?, .Detail { id } => Got.Detail { id: id.clone(), value: parsed(autoasset.detail(mut db,id)?) } } } catch { autoasset.Failed { message, .. } => Got.Trouble { why: "The catalog can’t be read: $message." } }
+        if !whole && g is .Found { all, total, .. } { if all.len() < total { rest = .Some(a.clone()) } }
         let _ = got.send(move g); Wake.wake(host)
-        if more && next is .None {
-            match asks.try_recv() { .Ok(b) => next = .Some(b), .Err(_) => if a is .Find { seq, query } { if (try found(mut db,seq,query,MOST_FOUND)) is .Ok(g) { let _ = got.send(move g); Wake.wake(host) } } }
-        }
     }
 }
 

@@ -24,6 +24,7 @@ test "after a scan the same things are picked and open" {
 test "a pack is called so by its first letters, not by what it holds" {
     assert named_so("Low-Poly Trees","tree") && named_so("Tree pack","trees") && named_so("sea_boats","boat")
     assert !named_so("Street props","tree") && !named_so("Harbor Props","boat") && !named_so("Anything","")
+    assert !named_so("Wooden signs","wooden chest") && named_so("Free Wood Chests","a wooden chest")
 }
 test "a font is drawn with letters of its own" {
     let b: Vec<u8> = []; provide { std.sys.SystemFs } { b = std.sys.Fs.read("parts/look/fonts/text-600.ttf")? }
@@ -41,4 +42,12 @@ test "undoing a copy leaves what the person put beside it" {
         assert !(std.sys.Fs.exists("$at/Pack/a/b") ?? true) && (std.sys.Fs.exists("$at/Pack/a/2.txt") ?? false) && (std.sys.Fs.exists("$at/Pack/c/mine.txt") ?? false)
         empty_out(at); assert !(std.sys.Fs.exists(at) ?? true)
     }
+}
+test "a search shows first the kind that has all the words, and what can be seen before what can't" {
+    let t = sample(); t.words = "a click sound for the button"
+    t.things = [Asset { id: "1", name: "Button Click", kind: .Sound, of: "Menu sounds", path: "ButtonClick.wav", thumb: "a" }, Asset { id: "2", name: "Button", kind: .Model, path: "Button.blend" }, Asset { id: "3", name: "Big button", kind: .Model, path: "BigButton.glb", thumb: "b" }]
+    t.hang(); let l = [g.name.clone() for g in t.wall.groups]; assert std.text.join(l," ") == "Sounds 3D models"
+    assert t.wall.order() == [0,2,1]
+    t.words = "button"; t.hang(); assert t.wall.groups[0].name == "3D models"
+    t.words = "red click"; t.hang(); assert t.wall.groups[0].name == "Sounds"
 }

@@ -118,6 +118,7 @@ struct Auto {
     jobs: Vec<Job> = []
     chores: Vec<Chore> = []
     scanning: bool = false
+    unread: bool = true                   // no scan has come to its end yet
     scan_failed: bool = false             // what the last one said still stands
     scan_line: str = ""
     scan_done: f32 = 0.0
@@ -201,11 +202,11 @@ fn about(a: Asset, with_pack: bool) -> str {
     if with_pack && a.of != "" { l.push(a.of.clone()) }
     std.text.join(l,", ")
 }
-/// Whether one of the words begins a word of this name.
+/// Whether every word of the search begins a word of this name.
 fn named_so(name: str, words: str) -> bool {
-    let l = autoasset.ids.lower(name).replace("-"," ").replace("_"," ").split(" ")
-    for w in autoasset.ids.lower(words).split(" ") { if w.len() < 2 { continue }; for x in l { if x.starts_with(w) || (w.len() > 3 && w.starts_with(x) && x.len() > 2) { return true } } }
-    false
+    let l = autoasset.words(name).split(" "); let ws = needles(words)
+    for w in ws { let found = false; for x in l { if x.starts_with(w) || (w.len() > 3 && w.starts_with(x) && x.len() > 2) { found = true } }; if !found { return false } }
+    !ws.is_empty()
 }
 fn Auto.hang(mut t: Auto) {
     t.turn += 1; let groups: Vec<auto.wall.Group> = []
@@ -223,11 +224,42 @@ fn Auto.hang(mut t: Auto) {
             all[i].push(auto.wall.Tile { n, name: a.name.clone(), about: about(a,t.pack == "") })
         }
         // by folder as they come; by kind always the same way round
-        let turn = [i for i in 0..names.len()]; if t.other == "" && !way { let ns = names.view_of(); turn.sort_by { a, b => rank(ns[a]).cmp(rank(ns[b])) } }
+        let turn = [i for i in 0..names.len()]
+        if t.other == "" && !way {
+            // what was searched for: a kind that has it comes before the kinds that have only some of the words
+            let best = t.sorted(mut all); let ns = names.view_of(); let bs = best.view_of()
+            turn.sort_by { a, b => (bs[a]+rank(ns[a])).cmp(bs[b]+rank(ns[b])) }
+        }
         for i in turn { groups.push(auto.wall.Group { name: if names[i] == "" { "Loose" } else { names[i].clone() }, dot: false, tiles: std.mem.replace(mut all[i],[]) }) }
         if holding.len() > 0 { groups.push(auto.wall.Group { name: "Packs with such things", dot: false, tiles: holding }) }
     }
     t.wall.groups = move groups; t.dressed.clear(); t.wall.tidy()
+}
+/// Things of a search as a person looks at them: with all the words before those with some, and what has no
+/// picture behind what has one. The core's order stays otherwise. Says for each kind how far back it goes.
+fn Auto.sorted(t: Auto, mut all: Vec<Vec<auto.wall.Tile>>) -> Vec<u64> {
+    let back = [0 for _ in 0..all.len()]; let l = needles(t.words); if l.is_empty() || !(t.order is .Usual) { return back }
+    let some = false; let keys: Vec<u64> = []
+    for n in 0..t.things.len() {
+        let a = t.things[n]; let part: u64 = if n < LOOKED && has(a,l) { 0 } else { 2 }
+        if a.thumb == "" && !t.scanning && a.kind != .Font { part += 1 }; keys.push(part*1000000+n)
+    }
+    let ks = keys.view_of()
+    for i in 0..all.len() {
+        all[i].sort_by { a, b => ks[a.n].cmp(ks[b.n]) }
+        if all[i].len() > 0 && ks[all[i][0].n] < 2000000 { some = true } else { back[i] = 10 }
+    }
+    // nothing has them all: the kind of the best thing comes first
+    if !some && t.things.len() > 0 { let k = rank(name_of(t.things[0].kind)); for i in 0..all.len() { if all[i].len() > 0 && rank(name_of(t.things[all[i][0].n].kind)) == k { back[i] = 0 } } }
+    back
+}
+const LOOKED: u64 = 3000          // the core puts the best first, so nobody looks further for them
+/// The words that count in a search, as the core takes them.
+fn needles(words: str) -> Vec<str> { [w.replace("\"","").replace("*","") for w in autoasset.terms(words)] }
+fn has(a: Asset, l: Vec<str>) -> bool {
+    let t = " ${autoasset.words("${a.name} ${a.of} ${a.path}")} "
+    for w in l { if !t.contains(if w.len() < 3 { " $w " } else { " $w" }) { return false } }
+    true
 }
 fn rank(kind: str) -> u64 { ["3D models","Pictures","Sounds","Music","Fonts"].find_index({ x => x == kind }) ?? 9 }
 fn folder(path: str) -> str { let l = path.replace("!/","/").split("/"); if l.len() < 2 { "" } else { l[l.len()-2].clone() } }
@@ -318,7 +350,7 @@ fn Auto.dress(mut t: Auto, k: auto.look.Look) -> bool {
         if y+tall >= low && y <= high {
             let a = std.num.max<f32>(0.0,(low-y)/z).to_u64()*c; let b = std.num.min<u64>(n,(std.num.max<f32>(0.0,(high-y)/z).to_u64()+1)*c)
             for i in a..b {
-                let m = t.wall.groups[g].tiles[i].n; let key = t.key_of(m); if key == "" || t.none.contains(key) { if m < PACK && !t.scanning && !t.soon.contains(key) { let (icon,why) = sign(t.things[m]); t.wall.groups[g].tiles[i].sign = icon; t.wall.groups[g].tiles[i].words = why }; continue }
+                let m = t.wall.groups[g].tiles[i].n; let key = t.key_of(m); if key == "" || t.none.contains(key) { if !t.scanning && !t.soon.contains(key) { let (icon,why) = if m < PACK { sign(t.things[m]) } else { (auto.look.icon.EYEOFF,"No pictures in it") }; t.wall.groups[g].tiles[i].sign = icon; t.wall.groups[g].tiles[i].words = why }; continue }
                 if t.pictures.get_cloned(key) is .Some(p) { t.wall.groups[g].tiles[i].picture = p; t.dressed.push((g,i)); t.used.insert(key.clone(),t.turn) }
                 // one from before a scan stays until the new one is here
                 if (!t.fresh.contains(key) || t.pictures.get_cloned(key) is .None) && !t.wanted.contains(key) && t.wanted.len() < 96 {
@@ -439,7 +471,7 @@ fn Auto.take(mut t: Auto, mut k: auto.look.Look, move g: Got) {
         .Scanned { why, gone } => {
             t.scanning = false; t.scan_line = ""; if t.scan_failed { t.scan_failed = false; k.settled() }
             if why == "cancelled" { t.asks.push(.Packs); k.tell("Stopped. Your library is as it was.","",0); return }
-            if why != "" { t.scan_failed = true; t.trouble = "Your folders can’t be read: $why."; return }
+            t.unread = why != ""; if why != "" { t.scan_failed = true; t.trouble = "Your folders can’t be read: $why."; return }
             t.asks.push(.Packs)
             if gone.len() > 0 { t.scan_failed = true; t.trouble = "**${short(gone[0])}** ${if gone.len() > 1 { "and ${many(gone.len()-1,"other folder","other folders")} aren’t" } else { "isn’t" }} there now. Is a drive missing? Its packs stay in the list." }
             else { k.tell("Your library is up to date.","",0) }
@@ -468,7 +500,7 @@ impl auto.look.Tool for Auto {
             b.name = o.thing.name.clone(); b.detail = short_name(o.thing.of); b.opens = TO_PACK; b.before = BEFORE; b.after = AFTER
             if o.shown is .Waits && k.now > o.since+300000000 { b.done = 0.4 }
         } else if t.place == LISTS { b.name = "Lists" }
-        else if t.pack != "" { b.name = if t.other != "" { "${t.pack_name(t.pack)} and ${t.pack_name(t.other)}" } else { t.pack_name(t.pack) }; b.detail = if t.answered == t.seq { many(t.things.len(),"thing","things") } else { "" }; if t.other == "" { b.before = BEFORE; b.after = AFTER } }
+        else if t.pack != "" { b.name = if t.other != "" { "${t.pack_name(t.pack)} and ${t.pack_name(t.other)}" } else { t.pack_name(t.pack) }; b.detail = if t.answered == t.seq { many(std.num.max<u64>(t.found,t.things.len()),"thing","things") } else { "" }; if t.other == "" { b.before = BEFORE; b.after = AFTER } }
         else if t.ready && t.sources.len() > 0 { b.name = if t.packs.len() > 0 { many(t.packs.len(),"pack","packs") } else { "" }; b.detail = if t.total > 0 { many(t.total,"thing","things") } else { "" } }
         if t.copying && t.copy_said { b.done = t.copy_done }
         if t.scanning { if t.open is .None { b.detail = t.scan_line.clone() }; b.done = std.num.max<f32>(0.02,t.scan_done) }

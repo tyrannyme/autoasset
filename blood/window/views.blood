@@ -60,10 +60,10 @@ fn Auto.nothing(t: Auto, k: auto.look.Look) -> (str,auto.look.Few) {
 fn Auto.first(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
     let big = auto.look.type.Type { face: 17, size: 18.0, line: 24.0 }
     ground(mut v); v.col("first",ui.Box { h: .Fill, align: .Center, gap: 8.0, pad: ui.Insets { top: std.f32.round(k.h*0.32) } }) { mut v =>
-        let (one,two) = if t.scanning { ("Looking through your folders",if t.scan_line == "" { "Your packs appear here when it is done." } else { t.scan_line.clone() }) } else if t.sources.len() > 0 { ("No packs found","There are no models, pictures, sounds or fonts in ${short(t.sources[0].path)}.") } else { ("Find the packs you already own","Models, pictures, sounds and fonts, also inside ZIP files.") }
+        let (one,two) = if t.scanning { ("Looking through your folders",if t.scan_line == "" { "Your packs appear here when it is done." } else { t.scan_line.clone() }) } else if t.sources.len() > 0 && t.unread { ("${short(t.sources[0].path)} isn’t read yet","Look through it to see the packs in it.") } else if t.sources.len() > 0 { ("No packs found","There are no models, pictures, sounds or fonts in ${short(t.sources[0].path)}.") } else { ("Find the packs you already own","Models, pictures, sounds and fonts, also inside ZIP files.") }
         auto.look.words(mut v,"one",one,big,auto.look.color.text()); auto.look.words(mut v,"two",two,auto.look.type.HINT,auto.look.color.soft())
     }
-    auto.look.dock(mut v,k,if t.scanning { "Your packs appear here when it is done" } else { "Choose the folder your packs are in, or drop it here" }) { mut v => if !t.scanning { auto.look.answer(mut v,k,"add",auto.look.icon.FOLDER,"Add a folder",.Plain,a(k,ADD_FOLDER)) } else { auto.look.few(mut v,k,"stop",[auto.look.Few { name: "Stop", does: a(k,STOP_SCAN) }]) } }
+    auto.look.dock(mut v,k,if t.scanning { "Your packs appear here when it is done" } else if t.sources.len() > 0 && t.unread { "Your files stay as they are" } else { "Choose the folder your packs are in, or drop it here" }) { mut v => if !t.scanning && t.sources.len() > 0 && t.unread { auto.look.answer(mut v,k,"again",auto.look.icon.TURN,"Look through it",.Plain,a(k,SCAN)); auto.look.few(mut v,k,"more",[auto.look.Few { name: "Another folder", does: a(k,ADD_FOLDER) }]) } else if !t.scanning { auto.look.answer(mut v,k,"add",auto.look.icon.FOLDER,"Add a folder",.Plain,a(k,ADD_FOLDER)) } else { auto.look.few(mut v,k,"stop",[auto.look.Few { name: "Stop", does: a(k,STOP_SCAN) }]) } }
 }
 
 // ---- the panel beside the wall
