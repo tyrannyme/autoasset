@@ -34,7 +34,7 @@ fn exclusion(s: str) -> str {
     path[i..j].clone()
 }
 
-fn walk(root: str, exclude: Vec<str>, mut report: Report,progress: Progress) -> Vec<Entry> needs { std.sys.Fs } fails { Failed } {
+fn walk(root: str, exclude: Vec<str>, mut report: Report,progress: Progress) -> Option<Vec<Entry>> needs { std.sys.Fs } fails { Failed } {
     let ignored=[exclusion(s) for s in exclude]
     let dirs: Vec<str> = [""]
     let files: Vec<Entry> = []
@@ -42,7 +42,13 @@ fn walk(root: str, exclude: Vec<str>, mut report: Report,progress: Progress) -> 
         progress.check()?
         let dir = dirs.pop() ?? ""
         let listing = try { std.sys.Fs.list(disk_path(root,dir))? } catch {
-            _ => { fail Failed { code: 1, message: "cannot list $root/$dir" } }
+            _ => {
+                if dir=="" {
+                    report.walk.unreadable+=1
+                    return .None
+                }
+                fail Failed { code: 1, message: "cannot list $root/$dir" }
+            }
         }
         for item in listing {
             progress.check()?
@@ -73,7 +79,7 @@ fn walk(root: str, exclude: Vec<str>, mut report: Report,progress: Progress) -> 
     }
     files.sort_by { a,b => a.path.cmp(b.path) }
     report.entries = files.len()
-    files
+    .Some(files)
 }
 
 

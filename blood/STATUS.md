@@ -23,6 +23,8 @@ Windows was built with `blood build --release --emit ir --target x86_64-pc-windo
 
 ## Catalog operations for the window
 
+When a source root cannot be listed, its report has `walk.files_seen = 0`, `walk.unreadable = 1` and `deleted_files = 0`. Other sources continue scanning. The last successful scan time, files, packs, assets and search results stay available. Thumbnail generation uses an online copy if available and leaves other pictures pending. A readable empty root still counts as empty. Errors listing subdirectories still abort the scan.
+
 `autoasset remove <SOURCE_ID>` takes the numeric ID from `sources`. It removes the registration, files and memberships in one catalog transaction. The removed folder can be offline. No source files are changed. Surviving copies are regrouped from cached file facts and can supply a different preferred name, license and thumbnail. The core can reread license documents in surviving sources. Annotations and hash-based caches remain available when the content returns. The in-process equivalent is `remove_source(mut db, source_id)?`.
 
 `asset_file(mut db, id)?` returns the primary file, preferring the displayed pack when there are multiple copies. `AssetFile` contains the source ID, root, relative path, extension, size in bytes and pack ID in `source`, `root`, `path`, `ext`, `size` and `pack`. Pass the root and relative path separately to `load` so ZIP paths keep their `!/` separator. The call needs `Sqlite` and `std.sys.Fs`. For a ZIP member it resolves the current header offset, lengths and CRC. Pass `file.zip` to `Job.zip` when calling `geometry`.
@@ -61,6 +63,7 @@ check_autoasset tests/studio.py "$B"
 check_autoasset tests/formats.py "$R" "$B"
 check_autoasset tests/engine.py "$B"
 check_autoasset tests/remove.py "$B"
+check_autoasset tests/offline.py "$R" "$B"
 check_autoasset tests/project_copy.py "$B"
 check_autoasset tests/interrupt.py "$B"
 check_autoasset tests/provider.py "$B"
@@ -71,6 +74,7 @@ check_autoasset tests/measure.py "$R" "$B" 5 --profile
 On Windows use `python -X utf8` in place of the Linux scope. The provider stand-in is Linux only. The Windows path test uses a 0.1.0 reference to create an old catalog. For this run a local build supplied that executable in place of the test's release download.
 
 - **Catalog and search.** Append one or more source directories to the catalog command to compare real folders read-only. It reports every differing row or field by ordinal, including each query and rank, without printing paths or images. It compares counts and the first 100 ordered results for the empty query and all 40 benchmark queries in both packs and assets. Generated inputs gave 401 files, 393 blobs, 7 packs, 388 assets and 392 memberships. All IDs, fields and 82 lists matched.
+- **Offline sources.** The two-source regression changes a path in a temporary catalog to simulate disconnection. On Linux and Windows both versions found two new files in the second source. Rust 0.1.1 dropped two file records from the missing source and the annotated asset disappeared from search. Blood deliberately kept both records and the annotation. Reconnection built the remaining thumbnail without reindexing either file.
 - **Duplicate ordering.** The reference scan uses one worker. With four Rust workers, duplicate pack completion order changed 10 of 41 pack result lists in one run. Blood reads with eight workers and writes in sorted order, so scheduling does not decide which copy wins. Performance measurements use equal worker settings.
 - **Clients.** The compared commands, four text views, five MCP tools and 14 HTTP routes matched on both systems, including notes, materialization, missing IDs and thumbnail batches. The comparison checks return codes and parsed JSON, normalizes home paths and omits timestamps, phase durations and compressed byte counts. It checks PNG signatures and WebP framing independently of the pixel comparison. Help, all invalid invocations and exact JSON formatting are outside this guarantee. Dry runs were compared before thumbnails existed. Provider requests and reversions were exercised with an offline curl stand-in only.
 - **Pictures.** On Linux all 259 generated non-model thumbnails matched Rust in dimensions and decoded RGBA. The textured OBJ and six separate model fixtures matched dimensions and alpha. Their RGB values differ intentionally and are checked against the studio light. A white triangle facing +Z is 216 per channel in Blood and 158 in Rust. Windows checked creation and catalog metadata. These scenes leave complex materials, transparency and unusual encodings unproven.

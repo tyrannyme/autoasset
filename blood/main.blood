@@ -80,7 +80,7 @@ fn dispatch(mut db: Db, home: str, r: Request,progress: Progress) -> str needs {
         progress.check()?
         db.exec("COMMIT")?
         let out="{\"scans\":${std.json.encode(scans)}}"
-        if !r.opt.contains("no_thumbs") { append_field(mut out,"thumbnails",thumbs(mut db,home,r,progress)?) }
+        if !r.opt.contains("no_thumbs") { append_field(mut out,"thumbnails",thumbs(mut db,home,r,progress,scans)?) }
         return out
     }
     fail bad("unknown command ${r.cmd}")
