@@ -79,3 +79,45 @@ test "studio brightness agrees with the sRGB power curve" {
     }
     assert studio_factor(1.1)==1.0
 }
+
+// Cancel between two files without depending on thread scheduling.
+layer StopCopy(progress: Progress): std.sys.Fs needs { std.sys.Fs } {
+    fn write_all(fd: std.os.Fd,bytes: [u8]) fails { std.sys.IoError } {
+        std.sys.Fs.write_all(fd,bytes)?
+        progress.cancel()
+    }
+    ..
+}
+
+fn stop_after_file(mut db: Db,request: Request,token: Progress) -> bool needs { Sqlite,std.sys.Fs } {
+    provide { StopCopy(token) } { (try materialize(mut db,request,token)) is .Err(Failed { code:9,.. }) }
+}
+
+test "cancelling a pack leaves complete files and a retry skips them" {
+    provide { Sqlite,std.sys.MemFs() } {
+        let db=Db.open(":memory:")?
+        defer { db.close() }
+        db.exec(SCHEMA)?
+        db.exec(r#"INSERT INTO sources(id,path,added_at) VALUES(1,'library',1);
+            INSERT INTO packs(id,name,state,added_at,updated_at) VALUES('kit','Kit','ready',1,1);
+            INSERT INTO pack_roots VALUES('kit',1,'',0);
+            INSERT INTO files(id,source_id,path,size,mtime,kind,ext,role,pack_id) VALUES
+            (1,1,'a.png',2,0,'image','png','asset','kit'),
+            (2,1,'b.png',3,0,'image','png','asset','kit')"#)?
+        std.sys.Fs.make_dir_all("library")?
+        std.sys.Fs.write("library/a.png",[1,2])?
+        std.sys.Fs.write("library/b.png",[4,5,6])?
+        let token=Progress {}
+        let request=Request { cmd:"materialize",args:["kit","project"] }
+        assert stop_after_file(mut db,request,token)
+        assert token.files_done.load(.Relaxed)==1 && token.files_total.load(.Relaxed)==2
+        assert token.bytes_done.load(.Relaxed)==2 && token.bytes_total.load(.Relaxed)==5
+        assert std.sys.Fs.read("project/Kit/a.png")?==[1u8,2]
+        assert !std.sys.Fs.exists("project/Kit/b.png")?
+        let retry=Progress {}
+        let result=materialize(mut db,request,retry)?
+        assert count(std.json.Cursor.new(result),"bytes")==3
+        assert retry.files_done.load(.Relaxed)==2 && retry.bytes_done.load(.Relaxed)==5
+        assert std.sys.Fs.read("project/Kit/b.png")?==[4u8,5,6]
+    }
+}

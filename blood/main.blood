@@ -44,7 +44,7 @@ fn dispatch(mut db: Db, home: str, r: Request,progress: Progress) -> str needs {
         try { std.sys.Fs.write(out,data)? } catch { _ => { fail bad("cannot write $out") } }
         return "{\"written\":${std.json.encode(r.arg(1))}}"
     }
-    if r.cmd=="materialize" { return materialize(mut db,r)? }
+    if r.cmd=="materialize" { return materialize(mut db,r,progress)? }
     if r.cmd=="overview" { return overview(mut db,false)? }
     if r.cmd=="show" { return detail(mut db,r.arg(0))? }
     if r.cmd is "annotate" | "notes" | "revert" { return notes(mut db,r)? }

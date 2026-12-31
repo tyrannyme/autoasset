@@ -19,12 +19,13 @@ fn output_path(mut db: Db, path: str) -> str needs { Sqlite,std.sys.Fs } fails {
     skipped_existing: Vec<str> = [], missing_references: Vec<str> = [], bytes: u64 = 0
 }
 
-fn materialize(mut db: Db,r: Request) -> str needs { Sqlite,std.sys.Fs } fails { Failed } {
+fn materialize(mut db: Db,r: Request,progress: Progress=Progress {}) -> str needs { Sqlite,std.sys.Fs } fails { Failed } {
+    progress.check()?
     let id = r.arg(0)
     let q = db.query(r#"SELECT a.name,p.id,p.name,coalesce(p.license_note,p.license),p.license_file,
         (SELECT ext FROM files WHERE hash=a.primary_hash LIMIT 1)
         FROM assets a JOIN packs p ON p.id=a.pack_id WHERE a.id=?"#,[txt(id)])?
-    if !q.step()? { fail bad("no asset with id $id") }
+    if !q.step()? { return materialize_pack(mut db,r,progress)? }
     let report = Materialized { asset: id.clone(), name: q.get_text(0), pack: q.get_text(2), license: q.maybe_text(3) }
     let pack = q.get_text(1)
     let lic = q.get_text(4)
@@ -39,7 +40,9 @@ fn materialize(mut db: Db,r: Request) -> str needs { Sqlite,std.sys.Fs } fails {
     let root = ""
     let copy: Vec<str> = []
     let have: Vec<str> = []
+    errdefer { files.done() }
     while files.step()? {
+        progress.check()?
         if src==0 { src=files.get_int(0); root=files.get_text(1) }
         if files.get_int(0)!=src { continue }
         let ext = files.get_text(3)
@@ -56,6 +59,7 @@ fn materialize(mut db: Db,r: Request) -> str needs { Sqlite,std.sys.Fs } fails {
     let own = copy.len()
     let stack = copy.clone()
     while !stack.is_empty() {
+        progress.check()?
         let from = stack.pop() ?? ""
         let refs = db.list(r#"SELECT j.value FROM files f JOIN blobs b ON f.hash=b.hash,
             json_each(json_array(json_extract(b.info,'$.textures'),json_extract(b.info,'$.external_files'))) a,
@@ -73,27 +77,35 @@ fn materialize(mut db: Db,r: Request) -> str needs { Sqlite,std.sys.Fs } fails {
         if !safe_relative(p) { fail bad("unsafe member path") }
         while base!="" && !p.starts_with("$base/") { base=classify.parent_of(base).to_owned() }
     }
-    let start = if base=="" { 0u64 } else { base.len()+1 }
-    for i in 0..copy.len() {
-        let rel = copy[i][start..].clone().replace("!/","/")
-        if !safe_relative(rel) { fail bad("unsafe output path") }
-        let out = output_path(mut db,std.path.join(dest,rel))?
-        if (std.sys.Fs.exists(out) ?? true) && r.get("overwrite")!="true" {
-            report.skipped_existing.push(canonical(out))
-            continue
-        }
-        let data = load(root,copy[i])?
-        try {
-            std.sys.Fs.make_dir_all(std.path.parent_in(std.path.host_flavor(),out) ?? dest.clone())?
-            if r.get("overwrite")=="true" { std.sys.Fs.write(out,data)? }
-            else {
-                let fd = std.sys.Fs.open(out,.CreateNew)?
-                defer { let _ = try std.sys.Fs.close(fd) }
-                std.sys.Fs.write_all(fd,data)?
-            }
-        } catch { _ => { fail bad("cannot write $out") } }
-        report.bytes += data.len()
-        report.copied.push(Copied { from: "$root/${copy[i]}", to: canonical(out), dependency: i>=own })
+    copy_group(mut db,root,base,copy,own,dest,false,r.get("overwrite")=="true",progress,mut report)?
+}
+
+fn materialize_pack(mut db: Db,r: Request,progress: Progress) -> str needs { Sqlite,std.sys.Fs } fails { Failed } {
+    let id=r.arg(0)
+    // A pack can have several locations. Prefer one extracted tree to a ZIP.
+    let q=db.query(r#"SELECT p.name,coalesce(p.license_note,p.license),s.id,s.path,r.root,r.loose
+        FROM packs p JOIN pack_roots r ON r.pack_id=p.id JOIN sources s ON s.id=r.source_id
+        WHERE p.id=? ORDER BY instr(r.root,'!')>0,s.id,r.root LIMIT 1"#,[txt(id)])?
+    if !q.step()? { fail bad("no asset or pack with id $id") }
+    let report=Materialized { asset:id.clone(),name:q.get_text(0),pack:q.get_text(0),license:q.maybe_text(1) }
+    let src=q.get_int(2)
+    let root=q.get_text(3)
+    let base=q.get_text(4)
+    let loose=q.get_int(5)!=0
+    q.done()
+    if r.arg(1)=="" { fail bad("dest is required") }
+    if !r.formats.is_empty() { fail bad("format selection requires an asset ID") }
+    let dest=output_path(mut db,r.arg(1))?
+    let paths: Vec<str> = []
+    let files=db.query("SELECT path FROM files WHERE source_id=? AND pack_id=? AND ext!='zip' ORDER BY path",[Val.Int(src),txt(id)])?
+    defer { files.done() }
+    while files.step()? {
+        progress.check()?
+        let path=files.get_text(0)
+        if base!="" && !path.starts_with("$base/") { continue }
+        if loose && classify.parent_of(path)!=base { continue }
+        paths.push(path)
     }
-    std.json.encode(report)
+    if paths.is_empty() { fail bad("pack has no files") }
+    copy_group(mut db,root,base,paths,paths.len(),dest,true,r.get("overwrite")=="true",progress,mut report)?
 }

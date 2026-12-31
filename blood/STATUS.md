@@ -37,6 +37,14 @@ Use a fresh `Progress {}` per scan and share it with the worker by reference. Ca
 
 Show progress during indexing. The first results become visible when the catalog transaction commits, before thumbnail generation. Pack ownership, note reassignment and full-text indexes change together, including when two sources contain the same asset. Note writes from another connection can still hit the ten-second busy timeout during indexing. Keep edits pending until the scan commits or rolls back.
 
+### Copy to a project
+
+`materialize(mut db, request, progress)?` and `autoasset materialize <ID> <DEST>` accept an asset or pack ID. The original two-argument function call also works. A pack gets its own named folder, with the tree below one cataloged pack root intact. Extracted copies take precedence over archived copies. Only cataloged pack files are included, with no ZIP containers. Format selection is for individual assets.
+
+An identical file goes in `skipped_existing`. A different file at the same path moves the entire **new copy** into a sibling folder named from the item and ID. The result then includes `conflicts` (original destination paths) and `redirected_to` (the actual folder). Existing project files stay in place. Repeating the copy checks the alternate folder for identical files. If that folder also has conflicting content, the operation fails before writing. Explicit `--overwrite` replaces files at the requested paths.
+
+Progress has `checking files` and `copying files` phases. Files and bytes done include identical files. The report's `bytes` counts newly written data. Cancellation takes effect between files, leaves completed files in place and returns the same cancellation error as scanning. A retry checks existing files again. Each member or loose file must fit the 512 MiB copy limit.
+
 ## Reproduce the comparison
 
 Build the reference from the repository root with `CARGO_PROFILE_RELEASE_DEBUG=0 nice -n 19 cargo build --release -j 6 -p autoasset`. Point `R` at that executable and `B` at the Blood build, using absolute paths. Run these from this directory with Python 3.11 or newer. The pixel checks use Pillow with WebP support. All scripts create disposable sources and catalogs unless source directories are explicitly supplied to the catalog comparison.
@@ -53,6 +61,7 @@ check_autoasset tests/studio.py "$B"
 check_autoasset tests/formats.py "$R" "$B"
 check_autoasset tests/engine.py "$B"
 check_autoasset tests/remove.py "$B"
+check_autoasset tests/project_copy.py "$B"
 check_autoasset tests/interrupt.py "$B"
 check_autoasset tests/provider.py "$B"
 check_autoasset ../tests/catalog_paths.py "$B"

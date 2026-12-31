@@ -1,0 +1,142 @@
+namespace autoasset
+
+struct Transfer { input: Entry, relative: str, output: str="", skip: bool=false }
+
+// Resolve each archive directory once, even for a whole pack. Only entries
+// chosen from the catalog are copied. Never extract a ZIP wholesale.
+fn transfers(root: str,base: str,paths: [str],progress: Progress) -> Vec<Transfer>
+needs { std.sys.Fs } fails { Failed } {
+    let queue: Vec<Transfer> = []
+    let names=Set.new<str>()
+    let archives=Map.new<str,Map<str,Entry>>()
+    let start=if base=="" { 0u64 } else { base.len()+1 }
+    let total=0u64
+    for path in paths {
+        progress.check()?
+        if !safe_relative(path) || (base!="" && !path.starts_with("$base/")) { fail bad("unsafe member path") }
+        let rel=path[start..].clone().replace("!/","/")
+        if !safe_relative(rel) { fail bad("unsafe output path") }
+        let key=if std.os.target() is .Windows { ids.lower(rel) } else { rel.clone() }
+        if !names.insert(key) { fail bad("two files would use $rel") }
+        let input=if path.contains("!/") {
+            let file=path.split("!/")[0].clone()
+            if !archives.contains(file) {
+                let disk=disk_path(root,file)
+                let stats=Walk {}
+                let members=try { zip_list(disk,file,std.sys.Fs.lstat(disk)?.len,0,mut stats)? }
+                    catch { _ => { fail bad("cannot read $file") } }
+                let offsets=Map.new<str,Entry>()
+                for e in members { offsets.insert(e.path.clone(),e.clone()) }
+                archives.insert(file.clone(),offsets)
+            }
+            let .Some(table)=archives.get_view(file) else { fail bad("cannot read $file") }
+            let .Some(e)=table.lookup(path) else { fail bad("missing archive member $path") }
+            e
+        } else { locate(root,path)? }
+        if input.size>536870912 { fail bad("file exceeds the 512 MiB copy limit: $path") }
+        total+=input.size
+        queue.push(Transfer { input:move input,relative:rel })
+    }
+    progress.bytes_total.store(total,.Relaxed)
+    queue
+}
+
+fn folder_name(name: str) -> str {
+    let folder=name.trim()
+    for c in ["/","\\",":","*","?","\"","<",">","|"] { folder=folder.replace(c,"_") }
+    if folder=="" || folder.ends_with(".") { return "Pack" }
+    folder
+}
+
+fn same_contents(root: str,e: Entry,out: str,progress: Progress) -> bool needs { std.sys.Fs } fails { Failed } {
+    try {
+        let stat=std.sys.Fs.lstat(out)?
+        if !(stat.kind is .File) || stat.len!=e.size { return false }
+        let fd=std.sys.Fs.open(out,.ReadNonBlockNoFollow)?
+        defer { let _=try std.sys.Fs.close(fd) }
+        let bytes=contents(root,e)?
+        let pos=0u64
+        while pos<e.size {
+            progress.check()?
+            let n=std.num.min(e.size-pos,1048576)
+            if !std.bytes.eq(bytes[pos..pos+n],std.sys.Fs.read_exact_at(fd,pos,n)?) { return false }
+            pos+=n
+        }
+        true
+    } catch {
+        Failed { code,message } => { fail Failed { code,message } },
+        _ => { fail bad("cannot compare $out") }
+    }
+}
+
+// Resolve every destination before writing the first file. A conflicting
+// texture relocates its model and sidecars together, preserving their links.
+fn prepare_copy(mut db: Db,root: str,folder: str,mut queue: Vec<Transfer>,overwrite: bool,progress: Progress)
+    -> Vec<str> needs { Sqlite,std.sys.Fs } fails { Failed } {
+    let conflicts: Vec<str> = []
+    let parent=relative(native(folder))
+    if !parent.ends_with("/") { parent.push("/") }
+    if std.os.target() is .Windows { parent=ids.lower(parent) }
+    for item in mut queue {
+        progress.check()?
+        let out=output_path(mut db,disk_path(folder,item.relative))?
+        let resolved=relative(native(out))
+        if std.os.target() is .Windows { resolved=ids.lower(resolved) }
+        if !resolved.starts_with(parent) { fail bad("refusing to copy outside $folder") }
+        item.output=out.clone()
+        item.skip=false
+        if overwrite || !(std.sys.Fs.exists(out) ?? true) { continue }
+        if same_contents(root,item.input,out,progress)? { item.skip=true }
+        else { conflicts.push(canonical(out)) }
+    }
+    conflicts
+}
+
+fn copy_group(mut db: Db,root: str,base: str,paths: [str],own: u64,dest: str,pack: bool,overwrite: bool,
+              progress: Progress,mut report: Materialized) -> str needs { Sqlite,std.sys.Fs } fails { Failed } {
+    progress.files_total.store(paths.len(),.Relaxed)
+    progress.files_done.store(0,.Relaxed)
+    progress.bytes_done.store(0,.Relaxed)
+    progress.bytes_total.store(0,.Relaxed)
+    progress.set("checking files")
+    let queue=transfers(root,base,paths,progress)?
+    let name=folder_name(report.name)
+    let folder=if pack { disk_path(dest,name) } else { dest.clone() }
+    let conflicts=prepare_copy(mut db,root,folder,mut queue,overwrite,progress)?
+    if !conflicts.is_empty() {
+        folder=disk_path(dest,"$name (${report.asset})")
+        let more=prepare_copy(mut db,root,folder,mut queue,false,progress)?
+        if !more.is_empty() { fail bad("different files already exist in $folder") }
+    }
+    progress.set("copying files")
+    for i in 0..queue.len() {
+        progress.check()?
+        let item=queue[i]
+        let out=item.output.clone()
+        if item.skip { report.skipped_existing.push(canonical(out)) }
+        else {
+            let data=try { contents(root,item.input)? } catch { _ => { fail bad("cannot read ${item.input.path}") } }
+            progress.check()?
+            if output_path(mut db,out)?!=out { fail bad("output path changed: $out") }
+            try {
+                std.sys.Fs.make_dir_all(std.path.parent_in(std.path.host_flavor(),out) ?? folder.clone())?
+                if overwrite { std.sys.Fs.write(out,data)? }
+                else {
+                    let fd=std.sys.Fs.open(out,.CreateNew)?
+                    defer { let _=try std.sys.Fs.close(fd) }
+                    std.sys.Fs.write_all(fd,data)?
+                }
+            } catch { _ => { fail bad("cannot write $out") } }
+            report.bytes+=data.len()
+            report.copied.push(Copied { from:"$root/${item.input.path}",to:canonical(out),dependency:i>=own })
+        }
+        progress.files_done.fetch_add(1,.Relaxed)
+        progress.bytes_done.fetch_add(item.input.size,.Relaxed)
+    }
+    let json=std.json.encode(report)
+    if !conflicts.is_empty() {
+        append_field(mut json,"conflicts",std.json.encode(conflicts))
+        append_field(mut json,"redirected_to",std.json.encode(canonical(folder)))
+    }
+    json
+}
