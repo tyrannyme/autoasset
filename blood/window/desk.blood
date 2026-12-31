@@ -34,6 +34,8 @@ struct PackRow {
     counts: [u64; 4]              // models, pictures, sounds, fonts
     preview: str = ""
     faces: Vec<str> = []          // IDs of some of its things
+    bare: bool = false            // it has no picture to hang
+    twin: str = ""                // another pack is called the same: the folder that tells them apart
 }
 struct Source { id: i64, path: str, scanned: i64 }
 /// What is asked for on the wall.
@@ -54,6 +56,8 @@ enum Job {
     Face { pack: str, preview: str, faces: Vec<str> }
     Open { seq: u64, id: str, kind: Kind }
     Copy { seq: u64, what: str, ids: Vec<str>, to: str }
+    /// How much a copy will be, before it starts.
+    Weigh { what: str, ids: Vec<str>, to: str }
     /// Take a copy back: only files that are still as they were copied.
     /// The folders it leaves empty in `to` go too.
     Uncopy { what: str, files: Vec<(str,u64)>, to: str }
@@ -87,6 +91,7 @@ enum Got {
     /// It can't be shown.
     Shut { seq: u64, why: str }
     Copied { seq: u64, what: str, ids: Vec<str>, to: str, files: Vec<(str,u64)>, there: u64, missing: u64, failed: u64, why: str, aside: str, stopped: bool }
+    Weighed { big: Big }
     Uncopied { what: str, taken: u64, kept: u64 }
     Staged { to: str, paths: Vec<str> }
     Text { title: str, text: str }
@@ -147,6 +152,22 @@ fn asked(q: Query, cmd: str, limit: u64, offset: u64) -> autoasset.Request {
     if q.sort != "" { r.opt.insert("sort",q.sort.clone()) }
     r
 }
+/// Packs that are called the same are told apart by the nearest folder over them that differs.
+fn twins(mut db: autoasset.Db, mut all: Vec<PackRow>) needs { autoasset.Sqlite } fails { autoasset.Failed } {
+    let named = Map.new<str,Vec<u64>>(); for i in 0..all.len() { let key = autoasset.ids.lower(all[i].name); let l = named.get_cloned(key) ?? []; l.push(i); named.insert(key,l) }
+    let places: Vec<(Vec<u64>,Vec<Vec<str>>)> = []
+    for key in named.keys_view() {
+        let l = named.get_cloned(key) ?? []; if l.len() < 2 { continue }; let ways: Vec<Vec<str>> = []
+        for i in l { let root = db.first("SELECT root FROM pack_roots WHERE pack_id=? ORDER BY length(root) LIMIT 1",[autoasset.txt(all[i].id)])?; let up: Vec<str> = []; for x in root.replace("!/","/").split("/") { up.push(x.strip_suffix(".zip") ?? x.clone()) }; up.reverse(); ways.push(up) }
+        places.push((l,ways))
+    }
+    for (l,ways) in places { for n in 0..l.len() { all[l[n]].twin = apart(ways,n) } }
+}
+fn apart(ways: Vec<Vec<str>>, n: u64) -> str {
+    let me = ways[n]; let d: u64 = 1
+    while d < me.len() { for i in 0..ways.len() { if i != n && (d >= ways[i].len() || ways[i][d] != me[d]) { return me[d].clone() } }; d += 1 }
+    ""
+}
 fn all_packs(mut db: autoasset.Db) -> Got needs { autoasset.Sqlite } fails { autoasset.Failed } {
     let music = Set.new<str>(); for id in db.list("SELECT pack_id FROM assets WHERE kind='audio' GROUP BY pack_id HAVING avg(coalesce(duration,0)>=30)>0.5",[])? { music.insert(id.clone()) }
     let all: Vec<PackRow> = []
@@ -155,6 +176,9 @@ fn all_packs(mut db: autoasset.Db) -> Got needs { autoasset.Sqlite } fails { aut
         for v in items { all.push(PackRow.of(v,music)) }
         if items.len() < 5000 { break }
     }
+    let bare = Set.new<str>(); for id in db.list("SELECT id FROM packs p WHERE preview_hash IS NULL AND NOT EXISTS (SELECT 1 FROM json_each(coalesce(p.sample_assets,'[]')) s JOIN assets a ON a.id=s.value WHERE a.thumb_hash NOT NULL OR a.kind='font')",[])? { bare.insert(id.clone()) }
+    for i in 0..all.len() { all[i].bare = bare.contains(all[i].id) }
+    twins(mut db,mut all)?
     let sources: Vec<Source> = []; let s = db.query("SELECT id,path,coalesce(scanned_at,0) FROM sources ORDER BY id",[])?
     while s.step()? { sources.push(Source { id: s.get_int(0), path: s.get_text(1), scanned: s.get_int(2) }) }
     .Packs { all, sources, things: db.number("SELECT count(*) FROM assets")?.to_u64() }
@@ -228,6 +252,7 @@ fn hand(home: str, host: u64, copy: autoasset.Progress, jobs: std.sync.Channel<J
             }
             .Warm => warm()
             .Copy { seq, what, ids, to } => { let _ = got.send(copied(mut db,copy,seq,what,ids,to)); Wake.wake(host) }
+            .Weigh { what, ids, to } => { let _ = got.send(.Weighed { big: weighed(mut db,what,ids,to) }); Wake.wake(host) }
             .Uncopy { what, files, to } => {
                 let (taken,kept) = uncopied(files,to)
                 let _ = got.send(.Uncopied { what, taken, kept }); Wake.wake(host)
@@ -407,6 +432,12 @@ fn copied(mut db: autoasset.Db, copy: autoasset.Progress, seq: u64, what: str, i
         copy.packs_done.fetch_add(1,.Relaxed)
     }
     .Copied { seq, what: what.clone(), ids: ids.clone(), to: to.clone(), files, there, missing, failed, why, aside, stopped }
+}
+/// What a copy takes, as the core counts it.
+fn weighed(mut db: autoasset.Db, what: str, ids: Vec<str>, to: str) -> Big needs { autoasset.Sqlite, std.sys.Fs } {
+    let files: u64 = 0; let bytes: u64 = 0
+    for id in ids { let q = db.first("SELECT file_count||' '||bytes FROM packs WHERE id=?",[autoasset.txt(id)]) ?? ""; let l = q.split(" "); if l.len() == 2 { files += (std.num.parse_i64(l[0]) ?? 0i64).to_u64(); bytes += (std.num.parse_i64(l[1]) ?? 0i64).to_u64() } else { files += 1 } }
+    Big { what: what.clone(), ids: ids.clone(), to: to.clone(), files, bytes, free: 0 }
 }
 /// Take a copy back: how many files went, and how many changed since and stay.
 fn uncopied(files: Vec<(str,u64)>, to: str) -> (u64,u64) needs { std.sys.Fs } {

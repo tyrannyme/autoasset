@@ -38,14 +38,14 @@ fn all_commands(t: Auto) -> Vec<auto.look.Command> {
         auto.look.Command { id: TOOLS, name: "More tools", key: "M", tip: "Everything else you can do here", icon: auto.look.icon.TOOLS, group: "View", away: look.clone(), on: t.tools }
         auto.look.Command { id: FACTS, name: "Facts", key: "I", tip: "Size, license, where it is", icon: auto.look.icon.FACTS, group: "View", away: look.clone(), on: t.facts }
         auto.look.Command { id: TO_PACK, name: "Open its pack", key: "P", icon: auto.look.icon.MODELS, group: "Go to", away: look }
-        auto.look.Command { id: IN_FOLDER, name: "Show in folder", key: "O", tip: "In your computer’s own window of files", icon: auto.look.icon.FOLDER, group: "Use", off: !pack && t.meant().len() != 1, first: "Pick one thing or a pack first." }
+        auto.look.Command { id: IN_FOLDER, name: "Show in folder", key: if any { "O" } else { "" }, tip: "In your computer’s own window of files", icon: auto.look.icon.FOLDER, group: "Use", off: !pack && t.meant().len() != 1, first: "Pick one thing or a pack first." }
         auto.look.Command { id: COMPARE, name: "Compare two packs", tip: "Side by side, with their facts", icon: auto.look.icon.COMPARE, group: "Pick", away: kind.clone(), off: !two, first: "Pick two packs first." }
         auto.look.Command { id: PANEL, name: if lists { "Lists" } else if t.pack != "" { "About" } else { "Kinds" }, key: "Ctrl \\", tip: if lists { "One list, or all" } else { "Kind, license and order" }, icon: if lists { auto.look.icon.GROUP } else if t.pack != "" { auto.look.icon.FACTS } else { auto.look.icon.FILTER }, group: "View", away: wall.clone(), on: t.panel }
         auto.look.Command { id: NEWEST, name: "Newest first", group: "Order", away: kind.clone(), on: t.order is .New }
         auto.look.Command { id: BIGGEST, name: "Biggest first", group: "Order", away: kind.clone(), on: t.order is .Size }
         auto.look.Command { id: BY_NAME, name: "By name", group: "Order", away: kind.clone(), on: t.order is .Name }
         auto.look.Command { id: BEST, name: if t.words.trim() != "" { "Best match" } else { "As usual" }, group: "Order", away: kind.clone(), on: t.order is .Usual }
-        auto.look.Command { id: SHUFFLE, name: "Shuffle", key: "S", tip: "To stumble on what you forgot", group: "Order", away: kind.clone(), on: t.order is .Mixed }
+        auto.look.Command { id: SHUFFLE, name: "Shuffle", tip: "To stumble on what you forgot", group: "Order", away: kind.clone(), on: t.order is .Mixed }
         auto.look.Command { id: UNSEEN, name: "Not opened for a year", group: "Order", away: kind, on: t.unseen }
         auto.look.Command { id: ADD_FOLDER, name: "Add a folder", key: "Ctrl O", tip: "Your files stay as they are", icon: auto.look.icon.FOLDER, group: "Folders" }
         auto.look.Command { id: SCAN, name: "Look for new files", key: "F5", tip: "Looks through your folders again", group: "Folders", off: !folders || t.scanning, first: if t.scanning { "That is going on now." } else { none } }

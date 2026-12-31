@@ -11,7 +11,7 @@ const ADD_FOLDER: u32 = 60; const SCAN: u32 = 61; const UNDO: u32 = 70; const RE
 // What only this window's own parts send.
 const STOP_SCAN: u32 = 63
 const HUNG: u32 = 100; const WORDS: u32 = 101; const STAGE: u32 = 102; const WAVE: u32 = 103; const BIG: u32 = 104; const NAMING: u32 = 105; const NAMED: u32 = 106; const CANCEL: u32 = 107
-const KIND: u32 = 108; const LICENSE: u32 = 109; const TO_LIST: u32 = 110; const TO_FOLDER: u32 = 111; const FOUND_PACK: u32 = 112; const ONE_LIST: u32 = 113; const LOSE: u32 = 114; const READ: u32 = 116; const WHOLE: u32 = 117; const PLAIN_STAGE: u32 = 118; const PATH: u32 = 119; const PATHED: u32 = 120; const TAKE_FIRST: u32 = 121; const SET_FOLDER: u32 = 122; const CHANGE: u32 = 123; const COPY_PACK: u32 = 124; const STOP_COPY: u32 = 125; const TAKE_BACK: u32 = 127
+const KIND: u32 = 108; const LICENSE: u32 = 109; const TO_LIST: u32 = 110; const TO_FOLDER: u32 = 111; const FOUND_PACK: u32 = 112; const ONE_LIST: u32 = 113; const LOSE: u32 = 114; const READ: u32 = 116; const WHOLE: u32 = 117; const PLAIN_STAGE: u32 = 118; const PATH: u32 = 119; const PATHED: u32 = 120; const TAKE_FIRST: u32 = 121; const SET_FOLDER: u32 = 122; const CHANGE: u32 = 123; const COPY_PACK: u32 = 124; const STOP_COPY: u32 = 125; const TAKE_BACK: u32 = 127; const SURE: u32 = 128
 // Menus.
 const M_FILE: u32 = 200; const M_EDIT: u32 = 201; const M_VIEW: u32 = 202; const M_THING: u32 = 203; const M_ORDER: u32 = 204; const M_LISTS: u32 = 205; const M_ONES: u32 = 206; const M_WALL: u32 = 207; const M_FOLDERS: u32 = 208; const M_FOLDER: u32 = 1000; const SHOW_FOLDER: u32 = 126; const M_MINE: u32 = 209; const M_STAGE: u32 = 210; const M_TO: u32 = 211; const M_CHANGE: u32 = 212; const M_MOVE: u32 = 213
 
@@ -43,6 +43,9 @@ struct Playing { from: u64, at: u64 }
 /// A name is being typed: for a new list with these in it, or for the list with this number.
 struct Naming { text: str = "", of: Option<u64> = .None, with: Vec<Item> = [] }
 enum Order { Usual, New, Size, Name, Mixed }
+
+/// A copy that was weighed, and what it takes. `free` is 0 when nobody knows.
+struct Big { what: str, ids: Vec<str>, to: str, files: u64, bytes: u64, free: u64 }
 
 /// The path of a folder being written: to add it, or to copy there.
 struct Where { what: u32, text: str = "" }
@@ -136,6 +139,8 @@ struct Auto {
     about_two: std.json.Value = .Null
     reading: Option<(str,str)> = .None    // a readme or a license, and its name
     stop: bool = false                    // the scan should stop
+    sure: Option<Big> = .None             // a big copy that is asked about
+    given_up: bool = false                // the one being weighed is not wanted any more
     copy_what: str = ""
     copy_ids: Vec<str> = []
     now: i64 = 0
@@ -147,7 +152,9 @@ fn there(on: bool, s: str) -> str { if on { "" } else { s.clone() } }
 
 // ---- small questions
 fn Auto.pack_at(t: Auto, id: str) -> Option<u64> { for i in 0..t.packs.len() { if t.packs[i].id == id { return .Some(i) } }; .None }
-fn Auto.pack_name(t: Auto, id: str) -> str { if t.pack_at(id) is .Some(i) { t.packs[i].name.clone() } else { "" } }
+fn Auto.pack_name(t: Auto, id: str) -> str { if t.pack_at(id) is .Some(i) { t.packs[i].called() } else { "" } }
+/// Its name, and what tells it from another of that name.
+fn PackRow.called(p: PackRow) -> str { if p.twin == "" { p.name.clone() } else { "${p.name} (${p.twin})" } }
 fn Auto.lists(t: Auto) -> Vec<List> { t.kept.shortlists.clone() }
 fn Auto.is_open(t: Auto) -> bool { t.open is .Some(_) }
 fn Auto.sounds(t: Auto) -> bool { if t.open is .Some(o) { o.shown is .Sound { peaks: _, seconds: _, samples: _ } } else { false } }
@@ -170,7 +177,10 @@ fn Auto.pack_item(t: Auto, i: u64) -> Item { let p = t.packs[i]; Item { asset: p
 /// What is picked, in the order it hangs. The wall's own way takes long when thousands are.
 fn Auto.chosen(t: Auto) -> Vec<u64> { let s = Set.new<u64>(); for n in t.wall.chosen { s.insert(n) }; let l: Vec<u64> = []; if s.is_empty() { return l }; for n in t.wall.order() { if s.contains(n) { l.push(n) } }; l }
 fn item(a: Asset) -> Item { Item { asset: a.id.clone(), name: a.name.clone(), pack: a.pack.clone(), kind: if a.kind == .Other && a.id == a.pack { "pack" } else { plain(a.kind) }, thumb: if a.thumb == "" { .None } else { .Some(a.thumb.clone()) } } }
-fn named(l: Vec<Item>) -> str { if l.len() == 1 { l[0].name.clone() } else { "${l.len()} things" } }
+fn named(l: Vec<Item>) -> str {
+    if l.len() == 1 { return l[0].name.clone() }; let packs: u64 = 0; for x in l { if x.kind == "pack" { packs += 1 } }; let things = l.len()-packs
+    if packs == 0 { many(things,"thing","things") } else if things == 0 { many(packs,"pack","packs") } else { "${many(packs,"pack","packs")} and ${many(things,"thing","things")}" }
+}
 
 // ---- what hangs
 fn Auto.ask(mut t: Auto) {
@@ -196,7 +206,7 @@ fn Auto.holds(t: Auto, p: PackRow) -> bool {
 }
 fn Auto.pack_tile(t: Auto, i: u64) -> auto.wall.Tile {
     let p = t.packs[i]; let l = if p.license == "" { "License not known" } else { p.license.clone() }
-    auto.wall.Tile { n: PACK+i, name: p.name.clone(), about: "${many(p.things,"thing","things")}. $l.", news: auto.look.thousands(p.things) }
+    auto.wall.Tile { n: PACK+i, name: p.called(), about: "${many(p.things,"thing","things")}. $l.", news: auto.look.thousands(p.things) }
 }
 fn about(a: Asset, with_pack: bool) -> str {
     let l: Vec<str> = []
@@ -282,13 +292,7 @@ fn Auto.parted(t: Auto) -> bool {
     names.len() > 1
 }
 fn Auto.hang_packs(t: Auto) -> Vec<auto.wall.Group> {
-    let l: Vec<u64> = []; let seen = Map.new<str,u64>()
-    for i in 0..t.packs.len() {
-        let p = t.packs[i]; if !t.holds(p) { continue }
-        // versions of one pack hang once, the biggest
-        let key = autoasset.ids.lower(p.name); if seen.get_cloned(key) is .Some(j) { if t.packs[l[j]].things < p.things { l[j] = i }; continue }
-        seen.insert(key,l.len()); l.push(i)
-    }
+    let l: Vec<u64> = []; for i in 0..t.packs.len() { if t.holds(t.packs[i]) { l.push(i) } }
     let seed = t.seed; let ps = t.packs.view_of()
     match t.order {
         .Usual | .New => l.sort_by { a, b => if ps[a].added != ps[b].added { ps[b].added.cmp(ps[a].added) } else { autoasset.ids.lower(ps[a].name).cmp(autoasset.ids.lower(ps[b].name)) } }
@@ -296,6 +300,8 @@ fn Auto.hang_packs(t: Auto) -> Vec<auto.wall.Group> {
         .Name => l.sort_by { a, b => autoasset.ids.lower(ps[a].name).cmp(autoasset.ids.lower(ps[b].name)) }
         .Mixed => l.sort_by { a, b => mixed(a,seed).cmp(mixed(b,seed)) }
     }
+    // what has no picture hangs behind the others
+    let bare: Vec<u64> = []; let shown: Vec<u64> = []; for i in l { if t.packs[i].bare { bare.push(i) } else { shown.push(i) } }; for i in bare { shown.push(i) }; l = shown
     let oldest = std.i64.MAX; for p in ps { if p.added < oldest { oldest = p.added } }
     let new: Vec<auto.wall.Tile> = []; let rest: Vec<u64> = []
     for i in l { if t.order is .Usual && new.len() < 24 && t.now-ps[i].added < WEEK && ps[i].added > oldest+86400 { new.push(t.pack_tile(i)) } else { rest.push(i) } }
@@ -409,8 +415,18 @@ fn Auto.go(mut t: Auto, mut k: auto.look.Look, by: i64) {
 fn Auto.take_over(mut t: Auto, mut k: auto.look.Look, what: str, ids: Vec<str>, to: str) {
     if ids.len() == 0 { return }
     if to == "" { t.copy_what = what.clone(); t.copy_ids = ids.clone(); t.choose = COPY_TO; return }
-    t.goes_to(to)
-    t.copies(.Copy { seq: 0, what: what.clone(), ids: ids.clone(), to: to.clone() }); k.hush()
+    t.goes_to(to); k.hush()
+    // whole packs and many things are weighed first
+    let big = ids.len() > 50; for id in ids { if t.pack_at(id) is .Some(_) { big = true; break } }
+    if big { t.jobs.push(.Weigh { what: what.clone(), ids: ids.clone(), to: to.clone() }); if ids.len() > 50 { k.keep("Seeing how much that is","Cancel",CANCEL) } } else { t.copies(.Copy { seq: 0, what: what.clone(), ids: ids.clone(), to: to.clone() }) }
+}
+const BIG_FILES: u64 = 2000
+const BIG_BYTES: u64 = 1000000000
+/// What a copy will be is known: it starts, or it is asked about, or there is no room for it.
+fn Auto.weighed(mut t: Auto, mut k: auto.look.Look, b: Big) {
+    k.settled(); if t.given_up { t.given_up = false; return }
+    if b.free > 0 && b.bytes > b.free { t.trouble = "There is no room for ${b.what}: it is ${weight(b.bytes)}, and **${short(b.to)}** has ${weight(b.free)} free."; return }
+    if b.files > BIG_FILES || b.bytes > BIG_BYTES { t.sure = .Some(b.clone()) } else { t.copies(.Copy { seq: 0, what: b.what.clone(), ids: b.ids.clone(), to: b.to.clone() }) }
 }
 fn Auto.copies(mut t: Auto, j: Job) { if t.copying { t.later.push(j.clone()) } else { t.copying = true; t.copy_done = 0.0; t.jobs.push(j.clone()) } }
 fn Auto.goes_to(mut t: Auto, to: str) { t.own.project = to.clone(); let l: Vec<str> = [to.clone()]; for r in t.own.recent { if r != to && l.len() < 6 { l.push(r.clone()) } }; t.own.recent = l; t.dirty = true }
@@ -488,6 +504,7 @@ fn Auto.take(mut t: Auto, mut k: auto.look.Look, move g: Got) {
             else if n == 0 { k.tell(if there > 0 { "$what is in **$at** already." } else { "Nothing was copied." },"",0) }
             else { k.tell("$what copied to **$at**${if missing > 0 { ", but ${many(missing,"file","files")} it uses can’t be found" } else { "" }}${if there > 0 { ". ${many(there,"file was","files were")} there already and stayed" } else { "" }}${if aside != "" { ". Others had these names, so they are in **${aside.replace("\\","/").split("/")[aside.replace("\\","/").split("/").len()-1]}**" } else { "" }}.","Undo",UNDO) }
         }
+        .Weighed { big } => t.weighed(mut k,big)
         .Uncopied { what, taken, kept } => k.tell(if taken == 0 && kept > 0 { "${if kept == 1 { "The file was" } else { "The files were" }} changed since the copy, so ${if kept == 1 { "it stays" } else { "they stay" }}." } else if kept > 0 { "Undone: $what. ${many(taken,"file","files")} taken back, $kept changed since, so ${if kept == 1 { "it stays" } else { "they stay" }}." } else { "Undone: $what. ${many(taken,"file","files")} taken back." },"",0)
         .Added { why } => { if why != "" { t.trouble = "That folder can’t be added: $why." } else { t.asks.push(.Packs); t.chores.push(.Scan) } }
         .Scanned { why, gone } => {
@@ -517,13 +534,14 @@ impl auto.look.Tool for Auto {
     fn commands(t: Auto) -> Vec<auto.look.Command> { all_commands(t) }
     fn bar(t: Auto, k: auto.look.Look) -> auto.look.Bar {
         let any = !k.command(UNDO).off || !k.command(REDO).off
-        let b = auto.look.Bar { things: "Packs", mark: auto.look.icon.MARK_AUTOASSET, color: auto.look.color.tool("autoasset"), places: [LIBRARY,LISTS], undo: if any { UNDO } else { 0 }, redo: REDO, asks: if t.naming is .Some(_) || t.asking is .Some(_) { CANCEL } else { 0 } }
+        let b = auto.look.Bar { things: "Packs", mark: auto.look.icon.MARK_AUTOASSET, color: auto.look.color.tool("autoasset"), places: [LIBRARY,LISTS], undo: if any { UNDO } else { 0 }, redo: REDO, asks: if t.naming is .Some(_) || t.asking is .Some(_) || t.sure is .Some(_) { CANCEL } else { 0 } }
         if t.open is .Some(o) {
             b.name = o.thing.name.clone(); b.detail = short_name(o.thing.of); b.opens = TO_PACK; b.before = BEFORE; b.after = AFTER
             if o.shown is .Waits && k.now > o.since+300000000 { b.done = 0.4 }
         } else if t.place == LISTS { b.name = "Lists" }
         else if t.pack != "" { b.name = if t.other != "" { "${t.pack_name(t.pack)} and ${t.pack_name(t.other)}" } else { t.pack_name(t.pack) }; b.detail = if t.answered == t.seq { many(std.num.max<u64>(t.found,t.things.len()),"thing","things") } else { "" }; if t.other == "" { b.before = BEFORE; b.after = AFTER } }
         else if t.ready && t.sources.len() > 0 { b.name = if t.packs.len() > 0 { many(t.packs.len(),"pack","packs") } else { "" }; b.detail = if t.total > 0 { many(t.total,"thing","things") } else { "" } }
+        if t.open is .None && (t.wall.chosen.len() == 0 || t.wall.chosen.len() == 1 && t.lent is .Some(_)) { b.types = strip_id(); b.types_in = WORDS }
         if t.copying && t.copy_said { b.done = t.copy_done }
         if t.scanning { if t.open is .None { b.detail = t.scan_line.clone() }; b.done = std.num.max<f32>(0.02,t.scan_done) }
         b
@@ -539,6 +557,14 @@ impl auto.look.Tool for Auto {
                 auto.look.words(mut v,"why",if add { "The folder your packs are in. Nothing in it is changed." } else { "The folder of your project it should go in." },auto.look.type.BODY,auto.look.color.soft())
                 auto.look.field(mut v,k,"path",PATH,"Paste its path, or drop it here",w.text,auto.look.size.DIALOG-32.0)
                 auto.look.dialog_foot(mut v,k,[("Cancel",auto.look.does(k,CANCEL)),(if add { "Add" } else if change { "Use it" } else { "Copy" },auto.look.Does { off: w.text.trim() == "", ..auto.look.does(k,PATHED) })])
+            }
+            return
+        }
+        if t.sure is .Some(b) {
+            auto.look.dialog(mut v,k,"Copy ${b.what}?",CANCEL) { mut v =>
+                auto.look.words(mut v,"much","${many(b.files,"file","files")}, ${weight(b.bytes)}, into ${short(b.to)}.",auto.look.type.BODY,auto.look.color.text())
+                if b.free > 0 { auto.look.words(mut v,"room","${weight(b.free-b.bytes)} stay free on that disk.",auto.look.type.BODY,auto.look.color.soft()) }
+                auto.look.dialog_foot(mut v,k,[("Cancel",auto.look.does(k,CANCEL)),("Copy",auto.look.does(k,SURE))])
             }
             return
         }
@@ -661,7 +687,8 @@ fn Auto.run(mut t: Auto, mut k: auto.look.Look, id: u32) {
         COPY_LIST => { let l: Vec<Item> = []; for i in 0..t.kept.shortlists.len() { if t.only_list is .None || t.only_list == .Some(i) { for x in t.kept.shortlists[i].items { l.push(x.clone()) } } }; let to = t.own.project.clone(); t.copy_these(mut k,l,to) }
         NEW_LIST => { t.naming = .Some(Naming { with: t.meant() }); t.whole = false; k.focus_on(naming_id()) }
         RENAME => if t.one_list() is .Some(i) { t.naming = .Some(Naming { of: .Some(i), text: t.kept.shortlists[i].name.clone() }); k.focus_on(naming_id()) }
-        NAMED => t.finish_naming(mut k), CANCEL => { t.naming = .None; t.asking = .None }
+        NAMED => t.finish_naming(mut k), CANCEL => { if t.naming is .None && t.asking is .None && t.sure is .None { t.given_up = true; k.settled() }; t.naming = .None; t.asking = .None; t.sure = .None }
+        SURE => if t.sure.clone() is .Some(b) { t.sure = .None; t.copies(.Copy { seq: 0, what: b.what, ids: b.ids, to: b.to }) }
         DROP_LIST => if t.one_list() is .Some(i) { let l: Vec<List> = []; for j in 0..t.kept.shortlists.len() { if j != i { l.push(t.kept.shortlists[j].clone()) } }; let name = t.kept.shortlists[i].name.clone(); t.only_list = .None; t.change_lists("deleting $name",l); k.tell("$name deleted. The things are still in your library.","Undo",UNDO) }
         TAKE_OUT => t.take_out(mut k)
         PLAY => if t.play is .Some(_) { t.hush = true; t.play = .None } else if t.sounds() { t.start = .Some(0) } else if t.picked_sound() is .Some(a) { t.look_seq += 1; t.jobs.push(.Open { seq: t.look_seq, id: a.id, kind: a.kind }) }

@@ -123,6 +123,8 @@ pub struct Bar {
     pub things: str = ""             // what the search finds beside commands: "Models"
     pub asks: u32 = 0                // a dialog is open, and this command closes it
     pub done: f32 = 0.0              // a line under the bar while something loads, 0 to 1
+    pub types: ui.Id = ui.NO_KEY     // a letter that is no command now begins new words in this field,
+    pub types_in: u32 = 0            // whose Do.Write has this number
 }
 
 /// A tool: what it is, what it shows, what it does. `t` is all it remembers.

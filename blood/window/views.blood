@@ -39,11 +39,7 @@ fn Auto.many(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
         }
     } else if lists && t.things.len() > 0 && t.words == "" {
         t.docked(k,mut v,true) { mut v => auto.look.answer(mut v,k,"copy",auto.look.icon.FOLDER,if t.one_list() is .Some(_) { "Copy the list to project" } else { "Copy all to project" },.Plain,a(k,COPY_LIST)) }
-    } else {
-        // what to click, until it was done once
-        let hint = if lists { "" } else if t.pack == "" && t.kept.opened.is_empty() && t.own.project == "" && t.words == "" { "Click a pack to see what is in it" } else if t.pack != "" && t.own.project == "" && t.kept.shortlists.len() == 0 { "Click one to see it, tick more to copy them" } else { "" }
-        auto.look.dock(mut v,k,hint) { mut v => let _ = v }
-    }
+    } else { auto.look.dock(mut v,k,"") { mut v => let _ = v } }
 }
 /// What the wall is narrowed to, in two or three words.
 fn Auto.narrowed(t: Auto) -> str {
@@ -174,6 +170,8 @@ fn Auto.wave(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, peaks: [f
     v.stack("stage",ui.Box { h: .Fill }) { mut v =>
         ground(mut v); let (from,long) = wave_at(w,t.tools); let tall = std.num.min<f32>(260.0,(h-TOP-UNDER)*0.7); let middle = std.f32.round(TOP+(h-TOP-UNDER)*0.5)
         v.canvas("wave",ui.Size { w, h }) { mut c, _t =>
+            // quiet parts are part of it too: a line as long as the sound
+            c.line(ui.canvas.Pt.new(from,middle),ui.canvas.Pt.new(from+long,middle),ui.canvas.StrokeStyle { width: 1.0, ink: auto.look.color.soft() })
             let n = (long/3.0).to_u64(); let x = std.f32.round(long*(at ?? 0.0))
             for i in 0..n {
                 let a = i*peaks.len()/n; let b = std.num.min<u64>(peaks.len(),std.num.max<u64>(a+1,(i+1)*peaks.len()/n)); let top: f32 = 0.0; for j in a..b { top = std.num.max<f32>(top,peaks[j]) }

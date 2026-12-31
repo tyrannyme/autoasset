@@ -231,6 +231,6 @@ fn Live.settle(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channe
 /// The window closes: what changed is still saved, and what is being copied gets there.
 fn Live.leave(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channel<Ask>, jobs: std.sync.Channel<Job>, chores: std.sync.Channel<Chore>, got: std.sync.Channel<Got>) needs { auto.stage.Card, auto.look.Fonts, ui.WindowHost, std.sys.Clock } {
     w.app.tool.asks.clear(); w.app.tool.chores.clear(); if w.app.tool.dirty { l.saved_at = 1; l.save(mut w.app.tool,2) }
-    let keep: Vec<Job> = []; for j in w.app.tool.jobs { match j { .Save { path: _, text: _ } | .Copy { seq: _, what: _, ids: _, to: _ } | .Uncopy { what: _, files: _, to: _ } => keep.push(j.clone()), _ => () } }; w.app.tool.jobs = keep; l.send(mut w,asks,jobs,chores)
+    let keep: Vec<Job> = []; for j in w.app.tool.jobs { match j { .Save { path: _, text: _ } | .Copy { seq: _, what: _, ids: _, to: _ } | .Weigh { what: _, ids: _, to: _ } | .Uncopy { what: _, files: _, to: _ } => keep.push(j.clone()), _ => () } }; w.app.tool.jobs = keep; l.send(mut w,asks,jobs,chores)
     let until = std.perf.now_ns()+10000000000; while w.app.tool.copying && std.perf.now_ns() < until { while got.try_recv() is .Ok(g) { l.hear(mut w,move g) }; std.sys.Clock.sleep(std.time.millis(4)) }
 }

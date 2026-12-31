@@ -236,7 +236,7 @@ fn Opened.before<T: Tool>(mut o: Opened<T>, ev: ui.engine.HostEvent) -> bool nee
     untip(mut o.app.look)
     o.key(key,mods)
 }
-fn Opened.key<T: Tool>(mut o: Opened<T>, key: ui.KeyIn, mods: ui.Mods) -> bool {
+fn Opened.key<T: Tool>(mut o: Opened<T>, key: ui.KeyIn, mods: ui.Mods) -> bool needs { ui.WindowHost, auto.desktop.Desktop } {
     if o.app.look.menus.len() > 0 {
         let l = o.app.look.menus.len()-1; let items = o.items(l); let n = rows_of(items); let now = o.app.look.menus[l].at
         o.fresh = true
@@ -300,6 +300,11 @@ fn Opened.key<T: Tool>(mut o: Opened<T>, key: ui.KeyIn, mods: ui.Mods) -> bool {
         let id = c.id; if c.hold { if id == last { return true }; o.app.look.holding = id }
         run(mut o.app,id); o.app.look.commands = commands(o.app.tool); o.fresh = true
         return true
+    }
+    if key is .Char { ch: _ } && !field && !writing && !chord && !mods.opt {
+        // the letter itself then goes to the field like any other
+        let b = o.app.tool.bar(o.app.look)
+        if !b.types.is_none() { o.app.tool.on(mut o.app.look,.Write { id: b.types_in, text: "" }); o.app.look.commands = commands(o.app.tool); o.app.look.asked = .Some(b.types); o.fresh = true; o.settle() }
     }
     false
 }
