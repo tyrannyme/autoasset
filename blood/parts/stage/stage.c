@@ -19,7 +19,7 @@ static const uint8_t fresnel[] = {
 #embed "dfg.rg16f"
 };
 enum { SHADOW = 1024, CRISP = 4096, MESHES = 4096, TEXTURES = 4096, BIG = 2048, SMALL = 512, LAMP = 176, RING = 3, VIEW = 1520, ITEM = 144, SKIN = 112, CORNER = 48, EYE = 1536, SHEETS = 24, WAYS = 16, WAY = 1024 }; // SHEETS: shadow maps of lamps. WAYS: ways to the sky, each with a map
-enum { P_BODY, P_BODY_BOTH, P_CLEAR, P_CAST, P_CAST_BACK, P_CUT, P_CAST_FLOOR, P_DOWN, P_ACROSS, P_BACK, P_FLOOR, P_GRID, P_FILL, P_LINE, P_HALF, P_HALF_PLAIN, P_CAST_FRONT, P_OVER, P_MASK, P_OUTLINE, P_FIRST, P_FIRST_BOTH, P_FINE, P_FINE_BOTH, P_FINE_CLEAR, P_FINE_FLOOR, P_FINE_CAST, P_FINE_FRONT, P_FINE_CUT, P_CLEAR_IN, P_FINE_CLEAR_IN, P_TINT, P_TINT_IN, P_GLASS, P_GLASS_IN, P_FINE_GLASS, P_FINE_GLASS_IN, P_POOL, P_COUNT }; // _IN: the far side of what is see-through
+enum { P_BODY, P_BODY_BOTH, P_CLEAR, P_CAST, P_CAST_BACK, P_CUT, P_CAST_FLOOR, P_DOWN, P_ACROSS, P_BACK, P_FLOOR, P_GRID, P_FILL, P_LINE, P_HALF, P_HALF_PLAIN, P_OVER, P_MASK, P_OUTLINE, P_FIRST, P_FIRST_BOTH, P_FINE, P_FINE_BOTH, P_FINE_CLEAR, P_FINE_FLOOR, P_FINE_CAST, P_FINE_FRONT, P_FINE_CUT, P_CLEAR_IN, P_FINE_CLEAR_IN, P_TINT, P_TINT_IN, P_GLASS, P_GLASS_IN, P_FINE_GLASS, P_FINE_GLASS_IN, P_POOL, P_STUDIO, P_STUDIO_BOTH, P_SKY, P_COUNT }; // _IN: the far side of what is see-through
 typedef struct { uint32_t first, count, flags; WGPUBindGroup skin; WGPUBuffer params; float look[28], mid[3]; uint32_t maps[5]; } Part;
 typedef struct { WGPUBuffer corners, order, lines; uint32_t count; uint32_t parts, room; Part *part; uint64_t born; uint32_t points, trees, *named, *leafs; float *at; struct Node *tree; } Mesh; // named, at: order and places, kept for trace.h
 typedef struct { WGPUBuffer buf; uint32_t w, h; atomic_int state; } Slot; // 0 free, 1 on its way, 2 ready, 3 failed
@@ -114,6 +114,15 @@ static void sheets_for(uint32_t n) { // room for the lamps' shadows, and what a 
     if (S.g_shadow) wgpuBindGroupRelease(S.g_shadow); if (S.g_crisp) wgpuBindGroupRelease(S.g_crisp);
     S.g_shadow = group(S.l_shadow, (Thing[]){{.t = S.soft}, {.t = S.depth}, {.s = S.cmp}, {0}, {0}, {0}, {.t = S.lamp}, {.t = S.way}}, 8, 0); S.g_crisp = S.crisp ? group(S.l_shadow, (Thing[]){{.t = S.soft}, {.t = S.crisp}, {.s = S.cmp}, {0}, {0}, {0}, {.t = S.lamp}, {.t = S.way}}, 8, 0) : NULL;
 }
+// Opening can run on a worker. After it returns only the card owner builds
+// pipelines, using layouts and shader entry names that live with the device.
+static Shape shapes[P_COUNT];
+static int prepare(int id) {
+    if (S.p[id]) return 1;
+    S.p[id] = pipeline(shapes[id]);
+    if (!S.p[id]) atomic_store(&S.broken, 1);
+    return !atomic_load(&S.broken);
+}
 static int build(void) {
     WGPUShaderSourceWGSL src = WGPU_SHADER_SOURCE_WGSL_INIT; src.code = sv(code);
     WGPUShaderModuleDescriptor md = WGPU_SHADER_MODULE_DESCRIPTOR_INIT; md.nextInChain = &src.chain; S.mod = wgpuDeviceCreateShaderModule(S.dev, &md);
@@ -126,40 +135,45 @@ static int build(void) {
     S.l_across = layout((Bind[]){{2, F}}, 1, 0); S.l_down = layout((Bind[]){{2, WGPUTextureSampleType_UnfilterableFloat}}, 1, 1); S.l_half = layout((Bind[]){{2, F}, {3, 0, L}}, 2, 0); S.l_none = layout(NULL, 0, 0);
     const WGPUTextureFormat RGBA = WGPUTextureFormat_RGBA8Unorm, RG = WGPUTextureFormat_RG16Float;
     WGPUBindGroupLayout v = S.l_view, s = S.l_shadow, k = S.l_skin;
-    S.p[P_BODY] = pipeline((Shape){"body_vs", "body_fs", RGBA, 4, 4, 0, 1, 1, 1, 0, 0, {v, s, k}});
-    S.p[P_BODY_BOTH] = pipeline((Shape){"body_vs", "body_fs", RGBA, 4, 4, 0, 1, 1, 0, 0, 0, {v, s, k}});
+    shapes[P_STUDIO] = (Shape){"body_vs", "studio_fs", RGBA, 4, 4, 0, 1, 1, 1, 0, 0, {v, s, k}};
+    shapes[P_STUDIO_BOTH] = (Shape){"body_vs", "studio_fs", RGBA, 4, 4, 0, 1, 1, 0, 0, 0, {v, s, k}};
+    shapes[P_BODY] = (Shape){"body_vs", "body_fs", RGBA, 4, 4, 0, 1, 1, 1, 0, 0, {v, s, k}};
+    shapes[P_BODY_BOTH] = (Shape){"body_vs", "body_fs", RGBA, 4, 4, 0, 1, 1, 0, 0, 0, {v, s, k}};
     for (int i = 0; i < 2; i++) { // the far side is drawn before the near one
-        S.p[i ? P_CLEAR_IN : P_CLEAR] = pipeline((Shape){"body_vs", "body_fs", RGBA, 4, 4, 1, 1, 0, 1 + i, 0, 0, {v, s, k}}); S.p[i ? P_FINE_CLEAR_IN : P_FINE_CLEAR] = pipeline((Shape){"body_vs", "body_fine_fs", RGBA, 4, 4, 1, 1, 0, 1 + i, 0, 0, {v, S.l_fine, k}});
-        S.p[P_TINT + i] = pipeline((Shape){"body_vs", "tint_fs", RGBA, 4, 4, 2, 1, 0, 1 + i, 0, 0, {v, S.l_none, k}}); S.p[P_GLASS + i] = pipeline((Shape){"body_vs", "glass_fs", RGBA, 4, 4, 3, 1, 0, 1 + i, 0, 0, {v, s, k}}); S.p[P_FINE_GLASS + i] = pipeline((Shape){"body_vs", "glass_fine_fs", RGBA, 4, 4, 3, 1, 0, 1 + i, 0, 0, {v, S.l_fine, k}});
+        shapes[i ? P_CLEAR_IN : P_CLEAR] = (Shape){"body_vs", "body_fs", RGBA, 4, 4, 1, 1, 0, 1 + i, 0, 0, {v, s, k}}; shapes[i ? P_FINE_CLEAR_IN : P_FINE_CLEAR] = (Shape){"body_vs", "body_fine_fs", RGBA, 4, 4, 1, 1, 0, 1 + i, 0, 0, {v, S.l_fine, k}};
+        shapes[P_TINT + i] = (Shape){"body_vs", "tint_fs", RGBA, 4, 4, 2, 1, 0, 1 + i, 0, 0, {v, S.l_none, k}}; shapes[P_GLASS + i] = (Shape){"body_vs", "glass_fs", RGBA, 4, 4, 3, 1, 0, 1 + i, 0, 0, {v, s, k}}; shapes[P_FINE_GLASS + i] = (Shape){"body_vs", "glass_fine_fs", RGBA, 4, 4, 3, 1, 0, 1 + i, 0, 0, {v, S.l_fine, k}};
     }
-    S.p[P_POOL] = pipeline((Shape){"pool_vs", "pool_fs", RGBA, 4, 0, 1, 1, 0, 0, 0, 0, {v, S.l_across}});
-    S.p[P_CAST] = pipeline((Shape){"cast_vs", NULL, 0, 1, 1, 0, 1, 1, 0, 0, 0, {v}});
-    S.p[P_CAST_BACK] = pipeline((Shape){"cast_vs", NULL, 0, 1, 1, 0, 1, 1, 1, 0, 0, {v}});
-    S.p[P_CUT] = pipeline((Shape){"cut_vs", "cut_fs", 0, 1, 4, 0, 1, 1, 0, 0, 0, {v, S.l_none, k}});
-    S.p[P_CAST_FLOOR] = pipeline((Shape){"floor_cast_vs", NULL, 0, 1, 0, 0, 1, 1, 0, 0, 0, {v}});
-    S.p[P_DOWN] = pipeline((Shape){"page_vs", "down_fs", RG, 1, 0, 0, 0, 0, 0, 0, 0, {v, S.l_down}});
-    S.p[P_ACROSS] = pipeline((Shape){"page_vs", "across_fs", RG, 1, 0, 0, 0, 0, 0, 0, 0, {v, S.l_across}});
-    S.p[P_BACK] = pipeline((Shape){"back_vs", "back_fs", RGBA, 4, 0, 0, 2, 0, 0, 0, 0, {v}});
-    S.p[P_FLOOR] = pipeline((Shape){"floor_vs", "floor_fs", RGBA, 4, 0, 1, 1, 0, 0, 0, 0, {v, s}});
-    S.p[P_GRID] = pipeline((Shape){"floor_vs", "grid_fs", RGBA, 4, 0, 1, 1, 0, 0, 0, 0, {v}});
-    S.p[P_FILL] = pipeline((Shape){"body_vs", "fill_fs", RGBA, 4, 4, 0, 1, 1, 1, 0, 1, {v, s, k}});
-    S.p[P_LINE] = pipeline((Shape){"body_vs", "line_fs", RGBA, 4, 4, 1, 1, 0, 0, 1, 0, {v}});
-    S.p[P_HALF] = pipeline((Shape){"page_vs", "half_fs", WGPUTextureFormat_RGBA8UnormSrgb, 1, 0, 0, 0, 0, 0, 0, 0, {S.l_half}});
-    S.p[P_HALF_PLAIN] = pipeline((Shape){"page_vs", "half_fs", RGBA, 1, 0, 0, 0, 0, 0, 0, 0, {S.l_half}});
-    S.p[P_CAST_FRONT] = pipeline((Shape){"cast_vs", NULL, 0, 1, 1, 0, 1, 1, 2, 0, 0, {v}});
-    S.p[P_OVER] = pipeline((Shape){"body_vs", "over_fs", RGBA, 4, 4, 1, 2, 0, 0, 0, 0, {v}});
-    S.p[P_MASK] = pipeline((Shape){"body_vs", "mask_fs", WGPUTextureFormat_R8Unorm, 4, 4, 0, 0, 0, 0, 0, 0, {v}});
-    S.p[P_OUTLINE] = pipeline((Shape){"page_vs", "outline_fs", RGBA, 1, 0, 1, 0, 0, 0, 0, 0, {S.l_half}});
-    S.p[P_FIRST] = pipeline((Shape){"body_vs", "first_fs", RGBA, 4, 4, -1, 1, 1, 1, 0, 0, {v}});
-    S.p[P_FIRST_BOTH] = pipeline((Shape){"body_vs", "first_fs", RGBA, 4, 4, -1, 1, 1, 0, 0, 0, {v}});
+    shapes[P_POOL] = (Shape){"pool_vs", "pool_fs", RGBA, 4, 0, 1, 1, 0, 0, 0, 0, {v, S.l_across}};
+    shapes[P_CAST] = (Shape){"cast_vs", NULL, 0, 1, 1, 0, 1, 1, 0, 0, 0, {v}};
+    shapes[P_CAST_BACK] = (Shape){"cast_vs", NULL, 0, 1, 1, 0, 1, 1, 1, 0, 0, {v}};
+    shapes[P_CUT] = (Shape){"cut_vs", "cut_fs", 0, 1, 4, 0, 1, 1, 0, 0, 0, {v, S.l_none, k}};
+    shapes[P_CAST_FLOOR] = (Shape){"floor_cast_vs", NULL, 0, 1, 0, 0, 1, 1, 0, 0, 0, {v}};
+    shapes[P_DOWN] = (Shape){"page_vs", "down_fs", RG, 1, 0, 0, 0, 0, 0, 0, 0, {v, S.l_down}};
+    shapes[P_ACROSS] = (Shape){"page_vs", "across_fs", RG, 1, 0, 0, 0, 0, 0, 0, 0, {v, S.l_across}};
+    shapes[P_SKY] = (Shape){"back_vs", "sky_fs", RGBA, 4, 0, 0, 2, 0, 0, 0, 0, {v}};
+    shapes[P_BACK] = (Shape){"back_vs", "back_fs", RGBA, 4, 0, 0, 2, 0, 0, 0, 0, {v}};
+    shapes[P_FLOOR] = (Shape){"floor_vs", "floor_fs", RGBA, 4, 0, 1, 1, 0, 0, 0, 0, {v, s}};
+    shapes[P_GRID] = (Shape){"floor_vs", "grid_fs", RGBA, 4, 0, 1, 1, 0, 0, 0, 0, {v}};
+    shapes[P_FILL] = (Shape){"body_vs", "fill_fs", RGBA, 4, 4, 0, 1, 1, 1, 0, 1, {v, s, k}};
+    shapes[P_LINE] = (Shape){"body_vs", "line_fs", RGBA, 4, 4, 1, 1, 0, 0, 1, 0, {v}};
+    shapes[P_HALF] = (Shape){"page_vs", "half_fs", WGPUTextureFormat_RGBA8UnormSrgb, 1, 0, 0, 0, 0, 0, 0, 0, {S.l_half}};
+    shapes[P_HALF_PLAIN] = (Shape){"page_vs", "half_fs", RGBA, 1, 0, 0, 0, 0, 0, 0, 0, {S.l_half}};
+    shapes[P_OVER] = (Shape){"body_vs", "over_fs", RGBA, 4, 4, 1, 2, 0, 0, 0, 0, {v}};
+    shapes[P_MASK] = (Shape){"body_vs", "mask_fs", WGPUTextureFormat_R8Unorm, 4, 4, 0, 0, 0, 0, 0, 0, {v}};
+    shapes[P_OUTLINE] = (Shape){"page_vs", "outline_fs", RGBA, 1, 0, 1, 0, 0, 0, 0, 0, {S.l_half}};
+    shapes[P_FIRST] = (Shape){"body_vs", "first_fs", RGBA, 4, 4, -1, 1, 1, 1, 0, 0, {v}};
+    shapes[P_FIRST_BOTH] = (Shape){"body_vs", "first_fs", RGBA, 4, 4, -1, 1, 1, 0, 0, 0, {v}};
     WGPUBindGroupLayout m = S.l_fine;
-    S.p[P_FINE] = pipeline((Shape){"body_vs", "body_fine_fs", RGBA, 4, 4, 0, 1, 1, 1, 0, 0, {v, m, k}});
-    S.p[P_FINE_BOTH] = pipeline((Shape){"body_vs", "body_fine_fs", RGBA, 4, 4, 0, 1, 1, 0, 0, 0, {v, m, k}});
-    S.p[P_FINE_FLOOR] = pipeline((Shape){"floor_vs", "floor_fine_fs", RGBA, 4, 0, 1, 1, 0, 0, 0, 0, {v, m}});
-    S.p[P_FINE_CAST] = pipeline((Shape){"cast_vs", NULL, 0, 1, 1, 0, 1, 1, 0, 0, 0, {v}, 1});
-    S.p[P_FINE_FRONT] = pipeline((Shape){"cast_vs", NULL, 0, 1, 1, 0, 1, 1, 2, 0, 0, {v}, 1});
-    S.p[P_FINE_CUT] = pipeline((Shape){"cut_vs", "cut_fs", 0, 1, 4, 0, 1, 1, 0, 0, 0, {v, S.l_none, k}, 1});
-    for (int i = 0; i < P_COUNT; i++) if (!S.p[i]) return 0;
+    shapes[P_FINE] = (Shape){"body_vs", "body_fine_fs", RGBA, 4, 4, 0, 1, 1, 1, 0, 0, {v, m, k}};
+    shapes[P_FINE_BOTH] = (Shape){"body_vs", "body_fine_fs", RGBA, 4, 4, 0, 1, 1, 0, 0, 0, {v, m, k}};
+    shapes[P_FINE_FLOOR] = (Shape){"floor_vs", "floor_fine_fs", RGBA, 4, 0, 1, 1, 0, 0, 0, 0, {v, m}};
+    shapes[P_FINE_CAST] = (Shape){"cast_vs", NULL, 0, 1, 1, 0, 1, 1, 0, 0, 0, {v}, 1};
+    shapes[P_FINE_FRONT] = (Shape){"cast_vs", NULL, 0, 1, 1, 0, 1, 1, 2, 0, 0, {v}, 1};
+    shapes[P_FINE_CUT] = (Shape){"cut_vs", "cut_fs", 0, 1, 4, 0, 1, 1, 0, 0, 0, {v, S.l_none, k}, 1};
+    // Ordinary textured models, soft shadows and mipmaps are ready before
+    // the first picture. Editor and transparent passes wait for their first use.
+    const int studio[] = {P_STUDIO, P_STUDIO_BOTH, P_BACK, P_FLOOR, P_CAST, P_CAST_BACK, P_CAST_FLOOR, P_CUT, P_DOWN, P_ACROSS, P_HALF, P_HALF_PLAIN};
+    for (size_t i = 0; i < sizeof studio / sizeof *studio; i++) if (!prepare(studio[i])) return 0;
     WGPUSamplerDescriptor sd = WGPU_SAMPLER_DESCRIPTOR_INIT; sd.addressModeU = sd.addressModeV = WGPUAddressMode_ClampToEdge; sd.magFilter = sd.minFilter = WGPUFilterMode_Linear; sd.maxAnisotropy = 1;
     S.linear = wgpuDeviceCreateSampler(S.dev, &sd);
     WGPUSamplerDescriptor cd = sd; cd.compare = WGPUCompareFunction_LessEqual; S.cmp = wgpuDeviceCreateSampler(S.dev, &cd);
@@ -294,7 +308,12 @@ static int target(uint32_t w, uint32_t h) {
     S.color = wgpuTextureCreateView(S.color_t, NULL); S.ms = wgpuTextureCreateView(S.ms_t, NULL); S.z = wgpuTextureCreateView(S.z_t, NULL); S.w = w; S.h = h;
     return S.color && S.ms && S.z;
 }
-static void use(WGPURenderPassEncoder p, int *now, int want) { if (*now != want) wgpuRenderPassEncoderSetPipeline(p, S.p[want]); *now = want; }
+static int use(WGPURenderPassEncoder p, int *now, int want) {
+    if (*now == want) return 1;
+    if (!prepare(want)) return 0;
+    wgpuRenderPassEncoderSetPipeline(p, S.p[want]); *now = want;
+    return 1;
+}
 static int runs(const uint32_t *which, size_t n, size_t i) { size_t k = i; while (k < n && which[k] == which[i]) k++; return (int)(k - i); }
 static Mesh *hold(WGPURenderPassEncoder p, uint32_t id) {
     Mesh *m = id < MESHES ? S.mesh[id] : NULL; if (!m) return NULL;
@@ -306,7 +325,7 @@ static void cast(WGPURenderPassEncoder p, const uint32_t *which, size_t n, int w
     for (size_t i = 0, r; i < n; i += r) {
         r = (size_t)runs(which, n, i); if (!(m = hold(p, which[i]))) continue;
         for (uint32_t k = 0; k < m->parts; k++) {
-            Part *t = &m->part[k]; if (t->flags & 8) continue; int cut = t->flags & 2; use(p, &now, cut ? cut_out : t->flags & 1 ? whole : shut);
+            Part *t = &m->part[k]; if (t->flags & 8) continue; int cut = t->flags & 2; if (!use(p, &now, cut ? cut_out : t->flags & 1 ? whole : shut)) return;
             if (cut) { wgpuRenderPassEncoderSetBindGroup(p, 1, S.g_none, 0, NULL); wgpuRenderPassEncoderSetBindGroup(p, 2, t->skin, 0, NULL); }
             wgpuRenderPassEncoderDrawIndexed(p, t->count, (uint32_t)r, t->first, 0, (uint32_t)i);
         }
@@ -378,30 +397,33 @@ static void see_through(WGPURenderPassEncoder p, Scene s, Far *all, size_t n, in
     for (size_t i = 0; i < n; i++) {
         Mesh *m = hold(p, s.which[all[i].item]); Part *t = &m->part[all[i].part]; wgpuRenderPassEncoderSetBindGroup(p, 2, t->skin, 0, NULL);
         for (int in = t->flags & 1; in >= 0; in--) for (int k = 0; k < (t->flags & 16 ? 2 : 1); k++) {
-            const int glass = t->flags & 16; use(p, now, glass ? (k ? (s.fine ? P_FINE_GLASS : P_GLASS) : P_TINT) + in : in ? (s.fine ? P_FINE_CLEAR_IN : P_CLEAR_IN) : s.fine ? P_FINE_CLEAR : P_CLEAR);
+            const int glass = t->flags & 16; if (!use(p, now, glass ? (k ? (s.fine ? P_FINE_GLASS : P_GLASS) : P_TINT) + in : in ? (s.fine ? P_FINE_CLEAR_IN : P_CLEAR_IN) : s.fine ? P_FINE_CLEAR : P_CLEAR)) return;
             wgpuRenderPassEncoderSetBindGroup(p, 1, glass && !k ? S.g_none : s.lit, 0, NULL); wgpuRenderPassEncoderDrawIndexed(p, t->count, 1, t->first, 0, all[i].item);
         }
     }
 }
 static void scene(WGPURenderPassEncoder p, WGPUBindGroup eye, Scene s) {
     Mesh *m; int now = -1; const uint32_t *which = s.which, what = s.what; const size_t n = s.n; const int fine = s.fine, crisp = (what & 16) != 0; wgpuRenderPassEncoderSetBindGroup(p, 0, eye, 0, NULL);
-    use(p, &now, P_BACK); wgpuRenderPassEncoderDraw(p, 3, 1, 0, 0); wgpuRenderPassEncoderSetBindGroup(p, 1, s.lit, 0, NULL); size_t clear = 0;
+    // View.back 4 and 5 need the painted or photographic sky. View.pool.w counts lamps.
+    const int body = fine ? P_FINE : (crisp || s.view[143] > 0) ? P_BODY : P_STUDIO; // each is followed by its two-sided variant
+    if (!use(p, &now, s.view[107] >= 4 ? P_SKY : P_BACK)) return;
+    wgpuRenderPassEncoderDraw(p, 3, 1, 0, 0); wgpuRenderPassEncoderSetBindGroup(p, 1, s.lit, 0, NULL); size_t clear = 0;
     if (n > 8 && !(what & 4) && s.pool >= 0) for (size_t i = 0, r; i < n; i += r) { // many things: how near everything is comes first, so what is covered is never lit
         r = (size_t)runs(which, n, i); if (!(m = hold(p, which[i]))) continue;
-        for (uint32_t k = 0; k < m->parts; k++) { Part *t = &m->part[k]; if (t->flags & 22) continue; use(p, &now, t->flags & 1 ? P_FIRST_BOTH : P_FIRST); wgpuRenderPassEncoderDrawIndexed(p, t->count, (uint32_t)r, t->first, 0, (uint32_t)i); }
+        for (uint32_t k = 0; k < m->parts; k++) { Part *t = &m->part[k]; if (t->flags & 22) continue; if (!use(p, &now, t->flags & 1 ? P_FIRST_BOTH : P_FIRST)) return; wgpuRenderPassEncoderDrawIndexed(p, t->count, (uint32_t)r, t->first, 0, (uint32_t)i); }
     }
     for (int round = 0; round < 2; round++) { // solid, then the ground and mesh lines
         if (round == 1) {
-            if (what & 2) { use(p, &now, P_GRID); wgpuRenderPassEncoderDraw(p, 6, 1, 6, 0); }
-            if (!(what & 8) && (fine || !crisp)) { use(p, &now, fine ? P_FINE_FLOOR : P_FLOOR); wgpuRenderPassEncoderDraw(p, 6, 1, 0, 0); }
+            if (what & 2) { if (!use(p, &now, P_GRID)) return; wgpuRenderPassEncoderDraw(p, 6, 1, 6, 0); }
+            if (!(what & 8) && (fine || !crisp)) { if (!use(p, &now, fine ? P_FINE_FLOOR : P_FLOOR)) return; wgpuRenderPassEncoderDraw(p, 6, 1, 0, 0); }
             if (!(what & 4)) continue;
         }
         for (size_t i = 0, r; i < n; i += r) {
             r = (size_t)runs(which, n, i); if (!(m = hold(p, which[i]))) continue;
-            if (round == 1) { use(p, &now, P_LINE); wgpuRenderPassEncoderSetIndexBuffer(p, m->lines, WGPUIndexFormat_Uint32, 0, WGPU_WHOLE_SIZE); wgpuRenderPassEncoderDrawIndexed(p, m->count * 2, (uint32_t)r, 0, 0, (uint32_t)i); continue; }
+            if (round == 1) { if (!use(p, &now, P_LINE)) return; wgpuRenderPassEncoderSetIndexBuffer(p, m->lines, WGPUIndexFormat_Uint32, 0, WGPU_WHOLE_SIZE); wgpuRenderPassEncoderDrawIndexed(p, m->count * 2, (uint32_t)r, 0, 0, (uint32_t)i); continue; }
             for (uint32_t k = 0; k < m->parts; k++) {
                 Part *t = &m->part[k]; if (!(what & 4) && t->flags & 20) clear += r; if (!(what & 4) && t->flags & 4) continue;
-                use(p, &now, what & 4 ? P_FILL : t->flags & 1 ? (fine ? P_FINE_BOTH : P_BODY_BOTH) : fine ? P_FINE : P_BODY);
+                if (!use(p, &now, what & 4 ? P_FILL : body + (t->flags & 1))) return;
                 wgpuRenderPassEncoderSetBindGroup(p, 2, t->skin, 0, NULL); wgpuRenderPassEncoderDrawIndexed(p, t->count, (uint32_t)r, t->first, 0, (uint32_t)i);
             }
         }
@@ -416,7 +438,7 @@ static void scene(WGPURenderPassEncoder p, WGPUBindGroup eye, Scene s) {
         }
     }
     qsort(all, low, sizeof *all, farther); qsort(all + high, clear - high, sizeof *all, farther); see_through(p, s, all, low, &now);
-    if (s.pool > 0) { use(p, &now, P_POOL); wgpuRenderPassEncoderSetBindGroup(p, 1, s.mirror, 0, NULL); wgpuRenderPassEncoderDraw(p, 6, 1, 0, 0); }
+    if (s.pool > 0 && use(p, &now, P_POOL)) { wgpuRenderPassEncoderSetBindGroup(p, 1, s.mirror, 0, NULL); wgpuRenderPassEncoderDraw(p, 6, 1, 0, 0); }
     see_through(p, s, all + high, clear - high, &now); free(all);
 }
 // What water mirrors: the scene as the eye would see it from below, half as large, with left and right exchanged so that what faces the eye still does.
@@ -449,6 +471,7 @@ int32_t stage_draw(const float *view, size_t nv, const float *items, size_t ni, 
     if (!S.dev || atomic_load(&S.broken) || nv * 4 != VIEW || ni != all * (ITEM / 4) || (uint64_t)picked + over > all || !w || !h || w > 8192 || h > 8192 || nl % (LAMP / 4) || nl / (LAMP / 4) > 128 || (nl && (!suns || suns > nl / (LAMP / 4))) || !target(w, h)) return 0;
     Slot *s = &S.ring[S.next % RING]; if (atomic_load(&s->state) == 1) return -1; // the card is still busy
     size_t n = all - picked - over; const int crisp = (what & 16) != 0;
+    if (picked && (!prepare(P_MASK) || !prepare(P_OUTLINE))) return 0;
     const Sky *sky = sky_in(view);
     if (all > S.item_cap || !S.items) { if (S.items) wgpuBufferRelease(S.items); S.item_cap = all < 64 ? 64 : (uint32_t)all * 2; S.items = buffer((uint64_t)S.item_cap * ITEM, WGPUBufferUsage_Storage, NULL); S.sky = NULL; }
     if (S.sky != sky || !S.g_view) { if (S.g_view) wgpuBindGroupRelease(S.g_view); S.g_view = seen(S.view, 0, sky); S.sky = sky; }
@@ -462,7 +485,7 @@ int32_t stage_draw(const float *view, size_t nv, const float *items, size_t ni, 
     WGPUCommandEncoder e = wgpuDeviceCreateCommandEncoder(S.dev, NULL); int now = -1; WGPURenderPassEncoder p; Mesh *m;
     if ((what & 1) && !fine) {
         p = pass(e, NULL, NULL, crisp ? S.crisp : S.depth); wgpuRenderPassEncoderSetBindGroup(p, 0, S.g_view, 0, NULL);
-        if (!(what & 24)) { use(p, &now, P_CAST_FLOOR); wgpuRenderPassEncoderDraw(p, 6, 1, 0, 0); }
+        if (!(what & 24) && use(p, &now, P_CAST_FLOOR)) { wgpuRenderPassEncoderDraw(p, 6, 1, 0, 0); }
         cast(p, which, n, P_CAST, crisp ? P_CAST : P_CAST_BACK, P_CUT); leave(p);
         for (int k = 0; k < 2 && !crisp; k++) {
             p = pass(e, k ? S.soft : S.pass, NULL, NULL); wgpuRenderPassEncoderSetPipeline(p, S.p[k ? P_ACROSS : P_DOWN]); wgpuRenderPassEncoderSetBindGroup(p, 0, S.g_view, 0, NULL); wgpuRenderPassEncoderSetBindGroup(p, 1, k ? S.g_across : S.g_down, 0, NULL);
@@ -472,7 +495,7 @@ int32_t stage_draw(const float *view, size_t nv, const float *items, size_t ni, 
     Scene all_of = {view, items, which, n, what, fine, view[139] > 0 && !(what & 4), fine ? lit : crisp ? S.g_crisp : S.g_shadow, NULL};
     if (all_of.pool) { mirrored(e, all_of, w, h); all_of.mirror = group(S.l_across, (Thing[]){{.t = S.pool}}, 1, 0); }
     p = pass(e, S.ms, S.color, S.z); scene(p, S.g_view, all_of); now = -1; if (all_of.mirror) wgpuBindGroupRelease(all_of.mirror);
-    for (size_t i = n + picked, r; i < all; i += r) { r = (size_t)runs(which, all, i); if (!(m = hold(p, which[i]))) continue; use(p, &now, P_OVER); wgpuRenderPassEncoderDrawIndexed(p, m->count, (uint32_t)r, 0, 0, (uint32_t)i); }
+    for (size_t i = n + picked, r; i < all; i += r) { r = (size_t)runs(which, all, i); if (!(m = hold(p, which[i]))) continue; if (!use(p, &now, P_OVER)) break; wgpuRenderPassEncoderDrawIndexed(p, m->count, (uint32_t)r, 0, 0, (uint32_t)i); }
     leave(p); if (lit) wgpuBindGroupRelease(lit);
     if (picked) {
         if (!S.mask) {
@@ -512,14 +535,23 @@ static SRWLOCK opening = SRWLOCK_INIT;
 static pthread_mutex_t opening = PTHREAD_MUTEX_INITIALIZER;
 #endif
 
-int32_t stage_open(uint32_t low) {
+// A scene editor can choose to pay for interactive tools on its opening
+// worker. Even then, the many-light fallback waits for a fine picture.
+static int open_once(uint32_t low, int editor) {
     static int result = -1;
 #ifdef _WIN32
     AcquireSRWLockExclusive(&opening);
 #else
     pthread_mutex_lock(&opening);
 #endif
-    if (result < 0) result = initialize(low);
+    if (result < 0) {
+        result = initialize(low);
+        if (result && editor) {
+            const int preview[] = {P_BODY, P_BODY_BOTH, P_CLEAR, P_CLEAR_IN, P_TINT, P_TINT_IN, P_GLASS, P_GLASS_IN,
+                P_SKY, P_POOL, P_GRID, P_FILL, P_LINE, P_OVER, P_MASK, P_OUTLINE, P_FIRST, P_FIRST_BOTH};
+            for (size_t i = 0; i < sizeof preview / sizeof *preview; i++) if (!prepare(preview[i])) { result = 0; break; }
+        }
+    }
 #ifdef _WIN32
     ReleaseSRWLockExclusive(&opening);
 #else
@@ -527,3 +559,5 @@ int32_t stage_open(uint32_t low) {
 #endif
     return result;
 }
+int32_t stage_open(uint32_t low) { return open_once(low, 0); }
+int32_t stage_open_editor(uint32_t low) { return open_once(low, 1); }

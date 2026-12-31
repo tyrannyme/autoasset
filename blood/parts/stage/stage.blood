@@ -3,6 +3,8 @@ namespace auto.stage
 /// Only the first open selects a device. Concurrent opens wait for the same result.
 pub shareable extern service Startup {
     fn open(low: u32) -> i32 = "stage_open"
+    /// Also prepare interactive scene passes. Like the device, the first caller chooses.
+    fn open_editor(low: u32) -> i32 = "stage_open_editor"
 }
 pub extern service Card {
     fn open(low: u32) -> i32 = "stage_open"

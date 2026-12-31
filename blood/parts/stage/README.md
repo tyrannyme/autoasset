@@ -92,8 +92,18 @@ Wait for success before using any other stage operation. Use the
 regular `Card` service on one thread for uploads, drawing and readback.
 See [the startup check](../../look/startup.blood) for a concurrent test.
 
-Only opening is shareable. The first call to either open function
-selects the mode for the process. Concurrent callers wait and receive
+The ordinary open prepares textured models with soft shadows, including
+two-sided surfaces and cutouts. A picture that uses additional passes
+such as blending, glass, local lights, water or outlines can take longer
+the first time. The card keeps each pipeline for later pictures.
+
+For a scene editor, use `auto.stage.Startup.open_editor(0)` on the worker
+to prepare all interactive passes before it returns. Fine rendering still
+waits for the first request. Run the startup check with the argument
+`editor` to exercise this path.
+
+Only opening is shareable. The first call selects the mode and which
+pipelines to prepare for the process. Later opens keep that choice. Concurrent callers wait and receive
 the same result, including zero if opening failed. On Windows modes 0
 and 1 first try Vulkan alone for a discrete or integrated GPU respectively.
 If that match or device is unavailable, the full adapter search runs.

@@ -273,10 +273,14 @@ fn dull_lamps(p: vec3f, n: vec3f, px: vec2f) -> vec3f {
   for (var i = 0u; i < u32(v.pool.w); i++) { let a = lamp_at(i, p); let k = a.w * saturate(dot(n, a.xyz)); if (k > 0.0) { c += v.lamps[i].power * k * lamp_seen(i, p, n, px) / PI; } }
   return c;
 }
-@fragment fn body_fs(b: Bit, @builtin(front_facing) front: bool) -> @location(0) vec4f { return body(b, front, lit_here(b), false); }
+// No sky maps or local lamps in the soft-shadow studio. Share the material calculation.
+@fragment fn studio_fs(b: Bit, @builtin(front_facing) front: bool) -> @location(0) vec4f {
+  return body(b, front, Lit(sunlit(b.lit, b.px.xy), 1.0, 1.0, 1.0), false, true);
+}
+@fragment fn body_fs(b: Bit, @builtin(front_facing) front: bool) -> @location(0) vec4f { return body(b, front, lit_here(b), false, false); }
 // Glass is drawn twice more: what is behind it takes its colour, then its own shine and glow are added.
-@fragment fn glass_fs(b: Bit, @builtin(front_facing) front: bool) -> @location(0) vec4f { return body(b, front, lit_here(b), true); }
-@fragment fn glass_fine_fs(b: Bit, @builtin(front_facing) front: bool) -> @location(0) vec4f { return body(b, front, Lit(1.0, 1.0, 1.0, 1.0), true); }
+@fragment fn glass_fs(b: Bit, @builtin(front_facing) front: bool) -> @location(0) vec4f { return body(b, front, lit_here(b), true, false); }
+@fragment fn glass_fine_fs(b: Bit, @builtin(front_facing) front: bool) -> @location(0) vec4f { return body(b, front, Lit(1.0, 1.0, 1.0, 1.0), true, false); }
 @fragment fn tint_fs(b: Bit) -> @location(0) vec4f {
   let base = dabbed(base_map, b.uv) * skin.base * b.color; let t = glassy(b.uv); if (t <= 0.02 || base.a < skin.cut || under_water(b.at)) { discard; }
   let f0 = pow((skin.through.y - 1.0) / (skin.through.y + 1.0), 2.0); let k = 1.0 - saturate(abs(dot(normalize(b.normal), normalize(select(v.eye - b.at, -v.forward, v.flat_view > 0.0)))));
@@ -285,7 +289,7 @@ fn dull_lamps(p: vec3f, n: vec3f, px: vec2f) -> vec3f {
 fn glassy(uv: vec2f) -> f32 { return skin.through.x * dabbed(clear_map, uv).r * (1.0 - max(skin.metal, 0.0) * dabbed(rough_map, uv).b); }
 fn under_water(p: vec3f) -> bool { return v.lens.w > 0.0 && p.y < v.pool.x; }
 @fragment fn body_fine_fs(b: Bit, @builtin(front_facing) front: bool) -> @location(0) vec4f {
-  return body(b, front, many(b.at, normalize(b.normal) * select(1.0, -1.0, !front && skin.two > 0.0)), false);
+  return body(b, front, many(b.at, normalize(b.normal) * select(1.0, -1.0, !front && skin.two > 0.0)), false, false);
 }
 // How much of one light a surface sends to the eye.
 struct Skinned { n: vec3f, away: vec3f, facing: f32, rough: f32, dull: vec3f, f0: vec3f, fab: vec2f }
@@ -297,7 +301,7 @@ fn sent_on(s: Skinned, l: vec3f) -> vec3f {
   let shine = (s.f0 * (1.0 - kick) + kick) * vis * a2 / (PI * den * den) + (s.f0 * s.fab.x + s.fab.y) * (s.f0 * fal.x + fal.y) * mean / (1.0 - lost * mean + 1e-6) * lost;
   return nl * (shine + s.dull / PI);
 }
-fn body(b: Bit, front: bool, lit: Lit, glass: bool) -> vec4f {
+fn body(b: Bit, front: bool, lit: Lit, glass: bool, studio: bool) -> vec4f {
   let base = dabbed(base_map, b.uv) * skin.base * b.color;
   let orm = dabbed(rough_map, b.uv);
   let glow = dabbed(glow_map, b.uv).rgb * skin.glow; let clear = skin.through.x * dabbed(clear_map, b.uv).r * (1.0 - max(skin.metal, 0.0) * orm.b);
@@ -323,7 +327,7 @@ fn body(b: Bit, front: bool, lit: Lit, glass: bool) -> vec4f {
   let fab = split(rough, facing);
   // sun and lamps
   let s = Skinned(n, away, facing, rough, dull, f0, fab); var c = v.sunlight * lit.sun * sent_on(s, v.to_sun);
-  for (var i = 0u; i < u32(v.pool.w); i++) { let a = lamp_at(i, b.at); if (a.w > 0.0 && dot(n, a.xyz) > 0.0) { c += v.lamps[i].power * a.w * lamp_seen(i, b.at, flat_n, b.px.xy) * sent_on(s, a.xyz); } }
+  if (!studio) { for (var i = 0u; i < u32(v.pool.w); i++) { let a = lamp_at(i, b.at); if (a.w > 0.0 && dot(n, a.xyz) > 0.0) { c += v.lamps[i].power * a.w * lamp_seen(i, b.at, flat_n, b.px.xy) * sent_on(s, a.xyz); } } }
   // sky and earth, then the room. Corners keep out both, but not the sun
   let seen_sky = mix(lit.open, lit.sky, 0.5 * n.y + 0.5); let open = ((orm.r - 1.0) * skin.hidden.x + 1.0) * seen_sky;
   let kept = select(open, (orm.r - 1.0) * skin.hidden.x + 1.0, v.crisp > 0.0 && v.suns > 0.0 && lit.shine < 1.0);
@@ -337,7 +341,7 @@ fn body(b: Bit, front: bool, lit: Lit, glass: bool) -> vec4f {
   if (v.crisp > 0.0 && !photographed) { // a scene mirrors the light it stands in
     c += (mix(v.earth, v.sky, saturate(0.5 + 0.75 * r.y)) * mix(plain.once, metallic.once, metal) + mix(v.earth, v.sky, saturate(0.5 + 0.75 * n.y)) * mix(plain.more, metallic.more, metal)) / PI * open_shine;
   }
-  if (v.pool.w > 0.0) { let k = lamps_around(b.at, lit.open); c += k * (dull * (1.0 - plain.once - plain.more) + mix(plain.once + plain.more, metallic.once + metallic.more, metal)); }
+  if (!studio && v.pool.w > 0.0) { let k = lamps_around(b.at, lit.open); c += k * (dull * (1.0 - plain.once - plain.more) + mix(plain.once + plain.more, metallic.once + metallic.more, metal)); }
   c += dull * (1.0 - plain.once - plain.more) * around * open + glow;
   if (glass) { let d = dot(b.at - v.eye, v.forward) * v.thick; let k = shown(neutral(c * v.exposure)) * exp(-d * d); return vec4f(k, max(k.r, max(k.g, k.b))); }
   return vec4f(fogged(shown(neutral(c * v.exposure)), b.at), select(1.0, base.a, skin.cut < 0.0));
@@ -417,10 +421,12 @@ struct Page { @builtin(position) px: vec4f, @location(0) ray: vec3f }
   let q = v.unlook * vec4f(p, 1.0, 1.0);
   return Page(vec4f(p, 1.0, 1.0), select(q.xyz / q.w - v.eye, v.forward, v.flat_view > 0.0));
 }
+@fragment fn sky_fs(p: Page) -> @location(0) vec4f {
+  if (v.back == 4.0) { return vec4f(shown(neutral(painted_sky(normalize(p.ray)) * v.exposure)), 1.0); }
+  let d = normalize(p.ray); return vec4f(shown(neutral(select(photo_shine(d, v.air.z), photo(d), v.air.z <= 0.0) * v.exposure)), 1.0);
+}
 @fragment fn back_fs(p: Page) -> @location(0) vec4f {
   if (v.back == 3.0) { return vec4f(0.0); } // nothing: the picture is cut out
-  if (v.back == 4.0) { return vec4f(shown(neutral(painted_sky(normalize(p.ray)) * v.exposure)), 1.0); }
-  if (v.back == 5.0) { let d = normalize(p.ray); return vec4f(shown(neutral(select(photo_shine(d, v.air.z), photo(d), v.air.z <= 0.0) * v.exposure)), 1.0); }
   if (v.back > 0.0) { return vec4f(shown(mix(v.low, v.top, select(1.0, smoothstep(-0.02, 0.55, normalize(p.ray).y), v.back > 1.0))), 1.0); }
   let h = v.eye.y - v.ground; var k = 0.0;
   if (h > 0.0 && p.ray.y < 0.0) {
