@@ -55,6 +55,9 @@ with tempfile.TemporaryDirectory() as temp:
     # never into the library, and that isn't kept either
     write(("p1", "Floppy", [game]), ("p2", "Bad", [])); was = book.read_bytes()
     assert "refusing" in run("materialize", ship, base/"library/Ship Kit", "--project", "Bad", code=1)["error"] and book.read_bytes() == was
+    # the home folder holds every project, so it is copied to but not kept for one
+    os.environ["HOME"] = os.environ["USERPROFILE"] = str(base); wide = run("materialize", ship, base, "--project", "Bad")
+    assert wide["copied"] and "more than one project" in wide["folder_not_kept"] and folders("Bad") == []
     # a damaged file is left as it is
     book.write_text("{"); assert "damaged" in run("materialize", ship, "--project", "Floppy", code=1)["error"] and book.read_text() == "{"
     for wrong in (["project"], ["project", "set"], ["show", ship, "--project", "Floppy"]):

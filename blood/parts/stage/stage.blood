@@ -11,7 +11,7 @@ pub extern service Card {
     fn card(mut name: [u8]) = "stage_card"
     fn texture(px: [u8], w: u32, h: u32, color: u32) -> i32 = "stage_texture"
     fn drop_texture(id: u32) = "stage_drop_texture"
-    fn pieces(mesh: u32, mut numbers: [u32]) -> i32 = "stage_pieces"
+    fn pieces(mesh: u32, triangles: [u32], mut numbers: [u32]) -> i32 = "stage_pieces"
     fn subset(mesh: u32, triangles: [u32]) -> i32 = "stage_subset"
     fn mesh(corners: [f32], order: [u32]) -> i32 = "stage_mesh"
     fn part(mesh: u32, first: u32, count: u32, skin: [f32], maps: [u32]) -> i32 = "stage_part"
@@ -65,9 +65,9 @@ pub fn Mesh.part(m: Mesh, first: u32, count: u32, s: Skin) -> bool needs { Card 
         s.clear,s.bend,if s.pixels { 1.0 } else { 0.0 },if s.thick { 1.0 } else { 0.0 }, s.murk.x,s.murk.y,s.murk.z,s.murk_far, (if s.stop_u { 1.0f32 } else { 0.0f32 })+(if s.stop_v { 2.0f32 } else { 0.0f32 })],[s.paint,s.roughness,s.bumps,s.glowing,s.clearing]) == 1
 }
 /// A piece number per triangle. Numbered from 1 in order of first appearance.
-pub fn Mesh.pieces(m: Mesh) -> Vec<u32> needs { Card } {
-    let numbers = Vec.filled(m.order.len()/3,0u32)
-    if Card.pieces(m.id,mut numbers) == 0 { return [] }
+pub fn Mesh.pieces(m: Mesh, triangles: [u32] = []) -> Vec<u32> needs { Card } {
+    let numbers = Vec.filled(if triangles.len() == 0 { m.order.len()/3 } else { triangles.len() },0u32)
+    if Card.pieces(m.id,triangles,mut numbers) == 0 { return [] }
     move numbers
 }
 /// A mesh for Set.picked alone. Drop it with Card.drop_mesh when the selection changes.

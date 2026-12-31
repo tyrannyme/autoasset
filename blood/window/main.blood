@@ -30,7 +30,7 @@ fn calls(args: Vec<str>) -> bool {
 fn speaks(args: Vec<str>) -> bool { calls(args) || args.contains("--check") || args.contains("--floors") }
 
 // autoasset [--home FOLDER] [--mute] [--script FILE] [--check PART/PARTS]. A script plays without a window and without sound:
-// the steps are those of auto.look.open, and `pause MS`, which lets that much time go by for whoever works beside it.
+// the steps are those of auto.look.open, and each waits until all that was asked for has come.
 fn go(args: Vec<str>, mut renewal: Renewal, spot: str, note: str) -> u8 needs { std.sys.Host, std.tasks.Tasks, autoasset.Digest, autoasset.Sqlite, auto.formats.Reader, ui.WindowHost, auto.desktop.Desktop, auto.look.Fonts, auto.stage.Card, auto.stage.Startup, auto.audio.Device, auto.update.Transfer, auto.desktop.Wake } {
     let given = ""; let file = ""; let part = ""; let out = ""; let floor = false; let mute = false; let i: u64 = 0
     while i < args.len() { if args[i] == "--script" && i+1 < args.len() { file = args[i+1].clone(); i += 1 } else if args[i] == "--check" && i+1 < args.len() { part = args[i+1].clone(); i += 1 } else if args[i] == "--pictures" && i+1 < args.len() { out = args[i+1].clone(); i += 1 } else if args[i] == "--floors" && i+1 < args.len() { part = args[i+1].clone(); floor = true; i += 1 } else if args[i] == "--home" && i+1 < args.len() { given = args[i+1].clone(); i += 1 } else if args[i].starts_with("--home=") { given = args[i][7..].clone() } else if args[i] == "--mute" { mute = true }; i += 1 }
@@ -54,7 +54,7 @@ fn go(args: Vec<str>, mut renewal: Renewal, spot: str, note: str) -> u8 needs { 
     let asks = std.sync.Channel.new<Ask>(4096); let jobs = std.sync.Channel.new<Job>(4096); let chores = std.sync.Channel.new<Chore>(64); let got = std.sync.Channel.new<Got>(64)
     let host = if script.len() > 0 { 0 } else { w.sh.host_handle() }; let signal = autoasset.Progress {}; let copy = autoasset.Progress {}; let closing = std.sync.Atomic.new(false); let frame = autoasset.Progress {}; let hold = std.sync.Atomic.new(true)
     scope {
-        let a = fork { desk(home,host,gate,asks,got) }; let b = fork { reader(home,host,gate,signal,closing,chores,got) }; let c = fork { hand(home,shared,host,gate,copy,jobs,got) }; let d = fork { hand(home,shared,host,gate,copy,jobs,got) }; let e = fork { hand(home,shared,host,gate,copy,jobs,got) }; let f = fork { framer(home,host,gate,frame,hold,closing,got) }; let g = fork { bring(home,host,gate,seen,got) }; let p = fork { if host != 0 { follows(shared,host,known,closing,got) } }
+        let a = fork { desk(home,host,gate,asks,got) }; let b = fork { reader(home,host,gate,signal,closing,chores,got) }; let c = fork { provide { std.sys.Env.Snapshot } { hand(home,shared,host,gate,copy,jobs,got) } }; let d = fork { provide { std.sys.Env.Snapshot } { hand(home,shared,host,gate,copy,jobs,got) } }; let e = fork { provide { std.sys.Env.Snapshot } { hand(home,shared,host,gate,copy,jobs,got) } }; let f = fork { framer(home,host,gate,frame,hold,closing,got) }; let g = fork { bring(home,host,gate,seen,got) }; let p = fork { if host != 0 { follows(shared,host,known,closing,got) } }
         let live = Live { off: script.len() > 0, mute: mute || script.len() > 0 }
         while true {
             if live.off { live.settle(mut w,asks,jobs,chores,got) }
@@ -268,9 +268,6 @@ fn Live.round(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channel
     if w.app.tool.open is .Some(o) { if o.shown is .Waits { if o.thing.kind == .Model { let top = auto.look.size.BAR; w.app.tool.stage.stands(k,ui.Rect.new(0.0,top,k.work_wide(w.app.tool.facts),k.h-top)) }; w.app.look.again(100); if k.now > o.since+300000000 { w.changed() } } }
     if w.app.tool.trouble != "" { let s = std.mem.replace(mut w.app.tool.trouble,""); w.app.look.keep(s,"OK",0,if w.app.tool.scan_failed { "scan" } else { "" }); w.changed() }
     l.folder(mut w)
-    // the search has the keyboard now, with all that was typed marked: the next letter goes behind it. `focus_on(id,true)` does
-    // that from the kit after 0.4.24 on, and then this line goes
-    if w.app.tool.starts && w.app.look.has_focus(strip_id()) { w.app.tool.starts = false; let n = w.app.tool.words.len().to_u32(); let _ = w.scene.eph.caret_to(strip_id(),n); w.changed() }
     if !l.off {
         // what this window drags out itself can come back over it, and is no news
         let paths: Vec<str> = []; let all = auto.desktop.receive_many(w.sh); for p in all { if !autoasset.inside(p,"${w.app.tool.home}/drag") { paths.push(p.clone()) } }
@@ -305,13 +302,12 @@ fn Live.folder(mut l: Live, mut w: auto.look.Opened<Auto>) needs { auto.desktop.
 }
 /// A script goes on when all that was asked for has come.
 fn Live.settle(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channel<Ask>, jobs: std.sync.Channel<Job>, chores: std.sync.Channel<Chore>, got: std.sync.Channel<Got>) needs { auto.stage.Card, auto.look.Fonts, ui.WindowHost, std.sys.Clock } {
-    let until = std.perf.now_ns()+60000000000; let pause: u64 = 0
-    if w.step < w.steps.len() { let s = w.steps[w.step]; if s.starts_with("pause ") { pause = std.perf.now_ns()+(std.num.parse_u64(s[6..].trim()) ?? 0)*1000000 } }
+    let until = std.perf.now_ns()+60000000000
     loop {
         l.send(mut w,asks,jobs,chores); let idle = true
         while got.try_recv() is .Ok(g) { l.hear(mut w,move g); idle = false }
         let now = std.perf.now_ns(); if now > until { return }
-        if idle && l.asked == 0 && l.worked == 0 && (l.chored == 0 || pause > 0) && now >= pause { return }
+        if idle && l.asked == 0 && l.worked == 0 && l.chored == 0 { return }
         if idle { std.sys.Clock.sleep(std.time.millis(2)) }
     }
 }

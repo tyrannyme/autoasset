@@ -23,13 +23,21 @@ pub struct Opened<T> {
     rests: bool = false                      // once round without them: the tool sees where things stand now
     later: Vec<(Want,u32)> = []              // lists to scroll once they are drawn
     aim: Option<Aim> = .None
-    opening: ui.Id = ui.NO_KEY       // a first letter is opening an ask in the next picture
+    opening: ui.Id = ui.NO_KEY       // a first letter is opening this field, which comes in the next pictures
+    opens: u32 = 0                   // for so many more
+    word: str = ""                   // letters that ran as keys just now, one soon after the other
+    word_at: u64 = 0
+    word_in: bool = false            // the last of them opened the field that words go into
     menu_drag: bool = false
     meant: Option<(u64,u64,u32,str)> = .None    // the row of a menu under the hand: which menu, which row, and what stood there
     coast_stopped: bool = false
     swallow_up: bool = false         // the down finished a modal operation
     pub quit: bool = false
-    pub failed: bool = false         // a script didn't find what it was to `see`: return 1 from `main`
+    pub failed: bool = false
+    pub closing: bool = false
+    hold_close: bool = false
+    ready: bool = true
+    pause_at: u64 = 0
 }
 // The line to either near corner stays inside the triangle, in either direction.
 @derive(Copy) struct Aim { level: u64, x: f32, y: f32, until: u64 }
@@ -183,6 +191,7 @@ fn based<T: Tool>(mut a: Both<T>, move act: Act) {
         .Open { menu, from, side } => a.look.want.push(.Open { menu, from, side })
         .Window { what } => a.look.want.push(.Window { what })
         .Find { text } => { a.look.finds_new(text); a.finds_on() }
+        .Narrow { text } => { a.look.menu_text = text; let n = a.look.menus.len(); if n > 0 { a.look.menus[n-1].at = .Some(0) } }
         .Mark { hit } => if a.look.typed_x != a.look.x || a.look.typed_y != a.look.y { a.look.finds.lit = .Some(hit); a.look.finds.gone = false; a.finds_lit() }       // a mouse that lies still picks nothing
         .Focus { id } => a.look.asked = .Some(id)
         .Empty { id, words } => { a.look.asked = .Some(words); a.tool.on(mut a.look,.Write { id, text: "" }) }
@@ -235,7 +244,7 @@ fn untip(mut k: Look) { if k.shown { k.warm = k.now }; k.over = ui.NO_KEY; k.sho
 fn pick<T: Tool>(mut a: Both<T>, items: Vec<Item>, n: u64) {
     let r: u64 = 0
     for i in items {
-        if i.line { continue }
+        if i.line || i.finds { continue }
         if r == n {
             if i.off { return }
             a.look.menus.clear()
@@ -245,8 +254,8 @@ fn pick<T: Tool>(mut a: Both<T>, items: Vec<Item>, n: u64) {
         r += 1
     }
 }
-fn row_of(items: Vec<Item>, n: u64) -> Option<Item> { let r: u64 = 0; for i in items { if i.line { continue }; if r == n { return .Some(i.clone()) }; r += 1 }; .None }
-fn rows_of(items: Vec<Item>) -> u64 { let r: u64 = 0; for i in items { if !i.line { r += 1 } }; r }
+fn row_of(items: Vec<Item>, n: u64) -> Option<Item> { let r: u64 = 0; for i in items { if i.line || i.finds { continue }; if r == n { return .Some(i.clone()) }; r += 1 }; .None }
+fn rows_of(items: Vec<Item>) -> u64 { let r: u64 = 0; for i in items { if !i.line && !i.finds { r += 1 } }; r }
 
 // The list in a box that the wheel turns: the innermost one under the mouse that still has somewhere to go that way. Beside
 // its list, as on the search field, it is the box's own. A box that stands in a list itself, as a note in a panel does, leaves
@@ -282,11 +291,18 @@ fn Opened.means<T: Tool>(mut o: Opened<T>, l: u64, n: u64) {
 }
 fn Opened.items<T: Tool>(o: Opened<T>, level: u64) -> Vec<Item> { o.app.tool.menu(o.app.look,o.app.look.menus[level].menu) }
 fn menu_box(level: u64) -> ui.Id { ui.key("window").child("at$level").child("menu") }
-fn menu_list(level: u64) -> ui.Id { menu_box(level).child("in").child("rows").child("list") }
+fn menu_list(level: u64, field: bool = false) -> ui.Id { let b = menu_box(level).child("in"); (if field { b.child("under") } else { b }).child("rows").child("list") }
+fn menu_field(level: u64) -> ui.Id { menu_box(level).child("in").child("field").child("look at").child("box").child("look") }
+fn Opened.rows_in<T: Tool>(o: Opened<T>, level: u64) -> ui.Id { menu_list(level,has_field(o.items(level))) }
+// A menu has just opened: one with a field has the keyboard there, and nothing in it yet.
+fn Opened.menu_opened<T: Tool>(mut o: Opened<T>, level: u64) {
+    if o.app.look.menu_text != "" { o.app.look.menu_text = "" }
+    if has_field(o.items(level)) { o.app.look.menu_field = true; o.app.look.asked = .Some(menu_field(level)) }
+}
 // A reused popup should start at its first row, even if the last one
 // at this depth was left scrolled to the end.
 fn Opened.reset_menu<T: Tool>(mut o: Opened<T>, level: u64) {
-    let id = menu_list(level)
+    let id = o.rows_in(level)
     if o.scene.scroll_of(id) > 0.0 { let _ = o.scene.eph.scroll_by(id,0.0,0.0,o.app.look.now) }
     for i in 0..o.app.look.scrolls.len() { if o.app.look.scrolls[i].id == id { o.app.look.scrolls[i].off = 0.0 } }
 }
@@ -297,7 +313,7 @@ fn Opened.under<T: Tool>(o: Opened<T>, x: f32, y: f32) -> Option<(u64,Option<u64
         i -= 1
         let .Some(r) = o.scene.rect_of(menu_box(i)) else { continue }
         if !r.contains(x,y) { continue }
-        let list = menu_list(i)
+        let list = o.rows_in(i)
         let rows = if o.scene.rect_of(list) is .Some(_) { list } else { menu_box(i).child("in") }
         if rows == list && x >= r.x+r.w-auto.look.size.WAY-1.0 { return .Some((i,.None)) }
         let n = rows_of(o.items(i))
@@ -310,11 +326,10 @@ fn Opened.sub<T: Tool>(mut o: Opened<T>, level: u64, n: u64, first: bool) {
     let items = o.items(level); let .Some(i) = row_of(items,n) else { return }
     o.app.look.menus = o.app.look.menus.slice(0,level+1); o.app.look.menus[level].at = .Some(n)
     if i.sub == 0 || i.off { return }
-    let id = menu_list(level)
+    let id = o.rows_in(level)
     let rows = if o.scene.rect_of(id) is .Some(_) { id } else { menu_box(level).child("in") }
     let .Some(r) = o.scene.rect_of(rows.child("lane$n").child("row")) else { return }
-    o.reset_menu(level+1)
-    o.app.look.menus.push(Level { menu: i.sub, at: if first { .Some(0) } else { .None }, x: r.x+r.w-2.0, y: r.y-4.0, sub: true })
+        o.app.look.menus.push(Level { menu: i.sub, at: if first { .Some(0) } else { .None }, x: r.x+r.w-2.0, y: r.y-4.0, sub: true }); o.reset_menu(level+1); o.menu_opened(level+1)
 }
 // Another letter in the same field, or another pull in the same open colours: it all belongs to one step.
 fn Opened.goes_on<T: Tool>(o: Opened<T>, ev: ui.engine.HostEvent) -> bool {
@@ -333,7 +348,7 @@ fn Opened.before<T: Tool>(mut o: Opened<T>, ev: ui.engine.HostEvent) -> bool nee
         if ev.mods&ui.engine.MOD_REPEAT == 0 { o.travel(direction) }
         return true
     }
-    if kind == ui.engine.EV_DOWN || kind == ui.engine.EV_BLUR { o.opening = ui.NO_KEY }
+    if kind == ui.engine.EV_DOWN || kind == ui.engine.EV_BLUR { o.opening = ui.NO_KEY; o.word = ""; o.word_in = false }
     if kind == ui.engine.EV_DOWN || ((kind == ui.engine.EV_KEY || kind == ui.engine.EV_TEXT) && ev.mods&ui.engine.MOD_REPEAT == 0) { if !o.goes_on(ev) { o.app.look.hand += 1 } }
     if kind == ui.engine.EV_KEY || kind == ui.engine.EV_TEXT { o.app.look.keys = true; o.aim = .None }
     if kind == ui.engine.EV_DOWN || kind == ui.engine.EV_SCROLL || kind == ui.engine.EV_BLUR { o.app.look.keys = false; o.aim = .None }
@@ -376,7 +391,7 @@ fn Opened.before<T: Tool>(mut o: Opened<T>, ev: ui.engine.HostEvent) -> bool nee
         if o.app.look.menus.len() > 0 {
             if o.under(o.x,o.y) is .Some((l,at)) {
                 if left && at is .Some(n) { o.meant = .None; o.means(l,n); o.app.look.sink(row_id(o.app.look.menus[l].menu,n)); o.fresh = true }
-                if o.scene.rect_of(menu_list(l)) is .Some(r) && o.x >= r.x+r.w-auto.look.size.WAY { o.menu_drag = left; return false }
+                if o.scene.rect_of(o.rows_in(l)) is .Some(r) && o.x >= r.x+r.w-auto.look.size.WAY { o.menu_drag = left; return false }
                 return true
             }
             let from = o.app.look.from; o.app.look.menus.clear(); o.fresh = true
@@ -397,7 +412,7 @@ fn Opened.before<T: Tool>(mut o: Opened<T>, ev: ui.engine.HostEvent) -> bool nee
         let mods = ui.engine.mac_mods(ev.mods)
         if o.app.look.menus.len() > 0 {
             let .Some((l,_)) = o.under(o.x,o.y) else { return true }
-            let id = menu_list(l)
+            let id = o.rows_in(l)
             if o.scene.rect_of(id) is .None { return true }
             o.app.look.menus = o.app.look.menus.slice(0,l+1)
             o.app.look.menus[l].at = .None
@@ -466,9 +481,11 @@ fn Opened.key<T: Tool>(mut o: Opened<T>, key: ui.KeyIn, mods: ui.Mods) -> bool n
         o.app.tool.on(mut o.app.look,.Touch { id: v.id, touch: Touch { hand: .Up, ..v.restore } })
         o.app.look.commands = commands(o.app.tool); return true
     }
+    if key is .Escape && o.app.look.load is .Some(_) { let _ = o.app.look.drop(); o.fresh = true; return true }     // what is carried stays where it was
     if o.app.look.menus.len() > 0 {
         let l = o.app.look.menus.len()-1; let items = o.items(l); let n = rows_of(items); let now = o.app.look.menus[l].at
-        o.fresh = true
+        o.fresh = true; let types = has_field(items)
+        if types && (key is .Home || key is .End || key is .Left || key is .Right || key is .Space) { return false }
         match key {
             .Down | .Up | .Home | .End => {
                 if n == 0 { return true }
@@ -481,10 +498,11 @@ fn Opened.key<T: Tool>(mut o: Opened<T>, key: ui.KeyIn, mods: ui.Mods) -> bool n
                     let state = if x.sub != 0 { ", submenu" } else if x.on { ", on" } else { "" }
                     o.app.look.announcement = "${x.name}$state, ${i+1} of $n"
                 }
-                let id = menu_list(l)
+                let id = o.rows_in(l)
                 if o.scene.rect_of(id) is .Some(_) {
                     let (tall,_,_) = menu_row(items); let y = 4.0f32; let row: u64 = 0
                     for x in items {
+                        if x.finds { continue }
                         let h = item_height(x,tall)
                         if !x.line && row == i { o.app.look.want.push(.See { id, y: y-4.0, h: h+8.0 }); break }
                         if !x.line { row += 1 }; y += h
@@ -495,7 +513,7 @@ fn Opened.key<T: Tool>(mut o: Opened<T>, key: ui.KeyIn, mods: ui.Mods) -> bool n
             .Right => if now is .Some(i) { o.sub(l,i,true) }
             .Left => if l > 0 { o.app.look.menus = o.app.look.menus.slice(0,l) }
             .Escape => o.app.look.menus = o.app.look.menus.slice(0,l)
-            _ => { if mods.cmd || mods.ctrl { o.app.look.menus.clear(); return o.key(key,mods) } }
+            _ => { if types && !(key is .Tab || key is .F { n: _ }) { return false }; if mods.cmd || mods.ctrl { o.app.look.menus.clear(); return o.key(key,mods) } }
         }
         return true
     }
@@ -534,7 +552,7 @@ fn Opened.key<T: Tool>(mut o: Opened<T>, key: ui.KeyIn, mods: ui.Mods) -> bool n
     // its editor can take focus, even when a letter is a command key.
     if !o.opening.is_none() {
         if o.opening == bar.types && !mods.cmd && !mods.ctrl && !mods.opt && !writing && !field {
-            if key is .Char { ch } { o.put_letter(bar.types_in,ch); return true }
+            if key is .Char { ch } { if o.word_in && o.app.look.pressed_at-o.word_at < SAME_WORD { o.put_word(bar.types_in) }; o.word = ""; o.word_in = false; o.put_letter(bar.types_in,ch); return true }
             if key is .Space { o.put_letter(bar.types_in,32); return true }
         }
         o.opening = ui.NO_KEY
@@ -546,7 +564,10 @@ fn Opened.key<T: Tool>(mut o: Opened<T>, key: ui.KeyIn, mods: ui.Mods) -> bool n
         if o.app.look.painting is .Some(_) { o.app.look.painting = .None; return true }
         o.app.look.told = .None; o.app.tool.on(mut o.app.look,.Back); o.app.look.commands = commands(o.app.tool); return true
     }
-    let chord = mods.cmd || mods.ctrl
+    let chord = mods.cmd || mods.ctrl; let bare = key is .Char { ch: _ } && !chord && !mods.opt
+    // "slower" where S opens the box: too soon after it to be anything but the same word
+    if o.word_in { let first = std.mem.replace(mut o.word,""); o.word_in = false; if bare && (field || writing) && o.scene.focused() == bar.types && o.app.look.pressed_at-o.word_at < SAME_WORD { o.route_word(first) } }
+    if !bare { o.word = "" }
     if (field || writing) && !chord && !(key is .F { n: _ }) { return false }
     let last = o.app.look.holding; let_key(mut o.app)
     // a tool that gave Space a command of its own (play, in time) has it; anywhere else it is held to move the view
@@ -556,35 +577,55 @@ fn Opened.key<T: Tool>(mut o: Opened<T>, key: ui.KeyIn, mods: ui.Mods) -> bool n
     if !o.app.look.focus.is_none() && (key is .Left || key is .Right || key is .Up || key is .Down || key is .Home || key is .End) { if o.scene.rect_of(o.app.look.focus.child("slides")) is .Some(_) { return false } }
     // Enter and Space belong to what the keyboard is on
     if o.app.look.ring && !chord && !o.app.look.focus.is_none() && (key is .Enter || key is .Space) { o.app.look.sink(o.app.look.focus); o.fresh = true; return false }
-    let why: u32 = 0
+    let why: u32 = 0; let waits = bare && !bar.types.is_none()
+    if waits && (o.word == "" || o.app.look.pressed_at-o.word_at >= WORD) { o.word = "" }
     for c in o.app.look.commands {
         if !is_key(c.key,key,mods) && !is_key(c.also,key,mods) { continue }
         if (field || writing) && (c.group == "Edit" || c.action != 0) { return false }      // undo and the like belong to the words
         if c.off || c.away.len() > 0 { if c.first.len() > 0 { why = c.id }; continue }
         let id = c.id; if c.hold { if id == last { return true }; o.app.look.holding = id }
-        o.app.look.by_key = true; run(mut o.app,id); o.app.look.by_key = false; o.app.look.sink(ui.NO_KEY,id)
+        if waits && o.word == "" { o.app.tool.on(mut o.app.look,.Letter) }
+        let was = o.app.look.asked; o.app.look.by_key = true; run(mut o.app,id); o.app.look.by_key = false
+        if waits && key is .Char { ch } {
+            let asked = o.app.look.asked; o.word_in = asked != was && asked is .Some(to) && to == bar.types
+            if o.word_in { o.word = ""; o.opening = bar.types; o.opens = OPENS }
+            std.text.push_scalar(mut o.word,ch); o.word_at = o.app.look.pressed_at
+        }
+         o.app.look.sink(ui.NO_KEY,id)
         o.app.look.commands = commands(o.app.tool); o.fresh = true
         return true
     }
-    if why != 0 { run(mut o.app,why); o.fresh = true; return true }        // what is off says why, to a key too
-    if key is .Char { ch } && !chord && !mods.opt && !bar.types.is_none() && o.scene.rect_of(bar.types) is .Some(_) {
+    if why != 0 { if waits && key is .Char { ch } { std.text.push_scalar(mut o.word,ch); o.word_at = o.app.look.pressed_at }; run(mut o.app,why); o.fresh = true; return true }        // what is off says why, to a key too
+    if waits && key is .Char { ch } {
+        // the letters before this one did their work as keys: it is taken back, and what they said goes away
+        if o.word != "" { o.app.look.told = .None; o.app.tool.on(mut o.app.look,.Word); o.app.look.commands = commands(o.app.tool); bar = o.app.tool.bar(o.app.look) }
+        if bar.types.is_none() { o.word = ""; return false }
+        // it isn't drawn at all yet. Its tool opens it with the first letter
+        if o.scene.rect_of(bar.types) is .None { o.opening = bar.types; o.opens = OPENS; o.put_word(bar.types_in); o.put_letter(bar.types_in,ch); return true }
         // Only the focused field has a route. Giving it focus selects the old
         // search, so the original event can replace it in one edit.
         o.app.look.focus_on(bar.types)
         o.settle()
         if o.scene.field_route(bar.types) is .None {
-            if o.scene.focused() != bar.types { o.opening = bar.types }
-            o.put_letter(bar.types_in,ch); return true
+            if o.scene.focused() != bar.types { o.opening = bar.types; o.opens = 1 }
+            o.put_word(bar.types_in); o.put_letter(bar.types_in,ch); return true
         }
+        let first = std.mem.replace(mut o.word,""); o.route_word(first)
     }
     false
 }
+const WORD: u64 = 700000000          // so soon after the last one, in nanoseconds, a letter may belong to the same word
+const SAME_WORD: u64 = 200000000     // so soon after the key that opened the box, it does
+const OPENS: u32 = 8                 // pictures a field has to appear in
+fn Opened.put_word<T: Tool>(mut o: Opened<T>, id: u32) { let all = std.mem.replace(mut o.word,""); if all != "" { on(mut o.app,.Edit { id, edit: .Put { text: all } }) } }
+fn Opened.route_word<T: Tool>(mut o: Opened<T>, all: str) needs { ui.WindowHost, auto.desktop.Desktop } { for c in all.chars() { let u: u32 = c; o.route(ui.engine.HostEvent { kind: ui.engine.EV_TEXT, mods: 0, a: 0, b: u.to_i32(), t_ns: o.app.look.pressed_at }) } }
 fn Opened.put_letter<T: Tool>(mut o: Opened<T>, id: u32, ch: u32) {
     let one = ""; std.text.push_scalar(mut one,ch)
     on(mut o.app,.Edit { id, edit: .Put { text: one } })
     o.fresh = true
 }
 fn Opened.send<T: Tool>(mut o: Opened<T>, ev: ui.engine.HostEvent) needs { ui.WindowHost, auto.desktop.Desktop } {
+    if ev.kind == ui.engine.EV_QUIT { o.request_close(); return }
     if ev.t_ns > o.app.look.now { o.app.look.now = ev.t_ns }
     if ev.kind == ui.engine.EV_RESIZE { o.sized(ev.a.to_f32()/16.0,ev.b.to_f32()/16.0) }
     if o.before(ev) { o.settle(); return }
@@ -633,8 +674,7 @@ fn Opened.route<T: Tool>(mut o: Opened<T>, ev: ui.engine.HostEvent) needs { ui.W
 fn Opened.takes_keys<T: Tool>(o: Opened<T>) -> bool {
     let d = o.scene.slab.v.decl; let .Some(n) = d.find(o.scene.focused()) else { return true }
     if d.msg[n.to_u64()] is .Some(_) || o.scene.field_route(o.scene.focused()) is .Some(_) { return true }
-    for m in d.marks { if m.node == n && m.input_mask&ui.InputMask.of(.Key).bits() != 0 { return true } }
-    false
+    o.is_box(o.scene.focused())
 }
 // The window has another size. While it is being resized the kit lays it out by itself and may keep
 // the event, so this is asked again after every round.
@@ -655,9 +695,9 @@ fn Opened.settle<T: Tool>(mut o: Opened<T>) needs { ui.WindowHost, auto.desktop.
                     let .Some(r) = o.scene.rect_of(from) else { continue }
                     let l = match side { .Below => Level { menu, at: .None, x: r.x, y: r.y+r.h }, .Above => Level { menu, at: .None, x: r.x, y: r.y+r.h, up: true }, .Left => Level { menu, at: .None, x: r.x-4.0, y: r.y, right: true }, .Right => Level { menu, at: .None, x: r.x+r.w+4.0, y: r.y } }
                     if !o.app.look.held { l.at = .Some(0) }
-                    o.reset_menu(0); o.app.look.menus = [l]; o.app.look.from = from; untip(mut o.app.look)
+                    o.app.look.menus = [l]; o.reset_menu(0); o.menu_opened(0); o.app.look.from = from; untip(mut o.app.look)
                 }
-                .At { menu, x, y } => { o.reset_menu(0); o.app.look.menus = [Level { menu, at: .None, x, y }]; o.app.look.from = ui.NO_KEY; untip(mut o.app.look) }
+                .At { menu, x, y } => { o.app.look.menus = [Level { menu, at: .None, x, y }]; o.reset_menu(0); o.menu_opened(0); o.app.look.from = ui.NO_KEY; untip(mut o.app.look) }
                 .Run { id } => run(mut o.app,id)
                 .Copy { text } => { let _ = o.sh.clipboard_write(text) }
                 .Paste { id } => { if o.sh.clipboard_read() is .Some(s) { on(mut o.app,.Edit { id, edit: .Put { text: s } }) } }
@@ -671,12 +711,14 @@ fn Opened.settle<T: Tool>(mut o: Opened<T>) needs { ui.WindowHost, auto.desktop.
         }
     }
     dialogs(mut o.app)
+    // its menu is gone: the keyboard isn't in its field any more
+    if o.app.look.menu_field && (o.app.look.menus.len() == 0 || !has_field(o.items(o.app.look.menus.len()-1))) { o.app.look.menu_field = false; if o.app.look.asked is .None { o.app.look.asked = .Some(ui.NO_KEY) } }
     if o.app.look.asked is .Some(_) { o.fresh = true; ui.dispatch_with(mut o.scene,mut o.app,Do.Base { act: .Nothing },|a, mut v| draw(a,mut v),|mut a, move d, move c| on_with(mut a,move d,move c)) }
     let f = o.scene.focused(); let r = o.scene.focus_visible()
     // a field that is given the keyboard starts with all its words picked: what you type takes their place
     // it may stand there only in the next picture. Someone who goes elsewhere meanwhile has it their way
     let given = o.app.look.given; if f != given && f != o.app.look.focus && !f.is_none() { o.app.look.given = ui.NO_KEY }
-    if !given.is_none() && f == given && o.scene.field_route(f) is .Some(_) { o.app.look.given = ui.NO_KEY; o.route(ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 1, a: 97, b: 0, t_ns: o.app.look.now }) }
+    o.picks_words()
     if f != o.app.look.focus || r != o.app.look.ring { o.app.look.focus = f; o.app.look.ring = r; o.fresh = true }
     let left = o.app.look.draft.clone(); if left is .Some(d) { if f != d.me { o.app.look.draft = .None; o.fresh = true; if !d.ok { no_number(mut o.app.look,d) } } }
     if o.app.look.capture {
@@ -688,13 +730,28 @@ fn Opened.settle<T: Tool>(mut o: Opened<T>) needs { ui.WindowHost, auto.desktop.
     }
     o.focus_at()
 }
+// A box of several lines takes its keys itself. A field of one line has only its route, and that only from the next picture on.
+fn Opened.is_box<T: Tool>(o: Opened<T>, id: ui.Id) -> bool {
+    let d = o.scene.slab.v.decl; let .Some(n) = d.find(id) else { return false }
+    for m in d.marks { if m.node == n && m.input_mask&ui.InputMask.of(.Key).bits() != 0 { return true } }
+    false
+}
+// A field that was just given the keyboard: all its words are picked, or the next letter goes on after them.
+fn Opened.picks_words<T: Tool>(mut o: Opened<T>) needs { ui.WindowHost, auto.desktop.Desktop } {
+    let f = o.app.look.given; if f.is_none() || o.scene.focused() != f || o.scene.field_route(f) is .None { return }
+    let after = o.app.look.at_end == f; o.app.look.given = ui.NO_KEY; if after { o.app.look.at_end = ui.NO_KEY }
+    o.route(ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 1, a: if after { 63275 } else { 97 }, b: 0, t_ns: o.app.look.now }); o.fresh = true
+}
 // How big the thing is that has the keyboard: the ring needs it.
 fn Opened.focus_at<T: Tool>(mut o: Opened<T>) {
     if !o.app.look.ring { return }
     if o.scene.rect_of(o.app.look.focus) is .Some(r) { if r != o.app.look.focus_rect { o.app.look.focus_rect = r; o.fresh = true } }
 }
+fn Opened.request_close<T: Tool>(mut o: Opened<T>) {
+    if o.hold_close { o.closing = true; o.fresh = true } else { o.quit = true }
+}
 fn Opened.window<T: Tool>(mut o: Opened<T>, what: u32) needs { ui.WindowHost, auto.desktop.Desktop } {
-    if what == 5 { o.quit = true; return }
+    if what == 5 { o.request_close(); return }
     if o.off { return }
     let _ = auto.desktop.Desktop.window(o.sh.host_handle(),what.to_i32())
     // the desktop has the mouse from here on, and keeps the release to itself
@@ -744,7 +801,7 @@ fn goes_on(queue: Vec<ui.engine.HostEvent>, from: u64, kind: u32) -> bool {
 fn Opened.drain<T: Tool>(mut o: Opened<T>) needs { ui.WindowHost, auto.desktop.Desktop } {
     if o.rests { o.rests = false; return }
     let i: u64 = 0; let n = o.queue.len()
-    while i < n && !o.quit {
+    while i < n && !o.quit && !o.closing {
         let ev = o.queue[i]; i += 1; let was = o.fresh; o.fresh = false; o.app.look.stirred = false; o.send(ev)
         let news = o.fresh || o.app.look.stirred || o.app.look.want.len() > 0; o.fresh = o.fresh || was
         // Capture owns subsequent events regardless of layout. Drain a burst
@@ -756,9 +813,12 @@ fn Opened.drain<T: Tool>(mut o: Opened<T>) needs { ui.WindowHost, auto.desktop.D
     o.queue = o.queue.slice(i,n)
 }
 /// Take in what the person did. False once the window closes.
-pub fn Opened.next<T: Tool>(mut o: Opened<T>) -> bool needs { ui.WindowHost, auto.desktop.Desktop } {
-    if o.off { return o.play() }
+/// With hold_close, closing is true for the turn that asks to close. Set quit to confirm.
+/// The script step pause waits for ready, up to its deadline in real time.
+pub fn Opened.next<T: Tool>(mut o: Opened<T>, hold_close: bool = false, ready: bool = true) -> bool needs { ui.WindowHost, auto.desktop.Desktop } {
     if o.quit || o.scene.quit { return false }
+    o.closing = false; o.hold_close = hold_close; o.ready = ready
+    if o.off { return o.play() }
     let wait = o.clock(); if o.fresh || o.queue.len() > 0 || o.scene.wants_frame() { wait = 0 }
     let none = ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }
     let events = Vec.filled(32,none)
@@ -794,12 +854,16 @@ pub fn Opened.show<T: Tool>(mut o: Opened<T>) needs { ui.WindowHost, auto.deskto
     }
     o.look_again()
     if !o.opening.is_none() {
-        let id = o.opening; o.opening = ui.NO_KEY
-        if id == o.app.look.given && o.app.look.asked is .None && o.scene.rect_of(id) is .Some(_) {
-            o.app.look.focus_on(id); o.settle()
-        }
+        let id = o.opening; let given = o.app.look.given
+        if o.app.look.asked is .Some(_) || !given.is_none() && given != id { o.opening = ui.NO_KEY }
+        else if o.scene.rect_of(id) is .Some(_) { o.opening = ui.NO_KEY; o.app.look.focus_on(id,!o.is_box(id)); o.settle() }
+        else if o.opens > 0 { o.opens -= 1; o.fresh = true } else { o.opening = ui.NO_KEY }
     }
-    let end = o.app.look.at_end; if !end.is_none() && o.app.look.asked is .None { if o.scene.focused() == end { o.route(ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 1, a: 63275, b: 0, t_ns: 0 }) }; o.app.look.at_end = ui.NO_KEY; o.fresh = true }
+    o.picks_words()
+    // a box of several lines picks nothing, and only goes to its end
+    let end = o.app.look.at_end; if !end.is_none() && o.app.look.asked is .None && (o.app.look.given != end || o.is_box(end)) { if o.scene.focused() == end { o.route(ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 1, a: 63275, b: 0, t_ns: 0 }) }; o.app.look.at_end = ui.NO_KEY; o.fresh = true }
+    // A removed editor cannot send Blur. Its key may later belong to a different control.
+    if !o.app.look.writing.is_none() && o.scene.rect_of(o.app.look.writing) is .None { o.app.look.writing = ui.NO_KEY }
     o.learns(); o.look_at_scrolls(); o.focus_at()
 }
 // Lists that were not drawn yet when something in them was asked for.
@@ -862,20 +926,42 @@ fn Opened.play<T: Tool>(mut o: Opened<T>) -> bool needs { ui.WindowHost, auto.de
     let first = o.step == 0 && o.steps.len() > 0 && o.steps[0].starts_with("size ")      // how big it opens
     if o.drawn < 3 && !first { o.drawn += 1; o.fresh = true; return true }       // the first step finds a drawn window
     if o.quit || o.step >= o.steps.len() { return false }
-    if o.steps[o.step].contains(";") { for one in o.steps[o.step].clone().split(";") { o.act(one.trim()) }; o.step += 1; o.drain(); let _ = o.clock(); return true }
+    if o.steps[o.step].trim().starts_with("#") { o.step += 1; return true }
+    if o.steps[o.step].contains(";") {
+        for one in o.steps[o.step].clone().split(";") { o.act(one.trim()); if o.quit { return false } }
+        o.step += 1; o.drain(); let _ = o.clock(); return true
+    }
     o.act(o.steps[o.step].trim().clone())
+    if o.quit { return false }
     let _ = o.clock()
     true
 }
 fn Opened.act<T: Tool>(mut o: Opened<T>, s: str) needs { ui.WindowHost, auto.desktop.Desktop } {
     let many = o.steps[o.step].contains(";"); let step = o.step
     let word = s.split(" ")[0]; let rest = if s.len() > word.len() { s[word.len()+1..].clone() } else { "" }
+    if many && (word == "pause" || word == "film" || word == "see" || word == "gone" || word == "shot" || word == "tap") {
+        o.fails("This step needs its own line."); return
+    }
+    if (word == "see" || word == "gone" || word == "tap") && rest == "" { o.fails("Give the words to find."); return }
+    if (word == "move" || word == "click" || word == "right" || word == "size" || word == "film") && !rest.contains(" ") {
+        o.fails("This step needs two arguments."); return
+    }
     let v: Vec<f32> = []
     for x in rest.split(" ") { v.push(try { std.num.parse_f64(x)?.to_f32() } catch { _ => 0.0 }) }
     let x = (v[0]*16.0).to_i32(); let y = if v.len() > 1 { (v[1]*16.0).to_i32() } else { 0 }
     let hx = (o.x*16.0).to_i32(); let hy = (o.y*16.0).to_i32()
     for e in o.queue { if e.kind == ui.engine.EV_MOVE || e.kind == ui.engine.EV_DOWN { hx = e.a; hy = e.b } }
     match word {
+        "" => o.step += 1
+        "close" => { o.host(ui.engine.EV_QUIT,0,0,0); o.step += 1 }
+        "pause" => {
+            let limit = if rest == "" { 8000u64 } else { try { rest.parse_u64()? } catch { _ => { o.fails("Give the timeout in milliseconds."); return } } }
+            let now = std.perf.now_ns()
+            if o.pause_at == 0 { o.pause_at = now }
+            if (now-o.pause_at)/1000000 >= limit { o.fails("Still busy after $limit ms."); return }
+            if o.ready { o.pause_at = 0; o.step += 1 }
+            else { auto.desktop.Desktop.script_pause(); o.pass(4) }
+        }
         "probe" => { o.probe(rest); o.step += 1 }
         "blur" => { o.host(ui.engine.EV_BLUR,0,0,0); o.step += 1 }
         "move" => { o.host(ui.engine.EV_MOVE,0,x,y); o.step += 1 }
@@ -901,14 +987,14 @@ fn Opened.act<T: Tool>(mut o: Opened<T>, s: str) needs { ui.WindowHost, auto.des
         "still" => { o.app.look.still = true; o.scene.prefer(prefers(o.app.look)); o.step += 1 }
         "film" => {
             let words = rest.split(" ")
-            if o.waited > 0 { let name = "0000${o.filmed}"; if !o.sh.screenshot("${words[0]}/${name[name.len()-5..name.len()]}.png") { o.quit = true }; o.filmed += 1 }
+            if o.waited > 0 { let name = "0000${o.filmed}"; if !o.sh.screenshot("${words[0]}/${name[name.len()-5..name.len()]}.png") { o.fails("Could not save a frame."); return }; o.filmed += 1 }
             if o.waited.to_f32()*16.6667 >= v[1] { o.waited = 0; o.step += 1 } else { o.now_on(16666667); o.waited += 1 }
         }
         // what a person reads, and presses by its name. A script that finds something else stops there, and says so
         "tap" => { if o.waited < 2 { o.waited += 1; o.fresh = true; return }; o.waited = 0; if o.says(rest) is .Some(r) { let x = ((r.x+r.w*0.5)*16.0).to_i32(); let y = ((r.y+r.h*0.5)*16.0).to_i32(); o.host(ui.engine.EV_MOVE,0,x,y); o.host(ui.engine.EV_DOWN,0,x,y); o.host(ui.engine.EV_UP,0,x,y) } else { o.fails("“$rest” isn’t there to press.") }; o.step += 1 }
         "see" | "gone" => { if o.waited < 2 { o.waited += 1; o.fresh = true; return }; o.waited = 0; let there = o.says(rest) is .Some(_); if there != (word == "see") { o.fails(if there { "“$rest” is still there." } else { "“$rest” isn’t there." }) }; o.step += 1 }
-        "shot" => { if o.waited < 3 { o.waited += 1; o.fresh = true } else { o.waited = 0; o.step += 1; if !o.sh.screenshot(rest) { o.quit = true } } }
-        _ => o.step += 1
+        "shot" => { if o.waited < 3 { o.waited += 1; o.fresh = true } else { o.waited = 0; if !o.sh.screenshot(rest) { o.fails("Could not save the picture."); return }; o.step += 1 } }
+        _ => o.fails("Unknown step.")
     }
     if many { o.step = step }
 }
@@ -917,7 +1003,15 @@ fn Opened.says<T: Tool>(o: Opened<T>, words: str) -> Option<ui.Rect> {
     let d = o.scene.slab.v.decl; let found: Option<ui.Rect> = .None; let whole = false
     // the news and what someone writes are drawn letter by letter
     if o.app.look.news() is .Some(t) { if t.text.contains(words) { found = .Some(ui.Rect.new(0.0,0.0,0.0,0.0)) } }
-    for m in d.marks { let a = m.value_at.to_u64(); let s = try { std.bytes.to_str(d.bytes[a..a+m.value_len.to_u64()])? } catch { _ => "" }; if s.contains(words) { if o.scene.rect_of(d.id[m.node.to_u64()]) is .Some(r) { found = .Some(r) } } }
+    for paint in d.paint_texts {
+        let a = paint.byte_off.to_u64()
+        let s = try { std.bytes.to_str(d.bytes[a..a+paint.byte_len.to_u64()])? } catch { _ => "" }
+        if !s.contains(words) || (whole && s != words) { continue }
+        let .Some(group) = o.scene.rect_of(d.id[paint.node.to_u64()]) else { continue }
+        let r = ui.Rect.new(group.x+paint.x,group.y+paint.y,paint.w,paint.h)
+        if r.x+r.w > 0.0 && r.y+r.h > 0.0 && r.x < o.app.look.w && r.y < o.app.look.h { found = .Some(r); whole = s == words }
+    }
+    for m in d.marks { let a = m.value_at.to_u64(); let s = try { std.bytes.to_str(d.bytes[a..a+m.value_len.to_u64()])? } catch { _ => "" }; if !whole && s.contains(words) { if o.scene.rect_of(d.id[m.node.to_u64()]) is .Some(r) { if r.x+r.w > 0.0 && r.y+r.h > 0.0 && r.x < o.app.look.w && r.y < o.app.look.h { found = .Some(r) } } } }
     for i in 0..d.id.len() {
         if d.text_len[i] == 0 { continue }; let a = d.text_at[i].to_u64()
         let s = try { std.bytes.to_str(d.bytes[a..a+d.text_len[i].to_u64()])? } catch { _ => "" }; if !s.contains(words) || (whole && s != words) { continue }
@@ -926,7 +1020,7 @@ fn Opened.says<T: Tool>(o: Opened<T>, words: str) -> Option<ui.Rect> {
     }
     found
 }
-fn Opened.fails<T: Tool>(mut o: Opened<T>, why: str) needs { auto.desktop.Desktop } { report("Step ${o.step+1}, ${o.steps[o.step]}: $why"); o.failed = true; o.quit = true }
+fn Opened.fails<T: Tool>(mut o: Opened<T>, why: str) needs { auto.desktop.Desktop } { report("Step ${o.step+1}, ${o.steps[o.step]}: $why"); o.failed = true; o.quit = true; auto.desktop.Desktop.script_failed() }
 fn Opened.pass<T: Tool>(mut o: Opened<T>, ms: u64) needs { ui.WindowHost, auto.desktop.Desktop } { o.now_on(ms*1000000) }
 fn Opened.now_on<T: Tool>(mut o: Opened<T>, ns: u64) needs { ui.WindowHost, auto.desktop.Desktop } { o.app.look.now += ns; o.host(ui.engine.EV_TICK,0,0,0) }
 fn Opened.host<T: Tool>(mut o: Opened<T>, kind: u32, mods: u32, a: i32, b: i32) needs { ui.WindowHost, auto.desktop.Desktop } {
@@ -934,7 +1028,7 @@ fn Opened.host<T: Tool>(mut o: Opened<T>, kind: u32, mods: u32, a: i32, b: i32) 
     if o.off && kind != ui.engine.EV_TICK && o.step < o.steps.len() && o.steps[o.step].contains(";") { o.queue.push(ev) } else { o.send(ev) }
 }
 fn Opened.stroke<T: Tool>(mut o: Opened<T>, s: str, up: bool) needs { ui.WindowHost, auto.desktop.Desktop } {
-    let .Some((k,m)) = key_of(s) else { return }
+    let .Some((k,m)) = key_of(s) else { o.fails("Unknown key."); return }
     let mods: u32 = (if m.cmd { 1 } else { 0 })|(if m.shift { 2 } else { 0 })|(if m.opt { 4 } else { 0 })
     let code: i32 = match k {
         .Tab => 9, .Enter => 13, .Escape => 27, .Space => 32, .Backspace => 127, .Up => 63232, .Down => 63233, .Left => 63234, .Right => 63235, .Delete => 63272, .Home => 63273, .End => 63275

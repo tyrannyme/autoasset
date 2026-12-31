@@ -155,3 +155,34 @@ test "what goes away under the finger opens nothing, and nothing that takes its 
     let s = hung(); let k = auto.look.Look { w: 460.0, h: 300.0, now: 1 }; s.chosen = [1,4]; let t = at; let _ = s.touch(mut k,me,t); t.hand = .Drag; t.x += 50.0; let _ = s.touch(mut k,me,t)
     s.groups[1].tiles = s.groups[1].tiles.filter { q => q.n != 4 }; t.hand = .Up; let .Drop { all } = s.touch(mut k,me,t) else { assert false; return }; assert all.len() == 0 && k.drop() is .None
 }
+fn three_projects() -> Projects { Projects { total: 9, loose: 2, w: 1200.0, h: 600.0, all: [Project { n: 1, name: "Harbour", count: 4, changed: 5 },Project { n: 2, name: "attic", count: 2, changed: 9 },Project { n: 3, name: "Winter", count: 1, changed: 7 }] } }
+test "projects stand by their last change or by name, whatever case the names are in" {
+    let p = three_projects(); assert sorted(p.all,false) == [2u64,3,1]; assert sorted(p.all,true) == [2u64,1,3]
+    // one that has nothing here is only offered, after the others, unless someone is in it
+    p.all[1].elsewhere = true; assert sorted(p.here(),true) == [1u64,3] && p.offered() == [1u64,3,2]; p.at = .In { n: 2 }; assert p.here().len() == 3
+}
+test "things go only where the person said, and a name is there once" {
+    let p = three_projects(); let k = auto.look.Look { w: 1200.0, h: 760.0 }; let none: Vec<u64> = []
+    // nothing was picked: a move does nothing
+    assert p.hears(mut k,100,none.clone(),.Nth { id: 100+TO, n: 1 }) is .Some(.Nothing)
+    assert p.hears(mut k,100,[7u64,8],.Run { id: 100+MOVE }) is .Some(.Nothing)
+    let .Some(.Move { all, to }) = p.hears(mut k,100,none.clone(),.Nth { id: 100+TO, n: 3 }) else { assert false; return }
+    assert all == [7u64,8] && to == .Some(3)
+    let _ = p.hears(mut k,100,none.clone(),.Run { id: 100+NEW_PROJECT })
+    for (name,free) in [("",false),("HARBOUR",false),(" winter ",false),("no project",false),("Orchard",true)] { p.text = name.clone(); assert (p.wrong() == "") == free }
+    let .Some(.New { name, all }) = p.hears(mut k,100,none.clone(),.Enter { id: 100+WORDS }) else { assert false; return }
+    assert name == "Orchard" && all.len() == 0
+    assert p.hears(mut k,100,none.clone(),.Run { id: 99 }) is .None && p.hears(mut k,100,none,.Run { id: 100+PROJECTS }) is .None
+}
+test "someone in a project that goes is taken to where its things went" {
+    let p = three_projects(); let k = auto.look.Look { w: 1200.0, h: 760.0 }; let none: Vec<u64> = []; p.at = .In { n: 1 }
+    let _ = p.hears(mut k,100,none.clone(),.Nth { id: 100+MERGE, n: 1 }); let _ = p.hears(mut k,100,none.clone(),.Nth { id: 100+INTO, n: 2 })
+    assert p.hears(mut k,100,none.clone(),.Run { id: 100+OK }) is .Some(.Merge { from: 1, into: 2 }) && p.at == (At.In { n: 2 })
+    let _ = p.hears(mut k,100,none.clone(),.Nth { id: 100+APART, n: 2 }); assert p.hears(mut k,100,none,.Run { id: 100+OK }) is .Some(.Apart { n: 2 }) && p.at == .Loose
+}
+test "in a small window the list is closed until it is asked for, and goes when a project is chosen" {
+    let p = three_projects(); let k = auto.look.Look { w: 1200.0, h: 760.0 }; let none: Vec<u64> = []; assert p.shown(); p.w = 420.0; assert !p.shown()
+    let _ = p.hears(mut k,100,none.clone(),.Run { id: 100 }); assert p.shown() && p.open
+    let _ = p.hears(mut k,100,none,.Nth { id: 100+GO, n: 3 }); assert !p.shown() && p.at == (At.In { n: 3 }); p.w = 1200.0; assert p.shown()
+}
+test "its rows fill the list, so that none is cut through" { let p = three_projects(); for h in [97.0f32,300.0,497.0,611.0] { let z = p.tall(h); let n = (h-8.0)/z; assert std.f32.abs(n-std.f32.round(n)) < 0.01 && z > 24.0 && z < 38.0 } }

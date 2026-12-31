@@ -23,9 +23,10 @@ In your package use `Dep { name: "auto.projects", caps: [.Env, .Fs, .Clock, .Ran
 
 - Read once with `read(file)?`. A missing file is an empty book. Compare `stamp(file)?` with `book.stamp` on focus and once a second while open. Read again if different.
 - `book.list()` gives all projects. `book.resolve(id_or_name)` checks IDs, including merged IDs, then names ignoring case. `book.infer(absolute_folder,choice)` uses the person's explicit choice first. Leave it empty for an agent to follow the closest enclosing folder. Pass normalized absolute paths from the same filesystem, resolving symlinks before use.
-- `set(file,name,folder,by,id)` adds an absolute folder or takes an empty string for none. Only a person can move a claimed folder. Omit the ID except to import an existing one. Importing another ID for the same name keeps both IDs usable. `rename(file,id,name,by)` refuses another project's name.
-- `merge(file,from,into)` transfers folders and keeps old IDs working. `remove(file,id)` takes the project apart. Neither touches a tool's own files. Keep membership IDs unchanged for Undo, including IDs which no longer resolve.
-- Both return an Undo. `set_with_undo` and `rename_with_undo` return a project and an Undo together. Keep these in the window. `undo(file,change)?` returns the opposite change for Redo. It fails with `Changed` if the book has been edited since. Refresh before trying another action.
+- `set(file,name,folder,by,id)` adds an absolute folder or takes an empty string for none. The home folder, its ancestors and filesystem roots are refused. An agent can move a folder it assigned. Only a person can move one a person chose. Omit the ID except to import an existing one. Importing another ID for the same name keeps both IDs usable. `rename(file,id,name,by)` refuses another project's name.
+- `merge(file,from,into)` transfers folders and keeps old IDs working. To take a project apart in one tool, loosen its items there and leave the shared name and folders alone. Show local projects and the one just created in the column. Offer all names in Move to project, local ones first.
+- Reserve `remove(file,id)` for someone explicitly deleting the shared name. Warn that other tools may use it. The book doesn't track which ones. Neither merge nor removal edits another tool's files. Keep membership IDs unchanged for Undo, including IDs which no longer resolve.
+- Merge and remove return an Undo. `set_with_undo` and `rename_with_undo` return a project and an Undo together. For another process, save the result of `std.json.encode(change)` privately and restore with `std.json.decode<auto.projects.Undo>(text)?`. It contains project names and folders. `undo(file,change)?` returns the opposite change for Redo. It fails with `Changed` if the affected projects have changed or a name, ID or folder needed by Undo is taken. Independent edits are preserved. Refresh before trying another action.
 
 ## On each system
 
@@ -37,10 +38,10 @@ In your package use `Dep { name: "auto.projects", caps: [.Env, .Fs, .Clock, .Ran
 | Windows | `%LOCALAPPDATA%/Auto/projects.json` |
 | macOS | `~/Library/Application Support/Auto/projects.json` |
 
-The file has a version and an ordered list. Each row records its ID, display name, creation time in Unix milliseconds, who named it (`person`, `agent` or `initial`), folders and earlier IDs.
+The file has a version and an ordered list. Each row records its ID, display name, creation time in Unix milliseconds, who named it (`person`, `agent` or `initial`), folders, earlier IDs and who chose each folder. The entries of `folder_by` are in the same order as `folders`. Without this field all folders count as personal choices.
 
 ```json
-{"version":1,"projects":[{"id":"p123456abcdef","name":"Garden","made":1767225600000,"by":"person","folders":["/work/garden"],"aliases":[]}]}
+{"version":1,"projects":[{"id":"p123456abcdef","name":"Garden","made":1767225600000,"by":"person","folders":["/work/garden"],"aliases":[],"folder_by":["person"]}]}
 ```
 
 Writers hold the sibling lock `.projects.json.lock` from read through atomic replacement. Leave the lock file in place. An unreadable file or unknown version stops the write.

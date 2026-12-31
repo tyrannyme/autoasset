@@ -4,16 +4,18 @@ static uint32_t root(uint32_t *parent, uint32_t n) {
     return n;
 }
 // Exact positions join triangles across UV and normal seams, including signed zero.
-int32_t stage_pieces(uint32_t id, uint32_t *out, size_t count) {
+int32_t stage_pieces(uint32_t id, const uint32_t *triangles, size_t n, uint32_t *out, size_t count) {
     Mesh *m = id < MESHES ? S.mesh[id] : NULL;
-    if (!m || !m->named || !count || count != m->count/3) return 0;
+    if (!m || !m->named || !count || count != (n ? n : m->count/3) || count > UINT32_MAX/3) return 0;
+    for (size_t i=0; i<n; ++i) if (triangles[i] >= m->count/3) return 0;
     size_t cap = 1;
-    while (cap < 2ull*m->count) cap *= 2;
+    while (cap < 6ull*count) cap *= 2;
     uint32_t *seen = calloc(cap, sizeof *seen), *names = calloc(count, sizeof *names);
     if (!seen || !names) { free(seen); free(names); return 0; }
     for (uint32_t i=0; i<count; ++i) out[i]=i;
     for (uint32_t i=0; i<count*3; ++i) {
-        float *p = m->at + 3ull*m->named[i];
+        uint32_t corner = n ? 3*triangles[i/3]+i%3 : i;
+        float *p = m->at + 3ull*m->named[corner];
         uint32_t hash = 2166136261u;
         for (int j=0; j<3; ++j) {
             uint32_t bits = 0;
@@ -23,7 +25,8 @@ int32_t stage_pieces(uint32_t id, uint32_t *out, size_t count) {
         size_t k = (hash ^ (hash>>16)) & (cap-1);
         while (seen[k]) {
             uint32_t old = seen[k]-1;
-            float *q = m->at + 3ull*m->named[old];
+            uint32_t other = n ? 3*triangles[old/3]+old%3 : old;
+            float *q = m->at + 3ull*m->named[other];
             if (p[0]==q[0] && p[1]==q[1] && p[2]==q[2]) {
                 out[root(out, i/3)] = root(out, old/3);
                 break;

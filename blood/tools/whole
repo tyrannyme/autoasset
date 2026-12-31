@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Compare an app's copies to pinned kits, then look for edits made during the build."""
 import argparse
+import ast
 import hashlib
 import json
 import os
@@ -100,7 +101,28 @@ def extra_files():
 # Check recipes too. A build may patch a temporary extraction and discard it.
 write = re.compile(r"\b(?:sed|perl)\b.*\s-\w*i|\b(?:cp|mv|install|patch|tee|truncate)\s|>>?|\.(?:write_text|write_bytes|writeFileSync)\(|\bopen\(.*['\"](?:w|a)")
 generated = re.compile(r"\bbootstrap\.(?:sh|ps1)|AUTO_STAGE_SHARED_DX12|\bMANIFEST\.txt")
-known = re.compile(r"(?:^|[/\s\"'])(?:pkg/(?:audio|look|stage|desktop|space|wall|time|models|formats|update|command|webp)/|tools/build\b|patches/blood/)")
+known = re.compile(r"(?:^|[/\s\"'])(?:pkg/(?:audio|look|stage|desktop|space|wall|time|models|formats|projects|update|command|webp)/|tools/build\b|patches/blood/)")
+def file_targets(source):
+    # A command may read a kit tool and write an unrelated log in the same call.
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return {}
+    targets = {}
+    for call in ast.walk(tree):
+        if not isinstance(call, ast.Call):
+            continue
+        f = call.func
+        if isinstance(f, ast.Attribute) and f.attr in {"open", "write_text", "write_bytes"}:
+            target = f.value
+        elif isinstance(f, ast.Name) and f.id == "open" and call.args:
+            target = call.args[0]
+        else:
+            continue
+        targets.setdefault(call.lineno, []).append(ast.unparse(target))
+    return targets
+
+
 def scan():
     mapped = [re.escape(str(p.relative_to(root))) for p in folders if p != root]
     mapped += [re.escape(str(p.relative_to(root))) for p in checked if p.parent not in folders and not any(q in folders for q in p.parents)]
@@ -116,7 +138,9 @@ def scan():
             text = p.read_bytes()
             if b"\0" in text[:4096]:
                 continue
-            for n, line in enumerate(text.decode(errors="replace").splitlines(),1):
+            source = text.decode(errors="replace")
+            targets = file_targets(source) if p.suffix == ".py" or text.startswith((b"#!/usr/bin/env python", b"#!/usr/bin/python")) else {}
+            for n, line in enumerate(source.splitlines(),1):
                 if line.lstrip().startswith(("# ","//")):
                     continue
                 if name == "digits.blood" and "DIGIT" in line:
@@ -128,7 +152,9 @@ def scan():
                     continue
                 # For a copy, examine the destination. Reading from the kit is fine.
                 target = line
-                if re.search(r"\b(cp|mv|install)\s",line):
+                if n in targets and not re.search(r"\b(sed|perl|cp|mv|install|tee|patch)\b",line):
+                    target = " ".join(targets[n])
+                elif re.search(r"\b(cp|mv|install)\s",line):
                     target = line.split()[-1]
                 elif ">" in line and not re.search(r"\b(sed|perl|tee|patch)\b",line):
                     target = line.partition(">")[2].lstrip("> ")

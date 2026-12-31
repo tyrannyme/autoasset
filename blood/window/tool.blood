@@ -52,9 +52,8 @@ struct Big { what: str, ids: Vec<str>, to: str, files: u64, bytes: u64, free: u6
 /// `called` is there once the folder is: what the project in it is called.
 struct Where { what: u32, text: str = "", wrong: bool = false, called: Option<str> = .None }
 const CALLED: u32 = 145
-/// Letters that were keys of an open thing, and how it was before them: they may begin a word.
-struct Typed { keys: str, at: u64, facts: bool, lines: bool }
-const RUN: u64 = 700000000               // so soon after the last one a letter belongs to the same word
+// What a letter changes on an open thing as a key, as it was before: it may be the first of a word
+@derive(Copy) struct Views { facts: bool, lines: bool }
 const BROWSE: u32 = 134; const ADD_AROUND: u32 = 135; const ONLY_FOLDERS: u32 = 136; const PICTURES: u32 = 137; const RETRY: u32 = 138
 // Forward opens these again, each by a number that stays its own: see `mark_of`
 const AGAIN_FOUND: u32 = 139; const AGAIN_PACK: u32 = 140; const AGAIN_BOTH: u32 = 141; const AGAIN_THING: u32 = 142
@@ -199,8 +198,7 @@ struct Auto {
     choose: u32 = 0                       // a folder is to be asked for, to add or to copy into
     asking: Option<Where> = .None         // it is, in a box of our own
     no_window: bool = false               // the computer has no window to choose a folder in
-    typed: Option<Typed> = .None
-    starts: bool = false                  // a word was begun on an open thing, and the search doesn't have the keyboard yet
+    before: Option<Views> = .None
     about: std.json.Value = .Null         // what the catalog says of the open pack, and of the other one
     about_two: std.json.Value = .Null
     reading: Option<(str,str)> = .None    // a readme or a license, and its name
@@ -900,7 +898,7 @@ impl auto.look.Tool for Auto {
         else if t.ready && t.words.trim() != "" { b.name = if t.answered == t.seq { many(std.num.max<u64>(t.found,t.things.len()),"thing","things") } else { "" } }
         else if t.ready && t.sources.len() > 0 { b.name = if t.shown_packs > 0 { many(t.shown_packs,"pack","packs") } else { "" }; let n = if t.unseen { 0u64 } else if t.kind is .Some(x) { t.counts.of(x) } else { t.counts.total }; b.detail = if n > 0 { many(n,"thing","things") } else { "" } }
         // a word always goes to the search. On an open thing there is no field yet: `begins` hears its letters
-        b.types = if t.is_open() || t.starts { auto.look.work() } else { strip_id() }; b.types_in = WORDS
+        b.types = strip_id(); b.types_in = WORDS
         if t.copying && t.copy_said { b.done = t.copy_done }
         if t.scanning { if t.open is .None { b.detail = t.scan_line.clone() }; b.done = std.num.max<f32>(0.02,t.scan_done) }
         b
@@ -944,12 +942,13 @@ impl auto.look.Tool for Auto {
         }
     }
     fn on(mut t: Auto, mut k: auto.look.Look, move d: auto.look.Do) {
-        if k.by_key { if d is .Run { id } { t.lettered(k,id) } }
         if d is .Edit { id: WORDS, edit } { if edit is .Put { text } { t.begins(mut k,text) }; return }
         // Blender's keys on an open model. Fit is ours: it leaves room for the bars, also when the window changes.
         if t.solid() && !(d is .Run { id: FIT }) && t.stage.control(mut k,d) is .Some(_) { t.turned = true; return }
         match move d {
             .Run { id } => t.run(mut k,id)
+            .Letter => t.before = .Some(Views { facts: t.facts, lines: t.lines })
+            .Word => if t.before is .Some(w) { t.before = .None; t.facts = w.facts; if t.lines != w.lines { t.run(mut k,WIRE) } }
             .Nth { id, n } => t.nth(mut k,id,n)
             .Write { id, text } => {
                 // "/" goes to this field, and is no part of a name
@@ -983,18 +982,9 @@ impl auto.look.Tool for Auto {
         for l in [move lists,move ours] { for f in l { packs_.push(f.clone()) } }; packs_
     }
 }
-/// A key was pressed on an open thing. A letter may be the beginning of a word.
-fn Auto.lettered(mut t: Auto, k: auto.look.Look, id: u32) {
-    let key = k.command(id).key; if !t.is_open() || key.len() != 1 { t.typed = .None; return }
-    let one = std.text.ascii_lower_str(key); let now = k.pressed_at
-    if t.typed is .Some(w) { if now-w.at < RUN { t.typed = .Some(Typed { keys: "${w.keys}$one", at: now, ..w.clone() }); return } }
-    t.typed = .Some(Typed { keys: one, at: now, facts: t.facts, lines: t.lines })
-}
-/// A word is typed on an open thing: it closes, and the word goes to the search. What its first letters did as keys is taken back.
+/// A word is typed on an open thing: it closes, and the word goes to the search.
 fn Auto.begins(mut t: Auto, mut k: auto.look.Look, text: str) {
-    let first = if t.is_open() { "" } else { t.words.clone() }
-    if t.typed is .Some(w) { if t.is_open() && k.pressed_at-w.at < RUN { first = w.keys.clone(); t.facts = w.facts; if t.lines != w.lines { t.run(mut k,WIRE) } } }
-    t.typed = .None; t.close(); t.wall.choose_none(); t.starts = true; t.words = "$first$text"; t.again(mut k); k.focus_on(strip_id())
+    t.words = if t.is_open() { text.clone() } else { "${t.words}$text" }; t.close(); t.wall.choose_none(); t.again(mut k)
 }
 /// Escape, one step at a time.
 fn Auto.step_back(mut t: Auto, mut k: auto.look.Look) {
@@ -1030,7 +1020,7 @@ fn Auto.on_wall(mut t: Auto, mut k: auto.look.Look, touch: auto.look.Touch) {
             t.out.clear(); let ids: Vec<str> = []; for n in all { if n < PACK && ids.len() < 200 { if t.row(n) is .Some(i) { ids.push(t.things[i].id.clone()) } } }; if ids.len() > 0 { t.outs += 1; t.out_to = "${t.home}/drag/${t.outs}"; t.jobs.push(.Stage { ids, to: t.out_to.clone() }) }
             let key = t.key_of(all[0]); k.carry(t.pictures.get(key) ?? ui.ImageId.none(),all.len(),[auto.look.place(LISTS)]) }
         .Drop { all: _ } => { let l = std.mem.replace(mut t.carried,[]); if k.drop() is .Some(_) && l.len() > 0 { t.about_these = l; t.about_seen = false; k.open_at(M_LISTS,touch.left+touch.x,touch.top+touch.y) } }
-        .Nothing => ()
+        .Nothing | .Above { n: _ } => ()
     }
 }
 /// A thing that only a right click picked is let go again once its menu is gone.

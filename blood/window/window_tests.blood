@@ -203,14 +203,10 @@ test "a letter alone never copies, puts aside, takes out or leads away" {
 }
 test "a word that is typed on an open thing goes to the search, and its first letters are taken back as keys" {
     let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; k.commands = all_commands(t); t.wall.chosen = [2]; t.open = .Some(Opened { thing: t.things[0].clone(), shown: .Model }); k.commands = all_commands(t)
-    k.by_key = true; k.pressed_at = 1000000000; t.on(mut k,.Run { id: FACTS }); assert t.facts
-    k.pressed_at += 90000000; t.on(mut k,.Run { id: WIRE }); assert t.lines; k.by_key = false
-    k.pressed_at += 90000000; t.on(mut k,.Edit { id: WORDS, edit: .Put { text: "c" } }); assert t.words == "izc" && !t.is_open() && !t.facts && !t.lines && t.wall.chosen.is_empty() && t.starts
-    // the search doesn't have the keyboard yet
-    t.on(mut k,.Edit { id: WORDS, edit: .Put { text: "e" } }); assert t.words == "izce"
-    // long after a key, a letter begins a word of its own
-    t.open = .Some(Opened { thing: t.things[0].clone(), shown: .Model }); k.by_key = true; t.on(mut k,.Run { id: FACTS }); k.by_key = false
-    k.pressed_at += RUN; t.on(mut k,.Edit { id: WORDS, edit: .Put { text: "c" } }); assert t.words == "c" && t.facts
+    t.on(mut k,.Letter); t.run(mut k,FACTS); t.run(mut k,WIRE); assert t.facts && t.lines; t.on(mut k,.Word); assert !t.facts && !t.lines
+    t.on(mut k,.Edit { id: WORDS, edit: .Put { text: "iz" } }); assert t.words == "iz" && !t.is_open() && t.wall.chosen.is_empty()
+    // the search isn't drawn yet
+    t.on(mut k,.Edit { id: WORDS, edit: .Put { text: "c" } }); assert t.words == "izc"
 }
 test "the first copy asks for the folder, with none filled in" {
     let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; t.wall.groups = [auto.wall.Group { name: "3D models", dot: false, tiles: [auto.wall.Tile { n: 1, name: "Barrel" }] }]; t.wall.chosen = [1]; t.run(mut k,COPY)

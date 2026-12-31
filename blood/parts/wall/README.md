@@ -1,6 +1,6 @@
 # auto.wall
 
-A wall of pictures: thousands if you like, in groups, to search, open, pick and carry to a folder.
+A wall of pictures: thousands if you like, in groups, to search, open, pick and carry to a folder. And a list of projects beside it.
 
 ```blood
 namespace hang
@@ -38,6 +38,8 @@ pub fn main() -> u8 {
 
 In your package: `Dep { name: "auto.wall", allow_ffi: true }`, and the three of [`auto.look`](../look).
 
+![The same models with their projects beside them](../../docs/design/projects.png)
+
 ## Good to know
 
 - `n` in a `Tile` is your own number for the thing, and stays its own. The wall hands it back in everything it says, and by it keeps what one looks at in place.
@@ -50,6 +52,8 @@ In your package: `Dep { name: "auto.wall", allow_ffi: true }`, and the three of 
 - After you changed `groups`, call `tidy`, so that nothing stays picked that is gone.
 - `strip` is the row above with the search field and the button for the folders.
 - Only what is in sight is drawn, so a wall of thousands scrolls like a small one. Making the pictures is up to you: do it a few at a time.
+- **Projects:** `Projects` and `projects` are the list at the left, with its menus, its questions and its search. [The design guide](../../docs/autobody/wall.md#projects-beside-it)
+  says what to give it and what it gives back, and [the library](../../examples/library/main.blood) uses all of it.
 - [The gallery](../../examples/gallery/main.blood) has a whole library with folders, picking and undo.
 
 ## On each system

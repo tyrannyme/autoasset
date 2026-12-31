@@ -334,7 +334,7 @@ static void ball(const float *at, const uint32_t *named, uint32_t count, float *
 }
 int32_t stage_mesh(const float *corners, size_t floats, const uint32_t *order, size_t count) {
     int32_t id = 0; while (id < MESHES && S.mesh[id]) id++;
-    if (id == MESHES || !floats || floats % 12 || !count || count % 3) return -1;
+    if (!S.dev || id == MESHES || !floats || floats % 12 || !count || count % 3) return -1;
     for (size_t i = 0; i < count; i++) if (order[i] >= floats / 12) return -1;
     Mesh *m = calloc(1, sizeof *m); if (!m) return -1;
     m->corners = buffer(floats * 4, WGPUBufferUsage_Vertex | WGPUBufferUsage_CopySrc, corners); m->order = buffer(count * 4, WGPUBufferUsage_Index, order); m->count = (uint32_t)count;

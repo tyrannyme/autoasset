@@ -118,7 +118,9 @@ Getting the card ready takes a moment. To show your window first, get it ready o
 
 `Mesh.hit` and `under` give `Hit.three`, the zero-based triangle, and interpolated texture coordinates `u` and `v`.
 Keep `mesh.pieces()` once per mesh. Triangles with an identical corner position share a number, starting at 1 in order of
-first appearance. To outline a piece, pass its zero-based triangle indices to `mesh.outline(indices)`. Use the returned mesh ID
+first appearance. To count within one part, pass `mesh.pieces(indices)`. It returns one number per triangle in the order supplied.
+Triangles outside that list cannot join pieces. An empty list means all triangles. An invalid index returns an empty result.
+To outline a piece, pass its zero-based triangle indices to `mesh.outline(indices)`. Use the returned mesh ID
 only in `Set.picked`, with the original item's transform. Drop it with `Card.drop_mesh` on a change of selection.
 
 To enlarge part of a picture without moving the camera, set `Lens.crop` to `Crop { left:0.35, top:0.1, span:0.5 }`.

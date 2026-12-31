@@ -3,6 +3,9 @@ pub extern service Desktop {
     fn stamp(host: u64) -> u64 = "studio_stamp"
     fn forms(host: u64, stamp: u64, text: [u8], svg: [u8], png: [u8]) -> i32 = "studio_forms"
     fn report(line: [u8]) = "studio_report"
+    fn script_failed() = "studio_script_failed"
+    fn script_pause() = "studio_script_pause"
+    fn day_of(ms: i64) -> i64 = "studio_day_of"
     fn launch(id: [u8], file: [u8]) -> i32 = "studio_launch"
     fn next_open(mut out: [u8]) -> i32 = "studio_next_open"
     fn activate(host: u64, check: i32) -> i32 = "studio_activate"
@@ -128,3 +131,6 @@ pub fn raise(sh: ui.Window) -> Activation needs { Desktop } {
 pub fn focused(sh: ui.Window) -> bool needs { Desktop } {
     Desktop.activate(sh.host_handle(),1)==1
 }
+
+/// Local calendar days since 1970-01-01, from Unix milliseconds.
+pub fn day_of(ms: i64) -> i64 needs { Desktop } { Desktop.day_of(ms) }

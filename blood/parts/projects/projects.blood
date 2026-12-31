@@ -10,10 +10,12 @@ pub struct Project {
     pub by: str
     pub folders: Vec<str> = []
     pub aliases: Vec<str> = []
+    pub folder_by: Vec<str> = []
 }
 @derive(std.Json)
 struct File { version: u64, projects: Vec<Project> }
 pub struct Book { pub stamp: u64 = 0, rows: Vec<Project> = [] }
+@derive(std.Json)
 pub struct Undo { before: str, after: str }
 
 pub fn path() -> str needs { std.sys.Env } {
@@ -84,6 +86,13 @@ fn decode(data: str) -> Book fails { Error } {
     if doc.version != 1 { fail Error.Invalid }
     let book = Book {}
     for p in doc.projects {
+        if p.folder_by.len() > 0 && p.folder_by.len() != p.folders.len() { fail Error.Invalid }
+        for i in 0..p.folders.len() {
+            let key = folder_key(p.folders[i])
+            if key == "" { fail Error.Invalid }
+            for j in 0..i { if folder_key(p.folders[j]) == key { fail Error.Invalid } }
+            for prior in book.rows { for f in prior.folders { if folder_key(f) == key { fail Error.Invalid } } }
+        }
         if p.name.trim() == "" || p.id == "" || book.resolve(p.name) is .Some(_) || book.resolve(p.id) is .Some(_) { fail Error.Invalid }
         let seen: Vec<str> = [p.id.clone()]
         for alias in p.aliases {
@@ -91,7 +100,10 @@ fn decode(data: str) -> Book fails { Error } {
             for s in seen { if s == alias { fail Error.Invalid } }
             seen.push(alias.clone())
         }
-        book.rows.push(p.clone())
+        let row = p.clone()
+        // Older files have no folder provenance. Treat those choices as the person's.
+        if row.folder_by.len() == 0 { for _ in row.folders { row.folder_by.push("person") } }
+        book.rows.push(move row)
     }
     move book
 }
@@ -115,24 +127,36 @@ fn save(file: str, data: str) needs { std.sys.Fs } fails { Error } {
     try { std.sys.Fs.write_atomic(file,data)? } catch { _ => fail Error.Io }
 }
 
-fn attach(mut b: Book, at: u64, folder: str, by: str) fails { Error } {
+fn too_wide(key: str, home: str) -> bool {
+    let user = folder_key(home)
+    let flavor = std.path.host_flavor()
+    key == "" || (std.path.parent_in(flavor,key) ?? key) == key ||
+        (user != "" && (user == key || std.path.is_under_in(flavor,user,key)))
+}
+fn attach(mut b: Book, at: u64, folder: str, by: str) needs { std.sys.Env } fails { Error } {
     if folder == "" { return }
     let key = folder_key(folder)
-    if key == "" { fail Error.Invalid }
+    let home = std.sys.Env.var(if std.os.windows() { "USERPROFILE" } else { "HOME" }) ?? ""
+    if too_wide(key,home) { fail Error.Invalid }
     for i in 0..b.rows.len() {
         for j in 0..b.rows[i].folders.len() {
             if folder_key(b.rows[i].folders[j]) == key {
-                if i == at { return }
-                if by != "person" { fail Error.Taken }
+                if i == at {
+                    if by == "person" { b.rows[i].folder_by[j] = "person" }
+                    return
+                }
+                if by != "person" && !(by == "agent" && b.rows[i].folder_by[j] == "agent") { fail Error.Taken }
+                let _ = b.rows[i].folder_by.try_remove(j)
                 let _ = b.rows[i].folders.try_remove(j)
                 break
             }
         }
     }
+    b.rows[at].folder_by.push(by.clone())
     b.rows[at].folders.push(std.path.normalize_in(std.path.host_flavor(),folder))
 }
 pub fn set_with_undo(file: str, name: str, folder: str, by: str, id: str = "") -> (Project,Undo)
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Error } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random } fails { Error } {
     let lock = writing(file)?
     defer std.sys.Fs.Lock.release(move lock)
     let b = read(file)?
@@ -162,7 +186,7 @@ pub fn set_with_undo(file: str, name: str, folder: str, by: str, id: str = "") -
     (b.rows[at].clone(),Undo { before: move prior, after: move data })
 }
 pub fn set(file: str, name: str, folder: str, by: str, id: str = "") -> Project
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Error } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random } fails { Error } {
     let (p,_) = set_with_undo(file,name,folder,by,id)?
     move p
 }
@@ -199,6 +223,7 @@ fn change(file: str, id: str, into: str) -> Undo needs { std.sys.Fs } fails { Er
         let old = b.rows[at].clone()
         b.rows[to].aliases.push(old.id.clone())
         for a in old.aliases { b.rows[to].aliases.push(a.clone()) }
+        for by in old.folder_by { b.rows[to].folder_by.push(by.clone()) }
         for f in old.folders { b.rows[to].folders.push(f.clone()) }
     }
     let _ = b.rows.try_remove(at)
@@ -211,17 +236,39 @@ pub fn merge(file: str, from: str, into: str) -> Undo needs { std.sys.Fs } fails
     change(file,from,into)?
 }
 pub fn remove(file: str, id: str) -> Undo needs { std.sys.Fs } fails { Error } { change(file,id,"")? }
+// Compare primary IDs only. Aliases deliberately resolve to another row after a merge.
+fn row(b: Book, id: str) -> str {
+    for p in b.rows { if p.id == id { return std.json.encode(p) } }
+    ""
+}
+fn restore(current: Book, before: Book, after: Book) -> Book fails { Error } {
+    let result = current.clone()
+    for p in after.rows {
+        if row(before,p.id) == std.json.encode(p) { continue }
+        if row(current,p.id) != std.json.encode(p) { fail Error.Changed }
+        result.rows.retain { item => item.id != p.id }
+    }
+    for i in 0..before.rows.len() {
+        let p = before.rows[i]
+        let expected = row(after,p.id)
+        if expected == std.json.encode(p) { continue }
+        if expected == "" && row(current,p.id) != "" { fail Error.Changed }
+        result.rows.insert(std.num.min<u64>(i,result.rows.len()),p.clone()) ?? ()
+    }
+    // Another project may have claimed a name, alias or folder since the removal.
+    try { decode(encode(result))? } catch { _ => fail Error.Changed }
+}
 pub fn undo(file: str, change: Undo) -> Undo needs { std.sys.Fs } fails { Error } {
     let lock = writing(file)?
     defer std.sys.Fs.Lock.release(move lock)
-    if encode(read(file)?) != change.after { fail Error.Changed }
-    save(file,encode(decode(change.before)?))?
+    let next = restore(read(file)?,decode(change.before)?,decode(change.after)?)?
+    save(file,encode(next))?
     Undo { before: change.after.clone(), after: change.before.clone() }
 }
 
 /// Arguments after 'project'. The app records membership from the returned ID.
 pub fn command(file: str, args: [str], folder: str, by: str) -> Vec<Project>
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Error } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random } fails { Error } {
     if args.len() == 1 && args[0] == "list" { return read(file)?.list() }
     if args.len() == 2 && args[0] == "set" { return [set(file,args[1],folder,by)?] }
     if args.len() == 3 && args[0] == "rename" {

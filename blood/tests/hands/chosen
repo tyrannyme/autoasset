@@ -1,7 +1,7 @@
 # the project chosen in the computer's own window: its path comes into the box, and nothing is copied before the person says so
 wrote() { (cd "$TO" && find . -type f | sort); echo --; }
 hand 120,230 w200 down w60 up w900 30,190 w200 down w60 up w300 ctrl1 k46 ctrl0 w500 494,452 w200 down w60 up w300; pick "$TO"; sleep .5; see a0; wrote
-hand k28 w900; see a1; wrote
+hand k28 w500 k28 w900; see a1; wrote
 # with a thing picked, Ctrl C in the search takes its words, and after a click on a thing it copies that
 say crate; hand w900 30,190 w200 down w60 up w300; see a2; hand 120,130 w200 down w60 up w200 ctrl1 k30 w60 k46 ctrl0 w900; see a3; wrote; echo "clipboard: $(wl-paste -n)"
 hand 30,190 w200 down w60 up w200 down w60 up w300 ctrl1 k46 ctrl0 w900; see a4; wrote

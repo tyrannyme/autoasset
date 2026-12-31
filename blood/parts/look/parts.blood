@@ -69,12 +69,12 @@ pub fn link(mut v: ui.View<Do>, k: Look, key: str, name: str, t: auto.look.type.
     }
 }
 
-/// How a big answer looks. `Mark` asks for words. `Given` was already given. `Later` isn't due yet, like an export before the yes: it stands there grey, and still says why when it's pressed.
+/// How a big answer looks. `Mark` asks for words. `Given` was already given. `Later` isn't due yet, like an export before the yes: it stands there grey and narrow, without its sign, and still says why when it's pressed.
 @derive(Copy, Eq) pub enum Kind { Plain, Mark, Given, Later }
 /// One of the big answers under the work. Two at most, and what comes after them. `small` is for a small window, and then for all of them.
 /// `others` are the other names it can have, like "Exporting…": it is wide enough for each, so that nothing moves.
 pub fn answer(mut v: ui.View<Do>, k: Look, key: str, i: auto.look.icon.Icon, name: str, kind: Kind, d: Does, small: bool = false, others: Vec<str> = []) {
-    let (tall,side,t,gap,right) = answer_size(small)
+    let (tall,side,t,gap,right) = answer_size(small,kind); let later = kind is .Later
     let given = kind is .Given || kind is .Later
     let ink = if given { auto.look.color.text() } else { auto.look.color.on_answer() }
     let f = Face {
@@ -82,9 +82,9 @@ pub fn answer(mut v: ui.View<Do>, k: Look, key: str, i: auto.look.icon.Icon, nam
         over: .Some(if given { auto.look.color.button_over() } else { auto.look.color.answer_over() })
         radii: round(auto.look.corner.BIG), shade: .Some(auto.look.shade.ANSWER), ring: 2.0, slides: true, fades: true
     }
-    press(mut v,k,key,ui.Box { w: .Hug, h: .Fixed(tall), gap, pad: ui.Insets { right } },f,d) { mut v =>
+    press(mut v,k,key,ui.Box { w: .Hug, h: .Fixed(tall), gap, pad: ui.Insets { left: if later { right } else { 0.0 }, right } },f,d) { mut v =>
         let square = v.style(ui.Style { bg: .Some(if kind is .Mark { ui.Color.mix_srgb(square_of(kind),auto.look.color.down(square_of(kind)),if k.pose == .Down { 1.0 } else { k.sunk(v.scope_id()) }) } else { square_of(kind) }), radii: .Some(ui.CornerRadii.new(auto.look.corner.BIG,0.0,0.0,auto.look.corner.BIG)) })
-        v.row("i",ui.Box { w: .Fixed(side), h: .Fixed(tall), align: .Center, justify: .Center, style: square }) { mut v => icon(mut v,"i",i,auto.look.size.ICON_ANSWER,ink) }
+        if !later { v.row("i",ui.Box { w: .Fixed(side), h: .Fixed(tall), align: .Center, justify: .Center, style: square }) { mut v => icon(mut v,"i",i,auto.look.size.ICON_ANSWER,ink) } }
         if others.len() > 0 { v.row("w",ui.Box { w: .Fixed(widest(mut v,name,others,t)), h: .Fixed(tall), align: .Center, justify: .Center }) { mut v => words(mut v,"t",name,t,ink) } } else { words(mut v,"t",name,t,ink) }
     }
 }
@@ -92,15 +92,15 @@ pub fn answer(mut v: ui.View<Do>, k: Look, key: str, i: auto.look.icon.Icon, nam
 fn square_of(kind: Kind) -> ui.Color { if kind is .Mark { auto.look.color.mark() } else { ui.Color.clear().with_alpha(dark(0.059)) } }
 fn widest<M>(mut v: ui.View<M>, name: str, others: Vec<str>, t: auto.look.type.Type) -> f32 { let w = v.measure_text(name,font(t)); for o in others { w = std.num.max<f32>(w,v.measure_text(o,font(t))) }; std.f32.ceil(w) }
 /// How wide an answer with this name is. They stand 6 apart: where they don't fit, give them shorter names.
-pub fn answer_wide<M>(mut v: ui.View<M>, name: str, small: bool = false) -> f32 { let (_,side,t,gap,right) = answer_size(small); std.f32.ceil(side+gap+right+v.measure_text(name,font(t))) }
-fn answer_size(small: bool) -> (f32,f32,auto.look.type.Type,f32,f32) { if small { (auto.look.size.ANSWER_SMALL,auto.look.size.ANSWER_SMALL_ICON,auto.look.type.TOOL,10.0,13.0) } else { (auto.look.size.ANSWER,auto.look.size.ANSWER_ICON,auto.look.type.ANSWER,14.0,22.0) } }
+pub fn answer_wide<M>(mut v: ui.View<M>, name: str, small: bool = false, kind: Kind = .Plain) -> f32 { let (_,side,t,gap,right) = answer_size(small,kind); std.f32.ceil((if kind is .Later { right } else { side })+gap+right+v.measure_text(name,font(t))) }
+fn answer_size(small: bool, kind: Kind) -> (f32,f32,auto.look.type.Type,f32,f32) { if kind is .Later { (if small { auto.look.size.ANSWER_SMALL } else { auto.look.size.ANSWER },0.0,auto.look.type.TOOL,0.0,13.0) } else if small { (auto.look.size.ANSWER_SMALL,auto.look.size.ANSWER_SMALL_ICON,auto.look.type.TOOL,10.0,13.0) } else { (auto.look.size.ANSWER,auto.look.size.ANSWER_ICON,auto.look.type.ANSWER,14.0,22.0) } }
 /// An answer for `answers`: its name, and the `short` one for where there is little room. `others` and `shorts` are the other names it can have.
 pub struct Answer { pub key: str, pub icon: auto.look.icon.Icon, pub name: str, pub short: str = "", pub kind: Kind = .Plain, pub does: Does, pub others: Vec<str> = [], pub shorts: Vec<str> = [] }
 fn Answer.at(a: Answer, i: u64, much: u64) -> (str,Vec<str>) { if a.short.len() > 0 && (much >= 2 || much == 1 && i >= 2) { (a.short.clone(),a.shorts.clone()) } else { (a.name.clone(),a.others.clone()) } }
 // How wide they stand together, `much` shortened: 1, only what comes after an answer; 2, all; 3, small too; 4, without what comes after.
 fn together(mut v: ui.View<Do>, all: Vec<Answer>, much: u64) -> f32 {
-    let (_,side,t,gap,right) = answer_size(much >= 3); let w: f32 = 0.0
-    for i in 0..all.len() { if much == 4 && i >= 2 { break }; let (name,others) = all[i].at(i,much); w += (if i > 0 { auto.look.gap.ANSWERS } else { 0.0 })+std.f32.ceil(side+gap+right+widest(mut v,name,others,t)) }
+    let w: f32 = 0.0
+    for i in 0..all.len() { if much == 4 && i >= 2 { break }; let kind = all[i].kind; let (_,side,t,gap,right) = answer_size(much >= 3,kind); let (name,others) = all[i].at(i,much); w += (if i > 0 { auto.look.gap.ANSWERS } else { 0.0 })+std.f32.ceil((if kind is .Later { right } else { side })+gap+right+widest(mut v,name,others,t)) }
     w
 }
 /// The big answers in their `dock`, as they fit. `beside` are the tools that stand in the same row: the names of those stay before "Next: Boat" is

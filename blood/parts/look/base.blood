@@ -46,6 +46,11 @@ pub enum Do {
     Row { id: u32, n: u64, touch: Touch }
     /// Enter in the field of one line that Do.Write names.
     Enter { id: u32 }
+    /// A key that is a letter is about to do its work, and it may be the first letter of a word. Comes where `Bar.types` names a field.
+    /// Remember what such keys change.
+    Letter
+    /// It was a word: put back what its letters changed as keys, for they were never meant as keys. The word comes next, whole, for the field in `Bar.types`.
+    Word
     /// Escape, when no menu, search or field took it: go back one step.
     Back
     /// The window's own. The base keeps it from the tool.
@@ -74,6 +79,7 @@ pub enum Do {
     pub ctrl: bool = false
     pub alt: bool = false
     pub clicks: u32 = 0
+    pub part: u32 = 0            // which place in the thing it's on, where that has several, as its own part counts them
     pub keyed: Keyed = .No
     of: ui.Id = ui.NO_KEY       // the thing it came to, which goes down under it
 }
@@ -85,6 +91,7 @@ pub enum Act {
     Open { menu: u32, from: ui.Id, side: Side }
     Window { what: u32 }
     Find { text: str }
+    Narrow { text: str }
     Focus { id: ui.Id }
     Number { id: u32, me: ui.Id, was: str, text: str }
     Empty { id: u32, words: ui.Id }
@@ -117,8 +124,12 @@ pub struct Item {
     pub picture: ui.ImageId = ui.ImageId.none()
     pub icon: auto.look.icon.Icon = auto.look.icon.NONE      // before the name, where the tick goes. A menu with icons has taller rows
     pub line: bool = false
+    finds: bool = false
 }
 pub fn line() -> Item { Item { line: true } }
+/// A field at the top of a menu with many rows, as its first item. What is typed is `k.menu_words()`: give only the rows that `says` finds.
+/// The first of them is lit, so Enter takes it.
+pub fn finds(hint: str) -> Item { Item { line: true, finds: true, name: hint.clone() } }
 /// Something of the tool's own that the search finds: a model, a clip. Taking it sends Do.Nth. `n` is its own number, which stays the same when others come.
 /// `lately`: when it was last opened, any number that grows, and 0 for never. `exact`: the words are just what it's called, for something with a second name.
 /// `group` is the heading it stands under, for a tool that finds things of several kinds: send those of one kind together. Without it that is `Bar.things`.
@@ -149,8 +160,8 @@ pub struct Bar {
     pub show: u32 = 0
     pub things: str = ""             // what the search finds beside commands: "Models"
     pub wider: u32 = 0               // a command such as "Search remarks", the last row of the search. It gets the words as Do.Write, and `find` has more from then on
-    pub types: ui.Id = ui.NO_KEY     // unclaimed typing starts a new search in this field
-    pub types_in: u32 = 0            // its Do.Write or Do.Edit id
+    pub types: ui.Id = ui.NO_KEY     // words typed while no field is open go in here. It may open only when they come
+    pub types_in: u32 = 0            // its number. While it isn't there yet its letters come as Do.Edit, a field of one line too
     pub asks: u32 = 0                // a dialog is open, and this command closes it
     pub done: f32 = 0.0              // a line under the bar while something loads, 0 to 1
 }
@@ -210,6 +221,8 @@ pub struct Look {
     pub ring: bool = false           // the keyboard moved it there: show it
     writing: ui.Id = ui.NO_KEY       // a box of several lines has the keyboard
     menus: Vec<Level> = []
+    menu_text: str = ""
+    menu_field: bool = false         // the keyboard is in it
     from: ui.Id = ui.NO_KEY
     finding: bool = false
     text: str = ""
@@ -306,6 +319,8 @@ pub fn Look.has_focus(k: Look, id: ui.Id) -> bool { k.focus == id }
 /// Someone is writing in a field or a box.
 pub fn Look.is_writing(k: Look) -> bool { !k.writing.is_none() && k.writing == k.focus }
 pub fn Look.menu_open(k: Look) -> bool { k.menus.len() > 0 }
+/// What is typed in the menu's own field, also while the command runs that was taken from it.
+pub fn Look.menu_words(k: Look) -> str { k.menu_text.clone() }
 /// The mouse is on something a part draws by itself: its tip, and where it is in the window. Without words the last tip goes.
 pub fn Look.tip(mut k: Look, id: ui.Id, tip: str, side: Side, at: ui.Rect) {
     if tip.len() == 0 { if k.shown { k.warm = k.now }; k.over = ui.NO_KEY; k.shown = false; return }
@@ -320,6 +335,10 @@ pub fn Look.again(mut k: Look, ms: u64) { let t = k.now+ms*1000000; if k.wake ==
 /// Something is dragged from here to one of `places`: a small copy follows the mouse, and the
 /// place under it lights up. `drop` ends it and says which place it was.
 pub fn Look.carry(mut k: Look, picture: ui.ImageId, many: u64, places: Vec<ui.Id>) { k.load = .Some(Load { picture, many, places: places.clone() }) }
+/// The same thing goes on, and other places take it now, as when a list moves under it.
+pub fn Look.carry_to(mut k: Look, places: Vec<ui.Id>) { if k.load is .Some(l) { k.load = .Some(Load { places: places.clone(), ..l.clone() }) } }
+/// What is carried would go here if it were let go now.
+pub fn Look.onto(k: Look, id: ui.Id) -> bool { !k.onto.is_none() && k.onto == id }
 /// Whether something is being carried now.
 pub fn Look.carries(k: Look) -> bool { k.load is .Some(_) }
 pub fn Look.drop(mut k: Look) -> Option<u64> {
@@ -332,7 +351,8 @@ pub fn Look.scroll_to(mut k: Look, id: ui.Id, y: f32) { k.want.push(.Top { id, y
 pub fn Look.scroll_in(mut k: Look, id: ui.Id, y: f32, h: f32) { k.want.push(.See { id, y, h }) }
 /// How wide the inside of a `list` is, in a panel `w` wide: the last row coming and going must not move the others.
 pub fn Look.list_wide(k: Look, id: ui.Id, w: f32) -> f32 { let _ = k; let _ = id; std.f32.max(0.0,w-auto.look.size.WAY) }
-fn Look.tall_of(k: Look, id: ui.Id) -> f32 { for s in k.scrolls { if s.id == id { return s.tall } }; 0.0 }
+/// How high a list is that scrolls, or 0 before it was drawn.
+pub fn Look.tall_of(k: Look, id: ui.Id) -> f32 { for s in k.scrolls { if s.id == id { return s.tall } }; 0.0 }
 pub fn Look.scroll_of(k: Look, id: ui.Id) -> f32 { for s in k.scrolls { if s.id == id { return s.off } }; 0.0 }
 /// The thing whose key is `key`, drawn straight in the tool's own `draw`.
 pub fn id(key: str) -> ui.Id { ui.key("window").child("tool").child(key) }

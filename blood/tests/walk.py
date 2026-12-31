@@ -30,9 +30,13 @@ see Barrel 01
 key Escape
 wait 900
 see Barrel 02
-key cmd+A
+see Pick none
+key Escape
 wait 200
-see things""",
+gone Pick none
+key Ctrl A
+wait 200
+see Pick none""",
     # a word typed on an open thing goes on in the search, also when its later letters come after the field has the keyboard
     "typing": """type barrel
 wait 900

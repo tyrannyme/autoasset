@@ -16,7 +16,7 @@ k.GetProcessTimes.argtypes = [w.HANDLE] + [c.c_void_p] * 4; ps.GetProcessMemoryI
 u.SetProcessDpiAwarenessContext(c.c_void_p(-4))
 desk = u.CreateDesktopW("autoasset-test", None, None, 0, 0x10000000, None); assert desk, c.get_last_error()
 assert u.SetThreadDesktop(desk), c.get_last_error()
-p = Proc(); s = Start(cb=c.sizeof(Start), desktop="winsta0\\autoasset-test"); os.environ["AUTOASSET_HOME"] = home
+p = Proc(); s = Start(cb=c.sizeof(Start), desktop="winsta0\\autoasset-test"); os.environ["AUTOASSET_HOME"] = home; os.environ["AUTO_PROJECTS_FILE"] = os.path.join(home, "projects.json")
 line = c.create_unicode_buffer(f'"{app}" --home "{home}" --mute' if "autoasset-app" not in app else f'"{app}"')
 t0 = time.perf_counter()
 assert k.CreateProcessW(None, line, None, None, False, 0x08000000, None, None, c.byref(s), c.byref(p)), c.get_last_error()

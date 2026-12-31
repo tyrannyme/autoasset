@@ -25,7 +25,8 @@ fn style_of(f: Face, off: bool) -> ui.Style {
     s
 }
 /// What a press is about: its message, its tip, and whether it can be pressed now.
-pub struct Does { pub what: Do, pub tip: str = "", pub side: Side = .Below, pub off: bool = false, pub menu: bool = false }
+/// `other` is what the right button does there: most often it opens a menu with `k.open_at`.
+pub struct Does { pub what: Do, pub tip: str = "", pub side: Side = .Below, pub off: bool = false, pub menu: bool = false, pub other: Option<Do> = .None }
 /// Running command `id`, with its own tip.
 pub fn does(k: Look, id: u32) -> Does { let c = k.command(id); Does { what: .Run { id }, tip: tip_of(c,""), off: c.off || c.away.len() > 0 } }
 /// The same under another name.
@@ -81,6 +82,7 @@ pub fn press(mut v: ui.View<Do>, k: Look, key: str, b: ui.Box, f: Face, d: Does,
         v.on_click(what)
     }
     if (!d.menu || d.off) && !(d.off && k.reader) { tipped(mut v,k,id,d.tip,d.side) }
+    if d.other is .Some(o) { let to = o.clone(); v.on_input_masked(ui.InputMask.of(.Down),|move e| match e.kind { .Down { button: .Right, clicks: _ } => .Send(to.clone()), _ => .Pass }) }
 }
 fn spoken(mut v: ui.View<Do>, k: Look, key: str, d: Does) {
     if d.tip.len() > 0 && !d.tip.starts_with("|") { v.describe_label(d.tip.split("|")[0]) }
@@ -248,11 +250,13 @@ fn menu_id(level: u64) -> ui.Id { ui.key("window").child("menu$level") }
 // What the base calls a row of a menu, for the press on it.
 fn row_id(menu: u32, n: u64) -> ui.Id { ui.key("menu row").child("$menu $n") }
 fn menu(mut v: ui.View<Do>, k: Look, key: str, l: Level, items: Vec<Item>, m: f32, gone: bool) {
-    let (w,h) = menu_size(mut v,items,l.least); let (tall,_,_) = menu_row(items)
-    let long = h > k.h-8.0
-    if long { h = std.f32.max(1.0,k.h-8.0); w += auto.look.size.WAY }
+    let field = has_field(items); let (w,h) = menu_size(mut v,items,if field { auto.look.size.NOTE-auto.look.size.WAY } else { l.least }); let (tall,_,_) = menu_row(items)
+    let most = k.h-8.0; if field { most = std.num.min<f32>(auto.look.size.MENU_TALL,most) }
+    let long = h > most || field
+    if long { h = std.f32.max(1.0,std.num.min<f32>(h,most)); w += auto.look.size.WAY }
     let x = std.f32.round(std.num.max<f32>(4.0,std.num.min<f32>(if l.right { l.x-w } else { l.x },k.w-w-4.0)))
-    let y = std.f32.round(std.num.max<f32>(4.0,std.num.min<f32>(if l.up { l.y-h } else { l.y },k.h-h-4.0)))
+    // one that gets shorter as someone types stays where it is
+    let y = std.f32.round(std.num.max<f32>(4.0,std.num.min<f32>(if l.up { l.y-h } else { l.y },k.h-(if field && !l.up { most } else { h })-4.0)))
     let s = if gone || k.still || m >= 1.0 { h } else { std.f32.round(h*(0.7+0.3*m)) }       // it unfolds
     at_seen(mut v,key,x-1.0,if l.up { y-1.0+h-s } else { y-1.0 },m,if k.still { 1.0 } else { 0.96 },(l.x,if l.sub { l.y+4.0+tall*0.5 } else { l.y }),(w+2.0,h+2.0),gone) { mut v => menu_box_of(mut v,k,long,"menu",w,if long { h } else { s },items,l.at,gone,if l.up { h } else { 0.0 },if l.at is .Some(n) { k.sunk(row_id(l.menu,n)) } else { 0.0 }) }
 }
@@ -261,7 +265,7 @@ pub fn menu_shown(mut v: ui.View<Do>, key: str, items: Vec<Item>, at: Option<u64
 fn menu_size(mut v: ui.View<Do>, items: Vec<Item>, least: f32) -> (f32,f32) {
     let (tall,body,more) = menu_row(items); let key = auto.look.type.KEY; let W: f32 = least; let H: f32 = 8.0
     for i in items {
-        if i.line { H += 9.0; continue }
+        if i.line { H += item_height(i,tall); continue }
         let pic = i.note.len() > 0 || !i.picture.is_none(); H += if pic { auto.look.size.SCENE_ROW } else { tall }
         let t = v.measure_text(i.name,font(body)); if pic { t = std.num.max<f32>(t,std.num.min<f32>(260.0,v.measure_text(i.note,font(auto.look.type.SMALL)))) }
         let w = 8.0+4.0+22.0+more+t+28.0+12.0+(if pic { 82.0 } else { 0.0 })+(if i.sub != 0 { 5.0 } else { v.measure_text(i.key,font(key)) })
@@ -272,15 +276,21 @@ fn menu_size(mut v: ui.View<Do>, items: Vec<Item>, least: f32) -> (f32,f32) {
 // `up`: how high it is when it is open, for one that unfolds upwards. Its last row stays where it is.
 fn menu_box_of(mut v: ui.View<Do>, k: Look, long: bool, key: str, W: f32, H: f32, items: Vec<Item>, lit: Option<u64>, gone: bool, up: f32, sunk: f32 = 0.0) {
     floats_on(mut v,key,.Fixed(W),.Fixed(H),auto.look.corner.FLOAT,auto.look.color.rim(),auto.look.color.ground(),auto.look.shade.FLOAT,ui.NO_KEY,gone,false,1.0) { mut v =>
-        if long {
+        if long && has_field(items) {
+            v.col("field",ui.Box { w: .Fixed(W), h: .Fixed(MENU_FIELD) }) { mut v => search_box(mut v,k,"look",0,items[0].name,k.menu_text,W-12.0,6.0,|move s| Do.Base { act: .Narrow { text: s } }) }
+            let off = k.scroll_of(v.scope_id().child("rows").child("list")); let rest = items.slice(1,items.len())
+            v.col("under",ui.Box { w: .Fixed(W), h: .Fixed(H-MENU_FIELD) }) { mut v => list(mut v,k,"rows") { mut v => menu_items(mut v,W-auto.look.size.WAY,rest,lit,off,H,sunk) } }
+        } else if long {
             let off = k.scroll_of(v.scope_id().child("rows").child("list"))
             list(mut v,k,"rows") { mut v => menu_items(mut v,W-auto.look.size.WAY,items,lit,off,H,sunk) }
         } else if up > 0.0 { v.col("up",ui.Box { w: .Fixed(W), h: .Fixed(H), justify: .End }) { mut v => v.col("all",ui.Box { w: .Fixed(W), h: .Fixed(up) }) { mut v => menu_items(mut v,W,items,lit,0.0,0.0,sunk) } }
         } else { menu_items(mut v,W,items,lit,0.0,0.0,sunk) }
     }
 }
+const MENU_FIELD: f32 = 36.0
+fn has_field(items: Vec<Item>) -> bool { items.len() > 0 && items[0].finds }
 fn item_height(i: Item, tall: f32) -> f32 {
-    if i.line { 9.0 } else if i.note.len() > 0 || !i.picture.is_none() { auto.look.size.SCENE_ROW } else { tall }
+    if i.finds { MENU_FIELD } else if i.line { 9.0 } else if i.note.len() > 0 || !i.picture.is_none() { auto.look.size.SCENE_ROW } else { tall }
 }
 fn menu_items(mut v: ui.View<Do>, W: f32, items: Vec<Item>, lit: Option<u64>, off: f32, h: f32, sunk: f32) {
     let (tall,body,more) = menu_row(items); let small = auto.look.type.KEY; let ground = auto.look.color.ground()
@@ -331,17 +341,15 @@ pub fn picture<M>(mut v: ui.View<M>, key: str, p: ui.ImageId, w: f32, h: f32, r:
 // What the mouse carries: a small copy beside it, and how many there are.
 fn ghost(mut v: ui.View<Do>, k: Look, l: Load) {
     let z = auto.look.size.GHOST
-    at(mut v,"ghost",std.f32.round(k.x)+8.0,std.f32.round(k.y)+8.0) { mut v =>
+    // the number stands on its corner, over the picture: painted with the box it would lie under it
+    at(mut v,"ghost",std.f32.round(k.x)+8.0,std.f32.round(k.y)+2.0) { mut v => v.stack("both",ui.Box { w: .Fixed(z+6.0), h: .Fixed(z+6.0) }) { mut v =>
         let st = v.style(style_of(Face { ground: .Some(auto.look.color.tile_on()), radii: round(auto.look.corner.FLOAT), shade: .Some(auto.look.shade.FLOAT) },true))
-        v.stack("it",ui.Box { w: .Fixed(z), h: .Fixed(z), style: st }) { mut v =>
-            if !l.picture.is_none() { v.image("p",ui.Size { w: z, h: z },l.picture) }
-            if l.many > 1 {
-                let s = "${l.many}"; let w = std.num.max<f32>(18.0,std.f32.ceil(v.measure_text(s,font(auto.look.type.MARK)))+10.0); let x = z+6.0-w
-                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x,-6.0,w,18.0), fill: auto.look.color.answer(), radius: auto.look.corner.KEY })
-                paint_words(mut v,s,auto.look.type.MARK,auto.look.color.on_answer(),x+std.f32.round((w-v.measure_text(s,font(auto.look.type.MARK)))*0.5),-6.0,w)
-            }
+        at(mut v,"it at",0.0,6.0) { mut v => v.stack("it",ui.Box { w: .Fixed(z), h: .Fixed(z), style: st }) { mut v => if !l.picture.is_none() { v.image("p",ui.Size { w: z, h: z },l.picture) } } }
+        if l.many > 1 {
+            let s = "${l.many}"; let w = std.num.max<f32>(18.0,std.f32.ceil(v.measure_text(s,font(auto.look.type.MARK)))+10.0); let st = v.style(ui.Style { bg: .Some(auto.look.color.answer()), radius: auto.look.corner.KEY })
+            at(mut v,"many at",z+6.0-w,0.0) { mut v => v.row("many",ui.Box { w: .Fixed(w), h: .Fixed(18.0), align: .Center, justify: .Center, style: st }) { mut v => words(mut v,"n",s,auto.look.type.MARK,auto.look.color.on_answer()) } }
         }
-    }
+    } }
 }
 
 // ---- tips

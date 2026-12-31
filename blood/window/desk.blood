@@ -389,7 +389,7 @@ fn follows(file: str, host: u64, seen: u64, closing: std.sync.Atomic<bool>, got:
     }
 }
 fn warm() needs { auto.stage.Startup } { if auto.stage.Startup.open(0) <= 0 { let _ = auto.stage.Startup.open(1) } }
-fn hand(home: str, shared: str, host: u64, gate: std.sync.Atomic<u64>, copy: autoasset.Progress, jobs: std.sync.Channel<Job>, got: std.sync.Channel<Got>) needs { std.sys.Process, std.sys.Clock, std.sys.Random, autoasset.Sqlite, std.sys.Fs, auto.formats.Reader, auto.stage.Startup, auto.desktop.Wake } {
+fn hand(home: str, shared: str, host: u64, gate: std.sync.Atomic<u64>, copy: autoasset.Progress, jobs: std.sync.Channel<Job>, got: std.sync.Channel<Got>) needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Random, autoasset.Sqlite, std.sys.Fs, auto.formats.Reader, auto.stage.Startup, auto.desktop.Wake } {
     if !through(gate) { return }
     let db = try { autoasset.catalog(home,false)? } catch { _ => return }; defer { db.close() }
     let store = try { autoasset.catalog(home,true)? } catch { _ => return }; defer { store.close() }

@@ -89,6 +89,10 @@ companion command to pass on the arguments, streams, working folder and exit sta
 `Launcher.keeps(path,line)` redirects unattended stderr to an append log and `Launcher.says(title,message)` shows a
 Windows message or writes to stderr elsewhere. These two take UTF-8 bytes.
 
+## Local dates
+
+`auto.desktop.day_of(ms)` takes Unix milliseconds as an i64. Subtract the result for a file from the result for now. Zero means today and one means yesterday, even when the clocks changed between the two dates. It uses the computer’s time zone at each instant and falls back to UTC for dates outside the system calendar.
+
 ## On each system
 
 | | |

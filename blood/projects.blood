@@ -35,9 +35,12 @@ fn used_before(home: str) -> Vec<str> needs { std.sys.Fs } {
     std.json.decode<Vec<str>>(list) ?? []
 }
 /// Keeps a folder for a project, and makes the project when it is new. Says the folder as it is kept.
-fn remember(mut db: Db,file: str,name: str,folder: str,by: str) -> str needs { Sqlite,std.sys.Fs,std.sys.Clock,std.sys.Random } fails { Failed } {
+fn remember(mut db: Db,file: str,name: str,folder: str,by: str) -> str needs { Sqlite,std.sys.Fs,std.sys.Env,std.sys.Clock,std.sys.Random } fails { Failed } {
     let path=native(output_path(mut db,folder)?)
-    try { let _=auto.projects.set(file,name,path,by)? } catch { e => { fail bad(why_not(e)) } }
+    try { let _=auto.projects.set(file,name,path,by)? } catch { e => {
+        // the file is fine, so it is the folder: the home folder, one above it or a whole disk
+        fail bad(if e is .Invalid && (try auto.projects.read(file)) is .Ok(_) { "$path holds more than one project" } else { why_not(e) })
+    } }
     path
 }
 struct Aim { name: str, folder: str, new: bool=false }
@@ -70,7 +73,10 @@ fn placed(mut db: Db,home: str,r: Request) -> str needs { Sqlite,std.sys.Fs,std.
     let q=r.clone()
     if plan { q.args.push(to.folder.clone()) } else { q.args=[r.arg(0),to.folder.clone()] }
     let out=materialize(mut db,q)?
-    if to.new && r.get("dry_run")!="true" && !halfway(out) { let _=remember(mut db,auto.projects.path(),to.name,to.folder,"agent")? }
+    if to.new && r.get("dry_run")!="true" && !halfway(out) {
+        // the copy is there, whatever comes of the name
+        try { let _=remember(mut db,auto.projects.path(),to.name,to.folder,"agent")? } catch { e => append_field(mut out,"folder_not_kept",std.json.encode(e.message)) }
+    }
     append_field(mut out,"project",std.json.encode(to.name))
     out
 }

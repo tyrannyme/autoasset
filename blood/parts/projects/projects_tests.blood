@@ -59,3 +59,48 @@ test "people can move folders and undo, agents cannot silently reassign them" {
         assert read(file)?.infer(dir).get()?.id == a.id
     } }
 }
+
+test "persisted undo preserves unrelated work but refuses names and folders in use" {
+    provide { std.sys.Host } { provide { std.sys.MemFs } {
+        let file = "one/shared.json"
+        let root = if std.os.windows() { "C:/garden" } else { "/garden" }
+        let a = set(file,"Garden",root,"agent")?
+        let b = set(file,"Books","","agent")?
+        let m = merge(file,a.id,b.id)?
+        let c = set(file,"Desk","","person")?
+        let change = std.json.decode<Undo>(std.json.encode(m))?
+        let back = undo(file,change)?
+        assert read(file)?.list().len() == 3 && read(file)?.list()[2].id == c.id
+        assert read(file)?.infer(root).get()?.id == a.id
+        let _ = rename(file,c.id,"New desk","person")?
+        let _ = undo(file,back)?
+        assert read(file)?.resolve(c.id).get()?.name == "New desk"
+        let deleted = remove(file,b.id)?
+        let _ = set(file,"Far away",root,"person")?
+        assert try { let _ = undo(file,deleted)?; false } catch { e => e is .Changed }
+        assert read(file)?.infer(root).get()?.name == "Far away"
+    } }
+}
+test "an agent can correct its own folder until a person chooses" {
+    provide { std.sys.Host } { provide { std.sys.MemFs } {
+        let file = "two/shared.json"
+        let root = if std.os.windows() { "C:/work" } else { "/work" }
+        assert too_wide(folder_key(root),"$root/home")
+        assert too_wide(folder_key(root),root)
+        assert !too_wide(folder_key("$root/sub"),root)
+        let a = set(file,"Harbour",root,"agent")?
+        let b = set(file,"Garden",root,"agent")?
+        assert read(file)?.resolve(a.id).get()?.folders.is_empty()
+        let _ = set(file,"Garden",root,"person")?
+        let _ = rename(file,b.id,"Park","agent")?
+        assert try { let _ = set(file,"Harbour",root,"agent")?; false } catch { e => e is .Taken }
+        assert read(file)?.resolve(b.id).get()?.folder_by[0] == "person"
+    } }
+}
+
+test "files without folder attribution keep personal choices and root folders are rejected" {
+    let root = if std.os.windows() { "C:/" } else { "/" }
+    let s = "{\"version\":1,\"projects\":[{\"id\":\"p\",\"name\":\"Desk\",\"made\":0,\"by\":\"agent\",\"folders\":[\"${root}work\"],\"aliases\":[]}]}"
+    assert decode(s)?.list()[0].folder_by[0] == "person"
+    assert too_wide(folder_key(root),"")
+}

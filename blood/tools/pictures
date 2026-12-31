@@ -2,7 +2,7 @@
 # tools/pictures [FOLDER]: take the pictures in docs/design.md again, from the examples as they are now. Needs ImageMagick.
 set -eu
 out=${1:-docs/design}; t=$(mktemp -d); trap 'rm -rf "$t"' EXIT; l=(); mkdir -p "$out"
-for n in review gallery start timeline; do tools/build $n >"$t/$n.log" 2>&1 & l+=($!); done
+for n in review gallery start timeline library; do tools/build $n >"$t/$n.log" 2>&1 & l+=($!); done
 for i in "${l[@]}"; do wait "$i" || { cat "$t"/*.log; exit 1; }; done
 play() { cat > "$t/$1.txt"; build/$1 "$t/$1.txt" & l+=($!); }
 l=()
@@ -79,6 +79,13 @@ move 5 595
 wait 100
 shot $t/told.png
 S
+play library <<S
+size 960 600
+wait 600
+move 500 20
+wait 200
+shot $t/projects.png
+S
 play timeline <<S
 size 960 600
 key F1
@@ -112,5 +119,5 @@ crop buttons 966x254+0+64 a; mv "$t/a.png" "$out/states.png"
 crop floats 520x70+0+210 a; mv "$t/a.png" "$out/words.png"
 crop film 960x219+0+381 a; crop song 960x239+0+361 b; crop clip 960x193+0+407 c; magick "$t/a.png" "$t/b.png" "$t/c.png" -background black -splice 0x2 -append "$out/time.png"
 magick "$t/whole.png" -gravity south -crop 960x76+0+0 +repage "$out/whole.png"
-cp "$t/wall.png" "$out/wall.png"; cp "$t/scene.png" "$out/scene.png"
+cp "$t/wall.png" "$out/wall.png"; cp "$t/projects.png" "$out/projects.png"; cp "$t/scene.png" "$out/scene.png"
 for f in "$out"/*.png; do magick "$f" -strip "$f"; done
