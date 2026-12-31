@@ -269,6 +269,11 @@ needs { Sqlite, std.sys.Fs } fails { Failed } {
         progress.packs_done.fetch_add(1,.Relaxed)
     }
     progress.check()?
+    // A removed root may have supplied the representative file for a
+    // surviving copy in another source.
+    for id in old.values_view() {
+        if !locations.contains(id) { refresh_members(mut db,id)? }
+    }
     progress.set("tidying")
     tidy(mut db)?
 }

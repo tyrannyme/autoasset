@@ -64,8 +64,8 @@ fn route(home: str,signal: Progress,method: http.Method,target: str,body: str) -
         out="{\"indexer\":${signal.snapshot()},\"busy\":$busy,\"catalog\":$counts}"
     } else if get && parts.before=="/v1/overview" {
         out=overview(mut db,false)?
-    } else if get && (parts.before=="/v1/assets" || parts.before=="/v1/packs") {
-        let r=Request { cmd: if path[2]=="packs" { "packs" } else { "search" } }
+    } else if get && (parts.before is "/v1/assets" | "/v1/packs" | "/v1/counts") {
+        let r=Request { cmd: if path[2]=="assets" { "search" } else { path[2].clone() } }
         for pair in parts.after.split("&") {
             if (try pair.split_once("=")) is .Ok(kv) { r.opt.insert(decode(kv.before)?,decode(kv.after)?) }
         }

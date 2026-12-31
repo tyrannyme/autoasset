@@ -146,16 +146,19 @@ needs { Sqlite, std.sys.Fs } fails { Failed } {
     let added = db.number("SELECT CASE WHEN state='ready' THEN ? ELSE added_at END FROM packs WHERE id=?",[Val.Int(now),txt(p.id)])?
     let counts = [0u64,0,0,0,0]
     let new_ids: Vec<str> = []
+    let seen=Set.new<str>()
     let names = Map.new<str,str>()
     for g in groups(files,p.files) {
         progress.check()?
         let first = g.members[0]
         let id = ids.of_asset(files[first].hash)
         asset_row(mut db,files,p,g,id,added)?
-        counts[files[first].kind.at()] += 1
         let key = "${files[first].kind.name()}/${g.name}"
         if !names.contains(key) { names.insert(key,id.clone()) }
-        new_ids.push(id)
+        if seen.insert(id.clone()) {
+            counts[files[first].kind.at()] += 1
+            new_ids.push(id)
+        }
     }
     for old in before {
         let key = db.first("SELECT kind||'/'||name FROM assets WHERE id=?1 AND NOT EXISTS (SELECT 1 FROM asset_files WHERE asset_id=?1)",[txt(old)])?
@@ -163,25 +166,21 @@ needs { Sqlite, std.sys.Fs } fails { Failed } {
     }
     let size = 0u64
     for f in p.files { size += files[f].size }
-    let q = db.prepare(r#"UPDATE packs SET name=?2,state='ready',file_count=?3,bytes=?4,asset_count=?5,models=?6,images=?7,audio=?8,
-        fonts=?9,videos=?10,license=?11,license_file=?12,license_excerpt=?13,license_inherited=?14,readme_file=?15,origin_url=?16,
+    let q = db.prepare(r#"UPDATE packs SET name=?2,state='ready',file_count=?3,bytes=?4,license=?11,license_file=?12,license_excerpt=?13,license_inherited=?14,readme_file=?15,origin_url=?16,
         preview_hash=?17,sample_assets=?18,updated_at=?19 WHERE id=?1"#)?
     q.text(1,p.id)
     q.text(2,p.name)
     q.int(3,p.files.len().to_i64())
     q.int(4,size.to_i64())
-    q.int(5,new_ids.len().to_i64())
-    for i in 0..5u64 { q.int(6+i.to_i32(),counts[i].to_i64()) }
+
     evidence(q,root,files,p)
     q.text(18,samples(new_ids,counts))
     q.int(19,now)
     q.run()?
     // Many groups may point to the same hash. Count and index each asset once.
-    let refreshed=Set.new<str>()
+    refresh_members(mut db,p.id)?
     for id in new_ids {
         progress.check()?
-        if refreshed.contains(id) { continue }
-        refreshed.insert(id.clone())
         db.run("UPDATE assets SET copies=max(1,(SELECT count(*) FROM asset_files af JOIN files f ON f.id=af.file_id WHERE af.asset_id=?1 AND f.hash=assets.primary_hash)) WHERE id=?1",[txt(id)])?
         asset_fts(mut db,id,p.id)?
     }

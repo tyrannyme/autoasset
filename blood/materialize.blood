@@ -36,39 +36,57 @@ fn copy_report(report: Materialized,stopped: bool) -> str {
     json
 }
 
+fn readable_copy(root: str,path: str) -> bool needs { std.sys.Fs } {
+    let file=path.split("!/")[0].clone()
+    try {
+        let fd=std.sys.Fs.open(disk_path(root,file),.ReadNonBlockNoFollow)?
+        std.sys.Fs.close(fd)?
+        true
+    } catch { _ => false }
+}
+
 fn materialize_item(mut db: Db,r: Request,progress: Progress,mut report: Materialized) -> str
 needs { Sqlite,std.sys.Fs } fails { Failed } {
     let id = r.arg(0)
-    let q = db.query(r#"SELECT a.name,p.id,p.name,coalesce(p.license_note,p.license),p.license_file,
-        (SELECT ext FROM files WHERE hash=a.primary_hash LIMIT 1)
-        FROM assets a JOIN packs p ON p.id=a.pack_id WHERE a.id=?"#,[txt(id)])?
-    if !q.step()? { return materialize_pack(mut db,r,progress,mut report)? }
+    let q=db.query(r#"SELECT a.name,p.id,p.name,coalesce(p.license_note,p.license),p.license_file,
+            f.ext,f.source_id,s.path,f.path
+        FROM assets a JOIN asset_files af ON af.asset_id=a.id JOIN files f ON f.id=af.file_id
+        JOIN sources s ON s.id=f.source_id JOIN packs p ON p.id=f.pack_id
+        WHERE a.id=?1 AND f.hash=a.primary_hash AND f.error IS NULL AND (?2='' OR p.id=?2)
+        ORDER BY p.id=a.pack_id DESC,instr(f.path,'!/')>0,p.id,f.source_id,f.path"#,[txt(id),txt(r.get("pack"))])?
+    if !q.step()? {
+        if r.get("pack")!="" { fail bad("asset is not in the requested pack") }
+        return materialize_pack(mut db,r,progress,mut report)?
+    }
+    errdefer { q.done() }
+    // A disconnected preferred drive must not hide another readable copy.
+    while !readable_copy(q.get_text(7),q.get_text(8)) {
+        progress.check()?
+        if !q.step()? { fail bad("asset has no readable files") }
+    }
     report.name=q.get_text(0)
     report.pack=q.get_text(2)
     report.license=q.maybe_text(3)
-    let pack = q.get_text(1)
-    let lic = q.get_text(4)
-    let formats = [ids.lower(ext) for ext in r.formats]
+    let pack=q.get_text(1)
+    let lic=q.get_text(4)
+    let formats=[ids.lower(ext) for ext in r.formats]
     if formats.is_empty() { formats.push(q.get_text(5)) }
+    let src=q.get_int(6)
+    let root=q.get_text(7)
     q.done()
     if r.arg(1)=="" { fail bad("dest is required") }
-    let dest = output_path(mut db,r.arg(1))?
-    let files = db.query(r#"SELECT f.source_id,s.path,f.path,f.ext FROM asset_files af JOIN files f ON f.id=af.file_id
-         JOIN sources s ON s.id=f.source_id WHERE af.asset_id=? AND f.pack_id=? ORDER BY f.path"#,[txt(id),txt(pack)])?
-    let src = 0i64
-    let root = ""
+    let dest=output_path(mut db,r.arg(1))?
+    let files=db.query(r#"SELECT f.path,f.ext FROM asset_files af JOIN files f ON f.id=af.file_id
+        WHERE af.asset_id=? AND f.pack_id=? AND f.source_id=? ORDER BY f.path"#,[txt(id),txt(pack),Val.Int(src)])?
     let copy: Vec<str> = []
     let have: Vec<str> = []
     errdefer { files.done() }
     while files.step()? {
         progress.check()?
-        if src==0 { src=files.get_int(0); root=files.get_text(1) }
-        if files.get_int(0)!=src { continue }
-        let ext = files.get_text(3)
+        let ext = files.get_text(1)
         if !have.contains(ext) { have.push(ext.clone()) }
-        if r.get("all")=="true" || formats.contains(ext) { copy.push(files.get_text(2)) }
+        if r.get("all")=="true" || formats.contains(ext) { copy.push(files.get_text(0)) }
     }
-    if src==0 { fail bad("asset has no readable files") }
     if copy.is_empty() {
         have.sort()
         fail bad("asset has no ${std.text.join(formats,"/")} file; it has: ${std.text.join(have,", ")}")

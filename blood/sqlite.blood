@@ -227,6 +227,7 @@ fn catalog(home: str, thumbs: bool) -> Db needs { Sqlite, std.sys.Fs } fails { F
     if thumbs { db.exec(THUMB_SCHEMA)? }
     else {
         db.exec(SCHEMA)?
+        upgrade_members(mut db)?
         db.exec("INSERT OR IGNORE INTO meta(key,value) VALUES('schema_version','1')")?
     }
     db

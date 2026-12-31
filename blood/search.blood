@@ -23,7 +23,7 @@ fn terms(text: str) -> Vec<str> {
     result
 }
 
-const ASSET: str = r#"json_object('id',a.id,'name',a.name,'kind',a.kind,'pack',json_object('id',a.pack_id,'name',p.name),
+const ASSET: str = r#"json_object('id',a.id,'name',a.name,'kind',a.kind,'pack',json_object('id',p.id,'name',p.name),
  'formats',json('["'||replace(a.formats,',','","')||'"]'),'variants',a.variants,'files',a.file_count,'copies',a.copies,
  'bytes',a.bytes,'license',coalesce(p.license_note,p.license),'path',a.rel_path,'added_at',a.added_at,
  'thumb',CASE WHEN a.thumb_hash NOT NULL THEN lower(hex(a.thumb_hash)) END)"#
@@ -71,31 +71,17 @@ fn notes_for(mut db: Db, target: str, mut row: str, detail: bool, compact: bool)
 }
 
 fn filters(r: Request, packs: bool, mut clauses: Vec<str>, mut args: Vec<Val>) fails { Failed } {
-    let k = r.get("kind")
-    if k!="" {
-        let name = if classify.Kind.parse(k) is .Some(kind) { kind.name() } else { k.clone() }
-        if packs {
-            if !(name is "image" | "model" | "video" | "font" | "audio") { fail bad("unknown kind $k") }
-            clauses.push(if name=="audio" { "p.audio>0" } else { "p.${name}s>0" })
-        } else { clauses.push("a.kind=?"); args.push(txt(name)) }
-    }
-    if !packs && r.opt.contains("pack") { clauses.push("a.pack_id=?"); args.push(txt(r.get("pack"))) }
-    if r.opt.contains("license") {
-        let lic = r.get("license")
-        let op = match std.text.ascii_lower_str(lic) {
-            "free" | "cc0" => "IN ('CC0-1.0','Public domain')",
-            "unknown" => "IS NULL",
-            _ => { args.push(txt("%$lic%")); "LIKE ?" }
-        }
-        let clause = "coalesce(license_note,license) $op"
-        clauses.push(if packs { clause.clone() } else { "a.pack_id IN (SELECT id FROM packs WHERE $clause)" })
+    let scope=pack_scope(r,mut args)
+    if scope!="" {
+        if packs { clauses.push(scope) }
+        else { clauses.push("a.n IN (SELECT m.asset_n FROM pack_assets m JOIN packs p ON p.id=m.pack_id WHERE $scope)") }
     }
     if !packs {
         if r.opt.contains("format") {
             clauses.push("(','||a.formats||',') LIKE ?")
             args.push(txt("%${ids.lower(r.get("format"))}%"))
         }
-        for col in ["triangles","width","duration"] {
+        for col in ["triangles","width"] {
             for side in ["min","max"] {
                 let option = "${side}_$col"
                 if r.opt.contains(option) {
@@ -144,37 +130,48 @@ fn search(mut db: Db, r: Request, compact: bool) -> str needs { Sqlite } fails {
         args.push(txt(std.text.join(tokens," OR ")))
     }
     filters(r,packs,mut clauses,mut args)?
-    let direct = !packs && ranked && clauses.len()==1 && !order.starts_with("a.")
+    // Choose once per question, before kind tabs, pagination or sorting.
+    // With fewer than 50 full matches, keep them ahead of looser matches.
+    let counts=r.cmd=="counts"
+    let full: Vec<str> = []
+    if !packs && tokens.len()>=2 {
+        let base=if clauses.len()==1 { "assets_fts" } else { "assets_fts JOIN assets a ON a.n=assets_fts.rowid" }
+        let where=std.text.join(clauses," AND ")
+        args[0]=txt(std.text.join(tokens," AND "))
+        full=db.list("SELECT assets_fts.rowid FROM $base WHERE $where LIMIT 50",args)?
+        if full.len()<50 { args[0]=txt(std.text.join(tokens," OR ")) }
+    }
+    if !counts { kind_filter(r,packs,mut clauses,mut args)? }
+    let direct = !packs && !counts && ranked && clauses.len()==1 && !order.starts_with("a.")
     let from = if packs {
         if ranked { "packs_fts JOIN packs p ON p.id=packs_fts.pack_id" } else { "packs p" }
     } else if direct { "assets_fts" } else if ranked { "assets_fts JOIN assets a ON a.n=assets_fts.rowid" } else { "assets a" }
     let wh = if clauses.is_empty() { "" } else { "WHERE ${std.text.join(clauses," AND ")}" }
     let cols = if packs { if compact { COMPACT } else { "$PACK,p.id" } } else if direct { "assets_fts.rowid" } else { "a.n" }
+    if counts { return db.first("SELECT $BY_KIND FROM $from $wh",args)? }
+    let total = if packs || offset==0 { db.first("SELECT count(*) FROM $from $wh",args)? } else { "null" }
+    if sort=="relevance" && !full.is_empty() && full.len()<50 {
+        order="assets_fts.rowid IN (SELECT CAST(value AS INTEGER) FROM json_each(?)) DESC,$order"
+        args.push(txt(std.json.encode(full)))
+    }
     let sql = "SELECT $cols FROM $from $wh ORDER BY $order LIMIT ? OFFSET ?"
     let rows: Vec<str> = []
-    for and_first in [true,false] {
-        if and_first && (packs || tokens.len()<2) { continue }
-        if ranked { args[0] = txt(std.text.join(tokens,if and_first { " AND " } else { " OR " })) }
-        let stmt = db.query(sql,args)?
-        stmt.int(args.len().to_i32()+1,limit)
-        stmt.int(args.len().to_i32()+2,offset)
-        rows.clear()
-        let one = db.prepare("SELECT $ASSET,$FACTS FROM assets a JOIN packs p ON p.id=a.pack_id WHERE a.n=?")?
-        while stmt.step()? {
-            if packs {
-                let row = stmt.get_text(0)
-                if compact && !stmt.is_null(2) { append_field(mut row,"origin",std.json.encode(stmt.get_text(2))) }
-                notes_for(mut db,"p:${stmt.get_text(1)}",mut row,false,compact)?
-                rows.push(row)
-            } else {
-                one.int(1,stmt.get_int(0))
-                if one.step()? { rows.push(asset_json(one,compact)) }
-                one.done()
-            }
+    let stmt = db.query(sql,args)?
+    stmt.int(args.len().to_i32()+1,limit)
+    stmt.int(args.len().to_i32()+2,offset)
+    let one=asset_lookup(mut db,r)?
+    while stmt.step()? {
+        if packs {
+            let row = stmt.get_text(0)
+            if compact && !stmt.is_null(2) { append_field(mut row,"origin",std.json.encode(stmt.get_text(2))) }
+            notes_for(mut db,"p:${stmt.get_text(1)}",mut row,false,compact)?
+            rows.push(row)
+        } else {
+            one.int(1,stmt.get_int(0))
+            if one.step()? { rows.push(asset_json(one,compact)) }
+            one.done()
         }
-        if rows.len()==limit.to_u64() { break }
     }
-    let total = if packs || offset==0 { db.first("SELECT count(*) FROM $from $wh",args)? } else { "null" }
     let key = if compact && packs { "packs" } else { "items" }
     "{\"total\":$total,\"offset\":$offset,\"${key}\":${array(rows)}}"
 }

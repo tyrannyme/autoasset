@@ -14,6 +14,7 @@ Commands:
   overview     The library at a glance
   packs        Browse or search packs
   search       Search assets
+  counts       Count matching assets by kind
   show         Show one asset or pack
   thumb        Write an asset's or pack's thumbnail to a PNG file
   materialize  Copy an asset with its dependencies or a whole pack into a folder
@@ -39,9 +40,10 @@ fn options(cmd: str) -> str fails { Failed } {
         "scan"=>"threads no_thumbs",
         "thumbs"=>"threads kind",
         "search"=>"kind pack license format min_triangles max_triangles min_width max_width min_duration max_duration missing sort limit offset",
+        "counts"=>"pack license format min_triangles max_triangles min_width max_width missing sort limit offset",
         "packs"=>"kind license sort missing limit offset",
         "annotate"=>"description tags license author origin",
-        "materialize"=>"format all overwrite license",
+        "materialize"=>"pack format all overwrite license",
         "revert"=>"ai field",
         "serve"=>"addr rescan_minutes no_index threads",
         "ai"=>"provider model scope pack limit concurrency dry_run",
@@ -53,7 +55,7 @@ fn usage(cmd: str) -> str fails { Failed } {
     if cmd=="" { return HELP.clone() }
     let positional=match cmd {
         "add"=>" <PATH>","remove"=>" <SOURCE_ID>","show" | "annotate" | "notes"=>" <ID>","revert"=>" <TARGET>",
-        "search" | "packs"=>" [QUERY]...","thumb"=>" <ID> <OUT>","materialize"=>" <ID> <DEST>",_=>""
+        "search" | "packs" | "counts"=>" [QUERY]...","thumb"=>" <ID> <OUT>","materialize"=>" <ID> <DEST>",_=>""
     }
     let text="Usage: autoasset $cmd [OPTIONS]$positional"
     for k in options(cmd)?.split(" ") {
@@ -111,7 +113,7 @@ fn parse(args: Vec<str>) -> Request fails { Failed } {
         if k=="format" { r.formats.push(v.clone()) }
         r.opt.insert(k,v)
     }
-    if r.cmd is "search" | "packs" {
+    if r.cmd is "search" | "packs" | "counts" {
         r.opt.insert("q",std.text.join(r.args," "))
         if !r.opt.contains("limit") { r.opt.insert("limit","30") }
     }
@@ -131,7 +133,7 @@ fn validate(r: Request) fails { Failed } {
     let n=match r.cmd {
         "add" | "remove" | "show" | "annotate" | "notes" | "revert"=>1u64,
         "thumb" | "materialize"=>2u64,
-        "search" | "packs"=>r.args.len(),
+        "search" | "packs" | "counts"=>r.args.len(),
         _=>0u64
     }
     if n!=r.args.len() { fail bad(usage(r.cmd)?) }

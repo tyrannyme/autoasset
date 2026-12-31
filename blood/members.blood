@@ -1,0 +1,35 @@
+namespace autoasset
+
+// One representative file per (pack, asset). Prefer the primary format.
+// A pack may have several roots, and the same image may appear in many
+// groups within each root. Keep all of those links in asset_files.
+const MEMBERS: str = r#"INSERT INTO pack_assets(pack_id,asset_n,file_id)
+    SELECT f.pack_id,a.n,coalesce(min(f.id) FILTER(WHERE f.hash=a.primary_hash),min(f.id))
+    FROM files f JOIN asset_files af ON af.file_id=f.id JOIN assets a ON a.id=af.asset_id"#
+
+const RECOUNT: str = r#"UPDATE packs SET (asset_count,models,images,audio,fonts,videos)=(
+    SELECT count(*),count(*) FILTER(WHERE a.kind='model'),count(*) FILTER(WHERE a.kind='image'),
+        count(*) FILTER(WHERE a.kind='audio'),count(*) FILTER(WHERE a.kind='font'),
+        count(*) FILTER(WHERE a.kind='video')
+    FROM pack_assets m JOIN assets a ON a.n=m.asset_n WHERE m.pack_id=packs.id)"#
+
+fn upgrade_members(mut db: Db) needs { Sqlite } fails { Failed } {
+    let ready="SELECT 1 FROM meta WHERE key='pack_members' AND value='1'"
+    if db.number(ready)?==1 { return }
+    db.exec("BEGIN IMMEDIATE")?
+    errdefer { let _=try db.exec("ROLLBACK") }
+    if db.number(ready)?==0 {
+        db.exec("DELETE FROM pack_assets")?
+        db.exec("$MEMBERS WHERE f.pack_id IS NOT NULL GROUP BY f.pack_id,af.asset_id")?
+        db.exec(RECOUNT)?
+        db.exec("INSERT OR REPLACE INTO meta VALUES('pack_members','1')")?
+    }
+    db.exec("COMMIT")?
+}
+
+fn refresh_members(mut db: Db,id: str) needs { Sqlite } fails { Failed } {
+    let arg=[txt(id)]
+    db.run("DELETE FROM pack_assets WHERE pack_id=?",arg)?
+    db.run("$MEMBERS WHERE f.pack_id=? GROUP BY af.asset_id",arg)?
+    db.run("$RECOUNT WHERE id=?",arg)?
+}
