@@ -1,0 +1,130 @@
+namespace autoasset
+
+fn json_response(code: u16, value: str) -> http.Response {
+    http.Response.text(code,value.clone()).with_content_type("application/json")
+}
+fn api_error(code: u16,message: str) -> http.Response {
+    json_response(code,"{\"error\":${std.json.encode(message)}}")
+}
+fn decode(s: str) -> str fails { Failed } {
+    try { std.text.from_utf8_lossy(std.enc.percent_decode_form_bytes(s)?) } catch { _ => { fail bad("invalid query") } }
+}
+fn file_response(mut db: Db,id: str) -> http.Response needs { Sqlite,std.sys.Fs } fails { Failed } {
+    let number=std.num.parse_i64(id) ?? (std.num.parse_i64(db.first(r#"SELECT f.id FROM assets a JOIN asset_files af ON af.asset_id=a.id
+        JOIN files f ON f.id=af.file_id WHERE a.id=? AND f.hash=a.primary_hash ORDER BY f.id LIMIT 1"#,[txt(id)])?) ?? 0i64)
+    let q=db.query("SELECT s.path,f.path,f.ext FROM files f JOIN sources s ON s.id=f.source_id WHERE f.id=?",[Val.Int(number)])?
+    defer { q.done() }
+    if !q.step()? { return api_error(404,"file not found") }
+    let data=load(q.get_text(0),q.get_text(1))?
+    http.Response.bytes(200,move data).with_content_type(mime(q.get_text(2))).with_header("Cache-Control","private, max-age=300")
+}
+
+fn webps(home: str,hashes: Vec<str>,batch: bool) -> http.Response needs { Sqlite } fails { Failed } {
+    if hashes.len()>2000 { return api_error(400,"at most 2000 thumbnails per request") }
+    let store=Db.open(std.path.join(home,"thumbs.sqlite"))?
+    defer { store.close() }
+    let out: Vec<u8> = []
+    for key in hashes {
+        let hash=std.enc.hex_decode_vec(key) ?? []
+        let data=get_thumb(mut store,hash)?
+        if data.is_empty() { continue }
+        if !batch {
+            return http.Response.bytes(200,move data).with_content_type("image/webp").with_header("Cache-Control","public, max-age=31536000, immutable")
+        }
+        out.append_move(move hash)
+        let n=data.len()
+        for i in 0u64..4u64 { out.push(((n>>(i*8))&255).to_u8()) }
+        out.append_move(move data)
+    }
+    if !batch { return api_error(404,"thumbnail not found") }
+    http.Response.bytes(200,move out).with_content_type("application/x-autoasset-thumbs")
+}
+
+fn route(home: str,signal: std.sync.Atomic<u64>,method: http.Method,target: str,body: str) -> http.Response
+    needs { Sqlite,std.sys.Fs } fails { Failed } {
+    let parts=target.split_once("?") ?? std.text.Pair {before:target.clone(),after:""}
+    let path=parts.before.split("/")
+    let id=path.get(3) ?? ""
+    let get=method is .Get | .Head
+    let post=method is .Post
+    if get && parts.before=="/" { return json_response(200,ENDPOINTS.replace("@VERSION",VERSION)) }
+    if get && parts.before.starts_with("/v1/thumbs/") && path.len()==4 {
+        return webps(home,[id.strip_suffix(".webp") ?? id.clone()],false)?
+    }
+    if post && parts.before=="/v1/thumbs" {
+        let keys: Vec<str> = try { std.json.decode(body)? } catch { _ => { fail bad("expected an array of hashes") } }
+        return webps(home,keys,true)?
+    }
+    let db=Db.open(std.path.join(home,"catalog.sqlite"))?
+    defer { db.close() }
+    let out=""
+    if get && parts.before=="/v1/status" {
+        let counts=db.first("SELECT json_object('assets',(SELECT count(*) FROM assets),'packs',(SELECT count(*) FROM packs),'packs_indexing',(SELECT count(*) FROM packs WHERE state!='ready'))",[])?
+        let busy=signal.load(.Acquire)==2
+        let phase=if busy { "indexing" } else { "" }
+        out="{\"indexer\":{\"phase\":\"$phase\",\"files_total\":0,\"files_done\":0,\"bytes_total\":0,\"bytes_done\":0,\"packs_total\":0,\"packs_done\":0,\"errors\":0},\"busy\":$busy,\"catalog\":$counts}"
+    } else if get && parts.before=="/v1/overview" {
+        out=overview(mut db,false)?
+    } else if get && (parts.before=="/v1/assets" || parts.before=="/v1/packs") {
+        let r=Request { cmd: if path[2]=="packs" { "packs" } else { "search" } }
+        for pair in parts.after.split("&") {
+            if (try pair.split_once("=")) is .Ok(kv) { r.opt.insert(decode(kv.before)?,decode(kv.after)?) }
+        }
+        out=search(mut db,r,false)?
+    } else if get && path.len()==4 && path[1]=="v1" && (path[2] is "assets" | "packs") {
+        let pack=path[2]=="packs"
+        let key=target_for(mut db,id) ?? ""
+        if key=="" || key.starts_with("p:")!=pack { return api_error(404,if pack { "pack not found" } else { "asset not found" }) }
+        out=detail(mut db,id)?
+    } else if get && path.len()==4 && parts.before.starts_with("/v1/files/") {
+        return file_response(mut db,id)?
+    } else if get && path.len()==5 && parts.before.starts_with("/v1/notes/for/") {
+        out=notes(mut db,Request { cmd:"notes",args:[path[4].clone()] })?
+    } else if post && parts.before=="/v1/notes" {
+        let p=parameters(body,"annotate")?
+        let r=Request { cmd:"annotate",args:[p.get("id")] }
+        r.opt.insert(p.get("field"),p.get("value"))
+        r.opt.insert("origin",p.opt.get("origin") ?? "user")
+        r.opt.insert("author",p.get("author"))
+        let written=notes(mut db,r)?
+        out=db.first("SELECT json_object('note',json_extract(?, '$.written[0].note'))",[txt(written)])?
+    } else if post && path.len()==5 && parts.before.starts_with("/v1/notes/") && path[4]=="revert" {
+        out=notes(mut db,Request { cmd:"revert",args:[id.clone()] })?.replace("reverted_note","reverted")
+    } else if post && path.len()==5 && parts.before.starts_with("/v1/assets/") && path[4]=="materialize" {
+        let r=parameters(body,"materialize")?
+        let dest=r.get("dest")
+        r.args=[id.clone(),dest]
+        out=materialize(mut db,r)?
+    } else if post && parts.before=="/v1/scan" {
+        let started=signal.compare_exchange(0,1,.AcqRel,.Acquire).1
+        out="{\"started\":$started}"
+    } else { return api_error(404,"not found") }
+    json_response(200,out)
+}
+
+const ENDPOINTS: str = r#"{"name": "autoasset", "version": "@VERSION", "endpoints": ["GET /v1/status", "GET /v1/overview", "GET /v1/packs", "GET /v1/packs/{id}", "GET /v1/assets", "GET /v1/assets/{id}", "POST /v1/assets/{id}/materialize", "GET /v1/thumbs/{hash}", "POST /v1/thumbs", "GET /v1/files/{id}", "POST /v1/notes", "POST /v1/notes/{note}/revert", "GET /v1/notes/for/{id}", "POST /v1/scan"]}"#
+
+fn mime(ext: str) -> str { match ext {
+
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "bmp" => "image/bmp",
+        "wav" => "audio/wav",
+        "ogg" => "audio/ogg",
+        "mp3" => "audio/mpeg",
+        "flac" => "audio/flac",
+        "glb" => "model/gltf-binary",
+        "gltf" => "model/gltf+json",
+        "obj" => "model/obj",
+        "ttf" => "font/ttf",
+        "otf" => "font/otf",
+        "woff2" => "font/woff2",
+        "txt" | "md" => "text/plain; charset=utf-8",
+        "html" | "htm" => "text/plain; charset=utf-8",
+        "mp4" => "video/mp4",
+        "webm" => "video/webm",
+        _ => "application/octet-stream",
+} }

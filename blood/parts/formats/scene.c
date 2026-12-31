@@ -13,6 +13,7 @@ typedef struct {
   ufbx_scene *u;
   size_t triangles, vertices;
   int inspection;
+  float *attributes; // normal xyz, uv, rgba per triangle corner during expansion
 } preview;
 static int external(const char *s) { return s && *s && strncmp(s, "data:", 5); }
 void studio_release(uint64_t key) {
@@ -201,6 +202,51 @@ static int instance_transform(cgltf_node *node, size_t idx, float *mat) {
   cgltf_node_transform_world(&x, mat);
   return 1;
 }
+// Inverse transpose up to scale. The renderer normalizes after interpolation.
+static void normal(float *out, const float *w, const float *n) {
+  float det = w[0]*(w[5]*w[10]-w[6]*w[9]) +
+              w[1]*(w[6]*w[8]-w[4]*w[10]) +
+              w[2]*(w[4]*w[9]-w[5]*w[8]);
+  for (int i = 0; i < 3; i++) {
+    int j = (i + 1) % 3, k = (i + 2) % 3;
+    out[i] = n[0]*(w[4+j]*w[8+k]-w[8+j]*w[4+k])
+           + n[1]*(w[8+j]*w[k]-w[j]*w[8+k])
+           + n[2]*(w[j]*w[4+k]-w[4+j]*w[k]);
+    if (det < 0) out[i] = -out[i];
+  }
+}
+
+size_t studio_image(uint64_t key, size_t i, uint8_t *out, size_t cap) {
+  preview *p = (preview *)(uintptr_t)key;
+  const void *data = NULL;
+  size_t size = 0;
+  if (p->g && i < p->g->materials_count) {
+    cgltf_texture *t = p->g->materials[i].pbr_metallic_roughness.base_color_texture.texture;
+    if (!t) return 0;
+    cgltf_image *image = t->image ? t->image : t->webp_image;
+    if (!image) return 0;
+    cgltf_buffer_view *v = image->buffer_view;
+    if (v && v->buffer && v->buffer->data && v->offset <= v->buffer->size &&
+        v->size <= v->buffer->size - v->offset) {
+      data = (const uint8_t *)v->buffer->data + v->offset;
+      size = v->size;
+    } else if (image->uri && !strncmp(image->uri, "data:", 5)) {
+      data = image->uri;
+      size = strlen(image->uri);
+    }
+  } else if (p->u && i < p->u->materials.count) {
+    ufbx_material *m = p->u->materials.data[i];
+    ufbx_texture *t = m->pbr.base_color.texture;
+    if (!t) t = m->fbx.diffuse_color.texture;
+    if (!t) return 0;
+    data = t->content.data;
+    size = t->content.size;
+  }
+  if (!data) return 0;
+  if (size && size <= cap) memcpy(out, data, size);
+  return size;
+}
+
 static int draw_mesh(preview *p, cgltf_node *node, float *xyz, uint32_t *ids,
                      size_t *at) {
   if (node->has_mesh_gpu_instancing &&
@@ -233,6 +279,10 @@ static int draw_mesh(preview *p, cgltf_node *node, float *xyz, uint32_t *ids,
         return 0;
       continue;
     }
+    const cgltf_accessor *normals = cgltf_find_accessor(prim, cgltf_attribute_type_normal, 0);
+    int set = prim->material ? prim->material->pbr_metallic_roughness.base_color_texture.texcoord : 0;
+    const cgltf_accessor *uv = cgltf_find_accessor(prim, cgltf_attribute_type_texcoord, set);
+    const cgltf_accessor *color = cgltf_find_accessor(prim, cgltf_attribute_type_color, 0);
     for (size_t j = 0; j < copies; j++) {
       float w[16];
       if (node->has_mesh_gpu_instancing) {
@@ -254,6 +304,18 @@ static int draw_mesh(preview *p, cgltf_node *node, float *xyz, uint32_t *ids,
           float a3[3];
           if (v >= a->count || !cgltf_accessor_read_float(a, v, a3, 3))
             return 0;
+          if (p->attributes) {
+            float *dst = p->attributes + 27*(*at) + 9*k;
+            float n3[3];
+            if (normals && normals->type == cgltf_type_vec3 && v < normals->count && cgltf_accessor_read_float(normals,v,n3,3))
+              normal(dst,w,n3);
+            if (uv && v < uv->count) cgltf_accessor_read_float(uv,v,dst+3,2);
+            dst[5] = dst[6] = dst[7] = dst[8] = 1;
+            if (color && v < color->count) {
+              cgltf_accessor_read_float(color,v,dst+5,4);
+              if (color->type == cgltf_type_vec3) dst[8] = 1;
+            }
+          }
           for (size_t r = 0; r < 3; r++)
             xyz[9 * (*at) + 3 * k + r] =
                 w[r] * a3[0] + w[4 + r] * a3[1] + w[8 + r] * a3[2] + w[12 + r];
@@ -442,6 +504,7 @@ static int draw_ufbx(preview *p, float *xyz, uint32_t *ids) {
     ufbx_mesh *m = node->mesh;
     if (!m || !m->num_triangles)
       continue;
+    ufbx_matrix nm = ufbx_matrix_for_normals(&node->geometry_to_world);
     size_t size = m->max_face_triangles * 3;
     uint32_t *indices = malloc(size * sizeof(*indices));
     if (!indices)
@@ -465,6 +528,23 @@ static int draw_ufbx(preview *p, float *xyz, uint32_t *ids) {
         for (size_t v = 0; v < 3; v++) {
           ufbx_vec3 pos =
               ufbx_get_vertex_vec3(&m->vertex_position, indices[3 * k + v]);
+          if (p->attributes) {
+            size_t ix = indices[3*k+v];
+            float *dst = p->attributes + 27*at + 9*v;
+            if (m->vertex_normal.exists && ix < m->vertex_normal.indices.count) {
+              ufbx_vec3 a = ufbx_transform_direction(&nm, ufbx_get_vertex_vec3(&m->vertex_normal, ix));
+              dst[0] = a.x; dst[1] = a.y; dst[2] = a.z;
+            }
+            if (m->vertex_uv.exists && ix < m->vertex_uv.indices.count) {
+              ufbx_vec2 a = ufbx_get_vertex_vec2(&m->vertex_uv, ix);
+              dst[3] = a.x; dst[4] = 1.0 - a.y;
+            }
+            dst[5] = dst[6] = dst[7] = dst[8] = 1;
+            if (m->vertex_color.exists && ix < m->vertex_color.indices.count) {
+              ufbx_vec4 a = ufbx_get_vertex_vec4(&m->vertex_color, ix);
+              dst[5] = a.x; dst[6] = a.y; dst[7] = a.z; dst[8] = a.w;
+            }
+          }
           pos = ufbx_transform_position(&node->geometry_to_world, pos);
           xyz[9 * at + 3 * v] = pos.x;
           xyz[9 * at + 3 * v + 1] = pos.y;
@@ -489,4 +569,16 @@ int studio_expand(uint64_t key, float *xyz, size_t floats, uint32_t *ids,
     if (!isfinite(xyz[i]))
       return 0;
   return 1;
+}
+
+int studio_expand_attributes(uint64_t key, float *xyz, size_t floats, uint32_t *ids,
+                             size_t n, float *attributes, size_t len) {
+  if (!attributes || n > SIZE_MAX/27 || len != n*27) return 0;
+  preview *p = (preview *)(uintptr_t)key;
+  p->attributes = attributes;
+  int ok = studio_expand(key,xyz,floats,ids,n);
+  p->attributes = NULL;
+  for (size_t i = 0; i < len; i++)
+    if (!isfinite(attributes[i])) return 0;
+  return ok;
 }

@@ -1,0 +1,89 @@
+namespace autoasset
+
+fn count(v: std.json.Cursor,key: str) -> u64 { v.u64_or(key,0) ?? 0 }
+fn decimal(n: f64) -> str { std.text.fmt_f64_fixed(n,1) }
+fn pad(s: str,n: u64,right: bool) -> str {
+    let spaces=std.text.repeat(" ",n-std.num.min(n,s.len()))
+    if right { "$spaces$s" } else { "$s$spaces" }
+}
+fn counts(row: std.json.Cursor) -> str fails { std.json.Bad } {
+    let c=row.field("counts")?
+    let words: Vec<str> = []
+    for k in ["model","image","audio","font","video"] {
+        let n=count(c,k)
+        let label=match k { "model"=>"3D","image"=>"2D","audio"=>"audio","font"=>"fonts",_=>"video" }
+        if n>0 { words.push("$n $label") }
+    }
+    std.text.join(words,", ")
+}
+
+fn human(cmd: str,s: str) -> str fails { std.json.Bad } {
+    let v=std.json.Cursor.new(s)
+    let lines: Vec<str> = []
+    if cmd=="sources" {
+        while v.next_elem()? is .Some(r) { lines.push("${count(r,"id")}  ${field(r,"path")}") }
+    } else if cmd=="add" {
+        return "Added ${field(v,"path")} (source ${count(v,"source")}). Run `autoasset scan` to index it."
+    } else if cmd=="thumb" { return field(v,"written") }
+    else if cmd=="revert" { return s.clone() }
+    else if cmd=="materialize" {
+        let copied=v.field("copied")?
+        while copied.next_elem()? is .Some(f) {
+            let symbol=if f.bool_or("dependency",false)? { "+" } else { "●" }
+            lines.push("  $symbol ${field(f,"to")}")
+        }
+        let missing: Vec<str> = std.json.decode(raw(v,"missing_references"))?
+        for m in missing { lines.push("  ! missing reference: $m") }
+        lines.push("License: ${v.str_or("license","unknown") ?? "unknown"}")
+    } else if cmd is "packs" | "search" {
+        let items=v.field("items")?
+        let shown=0u64
+        while items.next_elem()? is .Some(row) {
+            shown+=1
+            let id=field(row,"id")
+            let name=field(row,"name")
+            if cmd=="packs" {
+                let lic=row.str_or("license","license unknown") ?? "license unknown"
+                lines.push("$id  $name  [$lic]  ${counts(row)?}")
+                if (try row.field("description")) is .Ok(d) && field(d,"value")!="" { lines.push("    ${field(d,"value")}") }
+            } else {
+                let facts: Vec<str> = []
+                if (try row.field("triangles")) is .Ok(t) { facts.push("${t.as_i64()?} tris") }
+                if count(row,"width")>0 { facts.push("${count(row,"width")}×${count(row,"height")}") }
+                if (try row.field("duration")) is .Ok(d) { facts.push("${decimal(d.as_f64()?)}s") }
+                let formats: Vec<str> = std.json.decode(raw(row,"formats"))?
+                lines.push("$id  ${pad(field(row,"kind"),6,false)} $name  (${std.text.join(formats,"/")})  ${std.text.join(facts,", ")}  — ${field(row.field("pack")?,"name")}")
+            }
+        }
+        lines.push("($shown of ${count(v,"total")})")
+    } else if cmd=="overview" {
+        lines.push("${count(v,"assets")} assets in ${count(v,"packs")} packs (${count(v,"files")} files, ${decimal(count(v,"bytes").to_f64()/1e9)} GB)")
+        if count(v,"packs_indexing")>0 { lines.push("${count(v,"packs_indexing")} packs still indexing") }
+        for key in ["kind","license"] {
+            lines.push("\nBy $key:")
+            let group=v.field("by_$key")?
+            while group.next_field()? is .Some(f) {
+                let name=std.text.from_utf8_lossy(f.key_raw)
+                let assets=pad("${count(f.value,"assets")}",8,true)
+                if key=="kind" { lines.push("  ${pad(name,8,false)} $assets") }
+                else { lines.push("  ${pad(name,34,false)} ${pad("${count(f.value,"packs")}",5,true)} packs $assets assets") }
+            }
+        }
+        lines.push("\nLargest packs:")
+        let items=v.field("largest_packs")?
+        while items.next_elem()? is .Some(row) { lines.push("  ${field(row,"id")}  ${field(row,"name")}  (${counts(row)?})") }
+    } else if cmd=="scan" {
+        let scans=v.field("scans")?
+        while scans.next_elem()? is .Some(a) {
+            lines.push("${field(a,"source")}: ${count(a,"entries")} files listed, ${count(a,"new_files")} new, ${count(a,"changed_files")} changed, ${count(a,"deleted_files")} gone; ${count(a,"packs")} packs (${count(a,"packs_indexed")} indexed); ${count(a,"files_read")} files read; ${count(a,"assets_total")} assets in catalog")
+            let times=a.field("seconds")?
+            let sum=0.0f64
+            while times.next_field()? is .Some(f) { if !std.text.from_utf8_lossy(f.key_raw).starts_with("worker_") { sum+=f.value.as_f64()? } }
+            lines.push("  took ${decimal(sum)} s")
+        }
+        if (try v.field("thumbnails")) is .Ok(t) {
+            lines.push("Thumbnails: ${count(t,"made")} made, ${count(t,"failed")} failed in ${decimal(t.f64_or("seconds",0.0)?)} s")
+        }
+    } else { return std.json.format_pretty(s)? }
+    std.text.join(lines,"\n")
+}

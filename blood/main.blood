@@ -11,10 +11,12 @@ fn parse(args: Vec<str>) -> Request fails { Failed } {
     while i<args.len() {
         let a = args[i].clone()
         i += 1
+        if a=="-h" { r.opt.insert("help","true"); continue }
+        if a=="-V" { r.opt.insert("version","true"); continue }
         if a.starts_with("--") || a=="-j" {
             let k = if a=="-j" { "threads" } else { a[2..].clone().replace("-","_") }
             let v = "true"
-            if !(k is "json" | "text" | "no_thumbs" | "no_index" | "overwrite" | "all" | "ai" | "help" | "version") && !(k=="license" && r.cmd=="materialize") {
+            if !(k is "json" | "text" | "no_thumbs" | "no_index" | "dry_run" | "overwrite" | "all" | "ai" | "help" | "version") && !(k=="license" && r.cmd=="materialize") {
                 if i>=args.len() { fail bad("expected value for $a") }
                 v = args[i].clone()
                 i += 1
@@ -33,6 +35,15 @@ fn parse(args: Vec<str>) -> Request fails { Failed } {
 }
 fn array(items: Vec<str>) -> str { "[${std.text.join(items,",")}]" }
 fn dispatch(mut db: Db, home: str, r: Request) -> str needs { Digest,Sqlite,auto.formats.Reader,std.tasks.Tasks,std.sys.Clock,std.sys.Fs } fails { Failed } {
+    if r.cmd=="bench-queries" { return benchmark(mut db,r)? }
+    if r.cmd=="thumbs" { return thumbs(mut db,home,r)? }
+    if r.cmd=="thumb" {
+        let data=thumb_png(mut db,home,r.arg(0))?
+        if data.is_empty() { fail bad("no thumbnail yet") }
+        let out=output_path(mut db,r.arg(1))?
+        try { std.sys.Fs.write(out,data)? } catch { _ => { fail bad("cannot write $out") } }
+        return "{\"written\":${std.json.encode(r.arg(1))}}"
+    }
     if r.cmd=="materialize" { return materialize(mut db,r)? }
     if r.cmd=="overview" { return overview(mut db,false)? }
     if r.cmd=="show" { return detail(mut db,r.arg(0))? }
@@ -59,21 +70,34 @@ fn dispatch(mut db: Db, home: str, r: Request) -> str needs { Digest,Sqlite,auto
         }
         if scans.is_empty() { fail bad("no library folders yet; add one with `autoasset add <folder>`") }
         db.exec("COMMIT")?
-        return "{\"scans\":${std.json.encode(scans)}}"
+        let out="{\"scans\":${std.json.encode(scans)}}"
+        if !r.opt.contains("no_thumbs") { append_field(mut out,"thumbnails",thumbs(mut db,home,r)?) }
+        return out
     }
     fail bad("unknown command ${r.cmd}")
 }
-fn run() -> str needs { Digest,Sqlite,auto.formats.Reader,std.tasks.Tasks,std.sys.Clock,std.sys.Fs,std.sys.Env } fails { Failed } {
+fn run() -> str needs { Digest,Sqlite,auto.formats.Reader,std.tasks.Tasks,std.sys.Clock,std.sys.Fs,std.sys.Env,std.sys.Process,std.sys.Stdio,std.sys.Net,std.sys.Poll } fails { Failed } {
     let r = parse(std.os.args())?
+    if r.opt.contains("version") { return "autoasset $VERSION" }
+    if r.cmd=="help" { return usage(r.arg(0))? }
+    if r.opt.contains("help") || r.cmd=="" { return usage(r.cmd)? }
+    validate(r)?
     let home = r.opt.get("home") ?? (std.sys.Env.var("AUTOASSET_HOME") ?? "")
     let db = catalog(home,false)?
     defer { db.close() }
-    dispatch(mut db,home,r)?
+    if r.cmd=="serve" { serve(home,r)?; return "" }
+    if r.cmd=="mcp" { mcp(mut db,home)?; return "" }
+    let out=if r.cmd=="ai" { describe(mut db,home,r)? } else { dispatch(mut db,home,r)? }
+    if !r.opt.contains("json") && (r.opt.contains("text") || std.sys.Stdio.is_tty(1)) {
+        return human(r.cmd,out) ?? out.clone()
+    }
+    std.json.format_pretty(out) ?? out.clone()
 }
 pub fn main() -> u8 {
     provide { std.sys.Host, Digest, auto.formats.Reader, std.tasks.PoolTasks, Sqlite } {
         let result = try run()
         if result is .Ok(out) {
+            if out=="" { return 0 }
             let pretty = std.json.format_pretty(out) ?? out.clone()
             let _ = try std.sys.Stdio.write_out("$pretty\n")
             return 0

@@ -1,0 +1,117 @@
+namespace autoasset
+
+const RESPONSE_SCHEMA: str = r#"{"type":"object","properties":{"description":{"type":"string","description":"2-4 sentences."},"tags":{"type":"array","items":{"type":"string"},"description":"5-15 tags."},"license":{"type":"string","description":"License name or empty string."}},"required":["description","tags","license"],"additionalProperties":false}"#
+
+fn request_body(job: Description,model: str,anthropic: bool) -> str {
+    let system=std.json.encode(SYSTEM_PROMPT)
+    let name=std.json.encode(model)
+    let text="{\"type\":\"text\",\"text\":${std.json.encode(job.prompt)}}"
+    let picture=""
+    if !job.image.is_empty() {
+        let payload=std.enc.base64_str(job.image,.Standard)
+        if anthropic { picture="{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":\"image/png\",\"data\":\"$payload\"}}," }
+        else { picture=",{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/png;base64,$payload\"}}" }
+    }
+    if anthropic {
+        return "{\"model\":$name,\"system\":$system,\"max_tokens\":2000,\"messages\":[{\"role\":\"user\",\"content\":[$picture$text]}],\"output_config\":{\"effort\":\"low\",\"format\":{\"type\":\"json_schema\",\"schema\":$RESPONSE_SCHEMA}}}"
+    }
+    "{\"model\":$name,\"messages\":[{\"role\":\"system\",\"content\":$system},{\"role\":\"user\",\"content\":[$text$picture]}],\"response_format\":{\"type\":\"json_schema\",\"json_schema\":{\"name\":\"description\",\"strict\":true,\"schema\":$RESPONSE_SCHEMA}}}"
+}
+
+// Use the platform curl for certificate verification. No shell, config file,
+// key in argv or follow-redirects. Both headers and JSON go down a pipe.
+fn post_json(provider: str,key: str,body: str) -> str needs { std.sys.Process } fails { Failed } {
+    let url=match provider {
+        "anthropic"=>"https://api.anthropic.com/v1/messages",
+        "openai"=>"https://api.openai.com/v1/chat/completions",
+        "openrouter"=>"https://openrouter.ai/api/v1/chat/completions",
+        _=> { fail bad("unknown provider") }
+    }
+    let auth=if provider=="anthropic" { "x-api-key: $key" } else { "Authorization: Bearer $key" }
+    let config="header = ${std.json.encode(auth)}\ndata-binary = ${std.json.encode(body)}\n"
+    let cmd=std.sys.command("curl")
+    cmd.args=["-q","--silent","--fail","--max-time","120","--max-filesize","1048576","--retry","3",
+        "--header","Content-Type: application/json","--config","-",url]
+    if provider=="anthropic" { cmd.args.push("--header"); cmd.args.push("anthropic-version: 2023-06-01") }
+    let result=try {
+        let child=std.sys.spawn_io(cmd,std.sys.SpawnOptions.piped())?
+        if (try child.write_all(config)).is_err() { child.abort(); fail bad("could not send request") }
+        child.close()?
+    } catch { std.sys.IoError { .. } => { fail bad("cannot run curl") }, _ => ? }
+    if !(result.status is .Code { code:0 }) { fail bad("provider request failed") }
+    result.stdout
+}
+
+fn response(body: str,anthropic: bool) -> str fails { Failed } {
+    let msg=std.json.Cursor.new(body)
+    let text=""
+    if anthropic {
+        if field(msg,"stop_reason")=="refusal" { fail bad("the model declined this item") }
+        let content=raw(msg,"content")
+        let blocks=std.json.Cursor.new(content)
+        while (blocks.next_elem() ?? .None) is .Some(item) { text.push(field(item,"text")) }
+    } else {
+        let choice=first_row(msg,"choices")
+        let message=raw(std.json.Cursor.new(choice),"message")
+        text=field(std.json.Cursor.new(message),"content")
+    }
+    if field(std.json.Cursor.new(text),"description").trim()=="" { fail bad("unexpected provider reply") }
+    text
+}
+
+fn describe(mut db: Db,home: str,r: Request) -> str
+    needs { Sqlite,std.sys.Fs,std.sys.Env,std.sys.Process,std.tasks.Tasks } fails { Failed } {
+    let scope_name=r.opt.get("scope") ?? "packs"
+    if !(scope_name is "assets" | "packs") { fail bad("scope must be packs or assets, not $scope_name") }
+    let assets=scope_name=="assets"
+    let provider=r.get("provider")
+    if provider=="" {
+        provider="anthropic"
+        for p in ["anthropic","openrouter","openai"] {
+            if std.sys.Env.var("${std.text.ascii_upper_str(p)}_API_KEY") is .Some(_) { provider=p.clone(); break }
+        }
+    }
+    let model=r.opt.get("model") ?? match provider {
+        "openai"=>if assets { "gpt-6-luna" } else { "gpt-6.3-astra" },
+        "anthropic"=>if assets { "claude-haiku-5-5" } else { "claude-opus-5-5" },
+        "openrouter"=>if assets { "anthropic/claude-haiku-5.5" } else { "anthropic/claude-opus-5.5" },
+        _=> { fail bad("unknown provider $provider: use anthropic, openai or openrouter") }
+    }
+    let jobs=jobs_for(mut db,home,r,assets)?
+    if jobs.is_empty() { return r#"{"described":0,"note":"nothing left to describe"}"# }
+    if r.opt.contains("dry_run") {
+        let bytes=if jobs[0].image.is_empty() { "null" } else { "${jobs[0].image.len()}" }
+        return "{\"provider\":${std.json.encode(provider)},\"model\":${std.json.encode(model)},\"items\":${jobs.len()},\"first\":{\"id\":\"${jobs[0].id}\",\"prompt\":${std.json.encode(jobs[0].prompt)},\"image_bytes\":$bytes}}"
+    }
+    let variable="${std.text.ascii_upper_str(provider)}_API_KEY"
+    let key=std.sys.Env.var(variable) ?? ""
+    if key=="" || key.contains("\n") || key.contains("\r") { fail bad("set $variable to use $provider") }
+    let author="$provider/$model"
+    let n=std.num.clamp(std.num.parse_u64(r.get("concurrency")) ?? 4u64,1,8)
+    let replies=std.tasks.for_n_bounded(jobs.len(),n) { i =>
+        let payload=request_body(jobs[i],model,provider=="anthropic")
+        try { response(post_json(provider,key,payload)?,provider=="anthropic")? }
+    }
+    let errors: Vec<str> = []
+    for i in 0..jobs.len() {
+        let id=jobs[i].id.clone()
+        if replies[i] is .Err(e) {
+            errors.push("{\"id\":\"$id\",\"error\":${std.json.encode(e.message)}}")
+            continue
+        }
+        if replies[i] is .Ok(answer) {
+            let obj=std.json.Cursor.new(answer)
+            let note=Request { cmd:"annotate",args:[id.clone()] }
+            note.opt.insert("description",field(obj,"description"))
+            note.opt.insert("author",author.clone())
+            note.opt.insert("origin","ai")
+            let list=raw(obj,"tags")
+            if list.starts_with("[") && list!="[]" { note.opt.insert("tags",list) }
+            if field(obj,"license").trim()!="" { note.opt.insert("license",field(obj,"license")) }
+            let _=notes(mut db,note)?
+        }
+    }
+    "{\"described\":${jobs.len()-errors.len()},\"failed\":${array(errors)},\"author\":${std.json.encode(author)}}"
+}
+
+const SYSTEM_PROMPT: str = "You catalog game assets that a game developer owns, so they and their coding agents can find them later. Describe only what the evidence shows: the picture, file names, measured facts and the pack's own documents. Write plain, specific prose: what it is, the visual or sonic style, and what kind of game or scene it suits. No marketing language. Tags are short lowercase search words (subject, style, genre, use). For license, name the license only when a license or readme text states it; otherwise return an empty string."

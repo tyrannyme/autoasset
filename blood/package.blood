@@ -2,8 +2,9 @@ Package {
     name: "autoasset"
     version: "0.2.0"
     entry: "autoasset.main"
-    caps: [.Fs,.Stdio,.Net,.Env,.Clock,.Scheduler]
-    deps: [Dep { name: "auto.formats", allow_ffi: true }, Dep { name: "auto.scene" }, Dep { name: "auto.values" }, Dep { name: "image", source: .Blood }]
+    caps: [.Fs,.Stdio,.Net,.Env,.Clock,.Scheduler,.Process,.Random]
+    deps: [Dep { name: "http", source: .Blood, caps: [.Clock,.Fs,.Net,.Process,.Random,.Scheduler] }, Dep { name: "auto.formats", allow_ffi: true }, Dep { name: "image", source: .Blood }]
+    grants: [Grant { via: ["http","schedule"], source: .Blood, caps: [.Clock] }, Grant { via: ["http","tls"], source: .Blood, caps: [.Fs] }, Grant { via: ["http","tls.io"], source: .Blood, caps: [.Fs,.Net] }]
     ffi: Ffi {
         symbols: ["sqlite3_*", "aa_hash", "memcpy"]
         // SQLite 3.55.0 (sqlite.org) and ufbx 0.25.0 (github.com/ufbx/ufbx), the versions the Rust program has.

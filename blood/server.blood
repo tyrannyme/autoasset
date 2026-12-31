@@ -1,0 +1,76 @@
+namespace autoasset
+
+layer Api(home: str,signal: std.sync.Atomic<u64>): http.ConnHandler needs { Sqlite,std.sys.Fs } {
+    fn check_head(_head: http.RequestHead,_rx: [u8],_date: [u8],mut _tx: std.bytes.Bytes) -> bool { true }
+    fn handle(req: http.WireRequest,rx: [u8],date: [u8],close: bool,mut tx: std.bytes.Bytes) {
+        let target=req.head.target
+        let start=target.off.to_u64()
+        let off=req.body.off.to_u64()
+        let url=std.text.from_utf8_lossy(rx[start..start+target.len.to_u64()])
+        let body=std.text.from_utf8_lossy(rx[off..off+req.body.len.to_u64()])
+        let reply=try { route(home,signal,req.head.method,url,body)? } catch {
+            Failed { message,.. } => api_error(400,message)
+        }
+        http.write_response(mut tx,move reply,date,close,if req.head.method is .Head { .HeadOnly } else { .Full })
+    }
+}
+
+fn listen(address: std.sys.SocketAddr) needs { http.ConnHandler,std.sys.Net,std.sys.Poll,std.sys.Clock,std.sys.Stdio }
+    fails { std.sys.IoError } {
+    let listener=std.sys.Net.listen(address,std.sys.ListenOptions {})?
+    defer std.sys.Net.close_quiet(move listener)
+    std.sys.Net.set_nonblocking(listener,true)?
+    let raw=listener.borrow().raw_fd()
+    let sockets=http.SocketTransport { listener:raw }
+    let reactor=http.Reactor.open(http.Config { max_body:2097152 },raw,128)?
+    defer reactor.close_sockets(sockets)
+    let date=http.DateCache.new()
+    while !std.tasks.scope_cancelled() {
+        reactor.wait(std.sys.Clock.now()/1000000)?
+        reactor.dispatch_handler_service_sockets(sockets,date.now())?
+    }
+}
+
+// The indexer owns its connection. Readers see the last committed scan.
+fn background(home: str,settings: Request,signal: std.sync.Atomic<u64>,stop: std.sync.Atomic<bool>)
+    needs { Sqlite,Digest,std.tasks.Tasks,auto.formats.Reader,std.sys.Fs,std.sys.Clock,std.sys.Stdio } {
+    let minutes=std.num.clamp(std.num.parse_u64(settings.get("rescan_minutes")) ?? 30u64,0,525600)
+    let interval=minutes*60000000000
+    let next=0u64
+    let r=Request {cmd:"scan"}
+    r.opt.insert("threads","${settings.workers()}")
+    while !stop.load(.Acquire) && !std.tasks.scope_cancelled() {
+        if signal.load(.Acquire)==1 || (interval>0 && std.sys.Clock.now()>=next) {
+            signal.store(2,.Release)
+            try {
+                let db=catalog(home,false)?
+                defer { db.close() }
+                if db.number("SELECT count(*) FROM sources")?>0 { let _=dispatch(mut db,home,r)? }
+            } catch { Failed { message,.. } => std.sys.Stdio.eprintln("autoasset: indexing failed: $message") }
+            signal.store(0,.Release)
+            next=std.sys.Clock.now()+interval
+        }
+        std.sys.Clock.sleep(std.time.Duration { ns:100000000 })
+    }
+}
+
+fn serve(home: str,r: Request) needs { Digest,Sqlite,auto.formats.Reader,std.tasks.Tasks,std.sys.Clock,std.sys.Fs,std.sys.Stdio,std.sys.Net,std.sys.Poll } fails { Failed } {
+    let addr=r.opt.get("addr") ?? "127.0.0.1:7878"
+    let address=try { std.sys.SocketAddr.parse(addr)? } catch { _ => { fail bad("invalid address") } }
+    let store=catalog(home,true)?
+    store.close()
+    let enabled=!r.opt.contains("no_index")
+    let signal=std.sync.Atomic.new<u64>(if enabled { 1 } else { 0 })
+    let stop=std.sync.Atomic.new(false)
+    scope {
+        let worker=fork { if enabled { background(home,r,signal,stop) } }
+        defer { stop.store(true,.Release); std.tasks.Task.join_ok(move worker) }
+        connected(home,signal,address,addr)?
+    }
+}
+
+fn connected(home: str,signal: std.sync.Atomic<u64>,address: std.sys.SocketAddr,addr: str) needs { Sqlite,std.sys.Fs,std.sys.Net,std.sys.Poll,std.sys.Clock,std.sys.Stdio } fails { Failed } {
+        provide { Api(home,signal) } {
+            try { listen(address)? } catch { _ => { fail bad("cannot serve $addr") } }
+        }
+}

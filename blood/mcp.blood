@@ -1,0 +1,124 @@
+namespace autoasset
+
+fn field(obj: std.json.Cursor,key: str) -> str {
+    try { obj.field(key)?.as_str()? } catch { _ => "" }
+}
+fn raw(obj: std.json.Cursor,key: str) -> str {
+    try { std.text.from_utf8_lossy(obj.field(key)?.raw()?) } catch { _ => "" }
+}
+fn parameters(body: str,cmd: str) -> Request fails { Failed } {
+    let r=Request { cmd:cmd.clone() }
+    let obj=std.json.Cursor.new(body)
+    try {
+        while obj.next_field()? is .Some(f) {
+            let key=std.text.from_utf8_lossy(f.key_raw)
+            let value=std.text.from_utf8_lossy(f.value.raw()?)
+            if value=="null" { continue }
+            if key=="formats" {
+                r.formats=std.json.decode(value)?
+            } else {
+                r.opt.insert(if key=="query" { "q" } else { key.clone() },f.value.as_str() ?? value.clone())
+            }
+        }
+    } catch { _ => { fail bad("invalid arguments") } }
+    r
+}
+
+fn tool(mut db: Db,home: str,name: str,body: str) -> str needs { Sqlite,std.sys.Fs } fails { Failed } {
+    let cmd=if name=="library" { "packs" } else { name.clone() }
+    let r=parameters(if body=="" { "{}" } else { body.clone() },cmd)?
+    let id=r.get("id")
+    let extra=""
+    let text=""
+    if name is "library" | "search" {
+        let packs=name=="library"
+        let browse=packs && !r.opt.contains("q")
+        if browse && !r.opt.contains("sort") { r.opt.insert("sort","assets") }
+        let limit=std.num.parse_i64(r.get("limit")) ?? (if packs { 12i64 } else { 20i64 })
+        r.opt.insert("limit","${std.num.clamp(limit,1,if packs { 100 } else { 200 })}")
+        text=search(mut db,r,true)?
+        if browse && (std.num.parse_i64(r.get("offset")) ?? 0i64)==0 && !r.opt.contains("missing") {
+            append_field(mut text,"library",overview(mut db,true)?)
+        }
+    } else if name is "get" | "annotate" | "materialize" {
+        if !r.opt.contains("id") { fail bad("id is required") }
+        r.args.push(id.clone())
+        if name=="get" {
+            text=detail(mut db,id)?
+            if r.get("thumbnail")!="false" {
+                let png=thumb_png(mut db,home,id)?
+                if !png.is_empty() {
+                    extra=",{\"type\":\"image\",\"mimeType\":\"image/png\",\"data\":\"${std.enc.base64_str(png,.Standard)}\"}"
+                }
+            }
+        } else if name=="annotate" {
+            r.opt.insert("origin","ai")
+            if !r.opt.contains("author") { r.opt.insert("author","mcp agent") }
+            if !r.opt.contains("description") && !r.opt.contains("tags") && !r.opt.contains("license") {
+                fail bad("give description, tags or license")
+            }
+            text=notes(mut db,r)?
+        } else {
+            let dest=r.get("dest")
+            r.args.push(dest)
+            text=materialize(mut db,r)?
+        }
+    } else { fail bad("unknown tool $name") }
+    "{\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(text)}}$extra]}"
+}
+
+fn rpc(mut db: Db,home: str,line: str) -> str needs { Sqlite,std.sys.Fs } {
+    let msg=std.json.Cursor.new(line)
+    if (try msg.raw()).is_err() {
+        return r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"invalid JSON"}}"#
+    }
+    let id=raw(msg,"id")
+    if id=="" { return "" }
+    let method=field(msg,"method")
+    let param=raw(msg,"params")
+    let args=std.json.Cursor.new(param)
+    let prefix="{\"jsonrpc\":\"2.0\",\"id\":$id"
+    let result=match method {
+        "initialize" => {
+            let protocol=args.str_or("protocolVersion","2025-06-18") ?? "2025-06-18"
+            "{\"protocolVersion\":${std.json.encode(protocol)},\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"autoasset\",\"version\":\"$VERSION\"},\"instructions\":${std.json.encode(INSTRUCTIONS)}}"
+        },
+        "ping" => "{}",
+        "tools/list" => {
+            let compact=db.first("SELECT json(?)",[txt(TOOLS)]) ?? "[]"
+            "{\"tools\":$compact}"
+        },
+        "tools/call" => try {
+            tool(mut db,home,field(args,"name"),raw(args,"arguments"))?
+        } catch { Failed { message,.. } => "{\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(message)}}],\"isError\":true}" },
+        _ => { return "$prefix,\"error\":{\"code\":-32601,\"message\":${std.json.encode("method not found: $method")}}}" }
+    }
+    "$prefix,\"result\":$result}"
+}
+
+fn mcp(mut db: Db,home: str) needs { Sqlite,std.sys.Fs,std.sys.Stdio } fails { Failed } {
+    let buf=std.bytes.Bytes.new()
+    let at=0u64
+    try {
+        loop {
+            let n=std.sys.Stdio.read_in(mut buf)?
+            if buf.len()>16777216 { fail bad("request too large") }
+            while at<buf.len() {
+                let end=std.bytes.find_byte(buf,at,buf.len(),10)
+                if end==buf.len() && n>0 { break }
+                let line=std.text.from_utf8_lossy(buf.view_range(at,end)).trim()
+                at=end+1
+                if line=="" { continue }
+                let reply=rpc(mut db,home,line)
+                if reply!="" { std.sys.Stdio.write_out("$reply\n")? }
+            }
+            if n==0 { break }
+            if at>0 {
+                let rest=std.bytes.Bytes.new()
+                rest.push_bytes(buf.view_range(at,buf.len()))
+                buf=rest
+                at=0
+            }
+        }
+    } catch { std.sys.IoError { .. } => { fail bad("MCP I/O error") }, _ => ? }
+}

@@ -1,5 +1,0 @@
-Package {
-    name: "auto.scene"
-    caps: []
-    deps: [Dep { name: "auto.values" }]
-}

@@ -175,7 +175,11 @@ needs { Sqlite, std.sys.Fs } fails { Failed } {
     q.text(18,samples(new_ids,counts))
     q.int(19,now)
     q.run()?
+    // Many groups may point to the same hash. Count and index each asset once.
+    let refreshed=Set.new<str>()
     for id in new_ids {
+        if refreshed.contains(id) { continue }
+        refreshed.insert(id.clone())
         db.run("UPDATE assets SET copies=max(1,(SELECT count(*) FROM asset_files af JOIN files f ON f.id=af.file_id WHERE af.asset_id=?1 AND f.hash=assets.primary_hash)) WHERE id=?1",[txt(id)])?
         asset_fts(mut db,id,p.id)?
     }

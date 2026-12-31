@@ -1,0 +1,157 @@
+namespace autoasset
+
+fn waveform(samples: [f32]) -> image.Image fails { Failed } {
+    if samples.is_empty() { fail bad("no samples") }
+    let pixels=Vec.filled(256*128*4,0u8)
+    let peak=0.0001f32
+    for v in samples { if std.f32.is_finite(v) { peak=std.num.max(peak,std.f32.abs(v)) } }
+    for x in 0..256u64 {
+        let a=x*samples.len()/256
+        let b=std.num.max(a+1,(x+1)*samples.len()/256)
+        let v=0.0f32
+        for i in a..b { if std.f32.is_finite(samples[i]) { v=std.num.max(v,std.f32.abs(samples[i])) } }
+        let half=std.num.max(0.5f32,v/peak*62.0)
+        for y in (64.0f32-half).to_u64()..=std.f32.ceil(64.0+half).to_u64() {
+            let at=(y*256+x)*4
+            pixels[at]=96
+            pixels[at+1]=165
+            pixels[at+2]=250
+            pixels[at+3]=255
+        }
+    }
+    image.Image { w:256,h:128,pixels }
+}
+
+struct Job { hash: Vec<u8>, path: str, root: str, kind: str, ext: str, pack: u64 }
+struct Thumbnail { w: u32=0,h: u32=0, data: Vec<u8> =[], seconds: f64=0.0 }
+
+fn picture(job: Job, paths: Vec<str>) -> image.Image
+needs { std.sys.Fs,auto.formats.Reader } fails { Failed,image.Error,auto.formats.Error } {
+    let data=load(job.root,job.path)?
+    if job.kind=="model" {
+        let codec=mesh(job.ext)
+        let refs=external(codec,data,job.root,job.path,paths)?
+        let scene=auto.formats.render_scene(codec,data,refs,1000000)?
+        let mats=surfaces(scene,job.root,job.path,paths,codec is .Gltf)
+        return render(scene,mats)?
+    }
+    if job.kind=="audio" {
+        return waveform(auto.formats.waveform(audio_codec(job.ext),data,16000000)?)?
+    }
+    let img=image.decode(data,image.Caps { max_pixels:67108864 })?
+    let size=std.num.max(img.w,img.h)
+    if size<=256 { return img }
+    let w=std.num.max(1u32,(img.w*256+size/2)/size)
+    let h=std.num.max(1u32,(img.h*256+size/2)/size)
+    image.resize(img,w,h)?
+}
+
+fn make(job: Job, paths: Vec<str>) -> Thumbnail needs { std.sys.Fs,std.sys.Clock,auto.formats.Reader } {
+    let start=std.sys.Clock.now()
+    try {
+        let img=picture(job,paths)?
+        let data=image.webp_encode(img)?
+        Thumbnail { w:img.w,h:img.h,data,seconds:(std.sys.Clock.now()-start).to_f64()/1e9 }
+    } catch { _ => Thumbnail {} }
+}
+
+struct ThumbReport {
+    made: u64=0, failed: u64=0, by_kind: Map<str,(u64,f64)> = Map.new(), bytes_written: u64=0, seconds: f64=0.0
+}
+
+fn thumbs(mut db: Db, home: str, r: Request) -> str
+needs { Sqlite,std.tasks.Tasks,std.sys.Fs,std.sys.Clock,auto.formats.Reader } fails { Failed } {
+    let start=std.sys.Clock.now()
+    let store=catalog(home,true)?
+    defer { store.close() }
+    let q=db.prepare(r#"WITH wanted(hash,pri) AS (
+        SELECT preview_hash,0 FROM packs WHERE preview_hash IS NOT NULL UNION ALL
+        SELECT thumb_hash,CASE kind WHEN 'image' THEN 1 WHEN 'model' THEN 2 ELSE 3 END FROM assets WHERE thumb_hash IS NOT NULL)
+        SELECT b.hash,b.kind,b.ext,f.path,s.path,s.id,f.pack_id FROM wanted w CROSS JOIN blobs b ON b.hash=w.hash
+        JOIN files f ON f.id=(SELECT id FROM files WHERE hash=b.hash AND error IS NULL LIMIT 1)
+        JOIN sources s ON s.id=f.source_id WHERE b.thumb=0 GROUP BY b.hash ORDER BY min(w.pri),f.pack_id,f.path"#)?
+    let jobs: Vec<Job> = []
+    let paths: Vec<Vec<str>> = [[]]
+    let last=""
+    let kinds: Vec<str> = []
+    for k in r.kinds {
+        if classify.Kind.parse(k) is .Some(kind) { kinds.push(kind.name()) }
+        else { fail bad("unknown kind $k") }
+    }
+    while q.step()? {
+        let kind=q.get_text(1)
+        if !kinds.is_empty() && !kinds.contains(kind) { continue }
+        let pack=0u64
+        if kind=="model" {
+            let key="${q.get_int(5)}/${q.get_text(6)}"
+            if key!=last {
+                paths.push(db.list("SELECT path FROM files WHERE source_id=? AND pack_id=?",[Val.Int(q.get_int(5)),txt(q.get_text(6))])?)
+                last=key
+            }
+            pack=paths.len()-1
+        }
+        jobs.push(Job { hash:q.get_blob(0),kind,ext:q.get_text(2),path:q.get_text(3),root:q.get_text(4),pack })
+    }
+    let report=ThumbReport {}
+    let base=0u64
+    while base<jobs.len() {
+        let n=std.num.min(512u64,jobs.len()-base)
+        let batch=std.tasks.for_n_bounded(n,r.workers()) { i =>
+            make(jobs[base+i],paths[jobs[base+i].pack])
+        }
+        store.exec("BEGIN IMMEDIATE")?
+        errdefer { let _=try store.exec("ROLLBACK") }
+        for i in 0..n {
+            let kind=jobs[base+i].kind.clone()
+            let pair=report.by_kind.get(kind) ?? (0u64,0.0)
+            if batch[i].data.is_empty() { report.failed+=1 }
+            else {
+                report.made+=1
+                report.bytes_written+=batch[i].data.len()
+                pair=(pair.0+1,pair.1+batch[i].seconds)
+                let put=store.prepare("INSERT OR REPLACE INTO thumbs VALUES(?,?,?,?)")?
+                put.blob(1,jobs[base+i].hash)
+                put.int(2,batch[i].w.to_i64())
+                put.int(3,batch[i].h.to_i64())
+                put.blob(4,batch[i].data)
+                put.run()?
+            }
+            report.by_kind.insert(kind,pair)
+        }
+        // The cache is durable before any catalog row can point at it.
+        store.exec("COMMIT")?
+        db.exec("BEGIN IMMEDIATE")?
+        errdefer { let _=try db.exec("ROLLBACK") }
+        for i in 0..n {
+            let mark=db.prepare("UPDATE blobs SET thumb=? WHERE hash=?")?
+            mark.int(1,if batch[i].data.is_empty() { 2 } else { 1 })
+            mark.blob(2,jobs[base+i].hash)
+            mark.run()?
+        }
+        db.exec("COMMIT")?
+        base+=n
+    }
+    report.seconds=(std.sys.Clock.now()-start).to_f64()/1e9
+    let summary: Vec<str> = []
+    for k in ["audio","image","model"] {
+        if report.by_kind.lookup(k) is .Some(pair) { summary.push("\"$k\":[${pair.0},${std.json.encode(pair.1)}]") }
+    }
+    "{\"made\":${report.made},\"failed\":${report.failed},\"by_kind\":{${std.text.join(summary,",")}},\"bytes_written\":${report.bytes_written},\"seconds\":${std.json.encode(report.seconds)}}"
+}
+fn get_thumb(mut store: Db, hash: [u8]) -> Vec<u8> needs { Sqlite } fails { Failed } {
+    if hash.len()!=32 { return [] }
+    let q=store.prepare("SELECT data FROM thumbs WHERE hash=?")?
+    defer { q.done() }
+    q.blob(1,hash)
+    if q.step()? { q.get_blob(0) } else { [] }
+}
+fn thumb_png(mut db: Db,home: str,id: str) -> Vec<u8> needs { Sqlite,std.sys.Fs } fails { Failed } {
+    let store=catalog(home,true)?
+    defer { store.close() }
+    let key=if id.len()==64 { id.clone() } else {
+        db.first("SELECT hex(thumb_hash) FROM assets WHERE id=?1 UNION ALL SELECT hex(preview_hash) FROM packs WHERE id=?1",[txt(id)])?
+    }
+    let webp=get_thumb(mut store,std.enc.hex_decode_vec(key) ?? [])?
+    if webp.is_empty() { return [] }
+    try { image.png_encode(image.decode(webp,image.Caps {})?)? } catch { _ => { fail bad("invalid thumbnail") } }
+}

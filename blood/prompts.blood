@@ -1,0 +1,124 @@
+namespace autoasset
+
+struct Description { id:str,prompt:str,image:Vec<u8> = [] }
+
+fn excerpt(s: str,n: u64) -> str {
+    if s.len()<=n { return s.clone() }
+    let i=n
+    while i>0 && s.byte(i)&192==128 { i-=1 }
+    "${s[..i]}…"
+}
+
+fn first_row(obj: std.json.Cursor,k: str) -> str {
+    try {
+        let a=obj.field(k)?
+        if a.next_elem()? is .Some(row) { std.text.from_utf8_lossy(row.raw()?) } else { "{}" }
+    } catch { _ => "{}" }
+}
+
+fn sheet(mut store: Db,hashes: Vec<str>) -> Vec<u8> needs { Sqlite } fails { Failed } {
+    let images: Vec<image.Image> = []
+    for i in 0..std.num.min(8u64,hashes.len()) {
+        let bytes=get_thumb(mut store,std.enc.hex_decode_vec(hashes[i]) ?? [])?
+        if bytes.is_empty() { continue }
+        if (try image.decode(bytes,image.Caps {})) is .Ok(img) { images.push(img) }
+    }
+    if images.is_empty() { return [] }
+    let width=std.num.min(4u64,images.len())*192
+    let height=((images.len()+3)/4)*192
+    let pixels=Vec.filled(width*height*4,235u8)
+    for i in 0..width*height { pixels[i*4+3]=255 }
+    for i in 0..images.len() {
+        let scale=std.num.min(4.0f32,192.0/std.num.max(images[i].w,images[i].h).to_f32())
+        let w=std.num.clamp((images[i].w.to_f32()*scale).to_u64(),1,192)
+        let h=std.num.clamp((images[i].h.to_f32()*scale).to_u64(),1,192)
+        let left=(i%4)*192+(192-w)/2
+        let top=(i/4)*192+(192-h)/2
+        let img=try { image.resize(images[i],w.to_u32(),h.to_u32())? } catch { _ => { fail bad("cannot resize sample") } }
+        for y in 0..h {
+            for x in 0..w {
+                let a=(y*w+x)*4
+                let b=((top+y)*width+left+x)*4
+                let alpha=img.pixels[a+3].to_u64()
+                for c in 0..3u64 { pixels[b+c]=((img.pixels[a+c].to_u64()*alpha+235*(255-alpha))/255).to_u8() }
+            }
+        }
+    }
+    try { image.png_encode(image.Image { w:width.to_u32(),h:height.to_u32(),pixels })? }
+    catch { _ => { fail bad("cannot encode samples") } }
+}
+
+fn describe_pack(mut db: Db,mut store: Db,p: std.json.Cursor,id: str) -> Description needs { Sqlite,std.sys.Fs } fails { Failed } {
+    let data=detail(mut db,id)?
+    let row=std.json.Cursor.new(data)
+    let names=db.list("SELECT name||' ('||kind||', '||formats||')' FROM assets WHERE pack_id=? ORDER BY sort LIMIT 80",[txt(id)])?
+    let readme=""
+    let q=db.query("SELECT s.path,f.path FROM packs p JOIN files f ON f.pack_id=p.id AND f.path=p.readme_file JOIN sources s ON s.id=f.source_id WHERE p.id=? LIMIT 1",[txt(id)])?
+    if q.step()? {
+        let bytes=load(q.get_text(0),q.get_text(1)) ?? []
+        readme=license.plain(bytes[..std.num.min(65536u64,bytes.len())],classify.ext_of(q.get_text(1)))
+    }
+    q.done()
+    let loc=first_row(row,"locations")
+    let evidence=raw(row,"license_detail")
+    let lic=std.json.Cursor.new(evidence)
+    let folder=field(std.json.Cursor.new(loc),"folder")
+    let name=field(p,"name")
+    let facts=raw(p,"counts")
+    let detected=lic.str_or("detected","none") ?? "none"
+    let file=lic.str_or("file","none") ?? "none"
+    let prompt="Describe this asset pack.\n\nPack: $name\nFolder in the library: $folder\nContents: $facts\nLicense found by file scan: $detected (file: $file)\nLicense text excerpt: ${excerpt(field(lic,"excerpt"),600)}\nReadme excerpt: ${excerpt(readme,1500)}\nAsset names (sample): ${std.text.join(names,"; ")}\n\nThe image is a contact sheet: the pack's preview (if it has one) and thumbnails of sample assets."
+    let hashes: Vec<str> = []
+    if field(p,"preview")!="" { hashes.push(field(p,"preview")) }
+    let samples=raw(row,"sample_assets")
+    let items=std.json.Cursor.new(samples)
+    while (items.next_elem() ?? .None) is .Some(sample) {
+        if field(sample,"thumb")!="" { hashes.push(field(sample,"thumb")) }
+    }
+    Description { id:id.clone(),prompt,image:sheet(mut store,hashes)? }
+}
+
+fn jobs_for(mut db: Db,home: str,r: Request,assets: bool) -> Vec<Description> needs { Sqlite,std.sys.Fs } fails { Failed } {
+    let q=Request {cmd:if assets { "search" } else { "packs" }}
+    q.opt.insert("limit",r.opt.get("limit") ?? "20")
+    q.opt.insert("missing","description")
+    if !assets { q.opt.insert("sort","assets") }
+    else if r.opt.contains("pack") { q.opt.insert("pack",r.get("pack")) }
+    let data=search(mut db,q,false)?
+    let list=raw(std.json.Cursor.new(data),"items")
+    let items=std.json.Cursor.new(list)
+    let store=catalog(home,true)?
+    defer { store.close() }
+    let jobs: Vec<Description> = []
+    while (items.next_elem() ?? .None) is .Some(row) {
+        let id=field(row,"id")
+        if !assets { jobs.push(describe_pack(mut db,mut store,row,id)?); continue }
+        let pack=raw(row,"pack")
+        let p=std.json.Cursor.new(pack)
+        let name=field(p,"name")
+        let description=db.first("SELECT coalesce((SELECT value FROM notes WHERE target='p:'||? AND field='description' AND reverted_at IS NULL ORDER BY id DESC LIMIT 1),'none yet')",[txt(field(p,"id"))])?
+        let facts=asset_facts(row)
+        let prompt="Describe this single game asset.\n\nPack: $name\nPack description: $description\nAsset facts: $facts\n\nThe image is its thumbnail (a render for 3D models, a waveform for sounds)."
+        jobs.push(Description { id,prompt,image:thumb_png(mut db,home,field(row,"thumb"))? })
+    }
+    jobs
+}
+
+// serde_json removes fields by moving the last entry into each vacated slot.
+// Keep the printed prompt stable for existing dry-run consumers.
+fn asset_facts(row: std.json.Cursor) -> str {
+    let obj=row
+    let keys: Vec<str> = []
+    while (obj.next_field() ?? .None) is .Some(f) { keys.push(std.text.from_utf8_lossy(f.key_raw)) }
+    for key in ["id","thumb","added_at","copies","pack"] {
+        for i in 0..keys.len() {
+            if keys[i]!=key { continue }
+            let last=keys.pop() ?? ""
+            if i<keys.len() { keys[i]=last }
+            break
+        }
+    }
+    let fields: Vec<str> = []
+    for key in keys { fields.push("${std.json.encode(key)}:${raw(row,key)}") }
+    "{${std.text.join(fields,",")}}"
+}

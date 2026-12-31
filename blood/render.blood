@@ -1,0 +1,181 @@
+/// CPU thumbnail camera and rasterizer. Coordinates use Y up and +Z toward the viewer.
+namespace autoasset
+
+@derive(Copy) struct Point { x: f32, y: f32, z: f32 }
+fn diff(a: Point,b: Point) -> Point { Point { x:a.x-b.x,y:a.y-b.y,z:a.z-b.z } }
+fn dot(a: Point,b: Point) -> f32 { a.x*b.x+a.y*b.y+a.z*b.z }
+fn unit(p: Point) -> Point {
+    let n = std.f32.sqrt(dot(p,p))
+    if n<1e-12 || !std.f32.is_finite(n) { return Point { x:0.0,y:0.0,z:0.0 } }
+    Point { x:p.x/n,y:p.y/n,z:p.z/n }
+}
+fn camera(x: f32,y: f32,z: f32) -> Point {
+    // Right, up and back for a 30° yaw, 25° pitch, rounded once to f32.
+    Point { x:0.8660254*x-0.5*z,y: -0.21130913*x+0.9063077*y-0.36599815*z,
+        z:0.45315388*x+0.42261827*y+0.7848855*z }
+}
+fn normal(a: Point,b: Point,c: Point,dist: f32) -> Point {
+    let u = diff(b,a)
+    let v = diff(c,a)
+    let n = unit(Point { x:u.y*v.z-u.z*v.y,y:u.z*v.x-u.x*v.z,z:u.x*v.y-u.y*v.x })
+    let eye = Point { x:0.0,y:0.0,z:dist }
+    if dot(n,diff(eye,a))<0.0 { Point { x: -n.x,y: -n.y,z: -n.z } } else { n }
+}
+fn light(n: Point) -> f32 {
+    0.37+0.07*(0.9063078*n.y+0.42261827*n.z)
+       +0.62*std.num.max(0.0,(-0.45*n.x+0.7*n.y+0.55*n.z)/0.997497)
+       +0.12*std.num.max(0.0,(0.7*n.x+0.1*n.y+0.3*n.z)/0.7681146)
+}
+fn srgb(x: f32) -> f32 {
+    if x<=0.0031308 { x*12.92 } else { 1.055*std.f32.pow(x,1.0/2.4)-0.055 }
+}
+
+struct Surface { rgb: [f32;3], texture: image.Image }
+fn surfaces(scene: auto.formats.Scene, root: str,path: str,paths: Vec<str>, linear: bool) -> Vec<Surface> needs { std.sys.Fs } {
+    let list: Vec<Surface> = []
+    let remaining = 33554432u64
+    for m in scene.palette {
+        let img = image.Image { w:0,h:0,pixels:[] }
+        let data = m.embedded.clone()
+        if data.is_empty() && m.texture!="" {
+            let ref = resolve(paths,path,m.texture)
+            if ref!="" { data=load(root,ref) ?? [] }
+        }
+        if remaining>0 && !data.is_empty() {
+            if (try image.decode(data,image.Caps { max_pixels:remaining })) is .Ok(texture) {
+                remaining-=texture.w.to_u64()*texture.h.to_u64()
+                img=texture.clone()
+            }
+        }
+        let rgb = [0.8f32,0.8f32,0.8f32]
+        for k in 0..3u64 {
+            if std.f32.is_finite(m.rgba[k]) { rgb[k]=if linear { srgb(m.rgba[k]) } else { m.rgba[k] } }
+        }
+        list.push(Surface { rgb,texture:img })
+    }
+    list.push(Surface { rgb:[0.8,0.8,0.8],texture:image.Image { w:0,h:0,pixels:[] } })
+    list
+}
+
+fn edge(a: Point,b: Point,x: f32,y: f32) -> f32 { (b.x-a.x)*(y-a.y)-(b.y-a.y)*(x-a.x) }
+fn coord(t: f32,n: u32) -> u64 {
+    if !std.f32.is_finite(t) { return 0 }
+    std.num.min(n.to_u64()-1,((t-std.f32.floor(t))*n.to_f32()).to_u64())
+}
+fn raster(screen: [Point], view: [Point], attrs: [f32], m: Surface, dist: f32, mut z: Vec<f32>, mut rgba: Vec<u8>) {
+    let a=screen[0]
+    let b=screen[1]
+    let c=screen[2]
+    let area=edge(a,b,c.x,c.y)
+    if std.f32.abs(area)<1e-12 || !std.f32.is_finite(area) { return }
+    let x0=std.num.clamp(std.num.min(a.x,std.num.min(b.x,c.x)),0.0,511.0).to_u64()
+    let x1=std.num.clamp(std.num.max(a.x,std.num.max(b.x,c.x)),0.0,511.0).to_u64()
+    let y0=std.num.clamp(std.num.min(a.y,std.num.min(b.y,c.y)),0.0,511.0).to_u64()
+    let y1=std.num.clamp(std.num.max(a.y,std.num.max(b.y,c.y)),0.0,511.0).to_u64()
+    let face=normal(view[0],view[1],view[2],dist)
+    let flat=light(face)
+    let normals=[unit(camera(attrs[i],attrs[i+1],attrs[i+2])) for i in [0u64,9,18]]
+    let smooth=dot(normals[0],normals[0])>0.0
+    // Step the three oriented edges by rows as the visibility pass does in Rust.
+    let p=if area<0.0 { c } else { b }
+    let q=if area<0.0 { b } else { c }
+    let sx=x0.to_f32()+0.5
+    let sy=y0.to_f32()+0.5
+    let row=[edge(p,q,sx,sy),edge(q,a,sx,sy),edge(a,p,sx,sy)]
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            let dx=(x-x0).to_f32()
+            if row[0]+(p.y-q.y)*dx<0.0 || row[1]+(q.y-a.y)*dx<0.0 || row[2]+(a.y-p.y)*dx<0.0 { continue }
+            let px=x.to_f32()+0.5
+            let py=y.to_f32()+0.5
+            let u=edge(b,c,px,py)/area*a.z
+            let v=edge(c,a,px,py)/area*b.z
+            let w=edge(a,b,px,py)/area*c.z
+            let inv=u+v+w
+            let i=y*512+x
+            if inv<=z[i] { continue }
+            let tex=0u64
+            if m.texture.w>0 {
+                let tx=coord((u*attrs[3]+v*attrs[12]+w*attrs[21])/inv,m.texture.w)
+                let ty=coord((u*attrs[4]+v*attrs[13]+w*attrs[22])/inv,m.texture.h)
+                tex=(ty*m.texture.w.to_u64()+tx)*4
+                if m.texture.pixels[tex+3]<128 { continue }
+            }
+            let shade=flat
+            if smooth {
+                let n=unit(Point { x:u*normals[0].x+v*normals[1].x+w*normals[2].x,
+                    y:u*normals[0].y+v*normals[1].y+w*normals[2].y,z:u*normals[0].z+v*normals[1].z+w*normals[2].z })
+                shade=light(if dot(n,face)<0.0 { Point { x: -n.x,y: -n.y,z: -n.z } } else { n })
+            }
+            z[i]=inv
+            for k in 0..3u64 {
+                let color=(u*attrs[5+k]+v*attrs[14+k]+w*attrs[23+k])/inv
+                let texel=if m.texture.w>0 { m.texture.pixels[tex+k].to_f32() } else { 255.0f32 }
+                let ch=std.num.clamp(texel*color*m.rgb[k]*shade,0.0,255.0)
+                rgba[4*i+k]=(ch+0.5).to_u8()
+            }
+            rgba[4*i+3]=255
+        }
+        row[0]+=q.x-p.x
+        row[1]+=a.x-q.x
+        row[2]+=p.x-a.x
+    }
+}
+
+fn render(scene: auto.formats.Scene, materials: Vec<Surface>) -> image.Image fails { Failed } {
+    let xyz=scene.xyz.view_of()
+    if xyz.is_empty() { fail bad("empty mesh") }
+    let lo=[xyz[0],xyz[1],xyz[2]]
+    let hi=lo
+    for i in 0..xyz.len() {
+        if std.f32.abs(xyz[i])>1e15 { fail bad("invalid bounds") }
+        lo[i%3]=std.num.min(lo[i%3],xyz[i])
+        hi[i%3]=std.num.max(hi[i%3],xyz[i])
+    }
+    let extent=0.0f32
+    for k in 0..3u64 { let d=hi[k]-lo[k]; extent+=d*d; lo[k]=(lo[k]+hi[k])*0.5 }
+    let margin=std.num.max(1e-6f32,std.f32.sqrt(extent)*0.5)*0.01
+    let dist=margin
+    let view: Vec<Point> = []
+    for i in 0..xyz.len()/3 {
+        let p=camera(xyz[3*i]-lo[0],xyz[3*i+1]-lo[1],xyz[3*i+2]-lo[2])
+        view.push(p)
+        dist=std.num.max(dist,p.z+std.num.max(margin,std.num.max(std.f32.abs(p.x),std.f32.abs(p.y))/0.2679492))
+    }
+    let screen: Vec<Point> = []
+    let left=1e20f32
+    let right= -1e20f32
+    let bottom=left
+    let top=right
+    for p in view {
+        let z=1.0f32/(dist-p.z)
+        left=std.num.min(left,p.x*z)
+        right=std.num.max(right,p.x*z)
+        bottom=std.num.min(bottom,p.y*z)
+        top=std.num.max(top,p.y*z)
+        screen.push(Point { x:p.x*z,y:p.y*z,z })
+    }
+    let scale=450.56f32/std.num.max(1e-12f32,std.num.max(right-left,top-bottom))
+    for p in mut screen {
+        p.x=256.0+(p.x-(left+right)*0.5)*scale
+        p.y=256.0-(p.y-(bottom+top)*0.5)*scale
+    }
+    let z=Vec.filled(512*512,0.0f32)
+    let rgba=Vec.filled(512*512*4,0u8)
+    for i in 0..scene.material_ids.len() {
+        let m=std.num.min(scene.material_ids[i].to_u64(),materials.len()-1)
+        raster(screen[3*i..3*i+3],view[3*i..3*i+3],scene.attributes[27*i..27*i+27],materials[m],dist,mut z,mut rgba)
+    }
+    let out=Vec.filled(256*256*4,0u8)
+    for i in 0..65536u64 {
+        let p=(i/256)*1024+2*(i%256)
+        let sum=[0u64,0,0,0]
+        for j in [p,p+1,p+512,p+513] {
+            for k in 0..4u64 { sum[k]+=rgba[4*j+k].to_u64() }
+        }
+        if sum[3]==0 { continue }
+        for k in 0..3u64 { out[4*i+k]=(sum[k]/(sum[3]/255)).to_u8() }
+        out[4*i+3]=(sum[3]/4).to_u8()
+    }
+    image.Image { w:256,h:256,pixels:out }
+}

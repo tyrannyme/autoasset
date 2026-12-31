@@ -15,10 +15,12 @@ pub struct External {
 pub struct Material {
     pub name: str
     pub texture: str
+    pub embedded: Vec<u8> = []
     pub rgba: [f32;4]
 }
 pub struct Scene {
     pub info: SceneInfo
+    pub attributes: Vec<f32> = []
     pub xyz: Vec<f32>
     pub material_ids: Vec<u32>
     pub palette: Vec<Material>
@@ -132,18 +134,48 @@ pub fn textures(codec: Mesh,src: [u8],files: [External]) -> Vec<str> needs { Rea
 
 /// World-space triangle soup in the active scene's default pose. One material index per triangle.
 pub fn scene(codec: Mesh,src: [u8],files: [External],max_triangles: u64) -> Scene needs { Reader } fails { Error } {
+    expand_scene(codec,src,files,max_triangles,false)?
+}
+
+/// Includes normal XYZ, UV and color RGBA per corner, plus embedded base color images.
+pub fn render_scene(codec: Mesh,src: [u8],files: [External],max_triangles: u64) -> Scene needs { Reader } fails { Error } {
+    expand_scene(codec,src,files,max_triangles,true)?
+}
+
+priv fn expand_scene(codec: Mesh,src: [u8],files: [External],max_triangles: u64,attributes: bool) -> Scene needs { Reader } fails { Error } {
     let key=open_data(codec,src,files)?
     defer Reader.release(key)
     let info=measure(key)?
-    if info.triangles>max_triangles || info.triangles>std.u64.MAX/36 { fail .Limit }
+    if info.triangles>max_triangles || info.triangles>std.u64.MAX/108 { fail .Limit }
     let xyz=Vec.filled(info.triangles*9,0.0f32)
     let ids=Vec.filled(info.triangles,NO_MATERIAL)
-    if info.triangles!=0 && Reader.expand(key,mut xyz,mut ids)!=1 { fail .Invalid }
+    let attrs: Vec<f32> = []
+    if info.triangles!=0 {
+        if attributes {
+            attrs=Vec.filled(info.triangles*27,0.0f32)
+            if Reader.expand_attributes(key,mut xyz,mut ids,mut attrs)!=1 { fail .Invalid }
+        } else if Reader.expand(key,mut xyz,mut ids)!=1 { fail .Invalid }
+    }
+    let remaining=67108864u64
     let palette: Vec<Material> = []
     for i in 0..info.materials.to_u64() {
         let rgba=[1.0f32,1.0f32,1.0f32,1.0f32]
         if Reader.color(key,i,mut rgba)==0 { fail .Invalid }
-        palette.push(Material { name:text_at(key,2,i)?,texture:text_at(key,3,i)?,rgba })
+        let embedded: Vec<u8> = []
+        if attributes {
+            let size=Reader.embedded(key,i,mut embedded)
+            if size>remaining { fail .Limit }
+            if size>0 {
+                remaining-=size
+                embedded=Vec.filled(size,0u8)
+                if Reader.embedded(key,i,mut embedded)!=size { fail .Invalid }
+                if std.bytes.starts_with(embedded,"data:") {
+                    let start=std.bytes.find_byte(embedded,0,size,44)
+                    if start<size { embedded=std.enc.base64_decode_vec(embedded[start+1..],.Standard) ?? [] }
+                }
+            }
+        }
+        palette.push(Material { embedded, name:text_at(key,2,i)?,texture:text_at(key,3,i)?,rgba })
     }
-    Scene { info,xyz:move xyz,material_ids:move ids,palette:move palette,textures:texture_list(key)? }
+    Scene { info,attributes:attrs,xyz:move xyz,material_ids:move ids,palette:move palette,textures:texture_list(key)? }
 }

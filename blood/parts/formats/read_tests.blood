@@ -65,3 +65,31 @@ test "inspection follows each root path and stops cycles, strict parsing still r
         assert stopped
     }
 }
+
+test "only rendering expands normals UVs and vertex colors" {
+    provide { Reader } {
+        let src=b"v 0 0 0 1 0 0\nv 1 0 0 0 1 0\nv 0 1 0 0 0 1\nvn 0 0 1\nvt 0.25 0.75\nf 1/1/1 2/1/1 3/1/1\n"
+        let s=render_scene(.Obj,src,[],1)?
+        assert s.attributes.len()==27 && s.attributes[2]==1.0
+        assert s.attributes[3]==0.25 && s.attributes[4]==0.25
+        assert s.attributes[5]==1.0 && s.attributes[6]==0.0
+        assert scene(.Obj,src,[],1)?.attributes.is_empty()
+    }
+}
+
+test "embedded glTF base color comes from the image view" {
+    provide { Reader } {
+        let src=b"{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"mesh\":0}],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"material\":0}]}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"type\":\"VEC3\",\"count\":3}],\"bufferViews\":[{\"buffer\":0,\"byteLength\":36},{\"buffer\":0,\"byteOffset\":36,\"byteLength\":4}],\"buffers\":[{\"byteLength\":40,\"uri\":\"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAZGF0YQ==\"}],\"images\":[{\"bufferView\":1,\"mimeType\":\"image/png\"}],\"textures\":[{\"source\":0}],\"materials\":[{\"pbrMetallicRoughness\":{\"baseColorTexture\":{\"index\":0}}}]}"
+        let s=render_scene(.Gltf,src,[],1)?
+        assert s.palette.len()==1 && s.attributes.len()==27
+        assert std.text.from_utf8_lossy(s.palette[0].embedded)=="data"
+    }
+}
+
+test "a mirror on X preserves a Z normal" {
+    provide { Reader } {
+        let src=b"{\"asset\":{\"version\":\"2.0\"},\"nodes\":[{\"mesh\":0,\"scale\":[-1,1,1]}],\"scenes\":[{\"nodes\":[0]}],\"scene\":0,\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"NORMAL\":1}}]}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"type\":\"VEC3\",\"count\":3},{\"bufferView\":1,\"componentType\":5126,\"type\":\"VEC3\",\"count\":3}],\"bufferViews\":[{\"buffer\":0,\"byteOffset\":0,\"byteLength\":36},{\"buffer\":0,\"byteOffset\":36,\"byteLength\":36}],\"buffers\":[{\"byteLength\":72,\"uri\":\"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/\"}]}"
+        let s=render_scene(.Gltf,src,[],1)?
+        assert s.attributes[2]==1.0 && s.xyz[3]== -1.0
+    }
+}

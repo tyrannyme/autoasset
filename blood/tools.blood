@@ -1,0 +1,232 @@
+namespace autoasset
+
+const INSTRUCTIONS: str = r#"Autoasset is a catalog of the game assets this user owns: bought and downloaded packs (Kenney, Quaternius, store and bundle packs) and their own work. Start with `library` to see which packs fit a need (it returns packs, not files), then `search` for assets, optionally inside one pack. `get` an id for its files, license, metadata and thumbnail. Check the license before using an asset in a project. `materialize` copies an asset and the files it needs into a folder. To help organize the library, use `library` or `search` with missing=description, look at each item with `get`, and write what you see with `annotate`; pack descriptions come first."#
+
+const TOOLS: str = r#"[
+  {
+    "name": "library",
+    "description": "Browse the packs in the library. Use this first to answer 'what do I have for X': it returns a short list of packs with what they contain (counts of 3D, 2D, audio, fonts), license, origin and description. With no query and offset 0 it also returns a library overview.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "Free text, e.g. 'cozy farming', 'sci-fi ui', 'medieval castle'."
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "model",
+            "image",
+            "audio",
+            "font",
+            "video"
+          ],
+          "description": "Only packs that contain this kind of asset."
+        },
+        "license": {
+          "type": "string",
+          "description": "License name, 'free' for CC0/public domain, or 'unknown'."
+        },
+        "missing": {
+          "type": "string",
+          "enum": [
+            "description",
+            "tags",
+            "license"
+          ],
+          "description": "Only packs without this annotation."
+        },
+        "sort": {
+          "type": "string",
+          "enum": [
+            "relevance",
+            "name",
+            "added",
+            "size",
+            "assets",
+            "random"
+          ]
+        },
+        "limit": {
+          "type": "integer",
+          "default": 12,
+          "maximum": 100
+        },
+        "offset": {
+          "type": "integer",
+          "default": 0
+        }
+      }
+    }
+  },
+  {
+    "name": "search",
+    "description": "Search individual assets (models, images, sounds, fonts) by text and metadata. Each result has an id, name, kind, formats, pack, license and measured facts (triangles, size in pixels, duration).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "Free text over names, paths, pack, tags and descriptions, e.g. 'mossy stone wall'."
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "model",
+            "image",
+            "audio",
+            "font",
+            "video"
+          ]
+        },
+        "pack": {
+          "type": "string",
+          "description": "A pack id from `library`."
+        },
+        "license": {
+          "type": "string"
+        },
+        "format": {
+          "type": "string",
+          "description": "File format, e.g. glb, fbx, png, wav."
+        },
+        "min_triangles": {
+          "type": "integer"
+        },
+        "max_triangles": {
+          "type": "integer"
+        },
+        "min_width": {
+          "type": "integer"
+        },
+        "max_width": {
+          "type": "integer"
+        },
+        "min_duration": {
+          "type": "number"
+        },
+        "max_duration": {
+          "type": "number"
+        },
+        "missing": {
+          "type": "string",
+          "enum": [
+            "description",
+            "tags"
+          ]
+        },
+        "sort": {
+          "type": "string",
+          "enum": [
+            "relevance",
+            "name",
+            "added",
+            "random",
+            "size",
+            "triangles",
+            "duration"
+          ]
+        },
+        "limit": {
+          "type": "integer",
+          "default": 20,
+          "maximum": 200
+        },
+        "offset": {
+          "type": "integer",
+          "default": 0
+        }
+      }
+    }
+  },
+  {
+    "name": "get",
+    "description": "Show one asset or pack by id: every file and location, formats, measured metadata, license evidence, readme, descriptions and tags. Includes the thumbnail image unless thumbnail is false.",
+    "inputSchema": {
+      "type": "object",
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "thumbnail": {
+          "type": "boolean",
+          "default": true
+        }
+      }
+    }
+  },
+  {
+    "name": "annotate",
+    "description": "Write a description, tags or a license call for an asset or pack. Stored as an AI note the user can edit or revert; the newest note wins. Describe what is visible and what it suits, in plain words.",
+    "inputSchema": {
+      "type": "object",
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "license": {
+          "type": "string",
+          "description": "Your reading of the license, e.g. 'CC0-1.0' or 'Royalty-free, no redistribution'. Only when the evidence supports it."
+        },
+        "author": {
+          "type": "string",
+          "description": "Who is writing, e.g. your model name."
+        }
+      }
+    }
+  },
+  {
+    "name": "materialize",
+    "description": "Copy an asset into a folder, with the files it needs (textures, .mtl, .bin), keeping relative paths so references still work. Never overwrites unless asked. Returns the copied paths and the license.",
+    "inputSchema": {
+      "type": "object",
+      "required": [
+        "id",
+        "dest"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "dest": {
+          "type": "string",
+          "description": "Absolute folder path in the project."
+        },
+        "formats": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "e.g. ['glb']. Default: the asset's main format."
+        },
+        "all": {
+          "type": "boolean",
+          "description": "Copy every file of the asset in every format."
+        },
+        "license": {
+          "type": "boolean",
+          "description": "Also copy the pack's license file."
+        },
+        "overwrite": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+]"#

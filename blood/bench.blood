@@ -1,0 +1,68 @@
+namespace autoasset
+
+fn percentiles(move values: Vec<u64>) -> str {
+    if values.is_empty() { return "{\"n\":0}" }
+    values.sort()
+    let out="{\"n\":${values.len()}}"
+    for q in [50u64,95,99,100] {
+        let p=((values.len()-1)*q+50)/100
+        let k=if q==100 { "max_ms" } else { "p${q}_ms" }
+        append_field(mut out,k,std.json.encode(values[p].to_f64()/1e6))
+    }
+    out
+}
+
+fn benchmark(mut db: Db,r: Request) -> str needs { Sqlite,std.sys.Fs,std.sys.Clock } fails { Failed } {
+    let path=r.opt.get("queries") ?? "bench/queries.txt"
+    let input=try { std.text.from_utf8_lossy(std.sys.Fs.read(path)?) } catch { _ => { fail bad("cannot read $path") } }
+    let runs=std.num.parse_u64(r.get("runs")) ?? 10u64
+    let total=db.number("SELECT count(*) FROM assets")?.to_u64()
+    let text: Vec<u64> = []
+    let filtered: Vec<u64> = []
+    let packs: Vec<u64> = []
+    let grid: Vec<u64> = []
+    let show: Vec<u64> = []
+    let seed=0x2545F4914F6CDD1Du64
+    for i in 0..runs {
+        for line in input.lines() {
+            let query=line.trim()
+            if query=="" { continue }
+            let q=Request { cmd:"search" }
+            q.opt.insert("q",query.clone())
+            let t=std.sys.Clock.now()
+            let results=search(mut db,q,false)?
+            text.push(std.sys.Clock.now()-t)
+            let first=first_row(std.json.Cursor.new(results),"items")
+            let id=field(std.json.Cursor.new(first),"id")
+            let f=q.clone()
+            f.opt.insert("kind",["model","image","audio"][i%3].clone())
+            if i%2==0 { f.opt.insert("license","free") }
+            t=std.sys.Clock.now()
+            let _=search(mut db,f,false)?
+            filtered.push(std.sys.Clock.now()-t)
+            q.cmd="packs"
+            q.opt.insert("limit","12")
+            t=std.sys.Clock.now()
+            let _=search(mut db,q,false)?
+            packs.push(std.sys.Clock.now()-t)
+            if id!="" {
+                t=std.sys.Clock.now()
+                let _=detail(mut db,id)?
+                show.push(std.sys.Clock.now()-t)
+            }
+        }
+        for j in 0..40u64 {
+            seed=seed^(seed<<13)
+            seed=seed^(seed>>7)
+            seed=seed^(seed<<17)
+            let q=Request { cmd:"search" }
+            q.opt.insert("offset","${seed%std.num.max(1u64,total)}")
+            q.opt.insert("limit","200")
+            if j%2==1 { q.opt.insert("kind","image") }
+            let t=std.sys.Clock.now()
+            let _=search(mut db,q,false)?
+            grid.push(std.sys.Clock.now()-t)
+        }
+    }
+    "{\"assets\":$total,\"text_search\":${percentiles(move text)},\"filtered_search\":${percentiles(move filtered)},\"pack_search\":${percentiles(move packs)},\"asset_detail\":${percentiles(move show)},\"grid_page_200\":${percentiles(move grid)}}"
+}
