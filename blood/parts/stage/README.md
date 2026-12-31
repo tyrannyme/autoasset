@@ -4,6 +4,15 @@ The one 3D view of the Auto tools: a model or a whole scene, lit the same way in
 a window, in a thumbnail and in a picture made by a command. It draws on the
 graphics card and needs no window.
 
+Set `Light.fog` to the fog colour and `Light.thick` to its density. The
+default density of zero leaves the view clear. Fog affects objects and
+shadows while the sky keeps its colour. Run `tools/build shade --release`
+and `build/shade mist.png 800 480 40 35 fine 95` in the kit to see a density
+of 0.095. The last argument is in thousandths.
+
+When updating the stage, copy `stage.blood`, `stage.c` and `stage.wgsl`
+together. All three use the same 464-byte view layout as of 0.1.19.
+
 ![Our robot on the stage](stage.png)
 
 ```blood

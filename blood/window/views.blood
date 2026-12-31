@@ -15,16 +15,10 @@ fn Auto.answers(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
     auto.look.answer(mut v,k,"copy",auto.look.icon.FOLDER,"Copy to project",.Plain,a(k,COPY))
     auto.look.answer(mut v,k,"list",auto.look.icon.ADD,"Add to list",.Plain,t.to_list(k))
 }
-/// The dock with where a copy goes over it, and a word to change that. The kit is to get such a line of its own.
+/// The dock with where a copy goes over it, and a word to change that.
 fn Auto.docked(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, copies: bool, body: |mut ui.View<auto.look.Do>| -> ()) {
-    if !copies || t.own.project == "" || k.news() is .Some(_) { auto.look.dock(mut v,k,"") { mut v => body(mut v) }; return }
-    v.col("into",ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: auto.look.gap.DOCK+auto.look.size.ANSWER+auto.look.gap.LINE-1.0 } }) { mut v =>
-        let st = v.style(ui.Style { bg: .Some(auto.look.color.ground()), radius: 7.0 })
-        v.row("in",ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 8.0, style: st, pad: ui.Insets.xy(12.0,0.0) }) { mut v =>
-            auto.look.words(mut v,"t","Copies into ${short(t.own.project)}",auto.look.type.TOOL,auto.look.color.text()); auto.look.link(mut v,k,"change","Change",auto.look.type.TOOL,auto.look.opens(M_CHANGE,.Above,"Choose where copies go||"))
-        }
-    }
-    auto.look.dock(mut v,k,"") { mut v => body(mut v) }
+    if !copies || t.own.project == "" { auto.look.dock(mut v,k,"") { mut v => body(mut v) }; return }
+    auto.look.hinted(mut v,k,"Copies into ${short(t.own.project)}","Change",auto.look.opens(M_CHANGE,.Above,"Choose where copies go||")) { mut v => body(mut v) }
 }
 
 // ---- the wall
@@ -33,7 +27,7 @@ fn Auto.many(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
     if !lists && t.ready && t.packs.len() == 0 { t.first(k,mut v); return }
     v.col("all",ui.Box { h: .Fill }) { mut v =>
         let hint = if lists { "Find in your lists" } else if t.other != "" { "Find in both packs" } else if t.pack != "" { "Find in this pack" } else { "Find models, pictures, sounds" }
-        auto.wall.strip(mut v,k,"strip",WORDS,hint,t.words,w,auto.look.Handle { id: PANEL, sub: t.narrowed(), on: t.panel, icon: if lists || t.pack != "" { auto.look.icon.NONE } else { auto.look.icon.TOOLS } }); typing(mut v,k,strip_id(),.Down,DOWN); typing(mut v,k,strip_id(),.Enter,TAKE_FIRST)
+        auto.wall.strip(mut v,k,"strip",WORDS,hint,t.words,w,auto.look.Handle { id: PANEL, sub: t.narrowed(), on: t.panel, icon: if lists || t.pack != "" { auto.look.icon.NONE } else { auto.look.icon.FILTER } }); if k.has_focus(strip_id()) { v.key(.Down,ui.Mods {},auto.look.Do.Run { id: DOWN }) }
         let (none,clear) = t.nothing(k); auto.wall.wall(mut v,k,"wall",HUNG,t.wall,none,clear)
     }
     let n = t.wall.chosen.len(); let packs = false; for c in t.wall.chosen { if c >= PACK { packs = true } }
@@ -169,8 +163,6 @@ fn Auto.one(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
         l.push([auto.look.Handle { id: FACTS, on: t.facts },auto.look.Handle { id: IN_FOLDER }]); auto.look.edge(mut v,k,"e",.Right,l)
     }
     t.docked(k,mut v,true) { mut v => t.answers(k,mut v) }
-    // whose it is, right under its name
-    if o.thing.of != "" { v.col("of",ui.Box { h: .Hug, align: .Center, pad: ui.Insets { top: 8.0 } }) { mut v => v.row("in",ui.Box { w: .Hug, h: .Hug, gap: 5.0 }) { mut v => auto.look.words(mut v,"t","From",auto.look.type.TOOL,auto.look.color.soft()); auto.look.link(mut v,k,"pack",short_name(o.thing.of),auto.look.type.TOOL,a(k,TO_PACK)) } } }
 }
 fn short_name(s: str) -> str { if s.char_count() <= 22 { return s.clone() }; let out = ""; let n: u64 = 0; for c in s.chars() { if n >= 20 { break }; out.push_char(c); n += 1 }; "${out.trim()}…" }
 fn ground(mut v: ui.View<auto.look.Do>) { let st = v.style(ui.Style { bg: .Some(auto.look.color.work()) }); v.rect("ground",ui.Box { h: .Fill, style: st }) }

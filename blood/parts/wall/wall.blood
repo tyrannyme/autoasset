@@ -6,6 +6,7 @@ pub struct Tile {
     pub n: u64
     pub name: str
     pub picture: ui.ImageId = ui.ImageId.none()
+    pub sign: auto.look.icon.Icon = auto.look.icon.NONE, pub words: str = ""   // in its middle while it has no picture: why it has none
     pub about: str = ""          // the second line of its tip
     pub news: str = ""           // in the corner: "V2 new"
     pub said: bool = false       // it has an open remark
@@ -236,6 +237,12 @@ fn tile(mut v: ui.View<auto.look.Do>, k: auto.look.Look, s: Wall, t: Tile, over:
         let (wide,edge) = if on { (2.0f32,auto.look.color.answer()) } else if over { (2.0f32,auto.look.color.soft()) } else { (1.0f32,auto.look.color.soft()) }
         if on || over || s.last == .Some(t.n) { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,0.0,W,H), fill: ui.Color.clear(), border_w: wide, border_color: edge }) }
         if !t.picture.is_none() { let side = std.num.min<f32>(W*0.84,H*0.8); auto.look.at(mut v,"p",W*0.08+(W*0.84-side)*0.5,H*0.04+(H*0.8-side)*0.5) { mut v => v.image("i",ui.Size { w: side, h: side },t.picture) } }
+        if t.picture.is_none() && t.words.len() > 0 {
+            let small = auto.look.type.SMALL; let z: f32 = if W < 120.0 { 20.0 } else { 26.0 }; let room = W-20.0; let signed = t.sign.ink != 0; let top = if signed { z+6.0 } else { 0.0 }
+            let most = std.num.max<u64>(1,((H*0.8-top)/small.line).to_u64()); let n = std.num.min<u64>(most,auto.look.breaks(mut v,t.words,small,room).len()); let y = std.f32.round(H*0.44-(top+n.to_f32()*small.line)*0.5)
+            if signed { auto.look.at(mut v,"g",std.f32.round((W-z)*0.5),y) { mut v => auto.look.icon(mut v,"i",t.sign,z,auto.look.color.dim()) } }
+            auto.look.at(mut v,"w",10.0,y+top) { mut v => let _ = auto.look.middle(mut v,"t",t.words,small,auto.look.color.soft(),room,most) }
+        }
         auto.look.at(mut v,"n",7.0,H-19.0) { mut v => let name = auto.look.cut(mut v,t.name,auto.look.type.CAPTION,W-14.0); auto.look.words(mut v,"t",name,auto.look.type.CAPTION,if on || over { auto.look.color.text() } else { auto.look.color.soft() }) }
         if t.news.len() > 0 { let q = v.measure_text(t.news,auto.look.font(auto.look.type.TINY)); auto.look.at(mut v,"f",W-7.0-q,6.0) { mut v => auto.look.words(mut v,"t",t.news,auto.look.type.Type { face: 17, size: 10.5, line: 13.0 },if on { auto.look.color.text() } else { auto.look.color.soft() }) } }
         if t.said { auto.look.at(mut v,"s",W-18.0,9.0) { mut v => let st = v.style(ui.Style { bg: .Some(auto.look.color.mark()), radius: 4.5 }); v.rect("d",ui.Box { w: .Fixed(9.0), h: .Fixed(9.0), style: st }) } }

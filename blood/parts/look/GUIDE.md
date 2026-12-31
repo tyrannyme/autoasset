@@ -117,14 +117,20 @@ starter's mark with its grey fold.
 | something to do with one thing on the work | a few tools at the left, once it's picked |
 | its values, a list, facts or settings | `beside`: a panel with `head`, `list`, `section`, `row`, `fact` |
 | a number | `value`. A feeling for more or less: `slider` |
-| words | `field` for one line, `paper` for several |
+| words | `field` for one line, where Enter sends `Do.Enter`; `paper` for several |
 | something about one spot of the work | `ask`, then `opened`. In 3D, `space.beside` says where the box stands. Elsewhere: beside the spot, never on it |
+| a hint that ends with a word to press, like Change | `hinted` instead of `dock` |
 | to say what happened | `k.tell` |
 | to say what went wrong, until they press OK | `k.keep`, and `k.settled` once it is no longer so |
 | how a thing stands | `dot`: a ring waits for you, yellow has a remark, grey is done. Any other state is a word in the row |
 | how many stand how | a `row` for each state, with its dot and the number. A press shows only those |
-| hundreds of rows | `many` in a `list` |
-| many things with a picture | `auto.wall`. A group whose name says it all, like Favourites, has `dot: false` |
+| hundreds of rows | `many` in a `list`. Draw them `k.list_wide(...)` wide: the bar takes its room when there is more than fits |
+| the things in a scene | `thing` in `many`: a group opens, a lock and an eye, and the row hears a click, two clicks and the right button |
+| small pictures to add, by a click or by carrying them into the work | `minis` in a `list` |
+| ready-made answers that look different | `moods` |
+| a way and a distance at once, like where the sun stands | `dial` |
+| to say where the open thing is from, and go there | `detail` in the `bar`, with the command as `opens` |
+| many things with a picture | `auto.wall`. One that has none says why in its middle: `sign` and `words`. A group whose name says it all, like Favourites, has `dot: false` |
 | a model or a scene | `auto.space` |
 
 `tools/window gallery`, then `build/gallery`, shows every part in every state. Its code, `look/sheet.blood`, is
@@ -132,11 +138,19 @@ the example for each of them. What a part needs to know stands in the comment ab
 
 - **Room for the answers:** what must stay in sight ends `auto.look.gap.UNDER` above the window's foot.
 - **Widths** come from `w`, which `beside` gives the panel. What stands in a `fact` has `w - 102`.
-- **Fields** send every letter and no Enter. Show the words as typed while `k.has_focus(auto.look.words_in(…))`,
-  and the value as it is after that. `k.focus_on` with the same id puts the keyboard there.
+- **Fields** and single-line searches send `Do.Write` on each change. With a nonzero id, pressing
+  Enter in the focused field sends `Do.Enter { id }`. In an exhaustive match, handle that case
+  alongside `Do.Write`. Show the words as typed while `k.has_focus(auto.look.words_in(…))`,
+  and the current value after that. Use `k.focus_on` with the same id to put the keyboard there.
 - **Lists** scroll with `k.scroll_to(auto.look.list_in("mylist"),y)`; `k.scroll_in` brings one row in sight, also in a
   list that opens just now. Give a long one to `many`, which draws only what is near. Blood
   measures about 1,000 different texts at a time, and guesses the width of the rest.
+- **Row width** comes from `k.list_wide(auto.look.list_in("objects"),w)`. Use your own list key.
+  This leaves 10 px for the scrollbar only when the list scrolls. Pass the full panel width to
+  `minis`, which makes this allowance itself.
+- **Row input** from `thing` and `minis` arrives as `.Row { id, n, touch }`. Add this case to
+  exhaustive matches on `auto.look.Do`. See [the gallery](../../look/gallery.blood) for selection
+  and drag handling.
 - **Buttons in a box**, like Send and Cancel, need a number but no command: a number that isn't in `commands` goes straight to `on`.
 - **Answers in a small window:** add up `answer_wide` for each. Where they don't fit, give them shorter names.
 - **Work that reaches the right edge**, like a sound or a long line: end it before the tools there and their names.
@@ -182,6 +196,7 @@ Playhead, tracks and scrubbing have no picked look yet. Until then, keep to this
 - Tracks are rows on `ground`, 24 high, with a dark `line` between them. Their names are at the left, in `BODY`.
 - What is picked is `picked`. The playhead is `answer`, the lightest grey, 1 wide. Yellow stays for remarks: one on a moment is a yellow mark there.
 - Space plays and stops, with the icons `PLAY` and `PAUSE`. ← and → go one frame, or a small step in a sound. Home and End go to the ends.
+  In a library of short sounds people go through many: there ← and → go to the next sound, and Shift ← → step in time.
   Where there are many films or lines, ↑ and ↓ go to the one before and the next, like the arrows in the bar. A drag along the ruler scrubs, and sound and picture follow at once.
 - Times and frame numbers don't jump about: the digits are all equally wide.
 - Still open: how the ruler looks, and how the part already played differs from the rest.

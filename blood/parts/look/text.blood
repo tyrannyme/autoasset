@@ -59,6 +59,16 @@ pub fn lines<M>(mut v: ui.View<M>, key: str, text: str, t: auto.look.type.Type, 
     h
 }
 
+/// The same, with every line in the middle.
+pub fn middle<M>(mut v: ui.View<M>, key: str, text: str, t: auto.look.type.Type, c: ui.Color, w: f32, most: u64) -> f32 {
+    let at = breaks(mut v,text,t,w); let n = std.num.min<u64>(most,at.len()); let h = n.to_f32()*t.line
+    v.stack(key,ui.Box.fixed(w,h)) { mut v => for i in 0..n {
+        let (a,b) = at[i]; let s = if i+1 == n && n < at.len() { dots(mut v,text[a..b],t,w) } else { text[a..b].trim().clone() }
+        paint_words(mut v,s,t,c,std.f32.round((w-v.measure_text(s,font(t)))*0.5),i.to_f32()*t.line,w)
+    } }
+    h
+}
+
 /// What someone writes in a box of several lines, and where they are in it.
 pub struct Text {
     pub text: str = ""

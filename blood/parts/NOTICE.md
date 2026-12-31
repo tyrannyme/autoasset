@@ -4,6 +4,6 @@ The format readers include ufbx (see [LICENSE](formats/vendor/LICENSE)),
 cgltf, dr_mp3 and stb_vorbis (notices in the respective source files).
 
 The look, wall, space, stage, audio and desktop directories, `../tools` and `../patches`
-are copies from Auto parts 0.1.18, archive SHA-256
-`340be0d83d64f093bfef70903e43975f3ce3a664285801cece265405c6d2c638`.
+are copies from Auto parts 0.1.20, archive SHA-256
+`5b9c1717158446d62a43c3784e2068c8cb71640b9ccea36dc85e1b1f18927356`.
 One difference: the pictures of `look/guide` are left out.

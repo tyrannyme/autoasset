@@ -77,6 +77,8 @@ struct Auto {
     pictures: Map<str,ui.ImageId> = Map.new<str,ui.ImageId>()
     whole: bool = false                   // the menu of lists is about the open pack itself
     used: Map<str,u64> = Map.new<str,u64>()
+    soon: Set<str> = Set.new<str>()
+    fresh: Set<str> = Set.new<str>()     // loaded since the last scan
     none: Set<str> = Set.new<str>()
     wanted: Set<str> = Set.new<str>()
     dressed: Vec<(u64,u64)> = []
@@ -295,7 +297,10 @@ fn Auto.packs_moved(mut t: Auto, was: [str]) {
 /// What a tile's picture is called, and what makes it.
 fn Auto.key_of(t: Auto, n: u64) -> str { if n >= PACK { "pack ${t.packs[n-PACK].id}" } else { let a = t.things[n]; if a.thumb == "" && a.kind == .Other && a.id == a.pack { "pack ${a.pack}" } else if a.thumb == "" && a.kind == .Font { "font ${a.id}" } else { a.thumb.clone() } } }
 /// Why a thing has no small picture.
-fn sign(a: Asset) -> str { let l = a.path.split("."); let ext = autoasset.ids.lower(l[l.len()-1]); if a.kind == .Other { "" } else if a.kind == .Font || !autoasset.can_thumb(ext) { "${std.text.ascii_upper_str(ext)}, no picture" } else { "Can’t be read" } }
+fn sign(a: Asset) -> (auto.look.icon.Icon,str) {
+    let l = a.path.split("."); let ext = autoasset.ids.lower(l[l.len()-1]); if a.kind == .Other { return (auto.look.icon.NONE,"") }
+    if a.kind == .Font || !autoasset.can_thumb(ext) { (auto.look.icon.EYEOFF,"No picture for ${std.text.ascii_upper_str(ext)} files") } else { (auto.look.icon.EYEOFF,"Can’t be read") }
+}
 /// Give the tiles in sight their pictures, and ask for those that aren't there. True when that changed the wall.
 fn Auto.dress(mut t: Auto, k: auto.look.Look) -> bool {
     if t.wall.w <= 0.0 || t.is_open() { return false }
@@ -308,9 +313,10 @@ fn Auto.dress(mut t: Auto, k: auto.look.Look) -> bool {
         if y+tall >= low && y <= high {
             let a = std.num.max<f32>(0.0,(low-y)/z).to_u64()*c; let b = std.num.min<u64>(n,(std.num.max<f32>(0.0,(high-y)/z).to_u64()+1)*c)
             for i in a..b {
-                let m = t.wall.groups[g].tiles[i].n; let key = t.key_of(m); if key == "" || t.none.contains(key) { if m < PACK && !t.scanning { t.wall.groups[g].tiles[i].news = sign(t.things[m]) }; continue }
-                if t.pictures.get_cloned(key) is .Some(p) { t.wall.groups[g].tiles[i].picture = p; t.dressed.push((g,i)); t.used.insert(key,t.turn) }
-                else if !t.wanted.contains(key) && t.wanted.len() < 96 {
+                let m = t.wall.groups[g].tiles[i].n; let key = t.key_of(m); if key == "" || t.none.contains(key) { if m < PACK && !t.scanning && !t.soon.contains(key) { let (icon,why) = sign(t.things[m]); t.wall.groups[g].tiles[i].sign = icon; t.wall.groups[g].tiles[i].words = why }; continue }
+                if t.pictures.get_cloned(key) is .Some(p) { t.wall.groups[g].tiles[i].picture = p; t.dressed.push((g,i)); t.used.insert(key.clone(),t.turn) }
+                // one from before a scan stays until the new one is here
+                if (!t.fresh.contains(key) || t.pictures.get_cloned(key) is .None) && !t.wanted.contains(key) && t.wanted.len() < 96 {
                     t.wanted.insert(key.clone())
                     if key.starts_with("pack ") { if t.pack_at(key[5..].clone()) is .Some(p) { t.jobs.push(.Face { pack: t.packs[p].id.clone(), preview: t.packs[p].preview.clone(), faces: t.packs[p].faces.clone() }) } }
                     else if key.starts_with("font ") { t.jobs.push(.Letters { id: key[5..].clone() }) }
@@ -408,13 +414,13 @@ fn Auto.take(mut t: Auto, mut k: auto.look.Look, move g: Got) {
             let was: Vec<str> = []; for p in t.packs { was.push(p.id.clone()) }; t.packs = move all; t.packs_moved(was); t.sources = move sources; t.total = things; t.ready = true
             if t.pack != "" && t.pack_at(t.pack) is .None { t.pack = ""; t.other = ""; t.close() }
             // a scan may have made pictures that weren't there
-            t.none.clear(); if t.place == LISTS || t.at_rest() { t.hang() }; if t.place == LIBRARY && (!t.at_rest() || t.few()) { t.ask() }
+            t.none.clear(); t.soon.clear(); t.fresh.clear(); if t.place == LISTS || t.at_rest() { t.hang() }; if t.place == LIBRARY && (!t.at_rest() || t.few()) { t.ask() }
         }
         .Found { seq, packs, all, total } => if seq == t.seq { t.answered = seq; let was = std.mem.replace(mut t.things,move all); t.moved(was); t.matching = t.also_called(move packs); t.found = total; t.hang() }
         .Text { title, text } => { t.reading = .Some((title,text)); t.panel = true }
         .Removed { path, why } => if why != "" { t.trouble = "That folder can’t be removed: $why." } else { t.back.push(.Folder { path: path.clone(), gone: true }); t.forth.clear(); t.asks.push(.Packs); k.tell("**${short(path)}** is out of your library. Its files stay.","Undo",UNDO) }
         .Detail { id, value } => if t.pack == id && !t.is_open() { t.about = value } else if t.other == id && !t.is_open() { t.about_two = value } else if t.open is .Some(o) { if o.thing.id == id { t.open = .Some(Opened { detail: value, ..o.clone() }) } }
-        .NoPicture { key } => { let _ = t.wanted.remove(key); t.none.insert(key); t.turn += 1 }
+        .NoPicture { key, soon } => { let _ = t.wanted.remove(key); t.none.insert(key.clone()); if soon { t.soon.insert(key) }; t.turn += 1 }
         .Shut { seq, why } => t.show_as(seq,.Shut { why })
         .Copied { seq, what, ids, to, files, there, missing, failed, why } => {
             t.copying = false; let n = files.len(); let at = short(to)
@@ -445,7 +451,7 @@ impl auto.look.Tool for Auto {
         let any = !k.command(UNDO).off || !k.command(REDO).off
         let b = auto.look.Bar { things: "Packs", mark: auto.look.icon.MARK_AUTOASSET, color: auto.look.color.tool("autoasset"), places: [LIBRARY,LISTS], undo: if any { UNDO } else { 0 }, redo: REDO, asks: if t.naming is .Some(_) || t.asking is .Some(_) { CANCEL } else { 0 } }
         if t.open is .Some(o) {
-            b.name = o.thing.name.clone(); b.detail = if o.order.len() > 1 { "${thousands(o.at+1)} of ${thousands(o.order.len())}" } else { "" }; b.before = BEFORE; b.after = AFTER
+            b.name = o.thing.name.clone(); b.detail = short_name(o.thing.of); b.opens = TO_PACK; b.before = BEFORE; b.after = AFTER
             if o.shown is .Waits && k.now > o.since+300000000 { b.done = 0.4 }
         } else if t.place == LISTS { b.name = "Lists" }
         else if t.pack != "" { b.name = if t.other != "" { "${t.pack_name(t.pack)} and ${t.pack_name(t.other)}" } else { t.pack_name(t.pack) }; b.detail = if t.answered == t.seq { many(t.things.len(),"thing","things") } else { "" }; if t.other == "" { b.before = BEFORE; b.after = AFTER } }
@@ -462,7 +468,7 @@ impl auto.look.Tool for Auto {
             let add = w.what == ADD_FOLDER; let change = w.what == CHANGE
             auto.look.dialog(mut v,k,if add { "Add a folder" } else if change { "Where copies go" } else { "Copy to project" },CANCEL) { mut v =>
                 auto.look.words(mut v,"why",if add { "The folder your packs are in. Nothing in it is changed." } else { "The folder of your project it should go in." },auto.look.type.BODY,auto.look.color.soft())
-                auto.look.field(mut v,k,"path",PATH,"Paste its path, or drop it here",w.text,auto.look.size.DIALOG-32.0); typing(mut v,k,path_id(),.Enter,PATHED)
+                auto.look.field(mut v,k,"path",PATH,"Paste its path, or drop it here",w.text,auto.look.size.DIALOG-32.0)
                 auto.look.dialog_foot(mut v,k,[("Cancel",auto.look.does(k,CANCEL)),(if add { "Add" } else if change { "Use it" } else { "Copy" },auto.look.Does { off: w.text.trim() == "", ..auto.look.does(k,PATHED) })])
             }
             return
@@ -470,7 +476,7 @@ impl auto.look.Tool for Auto {
         let .Some(n) = t.naming else { return }
         auto.look.dialog(mut v,k,if n.of is .Some(_) { "Rename the list" } else { "New list" },CANCEL) { mut v =>
             auto.look.words(mut v,"why","One for each game. Name it after the game.",auto.look.type.BODY,auto.look.color.soft())
-            auto.look.field(mut v,k,"name",NAMING,"Name",n.text,auto.look.size.DIALOG-32.0); typing(mut v,k,naming_id(),.Enter,NAMED)
+            auto.look.field(mut v,k,"name",NAMING,"Name",n.text,auto.look.size.DIALOG-32.0)
             auto.look.dialog_foot(mut v,k,[("Cancel",auto.look.does(k,CANCEL)),(if n.of is .Some(_) { "Rename" } else { "Make it" },auto.look.Does { off: n.text.trim() == "", ..auto.look.does(k,NAMED) })])
         }
     }
@@ -479,10 +485,13 @@ impl auto.look.Tool for Auto {
             .Run { id } => t.run(mut k,id)
             .Nth { id, n } => t.nth(mut k,id,n)
             .Write { id, text } => {
+                // "/" goes to this field, and is no part of a name
+                if id == WORDS && text.starts_with("/") { text = text[1..].clone() }
                 if id == WORDS && text != t.words { t.words = text.clone(); if t.words.trim() == "" && t.pack == "" { t.things.clear(); t.matching.clear() }; t.again(mut k) }
                 if id == PATH { if t.asking is .Some(w) { t.asking = .Some(Where { text, what: w.what }) } }
                 else if id == NAMING { if t.naming is .Some(n) { t.naming = .Some(Naming { text, ..n.clone() }) } }
             }
+            .Enter { id } => t.run(mut k,if id == PATH { PATHED } else if id == NAMING { NAMED } else { TAKE_FIRST })
             .Touch { id, touch } => match id {
                 HUNG => t.on_wall(mut k,touch)
                 BIG => if touch.hand is .Down || touch.hand is .Drag { t.wall.size = std.f32.round(84.0+touch.share()*196.0); t.own.size = t.wall.size.to_f64(); t.dirty = true }
@@ -620,6 +629,4 @@ fn Auto.take_out(mut t: Auto, mut k: auto.look.Look) {
 fn Auto.given(mut t: Auto, mut k: auto.look.Look, path: str) {
     if t.asking is .Some(w) { t.asking = .Some(Where { what: w.what, text: path.clone() }) } else { t.asking = .Some(Where { what: ADD_FOLDER, text: path.clone() }); t.finish_path(mut k) }
 }
-/// While someone writes in the field `at`, this key runs `id`: a field of the kit sends every letter, but no Enter.
-fn typing(mut v: ui.View<auto.look.Do>, k: auto.look.Look, at: ui.Id, key: ui.KeyIn, id: u32) { if k.has_focus(at) { v.key(key,ui.Mods {},auto.look.Do.Run { id }) } }
 fn strip_id() -> ui.Id { auto.wall.strip_words(auto.look.work().child("all").child("strip")) }

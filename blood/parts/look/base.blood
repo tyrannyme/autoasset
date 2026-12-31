@@ -36,6 +36,10 @@ pub enum Do {
     Edit { id: u32, edit: Edit }
     /// The mouse on something the tool watches: the stage, a slider, a grip.
     Touch { id: u32, touch: Touch }
+    /// The mouse on one of many that hears it all: a thing in a list, a small picture.
+    Row { id: u32, n: u64, touch: Touch }
+    /// Enter in the field of one line that Do.Write names.
+    Enter { id: u32 }
     /// Escape, when no menu, search or field took it: go back one step.
     Back
     /// The window's own. The base keeps it from the tool.
@@ -109,6 +113,7 @@ pub struct Bar {
     pub after: u32 = 0
     pub name: str = ""
     pub detail: str = ""
+    pub opens: u32 = 0               // `detail` can be pressed, and runs this: where the thing is from
     pub news: str = ""               // something arrived; `show` opens it
     pub show: u32 = 0
     pub things: str = ""             // what the search finds beside commands: "Models"
@@ -178,6 +183,7 @@ pub struct Look {
     wake: u64 = 0                    // draw again at this time
     blink: u64 = 0                   // when the caret last moved
     pub pose: Pose = .Live           // draw parts as if the mouse or the keyboard were on them
+    pull: Pull = .None               // what the left button does to one of many
     load: Option<Load> = .None       // what the mouse carries
     onto: ui.Id = ui.NO_KEY          // the place under it that takes it
     x: f32 = -1.0
@@ -236,6 +242,8 @@ pub fn Look.again(mut k: Look, ms: u64) { let t = k.now+ms*1000000; if k.wake ==
 /// Something is dragged from here to one of `places`: a small copy follows the mouse, and the
 /// place under it lights up. `drop` ends it and says which place it was.
 pub fn Look.carry(mut k: Look, picture: ui.ImageId, many: u64, places: Vec<ui.Id>) { k.load = .Some(Load { picture, many, places: places.clone() }) }
+/// Whether something is being carried now.
+pub fn Look.carries(k: Look) -> bool { k.load is .Some(_) }
 pub fn Look.drop(mut k: Look) -> Option<u64> {
     let at = if k.load is .Some(l) { l.places.find_index { p => p == k.onto } } else { .None }
     k.load = .None; k.onto = ui.NO_KEY; at
@@ -244,6 +252,9 @@ pub fn Look.drop(mut k: Look) -> Option<u64> {
 pub fn Look.scroll_to(mut k: Look, id: ui.Id, y: f32) { k.want.push(.Top { id, y }) }
 /// Bring a row in sight, `y` from the top of the list and `h` high. The list moves no further than it has to.
 pub fn Look.scroll_in(mut k: Look, id: ui.Id, y: f32, h: f32) { k.want.push(.See { id, y, h }) }
+/// How wide the inside of a `list` is, in a panel `w` wide: the bar takes its room when there is more than fits.
+pub fn Look.list_wide(k: Look, id: ui.Id, w: f32) -> f32 { for s in k.scrolls { if s.id == id && s.most >= 1.0 { return w-auto.look.size.WAY } }; w }
+fn Look.tall_of(k: Look, id: ui.Id) -> f32 { for s in k.scrolls { if s.id == id { return s.tall } }; 0.0 }
 pub fn Look.scroll_of(k: Look, id: ui.Id) -> f32 { for s in k.scrolls { if s.id == id { return s.off } }; 0.0 }
 /// The thing whose key is `key`, drawn straight in the tool's own `draw`.
 pub fn id(key: str) -> ui.Id { ui.key("window").child("tool").child(key) }

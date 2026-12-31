@@ -17,7 +17,7 @@ static const uint8_t room[] = {
 static const uint8_t fresnel[] = {
 #embed "dfg.rg16f"
 };
-enum { SHADOW = 1024, CRISP = 4096, MESHES = 4096, TEXTURES = 4096, BIG = 2048, SMALL = 512, LAMP = 176, RING = 3, VIEW = 448, ITEM = 144, SKIN = 80, CORNER = 48 };
+enum { SHADOW = 1024, CRISP = 4096, MESHES = 4096, TEXTURES = 4096, BIG = 2048, SMALL = 512, LAMP = 176, RING = 3, VIEW = 464, ITEM = 144, SKIN = 80, CORNER = 48 };
 enum { P_BODY, P_BODY_BOTH, P_CLEAR, P_CAST, P_CAST_BACK, P_CUT, P_CAST_FLOOR, P_DOWN, P_ACROSS, P_BACK, P_FLOOR, P_GRID, P_FILL, P_LINE, P_HALF, P_HALF_PLAIN, P_CAST_FRONT, P_OVER, P_MASK, P_OUTLINE, P_FIRST, P_FIRST_BOTH, P_FINE, P_FINE_BOTH, P_FINE_CLEAR, P_FINE_FLOOR, P_FINE_CAST, P_FINE_FRONT, P_FINE_CUT, P_COUNT };
 typedef struct { uint32_t first, count, flags; WGPUBindGroup skin; WGPUBuffer params; } Part;
 typedef struct { WGPUBuffer corners, order, lines; uint32_t count; uint32_t parts, room; Part *part; } Mesh;

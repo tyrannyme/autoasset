@@ -61,6 +61,7 @@ fn on<T: Tool>(mut a: Both<T>, move d: Do) {
     match move d {
         .Base { act } => based(mut a,move act)
         .Run { id } => run(mut a,id)
+        .Row { id, n, touch } => if a.look.pull(touch) is .Some(t) { a.tool.on(mut a.look,.Row { id, n, touch: t }) }
         d => a.tool.on(mut a.look,move d)
     }
     a.look.commands = commands(a.tool)
@@ -194,6 +195,7 @@ fn Opened.before<T: Tool>(mut o: Opened<T>, ev: ui.engine.HostEvent) -> bool nee
         return false
     }
     if kind == ui.engine.EV_UP { if !o.app.look.lets { o.app.look.space = false }; if left { o.app.look.held = false } else { o.app.look.held_other = false } }
+    if kind == ui.engine.EV_SCROLL { untip(mut o.app.look); o.fresh = true }        // what it spoke of moves away
     if kind == ui.engine.EV_BLUR || kind == ui.engine.EV_RESIZE { o.app.look.menus.clear(); untip(mut o.app.look); o.fresh = true }
     if kind == ui.engine.EV_BLUR { o.app.look.held = false; o.app.look.held_other = false; o.app.look.space = false; let_key(mut o.app) }
     if kind == ui.engine.EV_MODS { o.app.look.mods = ui.engine.mac_mods(ev.mods) }

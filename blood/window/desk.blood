@@ -74,7 +74,8 @@ enum Got {
     Detail { id: str, value: std.json.Value }
     Picture { key: str, px: Vec<u8> }
     /// `key` has no picture, and won't get one until its file changes.
-    NoPicture { key: str }
+    /// Or `soon`: a scan has yet to make it.
+    NoPicture { key: str, soon: bool = false }
     Model { seq: u64, mesh: Shape }
     Image { seq: u64, w: u64, h: u64, real_w: u64, real_h: u64, px: Vec<u8> }
     Sound { seq: u64, pcm: Vec<i16>, sides: u32, rate: u32, peaks: Vec<f32>, seconds: f64 }
@@ -202,7 +203,7 @@ fn hand(home: str, host: u64, jobs: std.sync.Channel<Job>, got: std.sync.Channel
         let j = try { jobs.recv()? } catch { _ => return }
         match move j {
             .Thumbs { all } => for (hash,kind) in all {
-                let _ = got.send(if small(mut store,hash) is .Some(i) { .Picture { key: hash.clone(), px: squared(tinted(i,kind),SMALL) } } else { .NoPicture { key: hash.clone() } }); Wake.wake(host)
+                let _ = got.send(if small(mut store,hash) is .Some(i) { .Picture { key: hash.clone(), px: squared(tinted(i,kind),SMALL) } } else { .NoPicture { key: hash.clone(), soon: (db.first("SELECT thumb FROM blobs WHERE hash=?",[.Blob(std.enc.hex_decode_vec(hash) ?? [])]) ?? "") == "0" } }); Wake.wake(host)
             }
             .Letters { id } => { let px = try { let f = autoasset.asset_file(mut db,id)?; letters(autoasset.load(f.root,f.path)?,SMALL) } catch { _ => .None }; let _ = got.send(if px is .Some(p) { .Picture { key: "font $id", px: p } } else { .NoPicture { key: "font $id" } }); Wake.wake(host) }
             .Face { pack, preview, faces } => { let _ = got.send(if face(mut db,mut store,preview,faces) is .Some(px) { .Picture { key: "pack $pack", px } } else { .NoPicture { key: "pack $pack" } }); Wake.wake(host) }
@@ -304,23 +305,15 @@ fn face(mut db: autoasset.Db, mut store: autoasset.Db, preview: str, faces: Vec<
 }
 
 // ---- opening one thing
-/// Where a file lies in its ZIP.
-fn in_zip(job: autoasset.Job) -> autoasset.Member needs { std.sys.Fs } fails { autoasset.Failed } {
-    let file = job.path.split("!/")[0].clone(); if file == job.path { return autoasset.Member {} }
-    let disk = autoasset.disk_path(job.root,file); let stats = autoasset.Walk {}
-    for e in (try { autoasset.zip_list(disk,file,std.sys.Fs.lstat(disk)?.len,0,mut stats)? } catch { _ => fail autoasset.bad("Its ZIP file can’t be read") }) { if e.path == job.path { return e.zip.clone() } }
-    fail autoasset.bad("Its file is gone. Look through your folders again.")
-}
 fn opened(mut db: autoasset.Db, seq: u64, id: str, kind: Kind) -> Got needs { std.sys.Process, autoasset.Sqlite, std.sys.Fs, auto.formats.Reader } fails { autoasset.Failed } {
     let f = autoasset.asset_file(mut db,id)?
-    let job = autoasset.Job { hash: [], root: f.root, path: f.path, ext: f.ext, size: f.size, kind: "", pack: 0 }; let source = f.source; let pack = f.pack
+    let job = autoasset.Job { hash: [], root: f.root, path: f.path, ext: f.ext, size: f.size, kind: "", pack: 0, zip: f.zip.clone() }; let source = f.source; let pack = f.pack
     let gone = try { let f = job.path.split("!/")[0].clone(); let _ = std.sys.Fs.lstat(autoasset.disk_path(job.root,f))?; false } catch { _ => true }
     if gone { let away = try { let _ = std.sys.Fs.lstat(job.root)?; false } catch { _ => true }; fail autoasset.bad(if away { "Its folder isn’t there now. Is a drive missing?" } else { "Its file is gone. Look through your folders again." }) }
     match kind {
         .Model => {
             let paths = autoasset.pack_paths(db.list("SELECT path FROM files WHERE source_id=? AND pack_id=?",[.Int(source),autoasset.txt(pack)])?)
             if !autoasset.can_thumb(job.ext) { fail autoasset.bad("${std.text.ascii_upper_str(job.ext)} models can’t be shown yet. You can still copy it.") }
-            job.zip = in_zip(job)?
             let scene = try { autoasset.geometry(job,paths)? } catch { auto.formats.Error.Limit => fail autoasset.bad("This model is too big to show. You can still copy it."), _ => fail autoasset.bad("This model can’t be read") }
             .Model { seq, mesh: shaped(scene,job,paths)? }
         }

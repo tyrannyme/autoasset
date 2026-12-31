@@ -88,6 +88,7 @@ fn Mesh.corner(m: Mesh, i: u64) -> V3 { let k = m.order[i].to_u64()*CORNER; v3(m
     exposure: f32 = 1.0
     crisp: f32 = 0.0                 // above 0: small sharp shadows for a scene, this many dots soft. 0: one wide soft shadow
     disc: f32 = 2.0                  // half the width of the sun in degrees, for a fine picture: how fast its shadows widen
+    fog: V3 = v3(1.0,1.0,1.0), thick: f32 = 0.0 // a thickness of 0.02 hides things some 100 m away; the sky stays clear
     behind: Behind = .Ground
 }
 fn one(c: u32) -> f32 { let x = (c & 255u32).to_f32()/255.0; if x <= 0.04045 { x/12.92 } else { std.f32.pow((x+0.055)/1.055,2.4) } }
@@ -113,7 +114,7 @@ fn edge(t: Light) -> (f32,f32) {
 }
 /// Everything the picture needs to know besides its meshes: see View in stage.wgsl.
 fn view(l: Lens, t: Light) -> Vec<f32> {
-    let out: Vec<f32> = Vec.with_capacity(112)
+    let out: Vec<f32> = Vec.with_capacity(116)
     let r = t.radius; let c = t.middle; let eye = l.cam.view(); let lens = l.projection(); let crisp = t.crisp > 0.0; let (soft,step_out) = edge(t)
     for x in mul(lens,eye) { out.push(x) }
     // from a corner of the picture, on the near side, back to the world
@@ -129,7 +130,7 @@ fn view(l: Lens, t: Light) -> Vec<f32> {
     for k in [l.cam.eye.x,l.cam.eye.y,l.cam.eye.z,if crisp { step_out } else { r*0.006 }, t.to_sun.x,t.to_sun.y,t.to_sun.z,t.room,
         t.sky.x,t.sky.y,t.sky.z,0.42, t.earth.x,t.earth.y,t.earth.z,t.floor, t.sun.x,t.sun.y,t.sun.z,0.285, c.x,c.z,r,0.13,
         l.w,l.h,step,r*11.0, 1.0,1.0,1.0,0.05, 14.0,if crisp { soft } else { 0.0 },t.exposure,if crisp { 0.0003 } else { 0.0004 },
-        -(z.x),-(z.y),-(z.z),if l.tall > 0.0 { 1.0 } else { 0.0 }, top.x,top.y,top.z,back, low.x,low.y,low.z,SUNS.to_f32()] { out.push(k) }
+        -(z.x),-(z.y),-(z.z),if l.tall > 0.0 { 1.0 } else { 0.0 }, top.x,top.y,top.z,back, low.x,low.y,low.z,SUNS.to_f32(), t.fog.x,t.fog.y,t.fog.z,t.thick] { out.push(k) }
     move out
 }
 const SUNS: u32 = 32

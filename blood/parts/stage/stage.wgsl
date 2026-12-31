@@ -15,6 +15,7 @@ struct View {
   forward: vec3f, flat_view: f32, // the way a flat camera looks, and whether it is one
   top: vec3f, back: f32,          // back: 0 the ground, 1 one colour, 2 a sky from top to low, 3 nothing
   low: vec3f, suns: f32,          // suns: how many of the many lights of a fine picture are the sun, the rest are the sky
+  fog: vec3f, thick: f32,         // thick: 0 for none
 }
 struct Item { place: mat4x4f, square: mat4x4f, tint: vec4f } // tint.a: opacity of a handle, strength of an outline
 struct Skin { base: vec4f, glow: vec3f, rough: f32, metal: f32, cut: f32, bump: f32, two: f32, line: vec4f, hidden: vec4f } // hidden.x: how much of the red of rough_map counts, as light that corners keep out
@@ -178,6 +179,8 @@ fn shown(c: vec3f) -> vec3f {
   let k = clamp(c, vec3f(0.0), vec3f(1.0));
   return select(1.055 * pow(k, vec3f(0.41666)) - 0.055, k * 12.92, k <= vec3f(0.0031308));
 }
+// Things fade into the fog with the square of how deep they are in the picture. It lies over the finished colour, as in the picked window.
+fn fogged(c: vec3f, at: vec3f) -> vec3f { let d = dot(at - v.eye, v.forward) * v.thick; return mix(shown(v.fog), c, exp(-d * d)); }
 fn dull_light(n: vec3f, lit: Lit) -> vec3f {
   return (mix(v.earth, v.sky * lit.sky, 0.5 * n.y + 0.5) + saturate(dot(n, v.to_sun)) * v.sunlight * lit.sun) / PI + room_light(n, 1.0) * mix(1.0, lit.sky, 0.5 * n.y + 0.5);
 }
@@ -203,7 +206,7 @@ fn body(b: Bit, front: bool, lit: Lit) -> vec4f {
     let det = max(dot(t, t), dot(u, u));
     if (det > 0.0) { let k = inverseSqrt(det); n = normalize(t * k * bent.x * skin.bump + u * k * bent.y * skin.bump + n * bent.z); }
   }
-  if (skin.metal < 0.0) { return vec4f(shown(neutral(dull_light(n, lit) * base.rgb * v.exposure)), 1.0); }
+  if (skin.metal < 0.0) { return vec4f(fogged(shown(neutral(dull_light(n, lit) * base.rgb * v.exposure)), b.at), 1.0); }
   let metal = skin.metal * orm.b;
   let rough = min(max(skin.rough * orm.g, 0.0525) + max(max(edge.x, edge.y), edge.z), 1.0);
   let away = normalize(select(v.eye - b.at, -v.forward, v.flat_view > 0.0)); let facing = saturate(dot(n, away));
@@ -231,7 +234,7 @@ fn body(b: Bit, front: bool, lit: Lit) -> vec4f {
   let plain = bounce(vec3f(0.04), fab); let metallic = bounce(base.rgb, fab);
   c += (near * mix(plain.once, metallic.once, metal) + around * mix(plain.more, metallic.more, metal)) * open_shine;
   c += dull * (1.0 - plain.once - plain.more) * around * open + glow;
-  return vec4f(shown(neutral(c * v.exposure)), select(1.0, base.a, skin.cut < 0.0));
+  return vec4f(fogged(shown(neutral(c * v.exposure)), b.at), select(1.0, base.a, skin.cut < 0.0));
 }
 
 @fragment fn first_fs() {}
@@ -264,8 +267,8 @@ fn floor_at(i: u32) -> vec3f {
 }
 // the ground is in its own shadow map: that is what gives the shadow its wide, even edge
 @vertex fn floor_cast_vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return v.sun * vec4f(floor_at(i), 1.0); }
-@fragment fn floor_fs(p: Floor) -> @location(0) vec4f { return vec4f(0.0, 0.0, 0.0, v.shade * (1.0 - sunlit(p.lit, p.px.xy))); }
-@fragment fn floor_fine_fs(p: Floor) -> @location(0) vec4f { let l = many(p.at, vec3f(0.0, 1.0, 0.0)); return vec4f(0.0, 0.0, 0.0, 1.0 - (1.0 - v.shade * (1.0 - l.sun)) * mix(1.0, l.sky, 0.6)); }
+@fragment fn floor_fs(p: Floor) -> @location(0) vec4f { return vec4f(fogged(vec3f(0.0), p.at), v.shade * (1.0 - sunlit(p.lit, p.px.xy))); }
+@fragment fn floor_fine_fs(p: Floor) -> @location(0) vec4f { let l = many(p.at, vec3f(0.0, 1.0, 0.0)); return vec4f(fogged(vec3f(0.0), p.at), 1.0 - (1.0 - v.shade * (1.0 - l.sun)) * mix(1.0, l.sky, 0.6)); }
 fn rule(q: vec2f, s: f32) -> f32 {
   let g = q / s; let d = fwidth(g); let a = abs(fract(g - 0.5) - 0.5) / d;
   let e = (1.0 - min(a, vec2f(1.0))) * (1.0 - smoothstep(vec2f(0.25), vec2f(0.7), d));
@@ -279,9 +282,9 @@ fn rule(q: vec2f, s: f32) -> f32 {
 // ---- mesh lines, and one mip from the next
 @fragment fn fill_fs(b: Bit, @builtin(front_facing) front: bool) -> @location(0) vec4f {
   let n = normalize(b.normal);
-  return vec4f(shown(neutral(dull_light(n, Lit(sunlit(b.lit, b.px.xy), 1.0)) * skin.line.rgb * v.exposure)), 1.0);
+  return vec4f(fogged(shown(neutral(dull_light(n, Lit(sunlit(b.lit, b.px.xy), 1.0)) * skin.line.rgb * v.exposure)), b.at), 1.0);
 }
-@fragment fn line_fs() -> @location(0) vec4f { return vec4f(0.0627, 0.0627, 0.0784, 0.55); }
+@fragment fn line_fs(b: Bit) -> @location(0) vec4f { return vec4f(fogged(vec3f(0.0627, 0.0627, 0.0784), b.at), 0.55); }
 // ---- what is picked: an outline over the finished picture. Handles: plain colours, in front of everything
 @fragment fn over_fs(b: Bit) -> @location(0) vec4f { return vec4f(shown(b.color.rgb), b.color.a); }
 @fragment fn mask_fs(b: Bit) -> @location(0) vec4f { return vec4f(b.color.a, 0.0, 0.0, 1.0); }

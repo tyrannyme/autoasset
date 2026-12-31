@@ -21,3 +21,33 @@ test "what went wrong stays under other news until the person closes it" {
     assert l.word == "OK"; k.hush(); assert k.news() is .Some(_)
     assert k.heard() == 0 && k.news() is .None
 }
+test "one of many is clicked, or pulled once the mouse is six points away" {
+    let k = Look { w: 960.0, h: 600.0 }; let t = Touch { hand: .Down, x: 10.0, y: 10.0, w: 80.0, h: 80.0, left: 700.0, top: 100.0 }
+    assert k.pull(t) is .Some(_); t.hand = .Drag; t.x = 13.0; assert k.pull(t) is .None
+    t.hand = .Up; t.clicks = 1; let .Some(u) = k.pull(t) else { assert false; return }; assert u.clicks == 1
+    t.hand = .Drag; t.x = 60.0; assert k.pull(t) is .None                 // no button is down
+    t.hand = .Down; let _ = k.pull(t); t.hand = .Drag; t.x = -300.0; let .Some(d) = k.pull(t) else { assert false; return }; assert d.at() == (400.0f32,110.0f32)
+    t.x = 60.0; assert k.pull(t) is .Some(_)                              // back again, but it has begun
+    t.hand = .Up; t.clicks = 1; let .Some(e) = k.pull(t) else { assert false; return }; assert e.clicks == 0
+    t.hand = .Down; t.right = true; let _ = k.pull(t); t.hand = .Drag; t.x = 0.0; assert k.pull(t) is .None
+}
+test "a dial says which way and how far" {
+    let t = Touch { hand: .Down, x: 132.0, y: 70.0, w: 140.0, h: 140.0, left: 0.0, top: 0.0 }
+    let (a,b) = t.dial(); assert std.f32.abs(a-90.0) < 0.01 && std.f32.abs(b-1.0) < 0.001
+    t.x = 70.0; t.y = 101.0; let (c,d) = t.dial(); assert std.f32.abs(c) < 0.01 && std.f32.abs(d-0.5) < 0.001
+    t.y = 900.0; assert t.dial().1 == 1.0
+}
+test "small pictures fill the width" {
+    assert mini_cols(261.0) == 3 && mini_cols(78.0) == 1 && mini_cols(40.0) == 1
+    assert std.f32.abs(mini_cell(261.0)-86.3333) < 0.001 && std.f32.abs(mini_tall(261.0,850)-(284.0*87.3333+1.0)) < 0.1 && mini_tall(261.0,3) < 90.0
+}
+test "only a list that scrolls reserves room for its bar" {
+    let id = list_in("objects")
+    let k = Look { w: 960.0, h: 600.0 }
+    assert k.list_wide(id,272.0) == 272.0
+    k.scrolls = [Scrolled { id, off: 0.0, most: 0.0, tall: 360.0 }]
+    assert k.list_wide(id,272.0) == 272.0
+    k.scrolls = [Scrolled { id, off: 0.0, most: 1.0, tall: 360.0 }]
+    assert k.list_wide(id,272.0) == 272.0-auto.look.size.WAY
+    assert k.list_wide(list_in("light"),272.0) == 272.0
+}

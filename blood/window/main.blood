@@ -92,7 +92,7 @@ fn Live.hear(mut l: Live, mut w: auto.look.Opened<Auto>, move g: Got) needs { ui
     }
     match move g {
         .Picture { key, px } => {
-            let id = w.sh.upload_image(px,SMALL,SMALL); let _ = w.app.tool.wanted.remove(key); if w.app.tool.pictures.remove(key) is .Some(old) { w.sh.release_image(old) }; w.app.tool.pictures.insert(key,id)
+            let id = w.sh.upload_image(px,SMALL,SMALL); let _ = w.app.tool.wanted.remove(key); if w.app.tool.pictures.remove(key) is .Some(old) { w.sh.release_image(old) }; w.app.tool.fresh.insert(key.clone()); w.app.tool.pictures.insert(key,id)
             w.app.tool.turn += 1; l.wall_painted = true
         }
         .Model { seq, mesh } => { if seq == w.app.tool.look_seq { l.model(mut w,seq,move mesh) }; w.changed() }

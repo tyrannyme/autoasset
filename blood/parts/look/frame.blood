@@ -146,7 +146,7 @@ fn bar(mut v: ui.View<Do>, k: Look, b: Bar) {
         v.row("name",ui.Box { w: .Fill, h: .Fixed(43.0), align: .Center, justify: .Center, gap: 8.0, pad: ui.Insets.xy(12.0,0.0) }) { mut v =>
             if b.before != 0 { let c = k.command(b.before); icon_button(mut v,k,"before",c.icon,does(k,b.before),28.0,26.0,auto.look.size.ICON,ground) }
             words(mut v,"n",b.name,auto.look.type.BAR,T)
-            if b.detail.len() > 0 { words(mut v,"d",b.detail,auto.look.type.NAME,soft) }
+            if b.detail.len() > 0 { if b.opens != 0 { link(mut v,k,"d",b.detail,auto.look.type.NAME,does(k,b.opens),soft) } else { words(mut v,"d",b.detail,auto.look.type.NAME,soft) } }
             if b.after != 0 { let c = k.command(b.after); icon_button(mut v,k,"after",c.icon,does(k,b.after),28.0,26.0,auto.look.size.ICON,ground) }
         }
         if b.news.len() > 0 {
@@ -314,7 +314,7 @@ fn find<T: Tool>(mut v: ui.View<Do>, k: Look, t: T, room: f32) {
     let tall = std.num.min<f32>(H,std.num.min<f32>(auto.look.size.FIND_TALL,k.h-44.0-16.0)-42.0)
     at(mut v,"find at",std.f32.round((room-W)*0.5)-1.0,44.0+8.0-1.0) { mut v =>
         floats(mut v,"find",.Fixed(W),.Fixed(42.0+tall),auto.look.corner.FLOAT,auto.look.color.rim(),ground,auto.look.shade.FLOAT) { mut v =>
-            search_box(mut v,k,"look",if t.bar(k).things.len() > 0 { "Search commands and ${std.text.ascii_lower_str(t.bar(k).things)}" } else { "Search commands" },k.text,W-16.0,8.0,|move s| Do.Base { act: .Find { text: s } })
+            search_box(mut v,k,"look",0,if t.bar(k).things.len() > 0 { "Search commands and ${std.text.ascii_lower_str(t.bar(k).things)}" } else { "Search commands" },k.text,W-16.0,8.0,|move s| Do.Base { act: .Find { text: s } })
             v.scroll("list",ui.Box { h: .Fixed(tall) }) { mut v =>
                 let row: u64 = 0
                 for j in 0..all.len() {
@@ -361,19 +361,20 @@ fn found_row(mut v: ui.View<Do>, k: Look, row: u64, h: f32, off: bool, body: |mu
     })
 }
 /// A field you search with. `send` makes the message from the words.
-fn search_box(mut v: ui.View<Do>, k: Look, key: str, hint: str, text: str, w: f32, margin: f32, send: |move str| -> Do) {
+fn search_box(mut v: ui.View<Do>, k: Look, key: str, id: u32, hint: str, text: str, w: f32, margin: f32, send: |move str| -> Do) {
     v.row("$key at",ui.Box { w: .Fixed(w+margin*2.0), h: .Fixed(auto.look.size.FIELD+margin*2.0), pad: ui.Insets.all(margin) }) { mut v =>
         let me = v.scope_id().child("box").child(key)
         let st = v.style(ui.Style { bg: .Some(auto.look.color.field()), radius: auto.look.corner.TOOL, border_w: 1.0, border: .Some(if k.focus == me { auto.look.color.soft() } else { auto.look.color.line() }) })
         v.row("box",ui.Box { w: .Fixed(w), h: .Fixed(auto.look.size.FIELD), align: .Center, gap: 8.0, style: st, pad: ui.Insets.xy(7.0,0.0) }) { mut v =>
             icon(mut v,"i",auto.look.icon.SEARCH,auto.look.size.ICON_ROW,auto.look.color.soft())
-            typed(mut v,key,hint,text,w-36.0,26.0,auto.look.type.BODY,send)
+            typed(mut v,k,key,id,hint,text,w-36.0,26.0,auto.look.type.BODY,send)
         }
     }
 }
-/// The words of a field, without its box.
-fn typed(mut v: ui.View<Do>, key: str, hint: str, text: str, w: f32, h: f32, t: auto.look.type.Type, send: |move str| -> Do) {
+/// The words of a field, without its box. Enter sends Do.Enter with `id`, unless that is 0.
+fn typed(mut v: ui.View<Do>, k: Look, key: str, id: u32, hint: str, text: str, w: f32, h: f32, t: auto.look.type.Type, send: |move str| -> Do) {
     let c = auto.look.color.text()
     let st = v.style(ui.Style { font: font(t), color: .Some(if text.len() == 0 { auto.look.color.dim() } else { c }), caret_ink: .Some(c), focus_for: ui.key("no ring"), bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
     v.field(key,hint,text,ui.FieldSpec { w: .Fixed(w), h: .Fixed(h), style: st },|move s| send(move s))
+    if id != 0 && k.focus == v.scope_id().child(key) { v.key(.Enter,ui.Mods {},Do.Enter { id }) }
 }
