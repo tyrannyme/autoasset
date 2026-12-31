@@ -22,6 +22,7 @@ pub struct Opened<T> {
     rests: bool = false                      // once round without them: the tool sees where things stand now
     later: Vec<(Want,u32)> = []              // lists to scroll once they are drawn
     aim: Option<Aim> = .None
+    opening: ui.Id = ui.NO_KEY       // a first letter is opening an ask in the next picture
     menu_drag: bool = false
     coast_stopped: bool = false
     swallow_up: bool = false         // the down finished a modal operation
@@ -251,6 +252,7 @@ fn Opened.sub<T: Tool>(mut o: Opened<T>, level: u64, n: u64, first: bool) {
 // The base's own share of what comes in. True: it is used up.
 fn Opened.before<T: Tool>(mut o: Opened<T>, ev: ui.engine.HostEvent) -> bool needs { ui.WindowHost, auto.desktop.Desktop } {
     let kind = ev.kind
+    if kind == ui.engine.EV_DOWN || kind == ui.engine.EV_BLUR { o.opening = ui.NO_KEY }
     if kind == ui.engine.EV_KEY || kind == ui.engine.EV_TEXT { o.app.look.keys = true; o.aim = .None }
     if kind == ui.engine.EV_DOWN || kind == ui.engine.EV_SCROLL || kind == ui.engine.EV_BLUR { o.app.look.keys = false; o.aim = .None }
     if kind == ui.engine.EV_MOVE && (ev.a.to_f32()/16.0 != o.x || ev.b.to_f32()/16.0 != o.y) { o.app.look.keys = false }
@@ -429,6 +431,15 @@ fn Opened.key<T: Tool>(mut o: Opened<T>, key: ui.KeyIn, mods: ui.Mods) -> bool n
         if key is .Escape { run(mut o.app,asks); o.app.look.commands = commands(o.app.tool); o.fresh = true; return true }
         return !(key is .Tab || key is .Enter || key is .Space || field || writing)
     }
+    // An ask may start as a spacer. Keep a burst of text together until
+    // its editor can take focus, even when a letter is a command key.
+    if !o.opening.is_none() {
+        if o.opening == bar.types && !mods.cmd && !mods.ctrl && !mods.opt && !writing && !field {
+            if key is .Char { ch } { o.put_letter(bar.types_in,ch); return true }
+            if key is .Space { o.put_letter(bar.types_in,32); return true }
+        }
+        o.opening = ui.NO_KEY
+    }
     if key is .Escape {
         o.fresh = true
         if field && !writing { o.app.look.asked = .Some(ui.NO_KEY); return true }
@@ -454,16 +465,22 @@ fn Opened.key<T: Tool>(mut o: Opened<T>, key: ui.KeyIn, mods: ui.Mods) -> bool n
         o.app.look.commands = commands(o.app.tool); o.fresh = true
         return true
     }
-    // Let the field handle the original character once, with its usual editing rules.
     if key is .Char { ch } && !chord && !mods.opt && !bar.types.is_none() && o.scene.rect_of(bar.types) is .Some(_) {
-        on(mut o.app,.Write { id: bar.types_in, text: "" })
+        // Only the focused field has a route. Giving it focus selects the old
+        // search, so the original event can replace it in one edit.
         o.app.look.focus_on(bar.types)
         o.settle()
-        // A box such as `ask` hears only from its next picture on, so it gets the letter here. Only what has the
-        // keyboard has a route, so this can't be asked before.
-        if o.scene.field_route(bar.types) is .None { let one = ""; std.text.push_scalar(mut one,ch); on(mut o.app,.Edit { id: bar.types_in, edit: .Put { text: one } }); o.fresh = true; return true }
+        if o.scene.field_route(bar.types) is .None {
+            if o.scene.focused() != bar.types { o.opening = bar.types }
+            o.put_letter(bar.types_in,ch); return true
+        }
     }
     false
+}
+fn Opened.put_letter<T: Tool>(mut o: Opened<T>, id: u32, ch: u32) {
+    let one = ""; std.text.push_scalar(mut one,ch)
+    on(mut o.app,.Edit { id, edit: .Put { text: one } })
+    o.fresh = true
 }
 fn Opened.send<T: Tool>(mut o: Opened<T>, ev: ui.engine.HostEvent) needs { ui.WindowHost, auto.desktop.Desktop } {
     if ev.t_ns > o.app.look.now { o.app.look.now = ev.t_ns }
@@ -650,6 +667,12 @@ pub fn Opened.show<T: Tool>(mut o: Opened<T>) needs { ui.WindowHost, auto.deskto
     }
     let all = std.mem.replace(mut o.later,[])
     for (q,n) in all { let id = match q.clone() { .Top { id, y: _ } => id, .See { id, y: _, h: _ } => id, _ => ui.NO_KEY }; if o.scene.scroll_range_of(id) is .Some(_) { o.app.look.want.push(q.clone()) } else if n < 3 { o.later.push((q.clone(),n+1)) }; o.fresh = true }
+    if !o.opening.is_none() {
+        let id = o.opening; o.opening = ui.NO_KEY
+        if id == o.app.look.given && o.app.look.asked is .None && o.scene.rect_of(id) is .Some(_) {
+            o.app.look.focus_on(id); o.settle()
+        }
+    }
     o.learns(); o.look_at_scrolls(); o.focus_at()
 }
 /// The tool's own icons, made with icons/icons.py for face 20. Call it once, before the first picture.

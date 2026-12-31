@@ -340,11 +340,12 @@ fn plain_text(b: [u8]) -> str {
 /// Shows a file in the computer's own window of files. A script has no window (`host` is 0), and opens none.
 fn reveal(host: u64, path: str, got: std.sync.Channel<Got>) needs { std.sys.Process, std.sys.Fs } {
     if host == 0 { return }
-    let there = try { let _ = std.sys.Fs.lstat(path)?; path != "" } catch { _ => false }
-    if !there { let _ = got.send(.Trouble { why: "The folder isn’t there now. Is a drive missing?" }); return }
     let win = std.os.target() is .Windows
+    // Windows keeps a folder as \\?\C:\…, and there a / isn't a way into the next folder
+    let there = try { let _ = std.sys.Fs.lstat(if win { path.replace("/","\\") } else { path.clone() })?; path != "" } catch { _ => false }
+    if !there { let _ = got.send(.Trouble { why: "The folder isn’t there now. Is a drive missing?" }); return }
     let cmd = std.sys.command(if win { "explorer.exe" } else if std.os.macos() { "/usr/bin/open" } else { "dbus-send" })
-    cmd.args = if win { ["/select,${autoasset.native(path).replace("/","\\")}"] } else if std.os.macos() { ["-R","--",path.clone()] } else { ["--session","--dest=org.freedesktop.FileManager1","--type=method_call","/org/freedesktop/FileManager1","org.freedesktop.FileManager1.ShowItems","array:string:file://${escaped(path)}","string:"] }
+    cmd.args = if win { ["/select,",autoasset.native(path).replace("/","\\")] } else if std.os.macos() { ["-R","--",path.clone()] } else { ["--session","--dest=org.freedesktop.FileManager1","--type=method_call","/org/freedesktop/FileManager1","org.freedesktop.FileManager1.ShowItems","array:string:file://${escaped(path)}","string:"] }
     // Explorer says 1 also when it worked
     let done = try { let _ = std.sys.Process.run(cmd)?; true } catch { _ => false }; if !win && !done { let _ = got.send(.Trouble { why: "Your file manager can’t be opened. The folder is $path." }) }
 }

@@ -106,11 +106,12 @@ static WAVEHDR *buffers;
 static size_t prepared, completed;
 // Keep each buffer well below waveOut's DWORD byte count and frame counter.
 #define BLOCK_FRAMES (1u << 24)
-// waveOut cannot change an already queued loop. For faded playback keep
-// three short buffers in flight and give the release its own last block.
+// waveOut can return completed blocks in batches about 30 ms apart.
+// Queue 60 ms through 192 kHz, independent of the 5 ms release envelope.
+enum { AHEAD = 6, MAX_FRAMES = 1920 };
 static HANDLE ready, worker;
 static atomic_int done, quit;
-static short blocks[3][480 * 2];
+static short blocks[AHEAD][MAX_FRAMES * 2];
 static size_t quantum;
 static int send_block(size_t i) {
   WAVEHDR *b = buffers + i;
@@ -178,14 +179,14 @@ static int start(uint32_t rate) {
     return 0;
   device = h;
   size_t count = 1 + (length - 1) / BLOCK_FRAMES;
-  buffers = calloc(ramp ? 3 : count, sizeof(WAVEHDR));
+  buffers = calloc(ramp ? AHEAD : count, sizeof(WAVEHDR));
   if (!buffers || waveOutPause(device))
     return 0;
   if (ramp) {
     atomic_store(&done, 0);
     atomic_store(&quit, 0);
-    quantum = ramp < 480 ? ramp : 480;
-    for (size_t i = 0; i < 3 && submitted < end; i++) {
+    quantum = rate / 100 < MAX_FRAMES ? rate / 100 : MAX_FRAMES;
+    for (size_t i = 0; i < AHEAD && submitted < end; i++) {
       WAVEHDR *b = buffers + i;
       b->lpData = (char *)blocks[i];
       b->dwBufferLength = (DWORD)(quantum * stride);

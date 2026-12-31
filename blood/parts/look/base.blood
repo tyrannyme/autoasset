@@ -135,7 +135,7 @@ pub struct Bar {
     pub show: u32 = 0
     pub things: str = ""             // what the search finds beside commands: "Models"
     pub types: ui.Id = ui.NO_KEY     // unclaimed typing starts a new search in this field
-    pub types_in: u32 = 0            // its Do.Write id
+    pub types_in: u32 = 0            // its Do.Write or Do.Edit id
     pub asks: u32 = 0                // a dialog is open, and this command closes it
     pub done: f32 = 0.0              // a line under the bar while something loads, 0 to 1
 }
