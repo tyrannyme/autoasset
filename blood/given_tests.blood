@@ -1,0 +1,22 @@
+namespace autoasset
+
+test "a drop is sorted: new folders, the folder single files are in, and what the library has" {
+    provide { Sqlite,std.sys.MemFs() } {
+        for d in ["/own/kits/in","/new/a/deep","/new/b","/loose","/cut/part"] { std.sys.Fs.make_dir_all(d)? }
+        for f in ["/loose/one.zip","/loose/two.png","/new/a/x.png","/own/kits/k.zip"] { std.sys.Fs.write(f,[1u8])? }
+        let db=Db.open(":memory:")?
+        defer { db.close() }
+        db.exec(SCHEMA)?
+        db.exec(r#"INSERT INTO sources(id,path,exclude,added_at) VALUES(1,'/own','[]',1),(2,'/cut','["part"]',1)"#)?
+        let g=given(mut db,["/new/b","/new/a/deep","/new/a","/new/b","/own/kits","/own/kits/k.zip","/new/a/x.png","/nowhere","/cut/part","/cut"])?
+        assert g.folders==["/new/b","/new/a","/cut/part"]
+        assert g.known==["/own/kits","/own/kits/k.zip","/cut"] && g.lost==["/nowhere"] && g.around.is_empty()
+        let two=given(mut db,["/loose/one.zip","/new/b","/loose/two.png"])?
+        assert two.around==["/loose"] && two.files==2 && two.folders==["/new/b"]
+    }
+}
+test "one folder lies in another on every computer, and a name that only begins alike doesn't" {
+    assert inside("C:\\Kits\\Trees","C:\\Kits") && inside("/a/b","/") && inside("/a","/a/") && !inside("/kits2","/kits")
+    assert parent("/a.zip")=="/" && parent("C:\\a.zip")=="C:\\" && parent("/a/b.zip")=="/a"
+    assert outermost(["/a","/a","/a/b"])==["/a"]
+}

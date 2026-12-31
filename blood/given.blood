@@ -1,0 +1,61 @@
+namespace autoasset
+
+/// What someone dropped on the window or chose, sorted for the library.
+/// `folders` are new to it. Of single files only the folder they are in can join: `around`.
+pub struct Given { folders: Vec<str> = [], around: Vec<str> = [], files: u64 = 0, known: Vec<str> = [], lost: Vec<str> = [] }
+
+/// `path` is `folder`, or lies in it.
+pub fn inside(path: str, folder: str) -> bool {
+    let p=path.replace("\\","/")
+    let f=folder.replace("\\","/")
+    while f.ends_with("/") { f=f[0..f.len()-1].clone() }
+    p==f || p.starts_with("$f/")
+}
+/// The folder a path is in.
+fn parent(path: str) -> str {
+    let q=path.replace("\\","/")
+    let at=q.rfind("/") ?? return path.clone()
+    // the root of a disk keeps its slash
+    if at==0 || (at>0 && q.byte(at-1)==58) { path[0..at+1].clone() } else { path[0..at].clone() }
+}
+/// Each folder once, and none that lies in another one: its packs would be there twice.
+pub fn outermost(all: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..all.len() {
+        let covered=false
+        for j in 0..all.len() { if i!=j && inside(all[i],all[j]) && (j<i || !inside(all[j],all[i])) { covered=true } }
+        if !covered { out.push(all[i].clone()) }
+    }
+    out
+}
+/// Reads only which of them are folders.
+pub fn given(mut db: Db,paths: Vec<str>) -> Given needs { Sqlite,std.sys.Fs } fails { Failed } {
+    let there: Vec<(str,bool)> = []
+    let q=db.query("SELECT path,exclude='[]' FROM sources",[])?
+    while q.step()? { there.push((q.get_text(0),q.get_int(1)==1)) }
+    q.done()
+    let g=Given {}
+    let around: Vec<str> = []
+    for x in paths {
+        let (path,folder)=try {
+            let full=std.sys.Fs.resolve(x)?
+            (canonical(full),std.sys.Fs.stat(full)?.kind is .Dir)
+        } catch { _ => ("",false) }
+        if path=="" { g.lost.push(x.clone()); continue }
+        let place=if folder { path } else { parent(path) }
+        let known=false
+        // in a folder with parts left out, this may be such a part
+        for (s,whole) in there { if inside(s,place) && inside(place,s) || whole && inside(place,s) { known=true } }
+        if known { g.known.push(path.clone()); continue }
+        if folder { g.folders.push(place) } else { g.files+=1; around.push(place) }
+    }
+    g.folders=outermost(g.folders)
+    let left: Vec<str> = []
+    for a in outermost(around) {
+        let covered=false
+        for f in g.folders { if inside(a,f) { covered=true } }
+        if !covered { left.push(a.clone()) }
+    }
+    g.around=left
+    g
+}

@@ -108,7 +108,8 @@ struct Live {
     began_at: f64 = 0.0
     rounds: bool = false             // it goes round and round
     moment: bool = false             // a moment sounds, under a needle that is pulled
-    dropped: Vec<u8> = []
+    over: i32 = -1                   // how many files are held over the window
+    sent: bool = false               // they are its own, on their way out
     copy_from: u64 = 0
     busy: u64 = 0                    // someone does something, until this time
     step: u64 = 0
@@ -142,7 +143,7 @@ fn less(mut n: u64) { if n > 0 { n -= 1 } }
 fn Live.hear(mut l: Live, mut w: auto.look.Opened<Auto>, move g: Got) needs { ui.WindowHost, auto.stage.Card, auto.look.Fonts } {
     match g {
         .Skipped | .Packs { all: _, sources: _, things: _ } | .Found { seq: _, packs: _, all: _, total: _ } | .Counted { seq: _, counts: _ } | .Looked { seq: _, all: _ } | .Detail { id: _, value: _ } => less(mut l.asked)
-        .Added { why: _ } | .Removed { path: _, why: _ } => less(mut l.chored)
+        .Added { why: _, .. } | .Loose { files: _, .. } | .Removed { why: _, .. } => less(mut l.chored)
         .Scanned { why: _, gone: _ } => { less(mut l.chored); less(mut l.scans) }
         .Trouble { why: _ } => { l.asked = 0 }
         .Brought { why, .. } => { if why != "" { l.asked = 0; l.worked = 0 } }
@@ -269,11 +270,15 @@ fn Live.round(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channel
     // the search has the keyboard now, with all that was typed marked: the next letter goes behind it
     if w.app.tool.starts && w.app.look.has_focus(strip_id()) { w.app.tool.starts = false; let n = w.app.tool.words.len().to_u32(); let _ = w.scene.eph.caret_to(strip_id(),n); w.changed() }
     if !l.off {
-        if l.dropped.len() == 0 { l.dropped = Vec.filled(8192,0u8) }
-        if auto.desktop.receive(w.sh,mut l.dropped) is .Some(path) { let q = w.app.look.clone(); let _ = q; if !path.replace("\\","/").starts_with("${w.app.tool.home}/drag/") { w.app.tool.given(mut w.app.look,path) }; w.changed() }
+        // what this window drags out itself can come back over it, and is no news
+        let paths: Vec<str> = []; let all = auto.desktop.receive_many(w.sh); for p in all { if !autoasset.inside(p,"${w.app.tool.home}/drag") { paths.push(p.clone()) } }
+        if all.len() > 0 && l.over >= 0 { w.app.look.hush() }; if paths.len() > 0 { w.app.tool.given(mut w.app.look,paths) }; if all.len() > 0 { w.changed() }
+        let over = if auto.desktop.file_over(w.sh) { if l.sent { 0-1 } else { auto.desktop.files_over(w.sh) } } else { if w.app.look.x >= 0.0 { l.sent = false }; 0-1 }
+        if over >= 0 { if over != l.over || w.app.look.told is .None { let s = w.app.tool.hint(over.to_u64()); w.app.look.tell(s,"",0); w.changed() } } else if l.over >= 0 && all.len() == 0 { w.app.look.hush(); w.changed() }
+        l.over = over
         let q = w.app.look.clone()
         if w.app.tool.out.len() > 0 && !q.held { w.app.tool.out.clear() }
-        if w.app.tool.out.len() > 0 && (q.x < 0.0 || q.y < 0.0 || q.x >= q.w || q.y >= q.h) { let paths = std.mem.replace(mut w.app.tool.out,[]); let _ = w.app.look.drop(); if auto.desktop.send_many(w.sh,paths) { w.app.look.held = false }; w.changed() }
+        if w.app.tool.out.len() > 0 && (q.x < 0.0 || q.y < 0.0 || q.x >= q.w || q.y >= q.h) { let paths = std.mem.replace(mut w.app.tool.out,[]); let _ = w.app.look.drop(); if auto.desktop.send_many(w.sh,paths) { l.sent = true; w.app.look.held = false }; w.changed() }
     }
     l.save(mut w.app.tool,k.now); if w.app.tool.dirty { w.app.look.again(320) }
     l.send(mut w,asks,jobs,chores)

@@ -80,7 +80,17 @@ enum Job {
     /// A readme or a license, to be read here.
     Read { pack: str, path: str, title: str }
 }
-enum Chore { Add { path: str }, Scan, Remove { id: i64, path: str } }
+/// A folder of the library, with what is left out of it.
+struct Taken { path: str, exclude: Vec<str> = [] }
+/// Whether someone asks for the first time, or goes a step back or on.
+@derive(Copy) enum Asked { New, Undo, Redo }
+enum Chore {
+    /// What was dropped or chosen: files too.
+    Give { paths: Vec<str> }
+    Add { folders: Vec<Taken>, way: Asked }
+    Scan
+    Remove { paths: Vec<str>, way: Asked }
+}
 enum Got {
     Packs { all: Vec<PackRow>, sources: Vec<Source>, things: u64 }
     /// A search that a later one overtook.
@@ -108,8 +118,12 @@ enum Got {
     Uncopied { what: str, taken: u64, kept: u64 }
     Staged { to: str, paths: Vec<str> }
     Text { title: str, text: str }
-    Added { why: str }
-    Removed { path: str, why: str }
+    /// `folders` are in now. `left` aren't, because of `why`. `known` were there before.
+    Added { folders: Vec<Taken>, known: Vec<str>, left: Vec<Taken>, way: Asked, why: str }
+    /// There were single files: nothing is added yet, the folders they are in are asked about.
+    Loose { folders: Vec<str>, around: Vec<str>, files: u64 }
+    /// `rest`: how many folders the library still has.
+    Removed { folders: Vec<Taken>, left: Vec<str>, way: Asked, why: str, rest: u64 }
     /// `gone`: folders that aren't there now, as when a drive is missing.
     Scanned { why: str, gone: Vec<str> }
     /// Something can't be read or written: it stays until someone has read it.
@@ -252,6 +266,45 @@ fn desk(home: str, host: u64, gate: std.sync.Atomic<u64>, asks: std.sync.Channel
 }
 
 // ---- folders into the catalog
+fn gives(home: str, paths: Vec<str>, signal: autoasset.Progress) -> Got needs { std.sys.Process, autoasset.Digest, autoasset.Sqlite, auto.formats.Reader, std.tasks.Tasks, std.sys.Clock, std.sys.Fs } {
+    let all: Vec<Taken> = []; for p in paths { all.push(Taken { path: p.clone() }) }
+    let g = try { let db = autoasset.catalog(home,false)?; defer { db.close() }; autoasset.given(mut db,paths)? } catch { autoasset.Failed { message, .. } => return .Added { folders: [], known: [], left: all, way: .New, why: message } }
+    if g.around.len() > 0 { return .Loose { folders: g.folders, around: g.around, files: g.files } }
+    let new: Vec<Taken> = []; for p in g.folders { new.push(Taken { path: p.clone() }) }
+    match move adds(home,new,.New,signal) {
+        .Added { folders, known: _, left, way, why } => {
+            for p in g.lost { left.push(Taken { path: p.clone() }); if why == "" { why = "it isn’t there" } }
+            .Added { folders, known: g.known, left, way, why }
+        }
+        x => x
+    }
+}
+/// One after the other: one that fails keeps none of the others out.
+fn adds(home: str, folders: Vec<Taken>, way: Asked, signal: autoasset.Progress) -> Got needs { std.sys.Process, autoasset.Digest, autoasset.Sqlite, auto.formats.Reader, std.tasks.Tasks, std.sys.Clock, std.sys.Fs } {
+    let new: Vec<Taken> = []; let known: Vec<str> = []; let left: Vec<Taken> = []; let because = ""
+    let db = try { autoasset.catalog(home,false)? } catch { autoasset.Failed { message, .. } => return .Added { folders: [], known, left: folders.clone(), way, why: message } }; defer { db.close() }
+    for f in folders {
+        try {
+            // one that is there keeps what is left out of it
+            if db.number("SELECT count(*) FROM sources WHERE path=?",[.Text(f.path.clone())])? > 0 { known.push(f.path.clone()); continue }
+            let v = parsed(autoasset.dispatch(mut db,home,autoasset.Request { cmd: "add", args: [f.path.clone()], exclude: f.exclude.clone() },signal)?); new.push(Taken { path: text_of(v,"path"), exclude: f.exclude.clone() })
+        } catch { autoasset.Failed { message, .. } => { left.push(f.clone()); because = message } }
+    }
+    .Added { folders: new, known, left, way, why: because }
+}
+fn removes(home: str, paths: Vec<str>, way: Asked, signal: autoasset.Progress) -> Got needs { std.sys.Process, autoasset.Digest, autoasset.Sqlite, auto.formats.Reader, std.tasks.Tasks, std.sys.Clock, std.sys.Fs } {
+    let gone: Vec<Taken> = []; let left: Vec<str> = []; let because = ""; let rest = 0u64
+    let db = try { autoasset.catalog(home,false)? } catch { autoasset.Failed { message, .. } => return .Removed { folders: [], left: paths.clone(), way, why: message, rest } }; defer { db.close() }
+    for p in paths {
+        try {
+            let id = db.number("SELECT coalesce((SELECT id FROM sources WHERE path=?),0)",[.Text(p.clone())])?; if id == 0 { continue }
+            let out: Vec<str> = std.json.decode(db.first("SELECT exclude FROM sources WHERE id=?",[.Int(id)])?) ?? []
+            let _ = autoasset.dispatch(mut db,home,autoasset.Request { cmd: "remove", args: ["$id"] },signal)?; gone.push(Taken { path: p.clone(), exclude: out })
+        } catch { autoasset.Failed { message, .. } => { left.push(p.clone()); because = message } }
+    }
+    rest = try { db.number("SELECT count(*) FROM sources",[])?.to_u64() } catch { _ => 0u64 }
+    .Removed { folders: gone, left, way, why: because, rest }
+}
 fn reader(home: str, host: u64, gate: std.sync.Atomic<u64>, signal: autoasset.Progress, closing: std.sync.Atomic<bool>, chores: std.sync.Channel<Chore>, got: std.sync.Channel<Got>)
     needs { std.sys.Process, autoasset.Digest, autoasset.Sqlite, auto.formats.Reader, std.tasks.Tasks, std.sys.Clock, std.sys.Fs, Wake } {
     if !through(gate) { return }
@@ -260,13 +313,20 @@ fn reader(home: str, host: u64, gate: std.sync.Atomic<u64>, signal: autoasset.Pr
         // one token serves scan after scan, so it is set back first; closing says it may not begin
         signal.stop.store(false,.SeqCst); if closing.load(.SeqCst) { return }
         signal.files_total.store(0,.Relaxed); signal.files_done.store(0,.Relaxed); signal.bytes_total.store(0,.Relaxed); signal.bytes_done.store(0,.Relaxed); signal.packs_total.store(0,.Relaxed); signal.packs_done.store(0,.Relaxed); signal.errors.store(0,.Relaxed)
-        let r = match c.clone() { .Add { path } => autoasset.Request { cmd: "add", args: [path] }, .Scan => autoasset.Request { cmd: "scan" }, .Remove { id, path: _ } => autoasset.Request { cmd: "remove", args: ["$id"] } }
-        let gone: Vec<str> = []
-        let why = try {
-            let db = autoasset.catalog(home,false)?; defer { db.close() }; let v = parsed(autoasset.dispatch(mut db,home,r,signal)?)
-            for x in rows_of(v,"scans") { let w = x.get("walk") ?? .Null; if count_of(w,"files_seen") == 0 && count_of(w,"unreadable") > 0 { gone.push(text_of(x,"source")) } }; ""
-        } catch { autoasset.Failed { message, .. } => message }
-        signal.set("idle"); let _ = got.send(match c { .Add { path: _ } => .Added { why }, .Scan => .Scanned { why, gone }, .Remove { id: _, path } => .Removed { path, why } }); Wake.wake(host)
+        let g = match c {
+            .Give { paths } => gives(home,paths,signal)
+            .Add { folders, way } => adds(home,folders,way,signal)
+            .Remove { paths, way } => removes(home,paths,way,signal)
+            .Scan => {
+                let gone: Vec<str> = []
+                let why = try {
+                    let db = autoasset.catalog(home,false)?; defer { db.close() }; let v = parsed(autoasset.dispatch(mut db,home,autoasset.Request { cmd: "scan" },signal)?)
+                    for x in rows_of(v,"scans") { let w = x.get("walk") ?? .Null; if count_of(w,"files_seen") == 0 && count_of(w,"unreadable") > 0 { gone.push(text_of(x,"source")) } }; ""
+                } catch { autoasset.Failed { message, .. } => message }
+                Got.Scanned { why, gone }
+            }
+        }
+        signal.set("idle"); let _ = got.send(move g); Wake.wake(host)
     }
 }
 

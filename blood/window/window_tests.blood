@@ -245,3 +245,26 @@ test "names in every script fit what was typed, and are cut between letters" {
     assert fit("Αρχαίος Ναός","αρχαιος ναος") == 0 && fit("城の塔","塔") == 2
     assert clipped("👩‍🚀👩‍🚀👩‍🚀👩‍🚀",3) == "👩‍🚀👩‍🚀…" && clipped("👩‍🚀👩‍🚀",2) == "👩‍🚀👩‍🚀" && clipped("Barrel of oil",7) == "Barrel…"
 }
+fn three() -> Vec<Taken> { [Taken { path: "/a" }, Taken { path: "/b", exclude: ["old"] }, Taken { path: "/c" }] }
+fn asks_out(t: Auto, paths: Vec<str>) -> bool { if t.chores.len() == 0 { return false }; if t.chores[t.chores.len()-1] is .Remove { paths: p, way } { p == paths && way is .Undo } else { false } }
+test "folders dropped together are one step: undo takes all of them out, and redo brings them back as they were" {
+    let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; t.given(mut k,["/a","/b","/c"]); if t.chores[0] is .Give { paths } { assert paths.len() == 3 } else { assert false }
+    t.chores.clear(); t.take(mut k,.Added { folders: three(), known: [], left: [], way: .New, why: "" }); assert t.back.len() == 1 && t.chores.len() == 1; if k.news() is .Some(l) { assert l.text == "**3 folders** are in your library now." && l.id == UNDO } else { assert false }
+    t.take(mut k,.Scanned { why: "", gone: [] }); if k.news() is .Some(l) { assert l.id == UNDO }
+    t.unstep(mut k,true); assert asks_out(t,["/a","/b","/c"]) && t.back.is_empty(); t.take(mut k,.Removed { folders: three(), left: [], way: .Undo, why: "", rest: 0 }); assert t.forth.len() == 1 && t.back.is_empty()
+    if k.news() is .Some(l) { assert l.text == "Undone: adding 3 folders." }
+    t.unstep(mut k,false); if t.chores[t.chores.len()-1] is .Add { folders, way: _ } { assert folders.len() == 3 && folders[1].exclude == ["old"] } else { assert false }
+    t.take(mut k,.Added { folders: three(), known: [], left: [], way: .Redo, why: "" }); assert t.back.len() == 1 && t.forth.is_empty()
+}
+test "undo while a dropped folder is read stops that, and what couldn't be taken back is said and stays a step" {
+    let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; t.take(mut k,.Added { folders: three(), known: [], left: [], way: .New, why: "" }); t.scanning = true; t.unstep(mut k,true); assert t.stop && asks_out(t,["/a","/b","/c"])
+    t.take(mut k,.Scanned { why: "cancelled", gone: [] }); assert !t.stop; t.chores.clear()
+    t.take(mut k,.Removed { folders: [Taken { path: "/a" }], left: ["/b","/c"], way: .Undo, why: "the disk is full", rest: 3 }); assert t.chores.len() == 1 && t.trouble == "**/b** and 1 other folder can’t be taken out: the disk is full."
+    t.unstep(mut k,true); assert asks_out(t,["/b","/c"])
+}
+test "single files ask for the folder they are in, behind the box someone has open" {
+    let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; two_hang(mut t); t.run(mut k,NEW_LIST); t.take(mut k,.Loose { folders: ["/new"], around: ["/loose"], files: 2 }); t.take(mut k,.Loose { folders: [], around: ["/more"], files: 1 })
+    t.run(mut k,CANCEL); assert t.naming is .None && t.loose.len() == 2; t.run(mut k,ADD_AROUND); if t.chores[0] is .Give { paths } { assert paths == ["/new","/loose"] } else { assert false }
+    assert t.boxed(); t.run(mut k,CANCEL); assert !t.boxed() && t.chores.len() == 1
+    assert t.hint(0) == "Let go to add it to your library." && t.hint(3) == "Let go to add all 3 to your library."
+}

@@ -26,8 +26,8 @@ const WEEK: i64 = 604800
 enum Step {
     Copy { what: str, ids: Vec<str>, to: str, files: Vec<(str,u64)> }
     Lists { what: str, was: Vec<List>, now: Vec<List> }
-    /// A folder went out of the library.
-    Folder { path: str }
+    /// Folders came into the library together, or went out.
+    Folders { folders: Vec<Taken>, into: bool }
 }
 enum Shown {
     Waits
@@ -53,7 +53,7 @@ struct Where { what: u32, text: str = "", wrong: bool = false }
 /// Letters that were keys of an open thing, and how it was before them: they may begin a word.
 struct Typed { keys: str, at: u64, facts: bool, lines: bool }
 const RUN: u64 = 700000000               // so soon after the last one a letter belongs to the same word
-const BROWSE: u32 = 134
+const BROWSE: u32 = 134; const ADD_AROUND: u32 = 135; const ONLY_FOLDERS: u32 = 136
 /// A wall as it was before a pack on it was opened.
 struct Came { words: str = "", kind: Option<Kind> = .None, order: Order = .Usual, id: str = "", stood: Stood = Stood {} }
 /// How far a wall was scrolled, and its shape then: in another shape the same place shows something else.
@@ -153,7 +153,9 @@ struct Auto {
     unsaid_path: str = ""
     back: Vec<Step> = []
     forth: Vec<Step> = []
-    again_out: str = ""                   // a folder that redo takes out: the steps after it stay
+    added: str = ""                       // folders that just came in, for when they are read
+    cut_short: bool = false               // undo stopped the reading of a folder: the others are read again
+    loose: Vec<Loose> = []                // single files were dropped: may the folder they are in join?
     // for the threads
     asks: Vec<Ask> = []
     jobs: Vec<Job> = []
@@ -636,7 +638,12 @@ fn Auto.put_in(mut t: Auto, mut k: auto.look.Look, n: u64, l: Vec<Item>) {
     t.change_lists("adding $what",all); k.tell("$what added to $name.","Undo",UNDO)
 }
 /// What a step did, as in "Undone: copying Barrel."
-fn said(s: Step) -> str { match s { .Copy { what, .. } => what.clone(), .Lists { what, .. } => what.clone(), .Folder { path } => "taking out ${short(path)}" } }
+fn said(s: Step) -> str { match s { .Copy { what, .. } => what.clone(), .Lists { what, .. } => what.clone(), .Folders { folders, into } => "${if into { "adding" } else { "taking out" }} ${these(folders)}" } }
+struct Loose { folders: Vec<str>, around: Vec<str>, files: u64 }
+/// "harbor", or "3 folders".
+fn these(l: Vec<Taken>) -> str { if l.len() == 1 { short(l[0].path) } else { many(l.len(),"folder","folders") } }
+fn paths_of(l: Vec<Taken>) -> Vec<str> { let out: Vec<str> = []; for x in l { out.push(x.path.clone()) }; out }
+fn left_line(l: Vec<str>, of: str, why: str) -> str { "**${short(l[0])}**${if l.len() > 1 { " and ${many(l.len()-1,"other folder","other folders")}" } else { "" }} can’t be $of: $why." }
 /// The step that copied the one thing in view, if this window made it.
 fn Auto.its_copy(t: Auto) -> Option<u64> {
     let l = t.meant(); if l.len() != 1 { return .None }
@@ -649,8 +656,11 @@ fn Auto.unstep(mut t: Auto, mut k: auto.look.Look, backwards: bool, at: Option<u
     if backwards { t.back = rest; t.forth.push(s.clone()) } else { t.forth = rest }
     match s.clone() {
         .Lists { what, was, now } => { t.kept.shortlists = if backwards { was } else { now }; t.only_list = .None; t.dirty = true; if t.place == LISTS { t.hang() }; k.tell("${if backwards { "Undone" } else { "Redone" }}: $what.","",0); if !backwards { t.back.push(s) } }
-        // once a folder is out, that is a step again
-        .Folder { path } => if backwards { t.chores.push(.Add { path }) } else { for x in t.sources { if x.path == path { t.again_out = path.clone(); t.chores.push(.Remove { id: x.id, path: path.clone() }) } } }
+        // redone, it is a step again once it is done
+        .Folders { folders, into } => {
+            let way = if backwards { Asked.Undo } else { Asked.Redo }
+            if into != backwards { t.chores.push(.Add { folders, way }) } else { if t.scanning && into { t.stop = true; t.cut_short = true; t.added = "" }; t.chores.push(.Remove { paths: paths_of(folders), way }) }
+        }
         .Copy { what, ids, to, files } => if backwards { t.jobs.push(.Uncopy { what, files, to }) } else { t.copies(.Copy { seq: 1, what: what[8..].clone(), ids, to }) }
     }
 }
@@ -663,7 +673,7 @@ fn Auto.finish_path(mut t: Auto, mut k: auto.look.Look) {
     if p.len() > 1 && (p.starts_with("\"") && p.ends_with("\"") || p.starts_with("'") && p.ends_with("'")) { p = p[1..p.len()-1].clone() }
     if p.starts_with("file://") { p = p[7..].clone() }
     if !from_disk(p) { t.asking = .Some(Where { wrong: true, ..w.clone() }); return }
-    t.asking = .None; t.unsaid_path = ""; if what == ADD_FOLDER { t.chores.push(.Add { path: p }) } else if what == CHANGE { t.goes_to(p); k.hush() } else { let ids = t.copy_ids.clone(); let name = t.copy_what.clone(); t.take_over(mut k,name,ids,p) }
+    t.asking = .None; t.unsaid_path = ""; if what == ADD_FOLDER { t.chores.push(.Give { paths: [p] }) } else if what == CHANGE { t.goes_to(p); k.hush() } else { let ids = t.copy_ids.clone(); let name = t.copy_what.clone(); t.take_over(mut k,name,ids,p) }
 }
 /// The box closes without a yes. What was written in it is kept.
 fn Auto.lets_go(mut t: Auto) {
@@ -693,7 +703,17 @@ fn Auto.take(mut t: Auto, mut k: auto.look.Look, move g: Got) {
         .Looked { seq, all } => if seq == t.look_turn { t.look_turn = 0; t.look_got = all }
         .Counted { seq, counts } => if seq == t.seq { t.counts = counts }
         .Text { title, text } => { t.reading = .Some((title,text)); t.panel = true }
-        .Removed { path, why } => if why != "" { t.trouble = "That folder can’t be removed: $why." } else { t.back.push(.Folder { path: path.clone() }); if t.again_out == path { t.again_out = "" } else { t.forth.clear() }; t.asks.push(.Packs); k.tell("**${short(path)}** is out of your library. Its files stay.","Undo",UNDO) }
+        .Removed { folders, left, way, why, rest } => {
+            if way is .New { t.forth.clear() }
+            if folders.len() > 0 {
+                t.asks.push(.Packs); let one = folders.len() == 1; let s = these(folders); if !(way is .Undo) { t.back.push(.Folders { folders, into: false }) }
+                if way is .Undo { k.tell("Undone: adding $s.","",0) } else { k.tell("**$s** ${if one { "is" } else { "are" }} out of your library. ${if one { "Its" } else { "Their" }} files stay.","Undo",UNDO) }
+            } else if left.len() == 0 { k.tell("That is out of your library already.","",0) }
+            // what stayed can be tried again
+            if left.len() > 0 { t.trouble = left_line(left,"taken out",why); if way is .Undo { let l: Vec<Taken> = []; for p in left { l.push(Taken { path: p.clone() }) }; t.back.push(.Folders { folders: l, into: true }) } }
+            if t.cut_short { t.cut_short = false; if rest > 0 { t.chores.push(.Scan) } }
+        }
+        .Loose { folders, around, files } => t.loose.push(Loose { folders, around, files })
         .Detail { id, value } => if t.pack == id && !t.is_open() { t.about = value } else if t.other == id && !t.is_open() { t.about_two = value } else if t.open is .Some(o) { if o.thing.id == id { t.open = .Some(Opened { detail: value, ..o.clone() }) } }
         .NoPicture { key, soon } => { let _ = t.wanted.remove(key); t.none.insert(key.clone()); if soon { t.soon.insert(key) }; t.turn += 1 }
         .Shut { seq, why } => t.show_as(seq,.Shut { why })
@@ -707,13 +727,23 @@ fn Auto.take(mut t: Auto, mut k: auto.look.Look, move g: Got) {
         }
         .Weighed { big } => t.weighed(mut k,big)
         .Uncopied { what, taken, kept } => k.tell(if taken == 0 && kept > 0 { "${if kept == 1 { "The file was" } else { "The files were" }} changed since the copy, so ${if kept == 1 { "it stays" } else { "they stay" }}." } else if kept > 0 { "Undone: $what. ${many(taken,"file","files")} taken back, $kept changed since, so ${if kept == 1 { "it stays" } else { "they stay" }}." } else { "Undone: $what. ${many(taken,"file","files")} taken back." },"",0)
-        .Added { why } => { if why != "" { t.trouble = "That folder can’t be added: $why." } else { t.asks.push(.Packs); t.chores.push(.Scan) } }
+        .Added { folders, known, left, way, why } => {
+            if folders.len()+known.len() > 0 { t.asks.push(.Packs); t.chores.push(.Scan) }
+            if way is .New && folders.len() > 0 { t.forth.clear() }
+            if folders.len() > 0 {
+                let one = folders.len() == 1; let s = these(folders); if !(way is .Undo) { t.back.push(.Folders { folders, into: true }) }
+                if way is .Undo { k.tell("Undone: taking out $s.","",0) } else { t.added = "**$s** ${if one { "is" } else { "are" }} in your library now."; k.tell(t.added.clone(),"Undo",UNDO) }
+            } else if known.len() > 0 { k.tell(if known.len() == 1 { "**${short(known[0])}** is in your library already. Reading it again." } else { "These are in your library already. Reading them again." },"",0) }
+            if left.len() > 0 { t.trouble = left_line(paths_of(left),"added",why); if way is .Undo { t.back.push(.Folders { folders: left, into: false }) } }
+        }
         .Scanned { why, gone } => {
-            t.scanning = false; t.scan_line = ""; if t.scan_failed { t.scan_failed = false; k.settled() }
-            if why == "cancelled" { t.asks.push(.Packs); k.tell("Stopped. Your library is as it was.","",0); return }
+            t.scanning = false; t.stop = false; t.scan_line = ""; let added = std.mem.replace(mut t.added,"")
+            if t.scan_failed { t.scan_failed = false; k.settled() }
+            if why == "cancelled" { t.asks.push(.Packs); if t.cut_short { return }; k.tell("Stopped. Your library is as it was.","",0); return }
             t.unread = why != ""; if why != "" { t.scan_failed = true; t.trouble = "Your folders can’t be read: $why."; return }
             t.asks.push(.Packs)
             if gone.len() > 0 { t.scan_failed = true; t.trouble = "**${short(gone[0])}** ${if gone.len() > 1 { "and ${many(gone.len()-1,"other folder","other folders")} aren’t" } else { "isn’t" }} there now. Is a drive missing? Its packs stay in the list." }
+            else if added != "" { let last = false; if t.back.len() > 0 { last = t.back[t.back.len()-1] is .Folders { folders: _, into: true } }; k.tell(added,if last { "Undo" } else { "" },if last { UNDO } else { 0 }) }
             else { k.tell("Your library is up to date.","",0) }
             // what could not be shown may be there again
             if t.open is .Some(o) { if o.shown is .Shut { why: _ } { t.jobs.push(.Open { seq: t.look_seq, id: o.thing.id.clone(), kind: o.thing.kind }) } }
@@ -735,7 +765,7 @@ fn Auto.also_called(t: Auto, move l: Vec<str>) -> Vec<str> {
 impl auto.look.Tool for Auto {
     fn commands(t: Auto) -> Vec<auto.look.Command> { all_commands(t) }
     fn bar(t: Auto, k: auto.look.Look) -> auto.look.Bar {
-        let b = auto.look.Bar { things: "Things", mark: auto.look.icon.MARK_AUTOASSET, color: auto.look.color.tool("autoasset"), places: [LIBRARY,LISTS], home: HOME, undo: UNDO, redo: REDO, news: t.newer.calls(), show: UPDATES, asks: if t.newer.open && !(t.newer.state is .None) { LATER } else if t.naming is .Some(_) || t.asking is .Some(_) || t.sure is .Some(_) { CANCEL } else { 0 } }
+        let b = auto.look.Bar { things: "Things", mark: auto.look.icon.MARK_AUTOASSET, color: auto.look.color.tool("autoasset"), places: [LIBRARY,LISTS], home: HOME, undo: UNDO, redo: REDO, news: t.newer.calls(), show: UPDATES, asks: if t.newer.open && !(t.newer.state is .None) { LATER } else if t.boxed() { CANCEL } else { 0 } }
         if t.open is .Some(o) {
             b.name = o.thing.name.clone(); b.detail = short_name(o.thing.of); b.opens = TO_PACK; b.before = BEFORE; b.after = AFTER
             if o.shown is .Waits && k.now > o.since+300000000 { b.done = 0.4 }
@@ -768,6 +798,8 @@ impl auto.look.Tool for Auto {
             }
             return
         }
+        // what someone opened stands before what asks by itself
+        if t.naming is .Some(n) { t.ask_name(k,mut v,n); return }
         if t.sure is .Some(b) {
             auto.look.dialog(mut v,k,"Copy ${b.what}?",CANCEL) { mut v =>
                 auto.look.words(mut v,"much","${many(b.files,"file","files")}, ${weight(b.bytes)}, into ${short(b.to)}.",auto.look.type.BODY,auto.look.color.text())
@@ -776,11 +808,12 @@ impl auto.look.Tool for Auto {
             }
             return
         }
-        let .Some(n) = t.naming else { return }
-        auto.look.dialog(mut v,k,if n.of is .Some(_) { "Rename the list" } else { "New list" },CANCEL) { mut v =>
-            auto.look.words(mut v,"why","One for each game. Name it after the game.",auto.look.type.BODY,auto.look.color.soft())
-            auto.look.field(mut v,k,"name",NAMING,"Name",n.text,auto.look.size.DIALOG-32.0)
-            auto.look.dialog_foot(mut v,k,[("Cancel",auto.look.does(k,CANCEL)),(if n.of is .Some(_) { "Rename" } else { "Make it" },auto.look.Does { off: n.text.trim() == "", ..auto.look.does(k,NAMED) })])
+        if t.loose.len() == 0 { return }; let l = t.loose[0].clone(); let at = "${short(l.around[0])}${if l.around.len() > 1 { " and ${many(l.around.len()-1,"other folder","other folders")}" } else { "" }}"
+        auto.look.dialog(mut v,k,if l.files == 1 { "Add the folder it is in?" } else if l.around.len() == 1 { "Add the folder they are in?" } else { "Add the folders they are in?" },CANCEL) { mut v =>
+            auto.look.words(mut v,"where","${if l.files == 1 { "The file is" } else { "${many(l.files,"file","files")} are" }} in $at.",auto.look.type.BODY,auto.look.color.text())
+            auto.look.words(mut v,"why","Autoasset reads whole folders, not single files.",auto.look.type.BODY,auto.look.color.soft())
+            let foot: Vec<(str,auto.look.Does)> = [("Cancel",auto.look.does(k,CANCEL))]; if l.folders.len() > 0 { foot.push((if l.folders.len() == 1 { "Only the folder" } else { "Only the ${l.folders.len()} folders" },auto.look.does(k,ONLY_FOLDERS))) }
+            foot.push(("Add",auto.look.does(k,ADD_AROUND))); auto.look.dialog_foot(mut v,k,foot)
         }
     }
     fn on(mut t: Auto, mut k: auto.look.Look, move d: auto.look.Do) {
@@ -898,7 +931,7 @@ fn Auto.nth(mut t: Auto, mut k: auto.look.Look, id: u32, n: u64) {
         FOUND_LIST => { t.run(mut k,LISTS); t.only_list = .Some(n); t.again(mut k) }
         FOUND_PACK => t.open_pack(mut k,t.packs[n].id.clone())
         SHOW_FOLDER => t.jobs.push(.Reveal { path: t.sources[n].path.clone() })
-        LOSE => { if t.scanning { k.tell("Wait until your folders are read.","",0); return }; let p = t.sources[n].path.clone(); t.chores.push(.Remove { id: t.sources[n].id, path: p }) }
+        LOSE => { if t.scanning { k.tell("Wait until your folders are read.","",0); return }; t.chores.push(.Remove { paths: [t.sources[n].path.clone()], way: .New }) }
         READ => { let d = t.about; let path = if n == 0 { text_of(d,"readme") } else { text_of(d.get("license_detail") ?? .Null,"file") }; t.jobs.push(.Read { pack: t.pack.clone(), path, title: if n == 0 { "Readme" } else { "License" } }) }
         WHOLE => if n == 1 { t.run(mut k,COPY_PACK) } else { t.wall.choose_none(); let i = t.pack_at(t.pack) ?? return; t.about_these = [t.pack_item(i)]; t.about_seen = false; if t.kept.shortlists.len() == 0 { t.run(mut k,NEW_LIST) } else { k.open_at(M_LISTS,k.w-k.panel-180.0,k.h*0.4) } }
         ONE_LIST => { t.only_list = if t.only_list == .Some(n) { .None } else { .Some(n) }; t.again(mut k) }
@@ -936,7 +969,10 @@ fn Auto.run(mut t: Auto, mut k: auto.look.Look, id: u32) {
         COPY_LIST => { let l: Vec<Item> = []; for i in 0..t.kept.shortlists.len() { if t.only_list is .None || t.only_list == .Some(i) { for x in t.kept.shortlists[i].items { l.push(x.clone()) } } }; let to = t.own.project.clone(); t.copy_these(mut k,l,to) }
         NEW_LIST => { t.naming = .Some(Naming { with: t.meant(), text: t.unsaid(.None) }); t.about_these.clear(); k.focus_on(naming_id()) }
         RENAME => if t.one_list() is .Some(i) { let was = t.unsaid(.Some(i)); t.naming = .Some(Naming { of: .Some(i), text: if was != "" { was } else { t.kept.shortlists[i].name.clone() } }); k.focus_on(naming_id()) }
-        NAMED => t.finish_naming(mut k), CANCEL => { if t.naming is .None && t.asking is .None && t.sure is .None { t.given_up = true; k.settled() }; t.lets_go(); t.next_sure() }
+        NAMED => t.finish_naming(mut k)
+        // only the box in view goes
+        CANCEL => if t.naming is .Some(_) || t.asking is .Some(_) { t.lets_go() } else if t.sure is .Some(_) { t.next_sure() } else if t.loose.len() > 0 { t.loose = t.loose.slice(1,t.loose.len()) } else { t.given_up = true; k.settled() }
+        ADD_AROUND | ONLY_FOLDERS => if t.loose.len() > 0 { let l = t.loose[0].clone(); t.loose = t.loose.slice(1,t.loose.len()); let all = l.folders; if id == ADD_AROUND { for p in l.around { all.push(p.clone()) } }; t.chores.push(.Give { paths: all }) }
         SURE => if t.sure.clone() is .Some(b) { t.next_sure(); t.copies(.Copy { seq: 0, what: b.what, ids: b.ids, to: b.to }) }
         DROP_LIST => if t.one_list() is .Some(i) { let l: Vec<List> = []; for j in 0..t.kept.shortlists.len() { if j != i { l.push(t.kept.shortlists[j].clone()) } }; let name = t.kept.shortlists[i].name.clone(); t.only_list = .None; t.change_lists("deleting $name",l); k.tell("$name deleted. The things are still in your library.","Undo",UNDO) }
         TAKE_OUT => t.take_out(mut k)
@@ -979,8 +1015,22 @@ fn Auto.take_out(mut t: Auto, mut k: auto.look.Look) {
     for n in l { let i = t.from_list[n]; let id = t.things[n].id.clone(); let keep: Vec<Item> = []; for x in all[i].items { if x.asset != id { keep.push(x.clone()) } }; all[i].items = keep }
     t.wall.choose_none(); t.change_lists("taking ${named(gone)} out",all); k.tell("${named(gone)} taken out.","Undo",UNDO)
 }
-/// Something was dropped on the window: a folder joins the library, or fills the field that asks for one.
-fn Auto.given(mut t: Auto, mut k: auto.look.Look, path: str) {
-    if t.asking is .Some(w) { t.asking = .Some(Where { what: w.what, text: path.clone() }) } else { t.asking = .Some(Where { what: ADD_FOLDER, text: path.clone() }); t.finish_path(mut k) }
+fn Auto.ask_name(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, n: Naming) {
+    auto.look.dialog(mut v,k,if n.of is .Some(_) { "Rename the list" } else { "New list" },CANCEL) { mut v =>
+        auto.look.words(mut v,"why","One for each game. Name it after the game.",auto.look.type.BODY,auto.look.color.soft())
+        auto.look.field(mut v,k,"name",NAMING,"Name",n.text,auto.look.size.DIALOG-32.0)
+        auto.look.dialog_foot(mut v,k,[("Cancel",auto.look.does(k,CANCEL)),(if n.of is .Some(_) { "Rename" } else { "Make it" },auto.look.Does { off: n.text.trim() == "", ..auto.look.does(k,NAMED) })])
+    }
 }
+/// Something was dropped on the window: folders join the library together, or one fills the field that asks for it.
+fn Auto.given(mut t: Auto, mut k: auto.look.Look, paths: Vec<str>) {
+    if t.asking is .Some(w) { if paths.len() == 1 || w.what != ADD_FOLDER { t.asking = .Some(Where { what: w.what, text: paths[0].clone() }); if paths.len() > 1 { k.tell("One folder goes here. This is the first of ${paths.len()}.","",0) }; return }; t.asking = .None }
+    t.chores.push(.Give { paths: paths.clone() }); if t.scanning { k.tell("This comes after the folders that are read now.","",0) }
+}
+/// What letting go does, while something is held over the window.
+fn Auto.hint(t: Auto, n: u64) -> str {
+    if t.asking is .Some(w) { if n < 2 || w.what != ADD_FOLDER { return "Let go to write its path here." } }
+    if n < 2 { "Let go to add it to your library." } else { "Let go to add all $n to your library." }
+}
+fn Auto.boxed(t: Auto) -> bool { t.naming is .Some(_) || t.asking is .Some(_) || t.sure is .Some(_) || t.loose.len() > 0 }
 fn strip_id() -> ui.Id { auto.wall.strip_words(auto.look.work().child("all").child("strip")) }
