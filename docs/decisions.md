@@ -100,7 +100,7 @@ Settled while building v0. Newest at the bottom of each section.
 
 ## The Blood version
 
-Rust remains the product. The [headless comparison](../blood/STATUS.md) records the Blood 0.0.28 build, remaining differences, recovery checks and timings. The earlier grid experiment under `blood/tries/` is separate from this work.
+Rust remains the product. The [headless comparison](../blood/STATUS.md) records the Blood 0.0.28 build, remaining differences, recovery checks and timings.
 
 - **One catalog engine serves all clients.** The command and standard-input MCP server open it directly. HTTP runs the same operations with a background indexer. SQLite WAL coordinates processes, so local commands need no resident service.
 - **SQLite 3.55.0 with FTS5 preserves ranking.** The schema and queries use unindexed columns, BM25 and correlated subqueries. Parallel workers read and inspect files. A single ordered writer commits the scan together with its search indexes. Thumbnails commit in a separate cache before the catalog marks them available.
