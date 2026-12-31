@@ -1,0 +1,508 @@
+// The window: all it remembers, what a person can do in it, and what comes of that.
+namespace autoasset.window
+
+// Commands. The base keeps 1 to 9 for itself.
+const LIBRARY: u32 = 10; const LISTS: u32 = 11; const FIND: u32 = 12; const BEFORE: u32 = 13; const AFTER: u32 = 14; const BACK: u32 = 15
+const OPEN: u32 = 20; const ALL: u32 = 21; const NONE: u32 = 22; const LEFT: u32 = 23; const RIGHT: u32 = 24; const UP: u32 = 25; const DOWN: u32 = 26; const CLEAR: u32 = 27
+const COPY: u32 = 30; const COPY_TO: u32 = 31; const LIST: u32 = 32; const NEW_LIST: u32 = 33; const TAKE_OUT: u32 = 34; const RENAME: u32 = 35; const DROP_LIST: u32 = 36; const COPY_LIST: u32 = 37
+const PLAY: u32 = 40; const FIT: u32 = 41; const WIRE: u32 = 42; const TOOLS: u32 = 43; const FACTS: u32 = 44; const TO_PACK: u32 = 45; const IN_FOLDER: u32 = 46; const COMPARE: u32 = 47
+const PANEL: u32 = 50; const NEWEST: u32 = 51; const BIGGEST: u32 = 52; const BY_NAME: u32 = 53; const BEST: u32 = 54; const SHUFFLE: u32 = 55; const UNSEEN: u32 = 56
+const ADD_FOLDER: u32 = 60; const SCAN: u32 = 61; const UNDO: u32 = 70; const REDO: u32 = 71; const DISMISS: u32 = 72
+// What only this window's own parts send.
+const HUNG: u32 = 100; const WORDS: u32 = 101; const STAGE: u32 = 102; const WAVE: u32 = 103; const BIG: u32 = 104; const NAMING: u32 = 105; const NAMED: u32 = 106; const CANCEL: u32 = 107
+const KIND: u32 = 108; const LICENSE: u32 = 109; const TO_LIST: u32 = 110; const TO_FOLDER: u32 = 111; const FOUND_PACK: u32 = 112; const ONE_LIST: u32 = 113
+// Menus.
+const M_FILE: u32 = 200; const M_EDIT: u32 = 201; const M_VIEW: u32 = 202; const M_THING: u32 = 203; const M_ORDER: u32 = 204; const M_LISTS: u32 = 205; const M_ONES: u32 = 206; const M_WALL: u32 = 207; const M_FOLDERS: u32 = 208
+
+/// On the wall, what comes from here on is a pack.
+const PACK: u64 = 1099511627776
+const YEAR: i64 = 31536000
+const WEEK: i64 = 604800
+
+/// What undo takes back.
+enum Step {
+    Copy { what: str, ids: Vec<str>, to: str, files: Vec<(str,u64)> }
+    Lists { what: str, was: Vec<List>, now: Vec<List> }
+}
+enum Shown {
+    Waits
+    Model
+    Image { picture: ui.ImageId, w: u64, h: u64, real_w: u64, real_h: u64 }
+    Sound { peaks: Vec<f32>, seconds: f64, samples: u64 }
+    Font
+    Shut { why: str }
+}
+struct Opened { thing: Asset, shown: Shown = .Waits, detail: std.json.Value = .Null, order: Vec<u64> = [], at: u64 = 0, since: u64 = 0 }
+/// Samples from the start, while the sound plays.
+struct Playing { chunk: u64, at: u64 }
+/// A name is being typed: for a new list with these in it, or for the list with this number.
+struct Naming { text: str = "", of: Option<u64> = .None, with: Vec<Item> = [] }
+enum Order { Usual, New, Size, Name, Mixed }
+
+struct Auto {
+    home: str = ""
+    place: u32 = LIBRARY
+    trouble: str = ""
+    // the library
+    ready: bool = false
+    packs: Vec<PackRow> = []
+    sources: Vec<Source> = []
+    total: u64 = 0
+    // the wall
+    wall: auto.wall.Wall = auto.wall.Wall {}
+    things: Vec<Asset> = []
+    from_list: Vec<u64> = []              // on the wall of lists: which list each of `things` is in
+    matching: Vec<str> = []               // packs that match the words
+    found: u64 = 0
+    words: str = ""
+    pack: str = ""
+    other: str = ""                       // the pack it is compared with
+    kind: Option<Kind> = .None
+    license: str = ""
+    order: Order = .Usual
+    unseen: bool = false
+    seed: u64 = 1
+    panel: bool = false
+    seq: u64 = 0                          // the last search
+    answered: u64 = 0
+    // small pictures
+    pictures: Map<str,ui.ImageId> = Map.new<str,ui.ImageId>()
+    used: Map<str,u64> = Map.new<str,u64>()
+    none: Set<str> = Set.new<str>()
+    wanted: Set<str> = Set.new<str>()
+    dressed: Vec<(u64,u64)> = []
+    dress_at: (f32,f32,f32,f32,u64) = (-1.0,0.0,0.0,0.0,0)
+    turn: u64 = 0                         // counts what changed on the wall
+    // one thing
+    open: Option<Opened> = .None
+    look_seq: u64 = 0
+    tools: bool = false
+    facts: bool = false
+    stage: auto.space.Space = auto.space.Space { points_at: false }
+    paints: Vec<u32> = []
+    lines: bool = false
+    pcm: Vec<i16> = []
+    play: Option<Playing> = .None
+    start: Option<u64> = .None            // play from here
+    hush: bool = false                    // stop what plays
+    // saved
+    kept: Kept = Kept {}
+    keeps: bool = true                    // false when the file is there and can't be read
+    own: Own = Own {}
+    dirty: bool = false
+    only_list: Option<u64> = .None
+    naming: Option<Naming> = .None
+    back: Vec<Step> = []
+    forth: Vec<Step> = []
+    // for the threads
+    asks: Vec<Ask> = []
+    jobs: Vec<Job> = []
+    chores: Vec<Chore> = []
+    scanning: bool = false
+    scan_line: str = ""
+    scan_done: f32 = 0.0
+    copying: bool = false
+    choose: u32 = 0                       // a folder is asked for: ADD_FOLDER or COPY_TO
+    copy_what: str = ""
+    copy_ids: Vec<str> = []
+    now: i64 = 0
+}
+
+fn wall_id() -> ui.Id { auto.look.work().child("all").child("wall") }
+fn list_id() -> ui.Id { wall_id().child("list") }
+fn there(on: bool, s: str) -> str { if on { "" } else { s.clone() } }
+
+// ---- small questions
+fn Auto.pack_at(t: Auto, id: str) -> Option<u64> { for i in 0..t.packs.len() { if t.packs[i].id == id { return .Some(i) } }; .None }
+fn Auto.pack_name(t: Auto, id: str) -> str { if t.pack_at(id) is .Some(i) { t.packs[i].name.clone() } else { "" } }
+fn Auto.lists(t: Auto) -> Vec<List> { t.kept.shortlists.clone() }
+fn Auto.is_open(t: Auto) -> bool { t.open is .Some(_) }
+fn Auto.sounds(t: Auto) -> bool { if t.open is .Some(o) { o.shown is .Sound { peaks: _, seconds: _, samples: _ } } else { false } }
+fn Auto.solid(t: Auto) -> bool { if t.open is .Some(o) { o.shown is .Model } else { false } }
+fn Auto.at_rest(t: Auto) -> bool { t.words.trim() == "" && t.pack == "" }
+/// What a command is about: the open thing, or what is picked.
+fn Auto.meant(t: Auto) -> Vec<Item> {
+    if t.open is .Some(o) { return [item(o.thing)] }
+    let l: Vec<Item> = []
+    for n in t.wall.all_chosen() {
+        if n >= PACK { let p = t.packs[n-PACK]; l.push(Item { asset: p.id.clone(), name: p.name.clone(), pack: p.id.clone(), kind: "pack", thumb: if p.preview == "" { .None } else { .Some(p.preview.clone()) } }) } else { l.push(item(t.things[n])) }
+    }
+    l
+}
+fn item(a: Asset) -> Item { Item { asset: a.id.clone(), name: a.name.clone(), pack: a.pack.clone(), kind: if a.kind == .Other && a.id == a.pack { "pack" } else { plain(a.kind) }, thumb: if a.thumb == "" { .None } else { .Some(a.thumb.clone()) } } }
+fn named(l: Vec<Item>) -> str { if l.len() == 1 { l[0].name.clone() } else { "${l.len()} things" } }
+
+// ---- what hangs
+fn Auto.ask(mut t: Auto) {
+    t.seq += 1; let q = Query { words: t.words.trim(), pack: t.pack.clone(), other: t.other.clone(), license: t.license.clone(), sort: match t.order { .Usual => if t.words.trim() != "" { "relevance" } else { "name" }, .New => "added", .Size => "size", .Name => "name", .Mixed => "random" } }
+    if t.kind is .Some(k) { q.kind = plain(k); q.long = if k == .Music { .Some(true) } else if k == .Sound { .Some(false) } else { .None } }
+    t.asks.push(.Find { seq: t.seq, query: q })
+}
+/// What is asked of the wall changed: hang what is known, ask for the rest.
+fn Auto.again(mut t: Auto, mut k: auto.look.Look) {
+    k.scroll_to(list_id(),0.0); t.wall.choose_none(); t.wall.last = .None; k.hush()
+    if t.place == LISTS || t.at_rest() { t.seq += 1; t.answered = t.seq; t.hang() } else { t.ask() }
+}
+fn Auto.holds(t: Auto, p: PackRow) -> bool {
+    if t.license != "" && !(if t.license == "unknown" { p.license == "" } else if t.license == "free" { p.license == "CC0-1.0" || p.license == "Public domain" } else { p.license == t.license }) { return false }
+    if t.unseen && t.now-(t.kept.opened.get(p.id) ?? 0) < YEAR { return false }
+    let .Some(k) = t.kind else { return true }
+    if k == p.kind { return true }
+    let i: u64 = match k { .Model => 0, .Picture => 1, .Sound | .Music => 2, .Font => 3, .Other => return false }
+    if (k == .Sound && p.kind == .Music) || (k == .Music && p.kind == .Sound) { return false }
+    let all = p.counts[0]+p.counts[1]+p.counts[2]+p.counts[3]; all > 0 && k != .Music && p.counts[i]*4 >= all
+}
+fn Auto.pack_tile(t: Auto, i: u64) -> auto.wall.Tile {
+    let p = t.packs[i]; let l = if p.license == "" { "License not known" } else { p.license.clone() }
+    auto.wall.Tile { n: PACK+i, name: p.name.clone(), about: "${many(p.things,"thing","things")}. $l.", news: thousands(p.things) }
+}
+fn about(a: Asset, with_pack: bool) -> str {
+    let l: Vec<str> = []
+    if a.triangles > 0 { l.push(many(a.triangles,"triangle","triangles")) }; if a.kind == .Picture && a.w > 0 { l.push("${a.w} × ${a.h}") }; if a.seconds > 0.0 { l.push(length(a.seconds)) }
+    if with_pack && a.of != "" { l.push(a.of.clone()) }
+    std.text.join(l,", ")
+}
+fn Auto.hang(mut t: Auto) {
+    t.turn += 1; let groups: Vec<auto.wall.Group> = []
+    if t.place == LISTS { groups = t.hang_lists() }
+    else if t.at_rest() { groups = t.hang_packs() }
+    else {
+        if t.matching.len() > 0 && t.pack == "" { let tiles: Vec<auto.wall.Tile> = []; for id in t.matching { if t.pack_at(id) is .Some(i) { if t.kind is .None || t.holds(t.packs[i]) { tiles.push(t.pack_tile(i)) } } }; if tiles.len() > 0 { groups.push(auto.wall.Group { name: "Packs", state: .New, tiles }) } }
+        let names: Vec<str> = []; let all: Vec<Vec<auto.wall.Tile>> = []; let at = Map.new<str,u64>(); let way = t.parted()
+        for n in 0..t.things.len() {
+            let a = t.things[n]; let g = if t.other != "" { a.of.clone() } else if way { folder(a.path) } else { name_of(a.kind) }
+            let i = at.get(g) ?? std.u64.MAX; if i == std.u64.MAX { i = names.len(); at.insert(g.clone(),i); names.push(g); all.push([]) }
+            all[i].push(auto.wall.Tile { n, name: a.name.clone(), about: about(a,t.pack == "") })
+        }
+        for i in 0..names.len() { groups.push(auto.wall.Group { name: if names[i] == "" { "Loose" } else { names[i].clone() }, state: .Done, tiles: std.mem.replace(mut all[i],[]) }) }
+    }
+    t.wall.groups = move groups; t.dressed.clear(); t.wall.tidy()
+}
+fn folder(path: str) -> str { let l = path.replace("!/","/").split("/"); if l.len() < 2 { "" } else { l[l.len()-2].clone() } }
+/// Whether a pack's things hang by folder: when they are all of one kind, and its folders say something.
+fn Auto.parted(t: Auto) -> bool {
+    if t.pack == "" || t.things.len() == 0 || t.words.trim() != "" { return false }
+    let first = t.things[0].kind; let names = Set.new<str>()
+    for a in t.things { if a.kind != first { return false }; names.insert(folder(a.path)); if names.len() > 40 { return false } }
+    names.len() > 1
+}
+fn Auto.hang_packs(t: Auto) -> Vec<auto.wall.Group> {
+    let l: Vec<u64> = []; let seen = Map.new<str,u64>()
+    for i in 0..t.packs.len() {
+        let p = t.packs[i]; if !t.holds(p) { continue }
+        // versions of one pack hang once, the biggest
+        let key = autoasset.ids.lower(p.name); if seen.get(key) is .Ok(j) { if t.packs[l[j]].things < p.things { l[j] = i }; continue }
+        seen.insert(key,l.len()); l.push(i)
+    }
+    let seed = t.seed; let ps = t.packs.view_of()
+    match t.order {
+        .Usual | .New => l.sort_by { a, b => if ps[a].added != ps[b].added { ps[b].added.cmp(ps[a].added) } else { std.cmp.Ord.cmp(autoasset.ids.lower(ps[a].name),autoasset.ids.lower(ps[b].name)) } }
+        .Size => l.sort_by { a, b => ps[b].things.cmp(ps[a].things) }
+        .Name => l.sort_by { a, b => std.cmp.Ord.cmp(autoasset.ids.lower(ps[a].name),autoasset.ids.lower(ps[b].name)) }
+        .Mixed => l.sort_by { a, b => mixed(a,seed).cmp(mixed(b,seed)) }
+    }
+    let oldest = std.i64.MAX; for p in ps { if p.added < oldest { oldest = p.added } }
+    let new: Vec<auto.wall.Tile> = []; let rest: Vec<u64> = []
+    for i in l { if t.order is .Usual && new.len() < 24 && t.now-ps[i].added < WEEK && ps[i].added > oldest+86400 { new.push(t.pack_tile(i)) } else { rest.push(i) } }
+    let out: Vec<auto.wall.Group> = []; if new.len() > 0 { out.push(auto.wall.Group { name: "New this week", state: .New, tiles: new }) }
+    if t.order is .Mixed { let tiles: Vec<auto.wall.Tile> = []; for i in rest { tiles.push(t.pack_tile(i)) }; if tiles.len() > 0 { out.push(auto.wall.Group { name: "Shuffled", state: .Done, tiles }) }; return out }
+    for kind in [Kind.Model,Kind.Picture,Kind.Sound,Kind.Music,Kind.Font,Kind.Other] {
+        let tiles: Vec<auto.wall.Tile> = []; for i in rest { if ps[i].kind == kind { tiles.push(t.pack_tile(i)) } }
+        if tiles.len() > 0 { out.push(auto.wall.Group { name: match kind { .Model => "3D packs", .Picture => "Picture packs", .Sound => "Sound packs", .Music => "Music packs", .Font => "Font packs", .Other => "Other packs" }, state: .Done, tiles }) }
+    }
+    out
+}
+fn mixed(n: u64, seed: u64) -> u64 { let x = (n+1)*2654435761%4294967296; let y = (x^(seed*40503%65536))*2246822519%4294967296; y^(y >> 13u32) }
+fn Auto.hang_lists(mut t: Auto) -> Vec<auto.wall.Group> {
+    let out: Vec<auto.wall.Group> = []; t.things.clear(); t.from_list.clear(); let words = autoasset.ids.lower(t.words.trim())
+    for i in 0..t.kept.shortlists.len() {
+        if t.only_list is .Some(o) { if o != i { continue } }
+        let tiles: Vec<auto.wall.Tile> = []
+        for x in t.kept.shortlists[i].items {
+            if words != "" && !autoasset.ids.lower(x.name).contains(words) { continue }
+            let whole = x.kind == "pack"; let of = t.pack_name(x.pack)
+            tiles.push(auto.wall.Tile { n: t.things.len(), name: x.name.clone(), about: if whole { "The whole pack." } else { of.clone() }, news: if whole { "Pack" } else { "" } })
+            t.things.push(Asset { id: x.asset.clone(), name: x.name.clone(), kind: if whole { .Other } else { kind_of(x.kind,0.0) }, pack: x.pack.clone(), of, thumb: x.thumb ?? "" }); t.from_list.push(i)
+        }
+        if tiles.len() > 0 { out.push(auto.wall.Group { name: t.kept.shortlists[i].name.clone(), state: .Done, tiles }) }
+    }
+    out
+}
+
+// ---- small pictures, only for what is in sight
+/// What a tile's picture is called, and what makes it.
+fn Auto.key_of(t: Auto, n: u64) -> str { if n >= PACK { "pack ${t.packs[n-PACK].id}" } else { let a = t.things[n]; if a.thumb == "" && a.kind == .Other && a.id == a.pack { "pack ${a.pack}" } else { a.thumb.clone() } } }
+/// Give the tiles in sight their pictures, and ask for those that aren't there. True when that changed the wall.
+fn Auto.dress(mut t: Auto, k: auto.look.Look) -> bool {
+    if t.wall.w <= 0.0 || t.is_open() { return false }
+    let off = k.scroll_of(list_id()); let here = (off,t.wall.w,t.wall.h,t.wall.size,t.turn); if here == t.dress_at { return false }
+    t.dress_at = here
+    for (g,i) in t.dressed { if g < t.wall.groups.len() && i < t.wall.groups[g].tiles.len() { t.wall.groups[g].tiles[i].picture = ui.ImageId.none() } }
+    t.dressed.clear(); let c = auto.wall.cols(t.wall.size,t.wall.w); let z = auto.wall.cell(t.wall.size,t.wall.w); let y: f32 = 0.0; let low = off-z*3.0; let high = off+t.wall.h+z*3.0; let batch: Vec<(str,Kind)> = []
+    for g in 0..t.wall.groups.len() {
+        y += auto.look.size.HEAD; let n = t.wall.groups[g].tiles.len(); let rows = auto.wall.rows(n,c); let tall = rows.to_f32()*z
+        if y+tall >= low && y <= high {
+            let a = std.num.max<f32>(0.0,(low-y)/z).to_u64()*c; let b = std.num.min<u64>(n,(std.num.max<f32>(0.0,(high-y)/z).to_u64()+1)*c)
+            for i in a..b {
+                let m = t.wall.groups[g].tiles[i].n; let key = t.key_of(m); if key == "" || t.none.contains(key) { continue }
+                if t.pictures.get(key) is .Ok(p) { t.wall.groups[g].tiles[i].picture = p; t.dressed.push((g,i)); t.used.insert(key,t.turn) }
+                else if !t.wanted.contains(key) && t.wanted.len() < 96 {
+                    t.wanted.insert(key.clone())
+                    if key.starts_with("pack ") { if t.pack_at(key[5..].clone()) is .Some(p) { t.jobs.push(.Face { pack: t.packs[p].id.clone(), preview: t.packs[p].preview.clone(), faces: t.packs[p].faces.clone() }) } }
+                    else { batch.push((key,t.things[m].kind)); if batch.len() == 8 { t.jobs.push(.Thumbs { all: std.mem.replace(mut batch,[]) }) } }
+                }
+            }
+        }
+        y += tall
+    }
+    if batch.len() > 0 { t.jobs.push(.Thumbs { all: batch }) }
+    true
+}
+/// The pictures that were out of sight the longest, once there are too many.
+fn Auto.too_many(mut t: Auto) -> Vec<ui.ImageId> {
+    let out: Vec<ui.ImageId> = []; if t.pictures.len() <= 1100 { return out }
+    let l: Vec<(u64,str)> = []; for key in t.pictures.keys_view() { l.push((t.used.get(key) ?? 0,key.clone())) }
+    l.sort_by { a, b => a.0.cmp(b.0) }
+    for i in 0..300u64 { let key = l[i].1.clone(); if l[i].0 == t.turn { break }; if t.pictures.remove(key) is .Some(p) { out.push(p) }; let _ = t.used.remove(key) }
+    t.dress_at = (-1.0,0.0,0.0,0.0,0); out
+}
+
+// ---- opening
+fn Auto.open_pack(mut t: Auto, mut k: auto.look.Look, id: str) {
+    if t.pack_at(id) is .None { k.tell("That pack is no longer in your library.","",0); return }
+    t.close(); t.place = LIBRARY; t.pack = id.clone(); t.other = ""; t.words = ""; t.things.clear(); t.order = .Usual; t.kind = .None
+    t.kept.opened.insert(id.clone(),t.now); t.dirty = true; t.again(mut k); t.hang(); t.asks.push(.Detail { id: id.clone() })
+}
+fn Auto.open_at(mut t: Auto, mut k: auto.look.Look, order: Vec<u64>, at: u64) {
+    let a = t.things[order[at]].clone(); if a.kind == .Other && a.id == a.pack { t.open_pack(mut k,a.pack); return }
+    t.hush = true; t.play = .None; t.start = .None; t.look_seq += 1; t.wall.last = .Some(order[at]); k.hush(); k.let_go()
+    t.jobs.push(.Open { seq: t.look_seq, id: a.id.clone(), kind: a.kind }); t.asks.push(.Detail { id: a.id.clone() })
+    t.open = .Some(Opened { thing: a, order: order.clone(), at, since: k.now })
+}
+fn Auto.close(mut t: Auto) { if t.open is .None { return }; t.open = .None; t.look_seq += 1; t.hush = true; t.play = .None; t.start = .None; t.dress_at = (-1.0,0.0,0.0,0.0,0) }
+fn Auto.go(mut t: Auto, mut k: auto.look.Look, by: i64) {
+    if t.open is .Some(o) { let n = o.at.to_i64()+by; if n >= 0 && n < o.order.len().to_i64() { let l = o.order.clone(); t.open_at(mut k,l,n.to_u64()) }; return }
+    if t.pack != "" && t.place == LIBRARY { let l: Vec<str> = []; for g in t.hang_packs() { for x in g.tiles { l.push(t.packs[x.n-PACK].id.clone()) } }; if l.find_index { x => x == t.pack } is .Some(i) { let n = i.to_i64()+by; if n >= 0 && n < l.len().to_i64() { t.open_pack(mut k,l[n.to_u64()].clone()) } } }
+}
+
+// ---- into a project
+fn Auto.copy(mut t: Auto, mut k: auto.look.Look, what: str, ids: Vec<str>, to: str) {
+    if ids.len() == 0 { return }
+    if to == "" { t.copy_what = what.clone(); t.copy_ids = ids.clone(); t.choose = COPY_TO; return }
+    t.own.project = to.clone(); let l: Vec<str> = [to.clone()]; for r in t.own.recent { if r != to && l.len() < 6 { l.push(r.clone()) } }; t.own.recent = l; t.dirty = true
+    t.copying = true; t.look_seq += 0; t.jobs.push(.Copy { seq: 0, what: what.clone(), ids: ids.clone(), to: to.clone() }); k.hush()
+}
+/// Things only: a whole pack is a folder of its own, and is copied by picking what is in it.
+fn Auto.copy_these(mut t: Auto, mut k: auto.look.Look, l: Vec<Item>, to: str) {
+    let ids: Vec<str> = []; for x in l { if x.kind != "pack" { ids.push(x.asset.clone()) } }
+    if ids.len() == 0 { k.tell(if l.len() == 0 { "Pick something first." } else { "Open the pack, and pick what you need from it." },"",0); return }
+    t.copy(mut k,named(l),ids,to)
+}
+
+// ---- lists
+fn Auto.change_lists(mut t: Auto, what: str, now: Vec<List>) {
+    t.back.push(.Lists { what: what.clone(), was: t.lists(), now: now.clone() }); t.forth.clear(); t.kept.shortlists = now.clone(); t.dirty = true
+    if t.place == LISTS { t.hang() }
+}
+fn Auto.put_in(mut t: Auto, mut k: auto.look.Look, n: u64, l: Vec<Item>) {
+    let all = t.lists(); let add: Vec<Item> = []; for x in l { let has = false; for y in all[n].items { if y.asset == x.asset { has = true } }; if !has { add.push(x.clone()) } }
+    let name = all[n].name.clone(); if add.len() == 0 { k.tell("${named(l)} ${if l.len() == 1 { "is" } else { "are" }} in $name already.","",0); return }
+    let what = named(add); for x in add { all[n].items.push(x.clone()) }
+    t.change_lists("adding $what",all); k.tell("$what added to $name.","Undo",UNDO)
+}
+fn Auto.unstep(mut t: Auto, mut k: auto.look.Look, backwards: bool) {
+    let l = if backwards { t.back.clone() } else { t.forth.clone() }; if l.len() == 0 { return }
+    let s = l[l.len()-1].clone(); let rest = l.slice(0,l.len()-1); if backwards { t.back = rest } else { t.forth = rest }
+    match s.clone() {
+        .Lists { what, was, now } => { t.kept.shortlists = if backwards { was } else { now }; t.only_list = .None; t.dirty = true; if t.place == LISTS { t.hang() }; k.tell("${if backwards { "Undone" } else { "Redone" }}: $what.","",0); if backwards { t.forth.push(s) } else { t.back.push(s) } }
+        .Copy { what, ids, to, files } => if backwards { t.jobs.push(.Uncopy { files }); t.forth.push(s) } else { t.jobs.push(.Copy { seq: 1, what, ids, to }) }
+    }
+}
+fn Auto.finish_naming(mut t: Auto, mut k: auto.look.Look) {
+    let .Some(n) = t.naming else { return }; let name = n.text.trim(); if name == "" { return }
+    let all = t.lists(); for i in 0..all.len() { if all[i].name == name && n.of != .Some(i) { k.tell("There is a list called $name already.","",0); t.naming = .None; if n.with.len() > 0 { let w = n.with.clone(); t.put_in(mut k,i,w) }; return } }
+    if n.of is .Some(i) { let was = all[i].name.clone(); all[i].name = name.clone(); t.change_lists("the new name of $was",all); k.tell("$was is called $name now.","Undo",UNDO) }
+    else { let w = n.with.clone(); all.push(List { name: name.clone(), items: w.clone() }); t.change_lists("the list $name",all); k.tell(if w.len() > 0 { "${named(w)} added to $name." } else { "$name is ready. Add things to it from the library." },"Undo",UNDO) }
+    t.naming = .None
+}
+
+// ---- what arrives
+fn Auto.take(mut t: Auto, mut k: auto.look.Look, move g: Got) {
+    match move g {
+        .Packs { all, sources, things } => {
+            t.packs = move all; t.sources = move sources; t.total = things; t.ready = true
+            if t.pack != "" && t.pack_at(t.pack) is .None { t.pack = ""; t.other = ""; t.close() }
+            // a scan may have made pictures that weren't there
+            t.none.clear(); if t.place == LISTS || t.at_rest() { t.hang() } else { t.ask() }
+        }
+        .Found { seq, packs, all, total } => if seq == t.seq { t.answered = seq; t.things = move all; t.matching = move packs; t.found = total; t.hang() }
+        .Detail { id, value } => if t.open is .Some(o) { if o.thing.id == id { t.open = .Some(Opened { detail: value, ..o.clone() }) } }
+        .NoPicture { key } => { let _ = t.wanted.remove(key); t.none.insert(key); t.turn += 1 }
+        .Shut { seq, why } => t.show_as(seq,.Shut { why })
+        .Copied { seq, what, files, there, missing, failed, why } => {
+            t.copying = false; let n = files.len(); let at = short(t.own.project)
+            if n > 0 { t.back.push(.Copy { what: "copying $what", ids: t.copy_ids.clone(), to: t.own.project.clone(), files }); if seq == 0 { t.forth.clear() } else if t.forth.len() > 0 { t.forth = t.forth.slice(0,t.forth.len()-1) } }
+            if failed > 0 { t.trouble = "${if n > 0 { "Not everything was copied" } else { "$what wasn’t copied" }}: $why." }
+            else if n == 0 { k.tell(if there > 0 { "$what is in **$at** already." } else { "Nothing was copied." },"",0) }
+            else { k.tell("$what copied to **$at**${if missing > 0 { ", but ${many(missing,"file","files")} it uses can’t be found" } else { "" }}.","Undo",UNDO) }
+        }
+        .Uncopied { taken, kept } => k.tell(if kept > 0 { "${many(taken,"file","files")} taken back. $kept changed since, so ${if kept == 1 { "it stays" } else { "they stay" }}." } else { "Undone: ${many(taken,"file","files")} taken back." },"",0)
+        .Added { why } => { if why != "" { t.trouble = "That folder can’t be added: $why." } else { t.asks.push(.Packs); t.chores.push(.Scan); t.scanning = true } }
+        .Scanned { why } => { t.scanning = false; t.scan_line = ""; if why != "" { t.trouble = "Your folders can’t be read: $why." } else { t.asks.push(.Packs); k.tell("Your library is up to date.","",0) } }
+        .Trouble { why } => t.trouble = why
+        _ => ()
+    }
+}
+fn Auto.show_as(mut t: Auto, seq: u64, move s: Shown) { if seq != t.look_seq { return }; if t.open is .Some(o) { t.open = .Some(Opened { shown: move s, ..o.clone() }) } }
+
+impl auto.look.Tool for Auto {
+    fn commands(t: Auto) -> Vec<auto.look.Command> { all_commands(t) }
+    fn bar(t: Auto, k: auto.look.Look) -> auto.look.Bar {
+        let any = !k.command(UNDO).off || !k.command(REDO).off
+        let b = auto.look.Bar { things: "Packs", mark: auto.look.icon.MARK_AUTOASSET, color: auto.look.color.tool("autoasset"), places: [LIBRARY,LISTS], undo: if any { UNDO } else { 0 }, redo: REDO, asks: if t.naming is .Some(_) { CANCEL } else { 0 } }
+        if t.open is .Some(o) {
+            b.name = o.thing.name.clone(); b.detail = if o.order.len() > 1 { "${thousands(o.at+1)} of ${thousands(o.order.len())}" } else { "" }; b.before = BEFORE; b.after = AFTER
+            if o.shown is .Waits && k.now > o.since+300000000 { b.done = 0.4 }
+        } else if t.place == LISTS { b.name = "Lists" }
+        else if t.pack != "" { b.name = if t.other != "" { "${t.pack_name(t.pack)} and ${t.pack_name(t.other)}" } else { t.pack_name(t.pack) }; b.detail = if t.answered == t.seq { many(t.things.len(),"thing","things") } else { "" }; if t.other == "" { b.before = BEFORE; b.after = AFTER } }
+        else if t.ready && t.sources.len() > 0 { b.name = if t.packs.len() > 0 { many(t.packs.len(),"pack","packs") } else { "" }; b.detail = if t.total > 0 { many(t.total,"thing","things") } else { "" } }
+        if t.scanning { if t.open is .None { b.detail = t.scan_line.clone() }; b.done = std.num.max<f32>(0.02,t.scan_done) }
+        b
+    }
+    fn draw(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
+        let side = if t.is_open() { t.facts } else { t.panel }
+        auto.look.beside(mut v,k,side,if t.is_open() { FACTS } else { PANEL },{ mut v => if t.is_open() { t.one(k,mut v) } else { t.many(k,mut v) } },{ mut v, w => if t.is_open() { t.fact_panel(k,mut v,w) } else { t.show_panel(k,mut v,w) } })
+    }
+    fn ask(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
+        let .Some(n) = t.naming else { return }
+        auto.look.dialog(mut v,k,if n.of is .Some(_) { "Rename the list" } else { "New list" },CANCEL) { mut v =>
+            auto.look.words(mut v,"why","One for each game. Name it after the game.",auto.look.type.BODY,auto.look.color.soft())
+            auto.look.field(mut v,k,"name",NAMING,"Name",n.text,auto.look.size.DIALOG-32.0)
+            auto.look.dialog_foot(mut v,k,[("Cancel",auto.look.does(k,CANCEL)),(if n.of is .Some(_) { "Rename" } else { "Make it" },auto.look.Does { off: n.text.trim() == "", ..auto.look.does(k,NAMED) })])
+        }
+    }
+    fn on(mut t: Auto, mut k: auto.look.Look, move d: auto.look.Do) {
+        match move d {
+            .Run { id } => t.run(mut k,id)
+            .Nth { id, n } => t.nth(mut k,id,n)
+            .Write { id, text } => {
+                if id == WORDS && text != t.words { t.words = text; if t.words.trim() == "" && t.pack == "" { t.things.clear(); t.matching.clear() }; t.again(mut k) }
+                if id == NAMING { if t.naming is .Some(n) { t.naming = .Some(Naming { text, ..n.clone() }) } }
+            }
+            .Touch { id, touch } => match id {
+                HUNG => t.on_wall(mut k,touch)
+                BIG => if touch.hand is .Down || touch.hand is .Drag { t.wall.size = std.f32.round(84.0+touch.share()*196.0); t.own.size = t.wall.size.to_f64(); t.dirty = true }
+                STAGE => { let q = k.clone(); if touch.hand is .Down && touch.clicks == 2 { t.stage.fit(q) } else { let _ = t.stage.touch(q,touch) } }
+                WAVE => if t.open is .Some(o) { if o.shown is .Sound { samples, .. } { if touch.hand is .Down || touch.hand is .Drag { let at = std.num.clamp((touch.x-EDGE)/std.num.max<f32>(1.0,touch.w-EDGE*2.0),0.0,1.0); t.start = .Some(std.num.min<u64>(samples-1,(at*samples.to_f32()).to_u64())) } } }
+                _ => ()
+            }
+            .Back => t.step_back(mut k)
+            _ => ()
+        }
+    }
+    fn menu(t: Auto, k: auto.look.Look, which: u32) -> Vec<auto.look.Item> { menus(t,k,which) }
+    fn find(t: Auto, words: str) -> Vec<auto.look.Found> {
+        let q = autoasset.ids.lower(words.trim()); let first: Vec<auto.look.Found> = []; let rest: Vec<auto.look.Found> = []
+        for i in 0..t.packs.len() { let name = autoasset.ids.lower(t.packs[i].name); if !name.contains(q) { continue }; let f = auto.look.Found { id: FOUND_PACK, n: i, name: t.packs[i].name.clone(), detail: many(t.packs[i].things,"thing","things"), picture: t.pictures.get("pack ${t.packs[i].id}") ?? ui.ImageId.none() }; if name.starts_with(q) { first.push(f) } else { rest.push(f) }; if first.len()+rest.len() > 60 { break } }
+        for f in rest { first.push(f.clone()) }; first
+    }
+}
+/// Escape, one step at a time.
+fn Auto.step_back(mut t: Auto, mut k: auto.look.Look) {
+    if t.trouble != "" { t.trouble = ""; return }
+    if t.naming is .Some(_) { t.naming = .None; return }
+    if t.is_open() { t.close(); if t.wall.last is .Some(n) { t.wall.show(mut k,wall_id(),n) }; return }
+    if t.wall.chosen.len() > 0 { t.wall.choose_none(); return }
+    if t.words != "" { t.words = ""; t.things.clear(); t.matching.clear(); t.again(mut k); return }
+    if t.other != "" { t.other = ""; t.again(mut k); return }
+    if t.pack != "" { let was = t.pack.clone(); t.pack = ""; t.things.clear(); t.order = .Usual; t.kind = .None; t.again(mut k); if t.pack_at(was) is .Some(i) { t.wall.last = .Some(PACK+i); t.wall.show(mut k,wall_id(),PACK+i) }; return }
+    if t.kind is .Some(_) || t.license != "" || t.unseen { t.kind = .None; t.license = ""; t.unseen = false; t.again(mut k) }
+}
+fn Auto.on_wall(mut t: Auto, mut k: auto.look.Look, touch: auto.look.Touch) {
+    let q = k.clone()
+    match t.wall.touch(q,wall_id(),touch) {
+        .Open { n } => t.open_one(mut k,n)
+        .Chosen => k.hush()
+        .Menu { on, left, top } => k.open_at(if on { M_ONES } else { M_WALL },left,top)
+        .Carry { all } => { let key = t.key_of(all[0]); k.carry(t.pictures.get(key) ?? ui.ImageId.none(),all.len(),[auto.look.place(LISTS)]) }
+        .Drop { all } => if k.drop() is .Some(_) { t.wall.chosen = all; t.wall.picking = true; k.open_at(M_LISTS,touch.left+touch.x,touch.top+touch.y) }
+        .Nothing => ()
+    }
+}
+fn Auto.open_one(mut t: Auto, mut k: auto.look.Look, n: u64) {
+    if n >= PACK { t.open_pack(mut k,t.packs[n-PACK].id.clone()); return }
+    let l: Vec<u64> = []; for m in t.wall.order() { if m < PACK && !(t.things[m].kind == .Other && t.things[m].id == t.things[m].pack) { l.push(m) } }
+    if l.find_index { m => m == n } is .Some(i) { t.open_at(mut k,l,i) } else { t.open_at(mut k,[n],0) }
+}
+fn Auto.nth(mut t: Auto, mut k: auto.look.Look, id: u32, n: u64) {
+    match id {
+        KIND => { let l = [Kind.Model,Kind.Picture,Kind.Sound,Kind.Music,Kind.Font]; t.kind = if n >= l.len() || t.kind == .Some(l[n]) { .None } else { .Some(l[n]) }; t.again(mut k) }
+        LICENSE => { let l = t.licenses(); let w = if n >= l.len() { "" } else { l[n].0.clone() }; t.license = if t.license == w { "" } else { w }; t.again(mut k) }
+        TO_LIST => { let l = t.meant(); t.put_in(mut k,n,l) }
+        TO_FOLDER => { let to = t.own.recent[n].clone(); let l = t.meant(); t.copy_these(mut k,l,to) }
+        FOUND_PACK => t.open_pack(mut k,t.packs[n].id.clone())
+        ONE_LIST => { t.only_list = if t.only_list == .Some(n) { .None } else { .Some(n) }; t.again(mut k) }
+        _ => ()
+    }
+}
+/// Every license in the library with how many packs have it, most first.
+fn Auto.licenses(t: Auto) -> Vec<(str,u64)> {
+    let by = Map.new<str,u64>(); for p in t.packs { let l = if p.license == "" { "unknown" } else { p.license.clone() }; by.insert(l.clone(),(by.get(l) ?? 0)+1) }
+    let out: Vec<(str,u64)> = []; for key in by.keys_view() { out.push((key.clone(),by.get(key) ?? 0)) }
+    out.sort_by { a, b => b.1.cmp(a.1) }; if out.len() > 8 { out.truncate(8) }; out
+}
+fn Auto.run(mut t: Auto, mut k: auto.look.Look, id: u32) {
+    match id {
+        LIBRARY => {
+            // from a thing back to its wall, from a pack back to all of them
+            if t.place == LIBRARY && t.is_open() { t.step_back(mut k); return }
+            let was = t.place; t.close(); t.place = LIBRARY; if was == LISTS || t.pack != "" || t.words != "" { t.pack = ""; t.other = ""; t.words = ""; t.things.clear(); t.matching.clear(); t.order = .Usual; t.kind = .None; t.again(mut k) }
+            k.focus_on(auto.wall.strip_words(auto.look.work().child("all").child("strip")))
+        }
+        LISTS => { t.close(); t.place = LISTS; t.words = ""; t.pack = ""; t.other = ""; t.only_list = .None; t.again(mut k) }
+        FIND => { t.close(); k.focus_on(auto.wall.strip_words(auto.look.work().child("all").child("strip"))) }
+        BEFORE => t.go(mut k,-1), AFTER => t.go(mut k,1), BACK => t.step_back(mut k)
+        OPEN => { let l = t.wall.all_chosen(); if l.len() > 0 { t.open_one(mut k,l[0]) } }
+        ALL => t.wall.choose_all(), NONE => t.wall.choose_none()
+        LEFT => t.wall.step(mut k,wall_id(),-1,0), RIGHT => t.wall.step(mut k,wall_id(),1,0), UP => t.wall.step(mut k,wall_id(),0,-1), DOWN => { k.let_go(); t.wall.step(mut k,wall_id(),0,1) }
+        CLEAR => { t.words = ""; t.kind = .None; t.license = ""; t.unseen = false; t.only_list = .None; t.things.clear(); t.matching.clear(); t.again(mut k) }
+        COPY => { let l = t.meant(); let to = t.own.project.clone(); t.copy_these(mut k,l,to) }
+        COPY_TO => { let l = t.meant(); t.copy_these(mut k,l,"") }
+        COPY_LIST => { let l: Vec<Item> = []; for i in 0..t.kept.shortlists.len() { if t.only_list is .None || t.only_list == .Some(i) { for x in t.kept.shortlists[i].items { l.push(x.clone()) } } }; let to = t.own.project.clone(); t.copy_these(mut k,l,to) }
+        NEW_LIST => { t.naming = .Some(Naming { with: t.meant() }); k.focus_on(naming_id()) }
+        RENAME => if t.one_list() is .Some(i) { t.naming = .Some(Naming { of: .Some(i), text: t.kept.shortlists[i].name.clone() }); k.focus_on(naming_id()) }
+        NAMED => t.finish_naming(mut k), CANCEL => t.naming = .None
+        DROP_LIST => if t.one_list() is .Some(i) { let l: Vec<List> = []; for j in 0..t.kept.shortlists.len() { if j != i { l.push(t.kept.shortlists[j].clone()) } }; let name = t.kept.shortlists[i].name.clone(); t.only_list = .None; t.change_lists("deleting $name",l); k.tell("$name deleted. The things are still in your library.","Undo",UNDO) }
+        TAKE_OUT => t.take_out(mut k)
+        PLAY => if t.play is .Some(_) { t.hush = true; t.play = .None } else if t.sounds() { t.start = .Some(0) }
+        FIT => { let q = k.clone(); t.stage.fit(q) }
+        WIRE => { t.lines = !t.lines; t.stage.look.lines = t.lines; t.stage.changed() }
+        TOOLS => t.tools = !t.tools, FACTS => t.facts = !t.facts
+        PANEL => if t.is_open() { t.facts = !t.facts } else { t.panel = !t.panel }
+        TO_PACK => if t.open is .Some(o) { let p = o.thing.pack.clone(); t.open_pack(mut k,p) }
+        IN_FOLDER => if t.open is .Some(o) { let f = rows_of(o.detail,"files_detail"); if f.len() > 0 { t.jobs.push(.Reveal { path: text_of(f[0],"location").split("!/")[0].clone() }) } } else if t.the_pack() is .Some(p) { t.jobs.push(.RevealPack { id: p }) }
+        COMPARE => { let l = t.wall.all_chosen(); if l.len() == 2 { let a = t.packs[l[0]-PACK].id.clone(); let b = t.packs[l[1]-PACK].id.clone(); t.pack = a; t.other = b; t.words = ""; t.things.clear(); t.panel = true; t.again(mut k); t.hang() } }
+        NEWEST => t.sort(mut k,.New), BIGGEST => t.sort(mut k,.Size), BY_NAME => t.sort(mut k,.Name), BEST => t.sort(mut k,.Usual)
+        SHUFFLE => { t.seed += 1; t.order = .Mixed; t.again(mut k) }
+        UNSEEN => { t.unseen = !t.unseen; t.again(mut k) }
+        ADD_FOLDER => t.choose = ADD_FOLDER
+        SCAN => if !t.scanning { t.scanning = true; t.chores.push(.Scan) }
+        UNDO => t.unstep(mut k,true), REDO => t.unstep(mut k,false), DISMISS => t.trouble = ""
+        _ => ()
+    }
+}
+fn naming_id() -> ui.Id { ui.key("window").child("dialog").child("box").child("in").child("all").child("name").child("words") }
+fn Auto.sort(mut t: Auto, mut k: auto.look.Look, o: Order) { t.order = o; t.again(mut k) }
+fn Auto.the_pack(t: Auto) -> Option<str> { if t.pack != "" { return .Some(t.pack.clone()) }; let l = t.wall.all_chosen(); if l.len() == 1 && l[0] >= PACK { .Some(t.packs[l[0]-PACK].id.clone()) } else { .None } }
+/// The list a command is about: the only one shown, or the one that everything picked is in.
+fn Auto.one_list(t: Auto) -> Option<u64> {
+    if t.place != LISTS { return .None }
+    if t.only_list is .Some(i) { return .Some(i) }; if t.kept.shortlists.len() == 1 { return .Some(0) }
+    let l = t.wall.all_chosen(); if l.len() == 0 { return .None }; for n in l { if t.from_list[n] != t.from_list[l[0]] { return .None } }; .Some(t.from_list[l[0]])
+}
+fn Auto.take_out(mut t: Auto, mut k: auto.look.Look) {
+    if t.place != LISTS || t.is_open() { return }; let l = t.wall.all_chosen(); if l.len() == 0 { return }
+    let all = t.lists(); let gone = t.meant()
+    for n in l { let i = t.from_list[n]; let id = t.things[n].id.clone(); let keep: Vec<Item> = []; for x in all[i].items { if x.asset != id { keep.push(x.clone()) } }; all[i].items = keep }
+    t.wall.choose_none(); t.change_lists("taking ${named(gone)} out",all); k.tell("${named(gone)} taken out.","Undo",UNDO)
+}

@@ -1,0 +1,363 @@
+// What runs beside the drawing: one desk that asks the catalog, one that reads folders into it, and
+// hands that make pictures, open files and copy. They all use the core's own code.
+namespace autoasset.window
+
+shareable extern service Wake { fn wake(host: u64) = "window_wake" }
+
+@derive(Copy, Eq) enum Kind { Model, Picture, Sound, Music, Font, Other }
+/// One thing in the library.
+struct Asset {
+    id: str
+    name: str
+    kind: Kind
+    pack: str = ""
+    of: str = ""                  // the pack's name
+    formats: str = ""
+    license: str = ""
+    path: str = ""
+    thumb: str = ""
+    w: u64 = 0
+    h: u64 = 0
+    seconds: f64 = 0.0
+    triangles: u64 = 0
+    materials: u64 = 0
+    bytes: u64 = 0
+}
+struct PackRow {
+    id: str
+    name: str
+    kind: Kind
+    things: u64
+    bytes: u64
+    license: str
+    added: i64
+    counts: [u64; 4]              // models, pictures, sounds, fonts
+    preview: str = ""
+    faces: Vec<str> = []          // IDs of some of its things
+}
+struct Source { id: i64, path: str, scanned: i64 }
+/// What is asked for on the wall.
+struct Query { words: str = "", pack: str = "", other: str = "", kind: str = "", long: Option<bool> = .None, license: str = "", sort: str = "" }
+
+/// Work for the desk.
+enum Ask {
+    Packs
+    Find { seq: u64, query: Query }
+    Detail { id: str }
+}
+enum Job {
+    /// Small pictures, by the hash of their file. `kind` says how to tint them.
+    Thumbs { all: Vec<(str,Kind)> }
+    /// The picture of a pack: its own, or four of its things.
+    Face { pack: str, preview: str, faces: Vec<str> }
+    Open { seq: u64, id: str, kind: Kind }
+    Copy { seq: u64, what: str, ids: Vec<str>, to: str }
+    /// Take a copy back: only files that are still as they were copied.
+    Uncopy { files: Vec<(str,u64)> }
+    Save { path: str, text: str }
+    /// A copy to drag out of the window.
+    Stage { id: str, to: str }
+    /// Show a file in the computer's own window of files.
+    Reveal { path: str }
+    RevealPack { id: str }
+}
+enum Chore { Add { path: str }, Scan }
+enum Got {
+    Packs { all: Vec<PackRow>, sources: Vec<Source>, things: u64 }
+    Found { seq: u64, packs: Vec<str>, all: Vec<Asset>, total: u64 }
+    Detail { id: str, value: std.json.Value }
+    Picture { key: str, px: Vec<u8> }
+    /// `key` has no picture, and won't get one until its file changes.
+    NoPicture { key: str }
+    Model { seq: u64, mesh: Shape }
+    Image { seq: u64, w: u64, h: u64, real_w: u64, real_h: u64, px: Vec<u8> }
+    Sound { seq: u64, pcm: Vec<i16>, peaks: Vec<f32>, seconds: f64 }
+    Font { seq: u64, bytes: Vec<u8> }
+    /// It can't be shown.
+    Shut { seq: u64, why: str }
+    Copied { seq: u64, what: str, files: Vec<(str,u64)>, there: u64, missing: u64, failed: u64, why: str }
+    Uncopied { taken: u64, kept: u64 }
+    Staged { id: str, path: str }
+    Added { why: str }
+    Scanned { why: str }
+    /// Something can't be read or written: it stays until someone has read it.
+    Trouble { why: str }
+}
+/// A model as the card takes it, made away from the card.
+struct Paint { w: u64, h: u64, px: Vec<u8> }
+struct Part { first: u64, count: u64, r: f32, g: f32, b: f32, cut: bool, paint: Option<u64> }
+struct Shape { corners: Vec<f32>, order: Vec<u32>, parts: Vec<Part>, paints: Vec<Paint> }
+
+const SMALL: u64 = 192            // a small picture is this wide and high
+const MOST_FOUND: u64 = 2000
+const PLAYS: u64 = 480000         // samples the sound part takes at once
+
+// ---- reading what the core says
+fn text_of(v: std.json.Value, key: str) -> str { if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" } }
+fn count_of(v: std.json.Value, key: str) -> u64 { if v.get_view(key) is .Some(x) { x.as_u64() ?? 0 } else { 0 } }
+fn rows_of(v: std.json.Value, key: str, empty: [std.json.Value] = []) -> [std.json.Value] from { v, empty } {
+    if v.get_view(key) is .Some(a) { if a is .List { items } { return items.view_of() } }
+    empty
+}
+fn kind_of(name: str, seconds: f64) -> Kind { match name { "model" => .Model, "image" => .Picture, "audio" => if seconds >= 30.0 { .Music } else { .Sound }, "font" => .Font, _ => .Other } }
+fn parsed(s: str) -> std.json.Value { try { std.json.Value.parse(s)? } catch { _ => .Null } }
+fn Asset.of(v: std.json.Value) -> Asset {
+    let seconds = if v.get_view("duration") is .Some(x) { x.as_f64() ?? 0.0 } else { 0.0 }
+    let formats = ""; for f in rows_of(v,"formats") { if formats != "" { formats.push(", ") }; formats.push(std.text.ascii_upper_str(f.as_str() ?? "")) }
+    let pack = v.get("pack") ?? .Null
+    Asset { id: text_of(v,"id"), name: text_of(v,"name"), kind: kind_of(text_of(v,"kind"),seconds), pack: text_of(pack,"id"), of: text_of(pack,"name"), formats, license: text_of(v,"license"), path: text_of(v,"path"), thumb: text_of(v,"thumb"), w: count_of(v,"width"), h: count_of(v,"height"), seconds, triangles: count_of(v,"triangles"), materials: count_of(v,"materials"), bytes: count_of(v,"bytes") }
+}
+/// The kind a pack hangs under: fonts from a tenth on, else what it has most of. Its sounds are
+/// music when more than half of them last half a minute.
+fn main_kind(c: [u64; 4], music: bool) -> Kind {
+    let all = c[0]+c[1]+c[2]+c[3]; if all == 0 { return .Other }
+    if c[3] > 0 && c[3]*10 >= all { return .Font }
+    if c[0] >= c[1] && c[0] >= c[2] { .Model } else if c[1] >= c[2] { .Picture } else if music { .Music } else { .Sound }
+}
+fn PackRow.of(v: std.json.Value, music: Set<str>) -> PackRow {
+    let c = v.get("counts") ?? .Null; let counts = [count_of(c,"model"),count_of(c,"image"),count_of(c,"audio"),count_of(c,"font")]; let id = text_of(v,"id")
+    let faces: Vec<str> = []; for f in rows_of(v,"sample_assets") { if faces.len() < 4 { faces.push(f.as_str() ?? "") } }
+    let added = if v.get_view("added_at") is .Some(x) { x.as_i64() ?? 0 } else { 0 }
+    PackRow { name: text_of(v,"name"), kind: main_kind(counts,music.contains(id)), things: count_of(v,"assets"), bytes: count_of(v,"bytes"), license: text_of(v,"license"), added, counts, preview: text_of(v,"preview"), faces, id }
+}
+
+// ---- the desk
+fn asked(q: Query, cmd: str, limit: u64, offset: u64) -> autoasset.Request {
+    let r = autoasset.Request { cmd: cmd.clone() }
+    r.opt.insert("q",q.words.clone()); r.opt.insert("limit","$limit"); r.opt.insert("offset","$offset")
+    if q.kind != "" { r.opt.insert("kind",q.kind.clone()) }
+    if q.license != "" { r.opt.insert("license",q.license.clone()) }
+    if q.pack != "" && cmd == "search" { r.opt.insert("pack",q.pack.clone()) }
+    if cmd == "search" && q.long is .Some(l) { r.opt.insert(if l { "min_duration" } else { "max_duration" },if l { "30" } else { "29.9999" }) }
+    if q.sort != "" { r.opt.insert("sort",q.sort.clone()) }
+    r
+}
+fn all_packs(mut db: autoasset.Db) -> Got needs { autoasset.Sqlite } fails { autoasset.Failed } {
+    let music = Set.new<str>(); for id in db.list("SELECT pack_id FROM assets WHERE kind='audio' GROUP BY pack_id HAVING avg(coalesce(duration,0)>=30)>0.5",[])? { music.insert(id.clone()) }
+    let all: Vec<PackRow> = []
+    loop {
+        let page = parsed(autoasset.search(mut db,asked(Query { sort: "name" },"packs",5000,all.len()),false)?); let items = rows_of(page,"items")
+        for v in items { all.push(PackRow.of(v,music)) }
+        if items.len() < 5000 { break }
+    }
+    let sources: Vec<Source> = []; let s = db.query("SELECT id,path,coalesce(scanned_at,0) FROM sources ORDER BY id",[])?
+    while s.step()? { sources.push(Source { id: s.get_int(0), path: s.get_text(1), scanned: s.get_int(2) }) }
+    .Packs { all, sources, things: db.number("SELECT count(*) FROM assets")?.to_u64() }
+}
+fn found(mut db: autoasset.Db, seq: u64, q: Query) -> Got needs { autoasset.Sqlite } fails { autoasset.Failed } {
+    let packs: Vec<str> = []; let all: Vec<Asset> = []; let total: u64 = 0
+    if q.words != "" && q.pack == "" { let p = Query { sort: "", ..q.clone() }; for v in rows_of(parsed(autoasset.search(mut db,asked(p,"packs",24,0),true)?),"items") { packs.push(text_of(v,"id")) } }
+    // a pack hangs whole, words only bring the best
+    if q.other != "" {
+        for id in [q.pack.clone(),q.other.clone()] { let one = found(mut db,seq,Query { pack: id, other: "", ..q.clone() })?; if one is .Found { all: l, total: n, .. } { total += n; for a in l { all.push(a.clone()) } } }
+        return .Found { seq, packs, all, total }
+    }
+    let most: u64 = if q.pack != "" && q.words == "" { 100000 } else { MOST_FOUND }
+    while all.len() < most {
+        let want = std.num.min<u64>(5000,most-all.len()); let page = parsed(autoasset.search(mut db,asked(q,"search",want,all.len()),true)?); total = count_of(page,"total"); let items = rows_of(page,"items")
+        for v in items { all.push(Asset.of(v)) }
+        if items.len() < want { break }
+    }
+    .Found { seq, packs, all, total }
+}
+fn desk(home: str, host: u64, asks: std.sync.Channel<Ask>, got: std.sync.Channel<Got>) needs { autoasset.Sqlite, std.sys.Fs, Wake } {
+    let db = try { autoasset.catalog(home,false)? } catch { autoasset.Failed { message, .. } => { let _ = got.send(.Trouble { why: "The catalog can’t be opened: $message." }); Wake.wake(host); return } }
+    defer { db.close() }
+    let next: Option<Ask> = .None
+    loop {
+        let a = if std.mem.replace(mut next,.None) is .Some(a) { a } else { try { asks.recv()? } catch { _ => return } }
+        // of several searches only the last one still matters
+        while a is .Find { seq: _, query: _ } { match asks.try_recv() { .Ok(b) => { if b is .Find { seq: _, query: _ } { a = b } else { next = .Some(b); break } }, .Err(_) => break } }
+        let g = try { match a.clone() { .Packs => all_packs(mut db)?, .Find { seq, query } => found(mut db,seq,query)?, .Detail { id } => Got.Detail { id: id.clone(), value: parsed(autoasset.detail(mut db,id)?) } } } catch { autoasset.Failed { message, .. } => Got.Trouble { why: "The catalog can’t be read: $message." } }
+        let _ = got.send(move g); Wake.wake(host)
+    }
+}
+
+// ---- folders into the catalog
+fn reader(home: str, host: u64, signal: autoasset.Progress, chores: std.sync.Channel<Chore>, got: std.sync.Channel<Got>)
+    needs { std.sys.Process, autoasset.Digest, autoasset.Sqlite, auto.formats.Reader, std.tasks.Tasks, std.sys.Clock, std.sys.Fs, Wake } {
+    loop {
+        let c = try { chores.recv()? } catch { _ => return }
+        let r = match c { .Add { path } => autoasset.Request { cmd: "add", args: [path] }, .Scan => autoasset.Request { cmd: "scan" } }
+        let why = try { let db = autoasset.catalog(home,false)?; defer { db.close() }; let _ = autoasset.dispatch(mut db,home,r,signal)?; "" } catch { autoasset.Failed { message, .. } => message }
+        signal.set("idle"); let _ = got.send(if r.cmd == "add" { .Added { why } } else { .Scanned { why } }); Wake.wake(host)
+    }
+}
+
+// ---- the hands
+fn hand(home: str, host: u64, jobs: std.sync.Channel<Job>, got: std.sync.Channel<Got>) needs { std.sys.Process, autoasset.Sqlite, std.sys.Fs, auto.formats.Reader, Wake } {
+    let db = try { autoasset.catalog(home,false)? } catch { _ => return }; defer { db.close() }
+    let store = try { autoasset.catalog(home,true)? } catch { _ => return }; defer { store.close() }
+    loop {
+        let j = try { jobs.recv()? } catch { _ => return }
+        match move j {
+            .Thumbs { all } => for (hash,kind) in all {
+                let _ = got.send(if small(mut store,hash) is .Some(i) { .Picture { key: hash.clone(), px: squared(tinted(i,kind),SMALL) } } else { .NoPicture { key: hash.clone() } }); Wake.wake(host)
+            }
+            .Face { pack, preview, faces } => { let _ = got.send(if face(mut db,mut store,preview,faces) is .Some(px) { .Picture { key: "pack $pack", px } } else { .NoPicture { key: "pack $pack" } }); Wake.wake(host) }
+            .Open { seq, id, kind } => {
+                let g = try { opened(mut db,seq,id,kind)? } catch { autoasset.Failed { message, .. } => Got.Shut { seq, why: message } }
+                let _ = got.send(move g); Wake.wake(host)
+            }
+            .Copy { seq, what, ids, to } => { let _ = got.send(copied(mut db,seq,what,ids,to)); Wake.wake(host) }
+            .Uncopy { files } => {
+                let taken: u64 = 0; let kept: u64 = 0
+                for (path,size) in files { let same = try { let m = std.sys.Fs.lstat(path)?; m.kind is .File && m.len == size } catch { _ => false }; if same && (try std.sys.Fs.remove(path)) is .Ok(_) { taken += 1 } else { kept += 1 } }
+                let _ = got.send(.Uncopied { taken, kept }); Wake.wake(host)
+            }
+            .Save { path, text } => { let bad = (try std.sys.Fs.write_atomic(path,text)) is .Err(_); if bad { let _ = got.send(.Trouble { why: "Your lists can’t be saved: $path can’t be written." }); Wake.wake(host) } }
+            .Reveal { path } => { reveal(path,got); Wake.wake(host) }
+            .RevealPack { id } => { let path = db.first("SELECT s.path||'/'||r.root FROM pack_roots r JOIN sources s ON s.id=r.source_id WHERE pack_id=? LIMIT 1",[autoasset.txt(id)]) ?? ""; reveal(path.split("!/")[0].clone(),got); Wake.wake(host) }
+            .Stage { id, to } => {
+                let r = autoasset.Request { cmd: "materialize", args: [id.clone(),to.clone()] }; r.opt.insert("overwrite","true")
+                let path = try { let v = parsed(autoasset.materialize(mut db,r)?); let l = rows_of(v,"copied"); if l.len() > 0 { text_of(l[0],"to") } else { "" } } catch { _ => "" }
+                let _ = got.send(.Staged { id, path }); Wake.wake(host)
+            }
+        }
+    }
+}
+fn reveal(path: str, got: std.sync.Channel<Got>) needs { std.sys.Process, std.sys.Fs } {
+    let there = try { let _ = std.sys.Fs.lstat(path)?; path != "" } catch { _ => false }
+    if !there { let _ = got.send(.Trouble { why: "The folder isn’t there now. Is a drive missing?" }); return }
+    let win = std.os.target() is .Windows
+    let cmd = if win { std.sys.command("explorer.exe").arg("/select,${autoasset.native(path).replace("/","\\")}") } else { std.sys.command("dbus-send").arg("--session").arg("--dest=org.freedesktop.FileManager1").arg("--type=method_call").arg("/org/freedesktop/FileManager1").arg("org.freedesktop.FileManager1.ShowItems").arg("array:string:file://${escaped(path)}").arg("string:") }
+    // Explorer says 1 also when it worked
+    let done = try std.sys.Process.run(cmd); if !win && done is .Err(_) { let _ = got.send(.Trouble { why: "Your file manager can’t be opened. The folder is $path." }) }
+}
+fn escaped(s: str) -> str {
+    let out = std.bytes.Bytes.new(); for i in 0..s.len() { let b = s.byte(i); if (b >= 97 && b <= 122) || (b >= 64 && b <= 90) || (b >= 45 && b <= 57) || b == 95 || b == 126 { out.push_byte(b) } else { out.push_str("%"); out.push_str(std.enc.hex_str([b])) } }
+    out.to_str() ?? ""
+}
+fn small(mut store: autoasset.Db, hash: str) -> Option<image.Image> needs { autoasset.Sqlite } {
+    let webp = autoasset.get_thumb(mut store,std.enc.hex_decode_vec(hash) ?? []) ?? []
+    if webp.is_empty() { return .None }
+    try { .Some(image.decode(webp,image.Caps {})?) } catch { _ => .None }
+}
+/// The core draws waves in blue. On the wall they are grey like everything that isn't the person's own.
+fn tinted(move i: image.Image, kind: Kind) -> image.Image {
+    if kind != .Sound && kind != .Music { return i }
+    for p in 0..i.pixels.len()/4 { if i.pixels[p*4+3] > 0 { for c in 0..3u64 { i.pixels[p*4+c] = 0xb4 } } }
+    i
+}
+/// The part of a picture that isn't clear: small sprites often stand in a big empty sheet.
+fn filled(i: image.Image) -> (u64,u64,u64,u64) {
+    let w = i.w.to_u64(); let h = i.h.to_u64(); let x0 = w; let y0 = h; let x1: u64 = 0; let y1: u64 = 0
+    for y in 0..h { for x in 0..w { if i.pixels[(y*w+x)*4+3] > 8 { if x < x0 { x0 = x }; if x+1 > x1 { x1 = x+1 }; if y < y0 { y0 = y }; y1 = y+1 } } }
+    if x1 <= x0 || y1 <= y0 { (0,0,w,h) } else { (x0,y0,x1,y1) }
+}
+/// A picture in the middle of a clear square, as big as fits. Small ones grow by whole steps, so their
+/// dots stay sharp; big ones take the mean of what falls on each dot.
+fn squared(i: image.Image, side: u64) -> Vec<u8> { let out = Vec.filled(side*side*4,0u8); let (a,b,c,d) = filled(i); laid(mut out,side,0,0,side,i,a,b,c,d); out }
+fn laid(mut out: Vec<u8>, wide: u64, left: u64, top: u64, side: u64, i: image.Image, x0: u64, y0: u64, x1: u64, y1: u64) {
+    let w = x1-x0; let h = y1-y0; let big = std.num.max<u64>(w,h); if big == 0 { return }
+    let (tw,th) = if big <= side { let n = side/big; (w*n,h*n) } else { (std.num.max<u64>(1,w*side/big),std.num.max<u64>(1,h*side/big)) }
+    let dx = left+(side-tw)/2; let dy = top+(side-th)/2; let all = i.w.to_u64()
+    for y in 0..th { for x in 0..tw {
+        let ya = y*h/th; let yb = std.num.max<u64>(ya+1,(y+1)*h/th); let xa = x*w/tw; let xb = std.num.max<u64>(xa+1,(x+1)*w/tw)
+        let sum: [u64; 4] = [0,0,0,0]; let n: u64 = 0
+        for j in ya..yb { for k in xa..xb { let p = ((y0+j)*all+x0+k)*4; let a = i.pixels[p+3].to_u64(); for c in 0..3u64 { sum[c] += i.pixels[p+c].to_u64()*a }; sum[3] += a; n += 1 } }
+        let q = ((dy+y)*wide+dx+x)*4; if sum[3] > 0 { for c in 0..3u64 { out[q+c] = (sum[c]/sum[3]).to_u8() }; out[q+3] = (sum[3]/n).to_u8() }
+    } }
+}
+fn face(mut db: autoasset.Db, mut store: autoasset.Db, preview: str, faces: Vec<str>) -> Option<Vec<u8>> needs { autoasset.Sqlite } {
+    if preview != "" { if small(mut store,preview) is .Some(i) { return .Some(squared(i,SMALL)) } }
+    let all: Vec<image.Image> = []
+    for id in faces {
+        let row = db.first("SELECT kind||' '||lower(hex(thumb_hash)) FROM assets WHERE id=? AND thumb_hash NOT NULL",[autoasset.txt(id)]) ?? ""; if row == "" { continue }
+        let l = row.split(" "); if small(mut store,l[1]) is .Some(i) { all.push(tinted(i,kind_of(l[0],0.0))) }
+    }
+    if all.len() == 0 { return .None }
+    if all.len() < 4 { return .Some(squared(all[0],SMALL)) }
+    let out = Vec.filled(SMALL*SMALL*4,0u8); let half = SMALL/2-4
+    for n in 0..4u64 { let (a,b,c,d) = filled(all[n]); laid(mut out,SMALL,(n%2)*(half+8),(n/2)*(half+8),half,all[n],a,b,c,d) }
+    .Some(out)
+}
+
+// ---- opening one thing
+fn opened(mut db: autoasset.Db, seq: u64, id: str, kind: Kind) -> Got needs { std.sys.Process, autoasset.Sqlite, std.sys.Fs, auto.formats.Reader } fails { autoasset.Failed } {
+    let q = db.query("SELECT s.path,f.path,f.ext,f.size,f.source_id,f.pack_id FROM assets a JOIN asset_files af ON af.asset_id=a.id JOIN files f ON f.id=af.file_id JOIN sources s ON s.id=f.source_id WHERE a.id=? ORDER BY f.hash=a.primary_hash DESC,f.path LIMIT 1",[autoasset.txt(id)])?
+    if !q.step()? { fail autoasset.bad("It is no longer in the library") }
+    let job = autoasset.Job { hash: [], root: q.get_text(0), path: q.get_text(1), ext: q.get_text(2), size: q.get_int(3).to_u64(), kind: "", pack: 0 }; let source = q.get_int(4); let pack = q.get_text(5); q.done()
+    let gone = try { let f = job.path.split("!/")[0].clone(); let _ = std.sys.Fs.lstat(autoasset.disk_path(job.root,f))?; false } catch { _ => true }
+    if gone { let away = try { let _ = std.sys.Fs.lstat(job.root)?; false } catch { _ => true }; fail autoasset.bad(if away { "Its folder isn’t there now. Is a drive missing?" } else { "Its file is gone. Look through your folders again." }) }
+    match kind {
+        .Model => {
+            let paths = autoasset.pack_paths(db.list("SELECT path FROM files WHERE source_id=? AND pack_id=?",[.Int(source),autoasset.txt(pack)])?)
+            if !autoasset.can_thumb(job.ext) { fail autoasset.bad("${std.text.ascii_upper_str(job.ext)} models can’t be shown yet. You can still copy it.") }
+            let scene = try { autoasset.geometry(job,paths)? } catch { auto.formats.Error.Limit => fail autoasset.bad("This model is too big to show. You can still copy it."), _ => fail autoasset.bad("This model can’t be read") }
+            .Model { seq, mesh: shaped(scene,job,paths)? }
+        }
+        .Picture => {
+            let data = autoasset.load(job.root,job.path)?
+            let i = try { autoasset.decode_image(data,job.ext,image.Caps { max_pixels: 67108864 })? } catch { _ => fail autoasset.bad("This picture can’t be read") }
+            let w = i.w.to_u64(); let h = i.h.to_u64(); let big = std.num.max<u64>(w,h); let (rw,rh) = (w,h)
+            if big > 2048 { i = autoasset.shrink(i,std.num.max<u64>(1,w*2048/big).to_u32(),std.num.max<u64>(1,h*2048/big).to_u32()) }
+            // whole steps keep a small one's dots sharp
+            else if big*2 <= 1024 { let n = 1024/big; let px = Vec.filled(w*n*h*n*4,0u8); for y in 0..h*n { for x in 0..w*n { let a = (y*w*n+x)*4; let b = ((y/n)*w+x/n)*4; for c in 0..4u64 { px[a+c] = i.pixels[b+c] } } }; i = image.Image { w: (w*n).to_u32(), h: (h*n).to_u32(), pixels: px } }
+            .Image { seq, w: i.w.to_u64(), h: i.h.to_u64(), real_w: rw, real_h: rh, px: i.pixels }
+        }
+        .Sound | .Music => {
+            let data = autoasset.load(job.root,job.path)?; let codec = autoasset.audio_codec(job.ext)
+            if !autoasset.can_thumb(job.ext) { fail autoasset.bad("${std.text.ascii_upper_str(job.ext)} sounds can’t be played yet. You can still copy it.") }
+            try { let info = auto.formats.probe(codec,data)?; let mono = auto.formats.waveform(codec,data,48000*60*20)?; let rate = info.sample_rate.to_u64(); if rate == 0 || mono.is_empty() { fail auto.formats.Error.Invalid }; .Sound { seq, peaks: peaks(mono,2048), seconds: mono.len().to_f64()/rate.to_f64(), pcm: at_48k(mono,rate) } }
+            catch { auto.formats.Error.Limit => fail autoasset.bad("This sound is longer than 20 minutes. You can still copy it."), _ => fail autoasset.bad("This sound can’t be read") }
+        }
+        .Font => .Font { seq, bytes: autoasset.load(job.root,job.path)? }
+        .Other => fail autoasset.bad("There is no way to look at this here. You can still copy it.")
+    }
+}
+fn peaks(mono: [f32], n: u64) -> Vec<f32> {
+    let out = Vec.filled(n,0.0f32); let top: f32 = 0.0001
+    for i in 0..n { let a = i*mono.len()/n; let b = std.num.min<u64>(mono.len(),std.num.max<u64>(a+1,(i+1)*mono.len()/n)); for j in a..b { if std.f32.is_finite(mono[j]) { out[i] = std.num.max<f32>(out[i],std.f32.abs(mono[j])) } }; top = std.num.max<f32>(top,out[i]) }
+    for i in 0..n { out[i] = out[i]/top }
+    out
+}
+fn at_48k(mono: [f32], rate: u64) -> Vec<i16> {
+    let n = mono.len()*48000/rate; let out: Vec<i16> = Vec.with_capacity(n)
+    for i in 0..n {
+        let at = i*rate; let a = at/48000; let f = (at%48000).to_f32()/48000.0; let x = mono[std.num.min<u64>(a,mono.len()-1)]; let y = mono[std.num.min<u64>(a+1,mono.len()-1)]
+        let v = x+(y-x)*f; out.push((std.num.clamp(if std.f32.is_finite(v) { v } else { 0.0 },-1.0,1.0)*32767.0).to_i16())
+    }
+    out
+}
+fn light(x: f32) -> f32 { if x <= 0.04045 { x/12.92 } else { std.f32.pow((x+0.055)/1.055,2.4) } }
+/// The core's scene as the card takes it: the triangles of one material behind each other.
+fn shaped(scene: auto.formats.Scene, job: autoasset.Job, paths: autoasset.PackPaths) -> Shape needs { std.sys.Process, std.sys.Fs } fails { autoasset.Failed } {
+    let n = scene.xyz.len()/9; if n == 0 { fail autoasset.bad("This model has no shapes in it") }
+    let gltf = autoasset.mesh(job.ext) is .Gltf; let skins = autoasset.surfaces(scene,job,paths,autoasset.Images {},gltf); let last = skins.len()-1
+    let many = Vec.filled(skins.len(),0u64); for t in 0..n { many[std.num.min<u64>(scene.material_ids[t].to_u64(),last)] += 1 }
+    let out = Shape { corners: Vec.filled(n*36,0.0f32), order: Vec.with_capacity(n*3), parts: [], paints: [] }; let at = Vec.filled(skins.len(),0u64); let sum: u64 = 0
+    for m in 0..skins.len() { at[m] = sum; sum += many[m] }
+    for m in 0..skins.len() {
+        if many[m] == 0 { continue }
+        let s = skins[m]; let paint: Option<u64> = .None; let cut = false
+        if s.texture.w > 0 { let i = s.texture.clone(); if i.w > 4096 || i.h > 4096 { let big = std.num.max<u32>(i.w,i.h); i = autoasset.shrink(i,std.num.max<u32>(1,i.w*4096/big),std.num.max<u32>(1,i.h*4096/big)) }; for p in 0..i.pixels.len()/4 { if i.pixels[p*4+3] < 128 { cut = true; break } }; paint = .Some(out.paints.len()); out.paints.push(Paint { w: i.w.to_u64(), h: i.h.to_u64(), px: i.pixels }) }
+        out.parts.push(Part { first: at[m]*3, count: many[m]*3, r: light(s.rgb[0]), g: light(s.rgb[1]), b: light(s.rgb[2]), cut, paint })
+    }
+    for t in 0..n {
+        let m = std.num.min<u64>(scene.material_ids[t].to_u64(),last); let to = at[m]*36; at[m] += 1
+        let p = [auto.stage.v3(scene.xyz[t*9],scene.xyz[t*9+1],scene.xyz[t*9+2]),auto.stage.v3(scene.xyz[t*9+3],scene.xyz[t*9+4],scene.xyz[t*9+5]),auto.stage.v3(scene.xyz[t*9+6],scene.xyz[t*9+7],scene.xyz[t*9+8])]
+        let flat = p[1].minus(p[0]).cross(p[2].minus(p[0])).unit()
+        for c in 0..3u64 {
+            let a = t*27+c*9; let o = to+c*12; let k = scene.attributes; let normal = auto.stage.v3(k[a],k[a+1],k[a+2]); if normal.dot(normal) < 0.0001 { normal = flat }
+            out.corners[o] = p[c].x; out.corners[o+1] = p[c].y; out.corners[o+2] = p[c].z; out.corners[o+3] = normal.x; out.corners[o+4] = normal.y; out.corners[o+5] = normal.z
+            for i in 0..6u64 { out.corners[o+6+i] = k[a+3+i] }
+        }
+    }
+    for i in 0..n*3 { out.order.push(i.to_u32()) }
+    out
+}
+
+// ---- copying into a project
+fn copied(mut db: autoasset.Db, seq: u64, what: str, ids: Vec<str>, to: str) -> Got needs { autoasset.Sqlite, std.sys.Fs } {
+    let files: Vec<(str,u64)> = []; let there: u64 = 0; let missing: u64 = 0; let failed: u64 = 0; let why = ""
+    for id in ids {
+        let r = autoasset.Request { cmd: "materialize", args: [id.clone(),to.clone()] }
+        let done = try autoasset.materialize(mut db,r)
+        if done is .Ok(s) {
+            let v = parsed(s); there += rows_of(v,"skipped_existing").len(); missing += rows_of(v,"missing_references").len()
+            for f in rows_of(v,"copied") { let path = text_of(f,"to"); files.push((path.clone(),try { std.sys.Fs.lstat(path)?.len } catch { _ => 0u64 })) }
+        } else if done is .Err(e) { failed += 1; why = e.message.clone() }
+    }
+    .Copied { seq, what: what.clone(), files, there, missing, failed, why }
+}

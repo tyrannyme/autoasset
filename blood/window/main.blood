@@ -1,0 +1,2 @@
+namespace autoasset.window
+pub fn main() -> u8 { let t=autoasset.terms("red tree"); if t.len()==2 { 0 } else { 1 } }

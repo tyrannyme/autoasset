@@ -1,0 +1,47 @@
+// What stays on this computer between two times: the lists, in the format 0.1.1 writes, and what
+// only this window needs.
+namespace autoasset.window
+
+@derive(std.Json) struct Item {
+    asset: str
+    name: str
+    pack: str
+    kind: str
+    thumb: Option<str> = .None
+}
+@derive(std.Json) struct List { name: str, dest: Option<str> = .None, items: Vec<Item> = [] }
+struct Kept { shortlists: Vec<List> = [], opened: Map<str,i64> = Map.new<str,i64>() }
+@derive(std.Json) struct Own { project: str = "", recent: Vec<str> = [], size: f64 = 160.0, muted: bool = false }
+
+fn Kept.text(k: Kept) -> str { "{\"shortlists\":${std.json.encode(k.shortlists)},\"opened\":${std.json.encode(k.opened)}}" }
+/// None when the file is there but can't be read: then it must not be written over.
+fn Kept.read(path: str) -> Option<Kept> needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists(path) ?? true) { return .Some(Kept {}) }
+    let text = try { std.sys.Fs.read_text(path)? } catch { _ => return .None }
+    let v = try { std.json.Value.parse(text)? } catch { _ => return .None }
+    let out = Kept {}
+    for l in rows_of(v,"shortlists") {
+        let items: Vec<Item> = []
+        for i in rows_of(l,"items") { let t = text_of(i,"thumb"); items.push(Item { asset: text_of(i,"asset"), name: text_of(i,"name"), pack: text_of(i,"pack"), kind: text_of(i,"kind"), thumb: if t == "" { .None } else { .Some(t) } }) }
+        let to = text_of(l,"dest"); out.shortlists.push(List { name: text_of(l,"name"), dest: if to == "" { .None } else { .Some(to) }, items })
+    }
+    if v.get_view("opened") is .Some(o) { if o is .Map { entries } { for (key,at) in entries { out.opened.insert(key.clone(),at.as_i64() ?? 0) } } }
+    .Some(out)
+}
+fn Own.read(path: str) -> Own needs { std.sys.Fs } { try { std.json.decode<Own>(std.sys.Fs.read_text(path)?)? } catch { _ => Own {} } }
+
+fn name_of(k: Kind) -> str { match k { .Model => "3D models", .Picture => "Pictures", .Sound => "Sounds", .Music => "Music", .Font => "Fonts", .Other => "Other" } }
+/// The catalog's name for it.
+fn plain(k: Kind) -> str { match k { .Model => "model", .Picture => "image", .Sound | .Music => "audio", .Font => "font", .Other => "video" } }
+fn thousands(n: u64) -> str { if n < 1000 { "$n" } else { let r = n%1000; "${thousands(n/1000)},${if r < 10 { "00" } else if r < 100 { "0" } else { "" }}$r" } }
+fn many(n: u64, one: str, more: str) -> str { "${thousands(n)} ${if n == 1 { one } else { more }}" }
+fn weight(b: u64) -> str {
+    if b < 1000 { return "$b bytes" }; let v = b.to_f64()/1000.0; let unit = "KB"
+    for u in ["MB","GB","TB"] { if v < 1000.0 { break }; v = v/1000.0; unit = u.clone() }
+    let tenth = (v*10.0+0.5).to_u64(); if tenth < 100 && tenth%10 != 0 { "${tenth/10}.${tenth%10} $unit" } else { "${(v+0.5).to_u64()} $unit" }
+}
+fn length(s: f64) -> str { if s < 10.0 { let t = (s*10.0+0.5).to_u64(); return "${t/10}.${t%10} s" }; let n = (s+0.5).to_u64(); let r = n%60; "${n/60}:${if r < 10 { "0" } else { "" }}$r" }
+/// The last part of a path, the way people name a folder.
+fn leaf(path: str) -> str { let l = path.replace("\\","/").split("/"); let i = l.len(); while i > 0 { i -= 1; if l[i] != "" { return l[i].clone() } }; path.clone() }
+/// The last two parts: enough to know one project's "assets" from another's.
+fn short(path: str) -> str { let l: Vec<str> = []; for p in path.replace("\\","/").split("/") { if p != "" { l.push(p.clone()) } }; let n = l.len(); if n < 2 { path.clone() } else { "${l[n-2]}/${l[n-1]}" } }
