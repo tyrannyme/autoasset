@@ -49,7 +49,7 @@ A made-up library of 40,189 things in about 400 packs, 31 December 2026. **Bold*
 
 What it loses:
 
-- **Memory on Windows.** An empty library already takes 221 MB, nearly all of it the drawing library and its device. The first model opens a second device with 235 MB more.
+- **Memory on Windows.** An empty library already takes 221 MB, probably most of it the drawing library and its device. The first model opens a second device: 235 MB more in the first measurement, 340 MB in the newest. Closing the model gives nothing back. The cause has not been looked for.
 - **The start, by about 40 ms** on Linux and 10 to 60 ms on Windows.
 - **Scrolling on Windows** takes two to three times the processor time. Both stay smooth.
 - **The first model on Windows** comes later than the ones after it. The window goes on meanwhile.
