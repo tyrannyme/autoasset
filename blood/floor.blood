@@ -1,0 +1,131 @@
+namespace autoasset
+
+// Some makers leave the floor of their scene in the file: flat pieces of a
+// few triangles, many times larger than the model that stands on them.
+// Framed with them, the model is a dot on an empty plate.
+struct Floor {
+    pieces: Vec<u64> = []        // triangles of the scene, largest first
+    times: f32 = 0.0             // how many times larger than all the rest
+    wide: f32 = 0.0
+    deep: f32 = 0.0
+    upright: f32 = 0.0           // how far from flat the pieces are together, 0 to 1
+}
+const FLOOR_PIECES: u64 = 64
+
+fn reach(xyz: [f32],t: u64) -> f32 {
+    let sum=0.0f32
+    for k in 0..3u64 {
+        let a=xyz[9*t+k]
+        let b=xyz[9*t+3+k]
+        let c=xyz[9*t+6+k]
+        let d=std.num.max(a,std.num.max(b,c))-std.num.min(a,std.num.min(b,c))
+        sum+=d*d
+    }
+    sum
+}
+fn facing(xyz: [f32],t: u64) -> [f32;3] {
+    let p=9*t
+    let a=[xyz[p+3]-xyz[p],xyz[p+4]-xyz[p+1],xyz[p+5]-xyz[p+2]]
+    let b=[xyz[p+6]-xyz[p],xyz[p+7]-xyz[p+1],xyz[p+8]-xyz[p+2]]
+    let n=[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]
+    let long=std.f32.sqrt(n[0]*n[0]+n[1]*n[1]+n[2]*n[2])
+    if long<1e-20 { return [0.0,0.0,0.0] }
+    [n[0]/long,n[1]/long,n[2]/long]
+}
+
+/// The largest triangles whose absence makes the rest smallest beside them.
+fn floor_of(xyz: [f32]) -> Floor {
+    let n=xyz.len()/9
+    let out=Floor {}
+    if n<3 { return out }
+    // the largest few, in order
+    let top: Vec<(f32,u64)> = []
+    for t in 0..n {
+        let r=reach(xyz,t)
+        if !std.f32.is_finite(r) { return Floor {} }
+        if top.len()==FLOOR_PIECES && r<=top[top.len()-1].0 { continue }
+        if top.len()==FLOOR_PIECES { let _=try top.pop() }
+        top.push((r,t))
+        let i=top.len()-1
+        while i>0 && top[i-1].0<top[i].0 { let x=top[i-1]; top[i-1]=top[i]; top[i]=x; i-=1 }
+    }
+    let marked=Set.new<u64>()
+    for x in top { marked.insert(x.1) }
+    let lo=[1e30f32,1e30,1e30]
+    let hi=[-1e30f32,-1e30,-1e30]
+    for t in 0..n {
+        if marked.contains(t) { continue }
+        for i in 0..9u64 { let v=xyz[9*t+i]; lo[i%3]=std.num.min(lo[i%3],v); hi[i%3]=std.num.max(hi[i%3],v) }
+    }
+    let best=0u64
+    let j=top.len()
+    while j>0 {
+        // the rest is all but the first j
+        if j<n {
+            let sum=0.0f32
+            for k in 0..3u64 { let d=hi[k]-lo[k]; sum+=d*d }
+            let times=std.f32.sqrt(top[j-1].0/std.num.max(1e-20f32,sum))
+            if times>out.times { out.times=times; best=j }
+        }
+        j-=1
+        let t=top[j].1
+        for i in 0..9u64 { let v=xyz[9*t+i]; lo[i%3]=std.num.min(lo[i%3],v); hi[i%3]=std.num.max(hi[i%3],v) }
+    }
+    if best==0 { return out }
+    let up=facing(xyz,top[0].1)
+    let low=[1e30f32,1e30,1e30]
+    let high=[-1e30f32,-1e30,-1e30]
+    for i in 0..best {
+        let t=top[i].1
+        out.pieces.push(t)
+        let f=facing(xyz,t)
+        let same=std.f32.abs(f[0]*up[0]+f[1]*up[1]+f[2]*up[2])
+        if f[0]*f[0]+f[1]*f[1]+f[2]*f[2]>0.5 { out.upright=std.num.max(out.upright,1.0-same) }
+    }
+    // how large one piece is: the first one's own corners
+    for i in 0..9u64 { let v=xyz[9*top[0].1+i]; low[i%3]=std.num.min(low[i%3],v); high[i%3]=std.num.max(high[i%3],v) }
+    let side=[high[0]-low[0],high[1]-low[1],high[2]-low[2]]
+    side.sort_by { a,b => b.cmp(a) }
+    out.wide=side[0]
+    out.deep=side[1]
+    out
+}
+
+// Measured on 18,099 models: leftover floors are 7.7 to 116 times larger than
+// the rest. Floors, roads, walls and terrain that are the model stay under 3.2,
+// but for one strip of four triangles in all, at 9.7. So with little beside the
+// flat pieces, the difference has to be larger.
+fn Floor.left_over(f: Floor,triangles: u64) -> bool {
+    let n=f.pieces.len()
+    n>0 && f.upright<0.001 && f.times>=(if triangles-n>=2*n { 5.0 } else { 12.0 })
+}
+
+/// The scene without a floor its maker left behind, and how large that floor
+/// was. 0 by 0 when there is none: the scene is then as it came.
+fn unfloored(move scene: auto.formats.Scene) -> (auto.formats.Scene,[f32;2]) {
+    let n=scene.xyz.len()/9
+    let f=floor_of(scene.xyz)
+    if !f.left_over(n) { return (move scene,[0.0,0.0]) }
+    let gone=Set.new<u64>()
+    for t in f.pieces { gone.insert(t) }
+    let to=0u64
+    let full=scene.attributes.len()==27*n
+    for t in 0..n {
+        if gone.contains(t) { continue }
+        for i in 0..9u64 { scene.xyz[9*to+i]=scene.xyz[9*t+i] }
+        if full { for i in 0..27u64 { scene.attributes[27*to+i]=scene.attributes[27*t+i] } }
+        scene.material_ids[to]=scene.material_ids[t]
+        to+=1
+    }
+    scene.xyz.truncate(9*to)
+    if full { scene.attributes.truncate(27*to) }
+    scene.material_ids.truncate(to)
+    (move scene,[f.wide,f.deep])
+}
+
+/// A model as its small picture shows it. True when a floor was taken away.
+fn framed(job: Job,paths: PackPaths) -> (auto.formats.Scene,bool)
+needs { std.sys.Fs,auto.formats.Reader } fails { Failed,auto.formats.Error } {
+    let (scene,size)=unfloored(geometry(job,paths)?)
+    (move scene,size[0]>0.0)
+}
