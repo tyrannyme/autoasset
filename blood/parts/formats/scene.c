@@ -270,6 +270,20 @@ static void normal(float *out, const float *w, const float *n) {
   }
 }
 
+// How a material's picture is to be drawn when it is shown larger than it is:
+// 1 with its dots as squares, 2 smooth, 0 the file doesn't say.
+int32_t studio_dots(uint64_t key, size_t i) {
+  preview *p = (preview *)(uintptr_t)key;
+  if (!p->g || i >= p->g->materials_count)
+    return 0;
+  cgltf_texture *t = p->g->materials[i].pbr_metallic_roughness.base_color_texture.texture;
+  if (!t || !t->sampler)
+    return 0;
+  return t->sampler->mag_filter == cgltf_filter_type_nearest  ? 1
+         : t->sampler->mag_filter == cgltf_filter_type_linear ? 2
+                                                              : 0;
+}
+
 size_t studio_image(uint64_t key, size_t i, uint8_t *out, size_t cap) {
   preview *p = (preview *)(uintptr_t)key;
   const void *data = NULL;

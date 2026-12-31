@@ -142,6 +142,12 @@ test "embedded glTF base color comes from the image view" {
         let s=render_scene(.Gltf,src,[],1)?
         assert s.palette.len()==1 && s.attributes.len()==27
         assert std.text.from_utf8_lossy(s.palette[0].embedded)=="data"
+        assert s.palette[0].sharp is .None
+        let text=std.text.from_utf8_lossy(src)
+        for (dots,sharp) in [("9728",true),("9729",false)] {
+            let said=text.replace("{\"source\":0}","{\"source\":0,\"sampler\":0}").replace("\"materials\"","\"samplers\":[{\"magFilter\":$dots}],\"materials\"")
+            assert (render_scene(.Gltf,std.bytes.of_str(said),[],1)?.palette[0].sharp ?? !sharp)==sharp
+        }
     }
 }
 

@@ -17,6 +17,8 @@ pub struct Material {
     pub texture: str
     pub embedded: Vec<u8> = []
     pub rgba: [f32;4]
+    /// Whether the dots of its picture stay sharp squares. Nothing when the file doesn't say.
+    pub sharp: Option<bool> = .None
 }
 pub struct Scene {
     pub info: SceneInfo
@@ -198,7 +200,8 @@ priv fn read_materials(key: u64,count: u64,attributes: bool) -> Vec<Material> ne
                 }
             }
         }
-        palette.push(Material { embedded, name:text_at(key,2,i)?,texture:text_at(key,3,i)?,rgba })
+        palette.push(Material { embedded, name:text_at(key,2,i)?,texture:text_at(key,3,i)?,rgba,
+            sharp:match Reader.dots(key,i) { 1 => .Some(true), 2 => .Some(false), _ => .None } })
     }
     move palette
 }

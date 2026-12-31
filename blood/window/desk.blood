@@ -111,11 +111,14 @@ enum Got {
     Trouble { why: str }
 }
 /// A model as the card takes it, made away from the card.
-struct Paint { w: u64, h: u64, px: Vec<u8> }
+struct Paint { w: u64, h: u64, px: Vec<u8>, sharp: bool = false }
 struct Part { first: u64, count: u64, r: f32, g: f32, b: f32, cut: bool, paint: Option<u64> }
 /// `floor`: how large a floor was that its maker left in the file. It isn't drawn.
 struct Shape { corners: Vec<f32>, order: Vec<u32>, parts: Vec<Part>, paints: Vec<Paint>, floor: [f32; 2] = [0.0,0.0] }
 
+/// A model's picture of at most this many dots a side is pixel art, unless its file says otherwise.
+const DOTS: u64 = 256
+fn sharp(said: Option<bool>, w: u64, h: u64) -> bool { said ?? (w <= DOTS && h <= DOTS) }
 const SMALL: u64 = 192            // a small picture is this wide and high
 /// So many come at once; the rest follows when nobody types on.
 const FIRST_FOUND: u64 = 1000
@@ -429,7 +432,8 @@ fn shaped(scene: auto.formats.Scene, job: autoasset.Job, paths: autoasset.PackPa
     for m in 0..skins.len() {
         if many[m] == 0 { continue }
         let s = skins[m]; let paint: Option<u64> = .None; let cut = false
-        if s.texture.w > 0 { let i = s.texture.clone(); if i.w > 4096 || i.h > 4096 { let big = std.num.max<u32>(i.w,i.h); i = autoasset.shrink(i,std.num.max<u32>(1,i.w*4096/big),std.num.max<u32>(1,i.h*4096/big)) }; for p in 0..i.pixels.len()/4 { if i.pixels[p*4+3] < 128 { cut = true; break } }; paint = .Some(out.paints.len()); out.paints.push(Paint { w: i.w.to_u64(), h: i.h.to_u64(), px: i.pixels }) }
+        if s.texture.w > 0 { let i = s.texture.clone(); if i.w > 4096 || i.h > 4096 { let big = std.num.max<u32>(i.w,i.h); i = autoasset.shrink(i,std.num.max<u32>(1,i.w*4096/big),std.num.max<u32>(1,i.h*4096/big)) }; for p in 0..i.pixels.len()/4 { if i.pixels[p*4+3] < 128 { cut = true; break } }; paint = .Some(out.paints.len()); let said: Option<bool> = if m < scene.palette.len() { scene.palette[m].sharp } else { .None }
+            out.paints.push(Paint { w: i.w.to_u64(), h: i.h.to_u64(), px: i.pixels, sharp: sharp(said,i.w.to_u64(),i.h.to_u64()) }) }
         out.parts.push(Part { first: at[m]*3, count: many[m]*3, r: light(s.rgb[0]), g: light(s.rgb[1]), b: light(s.rgb[2]), cut, paint })
     }
     for t in 0..n {

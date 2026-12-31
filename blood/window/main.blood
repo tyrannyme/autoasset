@@ -132,7 +132,7 @@ fn Live.model(mut l: Live, mut w: auto.look.Opened<Auto>, seq: u64, move s: Shap
     let paints: Vec<u32> = []; for p in s.paints { let id = auto.stage.Card.texture(p.px,p.w.to_u32(),p.h.to_u32(),1); paints.push(if id < 0 { auto.stage.WHITE } else { id.to_u32() }) }
     let parts = s.parts.clone(); let corners = std.mem.replace(mut s.corners,[]); let order = std.mem.replace(mut s.order,[])
     let .Some(m) = auto.stage.load(move corners,move order,true) else { for x in paints { if x > 1 { auto.stage.Card.drop_texture(x) } }; w.app.tool.show_as(seq,.Shut { why: "This model is too big for the graphics card. You can still copy it" }); return }
-    for p in parts { let _ = m.part(p.first.to_u32(),p.count.to_u32(),auto.stage.Skin { r: p.r, g: p.g, b: p.b, rough: 0.85, cut: if p.cut { 0.5 } else { 0.0 }, both: true, paint: if p.paint is .Some(i) { paints[i] } else { auto.stage.WHITE } }) }
+    for p in parts { let _ = m.part(p.first.to_u32(),p.count.to_u32(),auto.stage.Skin { r: p.r, g: p.g, b: p.b, rough: 0.85, cut: if p.cut { 0.5 } else { 0.0 }, both: true, pixels: if p.paint is .Some(i) { s.paints[i].sharp } else { false }, paint: if p.paint is .Some(i) { paints[i] } else { auto.stage.WHITE } }) }
     let floor = s.floor; hung(mut w.app.tool,seq,move m,move paints)
     if seq == w.app.tool.look_seq { if w.app.tool.open is .Some(o) { w.app.tool.open = .Some(Opened { floor, ..o.clone() }) } }
 }

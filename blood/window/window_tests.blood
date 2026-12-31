@@ -78,3 +78,8 @@ test "the strokes of an OTF letter come back to where they began" {
     // numbers that lead nowhere end it, without a picture
     let bad: Vec<u8> = [139,10,29,14]; let q = Pen { x: 0.0, y: 0.0 }; assert !q.run(bad,0,bad.len(),0) && q.out.is_empty()
 }
+
+test "a model's picture keeps its dots when the file says so, or when it is small and the file says nothing" {
+    assert sharp(.Some(true),512,512) && !sharp(.Some(false),16,16)
+    assert sharp(.None,64,256) && !sharp(.None,64,512) && !sharp(.None,2048,2048)
+}

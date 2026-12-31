@@ -7,6 +7,7 @@ pub shareable extern service Reader {
     fn counts(key: u64, mut info: [u64]) -> i32 = "studio_counts"
     fn expand_attributes(key: u64, mut xyz: [f32], mut ids: [u32], mut attributes: [f32]) -> i32 = "studio_expand_attributes"
     fn embedded(key: u64, index: u64, mut dst: [u8]) -> u64 = "studio_image"
+    fn dots(key: u64, index: u64) -> i32 = "studio_dots"
     fn expand(key: u64, mut xyz: [f32], mut ids: [u32]) -> i32 = "studio_expand"
     fn resources(key: u64, field: i32) -> u64 = "studio_resources"
     fn name(key: u64, field: i32, index: u64, mut dst: [u8]) -> u64 = "studio_name"
