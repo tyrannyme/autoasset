@@ -8,6 +8,7 @@ fn Request.arg(r: Request, i: u64) -> str { r.args.get(i) ?? "" }
 fn array(items: Vec<str>) -> str { "[${std.text.join(items,",")}]" }
 fn dispatch(mut db: Db, home: str, r: Request,progress: Progress) -> str needs { std.sys.Process,Digest,Sqlite,auto.formats.Reader,std.tasks.Tasks,std.sys.Clock,std.sys.Fs } fails { Failed } {
     if r.cmd=="bench-queries" { return benchmark(mut db,r)? }
+    if r.cmd=="reframe" { return reframe(mut db,home,progress)? }
     if r.cmd=="thumbs" { return thumbs(mut db,home,r,progress)? }
     if r.cmd=="thumb" {
         let data=thumb_png(mut db,home,r.arg(0))?

@@ -23,7 +23,7 @@ fn Progress.check(p: Progress) fails { Failed } {
     if p.cancelled() { fail Failed { code:9,message:"cancelled" } }
 }
 
-const PHASES: [str;11] = ["","listing","listing archives","finding packs","reading files","writing file list","tidying","thumbnails","idle","checking files","copying files"]
+const PHASES: [str;12] = ["","listing","listing archives","finding packs","reading files","writing file list","tidying","thumbnails","idle","checking files","copying files","checking models"]
 fn Progress.set(p: Progress,name: str) {
     for i in 0..PHASES.len() { if PHASES[i]==name { p.phase.store(i,.Release); return } }
 }

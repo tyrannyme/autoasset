@@ -1,0 +1,89 @@
+namespace autoasset
+
+test "a frame and its review marker survive or roll back together" {
+    provide { Sqlite } {
+        let cache=Db.open(":memory:")?
+        defer { cache.close() }
+        cache.exec(THUMB_SCHEMA)?
+        cache.exec(r#"INSERT INTO thumbs VALUES(zeroblob(32),1,1,x'11');
+            CREATE TRIGGER interrupt_review BEFORE INSERT ON model_frames BEGIN
+                SELECT RAISE(ABORT,'interrupted');
+            END"#)?
+        let hash=Vec.filled(32,0u8)
+        let picture=Thumbnail { w:2,h:2,data:[34] }
+        assert (try save_frame(mut cache,hash,picture)) is .Err(_)
+        assert cache.number("SELECT count(*) FROM model_frames")?==0
+        assert get_thumb(mut cache,hash)?==[17u8]
+        cache.exec("DROP TRIGGER interrupt_review")?
+        save_frame(mut cache,hash,picture)?
+        assert cache.number("SELECT version FROM model_frames WHERE hash=zeroblob(32)")?==FRAME_VERSION
+        assert get_thumb(mut cache,hash)?==[34u8]
+    }
+}
+
+// Stop after the worker takes a snapshot but before it opens a model.
+layer StopReview(token: Progress): std.sys.Fs needs { std.sys.Fs } {
+    fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } {
+        token.cancel()
+        std.sys.Fs.stat(path)?
+    }
+    ..
+}
+
+fn stop_review(mut db: Db,mut cache: Db,mut item: Review,token: Progress) -> bool
+needs { Sqlite,std.sys.Fs,std.sys.Clock,std.sys.Process,auto.formats.Reader } {
+    let inputs=FrameInputs {}
+    provide { StopReview(token) } {
+        (try review_one(mut db,mut cache,mut inputs,mut item,token)) is .Err(Failed { code:9,.. })
+    }
+}
+
+test "stopping an in-flight review leaves the model eligible for retry" {
+    provide { Sqlite,std.sys.MemFs(),std.sys.Clock.Live,std.sys.SystemProcess,auto.formats.Reader } {
+        let db=Db.open(":memory:")?
+        defer { db.close() }
+        let cache=Db.open(":memory:")?
+        defer { cache.close() }
+        db.exec(SCHEMA)?
+        cache.exec(THUMB_SCHEMA)?
+        cache.exec("INSERT INTO thumbs VALUES(zeroblob(32),1,1,x'11')")?
+        let data=b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n"
+        std.sys.Fs.make_dir_all("shapes")?
+        std.sys.Fs.write("shapes/model.obj",data.to_vec())?
+        let job=Job { kind:"model",ext:"obj",path:"model.obj",root:"shapes",size:data.len(),pack:0,hash:Vec.filled(32,0u8) }
+        let item=Review { job,source:1,pack:"kit",modified:std.sys.Fs.lstat("shapes/model.obj")?.modified.ns }
+        assert stop_review(mut db,mut cache,mut item,Progress {})
+        assert cache.number("SELECT count(*) FROM model_frames")?==0
+        let inputs=FrameInputs {}
+        assert review_one(mut db,mut cache,mut inputs,mut item,Progress {})? is .Unchanged
+        assert cache.number("SELECT count(*) FROM model_frames")?==1
+        assert get_thumb(mut cache,item.job.hash)?==[17u8]
+    }
+}
+
+test "a pack cover or first four samples are checked ahead of other models" {
+    provide { Sqlite,std.sys.MemFs() } {
+        let db=Db.open(":memory:")?
+        defer { db.close() }
+        let cache=Db.open(":memory:")?
+        defer { cache.close() }
+        std.sys.Fs.make_dir_all("library")?
+        db.exec(SCHEMA)?
+        cache.exec(THUMB_SCHEMA)?
+        db.exec(r#"INSERT INTO sources(id,path,added_at) VALUES(1,'library',1);
+            INSERT INTO packs(id,name,state,added_at,updated_at,preview_hash,sample_assets) VALUES
+            ('a','First','ready',1,1,x'02',NULL),('b','Second','ready',1,1,NULL,'["x","x","x","tile","fifth"]');
+            INSERT INTO assets(id,name,kind,pack_id,primary_hash,thumb_hash,formats,variants,file_count,bytes,rel_path,added_at,sort) VALUES
+            ('tile','Tile','model','b',x'04',x'04','obj',1,1,32,'d.obj',1,'tile'),
+            ('fifth','Fifth','model','b',x'03',x'03','obj',1,1,32,'c.obj',1,'fifth');
+            INSERT INTO files(source_id,path,size,mtime,hash,kind,ext,role,pack_id) VALUES
+            (1,'a.obj',32,1,x'01','model','obj','asset','a'),(1,'b.obj',32,1,x'02','model','obj','asset','a'),
+            (1,'c.obj',32,1,x'03','model','obj','asset','b'),(1,'d.obj',32,1,x'04','model','obj','asset','b');
+            INSERT INTO blobs(hash,size,kind,ext,thumb) SELECT hash,size,kind,ext,1 FROM files"#)?
+        cache.exec("INSERT INTO thumbs VALUES(x'01',1,1,x'00'),(x'02',1,1,x'00'),(x'03',1,1,x'00'),(x'04',1,1,x'00')")?
+        let items=old_frames(mut db,mut cache,Progress {})?
+        assert items.len()==4
+        assert items[0].job.path=="b.obj" && items[1].job.path=="d.obj"
+        assert items[2].job.path=="a.obj" && items[3].job.path=="c.obj"
+    }
+}

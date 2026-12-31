@@ -11,6 +11,7 @@ Commands:
   sources      List library folders
   scan         Index library folders and make missing thumbnails
   thumbs       Make missing thumbnails
+  reframe      Check existing model thumbnails for framing changes
   overview     The library at a glance
   packs        Browse or search packs
   search       Search assets
@@ -36,7 +37,7 @@ Options:
 fn options(cmd: str) -> str fails { Failed } {
     match cmd {
         "add"=>"exclude",
-        "remove" | "sources" | "show" | "overview" | "notes" | "thumb" | "mcp"=>"",
+        "reframe" | "remove" | "sources" | "show" | "overview" | "notes" | "thumb" | "mcp"=>"",
         "scan"=>"threads no_thumbs",
         "thumbs"=>"threads kind",
         "search"=>"kind pack license format min_triangles max_triangles min_width max_width min_duration max_duration missing sort limit offset",
