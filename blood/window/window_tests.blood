@@ -161,3 +161,10 @@ test "a click on a sound plays from there, and a pulled needle goes back to what
 test "a moment of a sound stays inside it" {
     assert moment_of(2000,2,1000,0.5) == (1000,1240) && moment_of(2000,2,1000,0.95) == (1900,2000) && moment_of(2000,2,1000,7.0) == (2000,2000) && both([1i16,2]) == [1i16,1,2,2]
 }
+test "black lines on nothing get a light ground, and nothing else does" {
+    let px: Vec<u8> = Vec.filled(20*20*4,0u8); for i in 0..20u64 { for (x,y) in [(i,0u64),(i,19),(0,i),(19,i)] { px[(y*20+x)*4+3] = 255 } }
+    let i = image.Image { w: 20, h: 20, pixels: px.clone() }; assert dark(i,0,0,20,20); let out = squared(i,40,true); assert out[(20*40+20)*4] == 0xc8 && out[(20*40+20)*4+3] == 255 && out[0] == 0 && squared(i,40,false)[(20*40+20)*4+3] == 0
+    // the same lines in white, and a night sky without holes
+    let l = px.clone(); for p in 0..400u64 { if l[p*4+3] > 0 { l[p*4] = 200 } }; assert !dark(image.Image { w: 20, h: 20, pixels: l },0,0,20,20)
+    for p in 0..400u64 { px[p*4+3] = 255 }; assert !dark(image.Image { w: 20, h: 20, pixels: px },0,0,20,20)
+}

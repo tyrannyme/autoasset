@@ -294,7 +294,7 @@ fn hand(home: str, host: u64, gate: std.sync.Atomic<u64>, copy: autoasset.Progre
         let j = try { jobs.recv()? } catch { _ => return }
         match move j {
             .Thumbs { all } => for (hash,kind) in all {
-                let _ = got.send(if small(mut store,hash) is .Some(i) { .Picture { key: hash.clone(), px: squared(tinted(i,kind),SMALL) } } else { .NoPicture { key: hash.clone(), soon: (db.first("SELECT thumb FROM blobs WHERE hash=?",[.Blob(std.enc.hex_decode_vec(hash) ?? [])]) ?? "") == "0" } }); Wake.wake(host)
+                let _ = got.send(if small(mut store,hash) is .Some(i) { .Picture { key: hash.clone(), px: squared(tinted(i,kind),SMALL,kind == .Picture) } } else { .NoPicture { key: hash.clone(), soon: (db.first("SELECT thumb FROM blobs WHERE hash=?",[.Blob(std.enc.hex_decode_vec(hash) ?? [])]) ?? "") == "0" } }); Wake.wake(host)
             }
             .Letters { id } => { let px = try { let f = autoasset.asset_file(mut db,id)?; letters(autoasset.load(f.root,f.path)?,SMALL) } catch { _ => .None }; let _ = got.send(if px is .Some(p) { .Picture { key: "font $id", px: p } } else { .NoPicture { key: "font $id" } }); Wake.wake(host) }
             .Face { pack, preview, faces } => { let _ = got.send(if face(mut db,mut store,preview,faces) is .Some(px) { .Picture { key: "pack $pack", px } } else { .NoPicture { key: "pack $pack" } }); Wake.wake(host) }
@@ -371,7 +371,7 @@ fn filled(i: image.Image) -> (u64,u64,u64,u64) {
 }
 /// A picture in the middle of a clear square, as big as fits. Small ones grow by whole steps, so their
 /// dots stay sharp; big ones take the mean of what falls on each dot.
-fn squared(i: image.Image, side: u64) -> Vec<u8> { let out = Vec.filled(side*side*4,0u8); let (a,b,c,d) = filled(i); laid(mut out,side,0,0,side,i,a,b,c,d); out }
+fn squared(i: image.Image, side: u64, lit: bool) -> Vec<u8> { let out = Vec.filled(side*side*4,0u8); let (a,b,c,d) = filled(i); laid(mut out,side,0,0,side,i,a,b,c,d); if lit && dark(i,a,b,c,d) { under(mut out,side,0,0,side,side) }; out }
 fn laid(mut out: Vec<u8>, wide: u64, left: u64, top: u64, side: u64, i: image.Image, x0: u64, y0: u64, x1: u64, y1: u64) {
     let w = x1-x0; let h = y1-y0; let big = std.num.max<u64>(w,h); if big == 0 { return }
     let (tw,th) = if big <= side { let n = side/big; (w*n,h*n) } else { (std.num.max<u64>(1,w*side/big),std.num.max<u64>(1,h*side/big)) }
@@ -383,19 +383,30 @@ fn laid(mut out: Vec<u8>, wide: u64, left: u64, top: u64, side: u64, i: image.Im
         let q = ((dy+y)*wide+dx+x)*4; if sum[3] > 0 { for c in 0..3u64 { out[q+c] = (sum[c]/sum[3]).to_u8() }; out[q+3] = (sum[3]/n).to_u8() }
     } }
 }
+/// Black lines on nothing: at least an eighth of the picture is clear, and nearly all the rest is as dark as the window.
+fn dark(i: image.Image, x0: u64, y0: u64, x1: u64, y1: u64) -> bool {
+    let w = i.w.to_u64(); let seen: u64 = 0; let low: u64 = 0
+    for y in y0..y1 { for x in x0..x1 { let p = (y*w+x)*4; if i.pixels[p+3] > 24 { seen += 1; if i.pixels[p] < 88 && i.pixels[p+1] < 88 && i.pixels[p+2] < 88 { low += 1 } } } }
+    let all = (x1-x0)*(y1-y0); seen > 0 && (all-seen)*8 >= all && low*100 >= seen*93
+}
+/// A light ground under what stands there.
+fn under(mut px: Vec<u8>, wide: u64, left: u64, top: u64, w: u64, h: u64) {
+    let c: [u32; 3] = [0xc8,0xc8,0xcc]
+    for y in top..top+h { for x in left..left+w { let p = (y*wide+x)*4; let a = px[p+3].to_u32(); for k in 0..3u64 { px[p+k] = ((px[p+k].to_u32()*a+c[k]*(255-a))/255).to_u8() }; px[p+3] = 255 } }
+}
 fn face(mut db: autoasset.Db, mut store: autoasset.Db, preview: str, faces: Vec<str>) -> Option<Vec<u8>> needs { autoasset.Sqlite, std.sys.Fs } {
-    if preview != "" { if small(mut store,preview) is .Some(i) { return .Some(squared(i,SMALL)) } }
-    let all: Vec<image.Image> = []
+    if preview != "" { if small(mut store,preview) is .Some(i) { return .Some(squared(i,SMALL,true)) } }
+    let all: Vec<image.Image> = []; let lit: Vec<bool> = []
     for id in faces {
         let row = db.first("SELECT kind||' '||coalesce(lower(hex(thumb_hash)),'') FROM assets WHERE id=?",[autoasset.txt(id)]) ?? ""
-        if row.starts_with("font ") { if (try { let f = autoasset.asset_file(mut db,id)?; letters(autoasset.load(f.root,f.path)?,SMALL) } catch { _ => .None }) is .Some(px) { all.push(image.Image { w: SMALL.to_u32(), h: SMALL.to_u32(), pixels: px }) }; continue }
+        if row.starts_with("font ") { if (try { let f = autoasset.asset_file(mut db,id)?; letters(autoasset.load(f.root,f.path)?,SMALL) } catch { _ => .None }) is .Some(px) { all.push(image.Image { w: SMALL.to_u32(), h: SMALL.to_u32(), pixels: px }); lit.push(false) }; continue }
         if row == "" || row.ends_with(" ") { continue }
-        let l = row.split(" "); if small(mut store,l[1]) is .Some(i) { all.push(tinted(i,kind_of(l[0],0.0))) }
+        let l = row.split(" "); if small(mut store,l[1]) is .Some(i) { all.push(tinted(i,kind_of(l[0],0.0))); lit.push(l[0] == "image") }
     }
     if all.len() == 0 { return .None }
-    if all.len() < 4 { return .Some(squared(all[0],SMALL)) }
+    if all.len() < 4 { return .Some(squared(all[0],SMALL,lit[0])) }
     let out = Vec.filled(SMALL*SMALL*4,0u8); let half = SMALL/2-4
-    for n in 0..4u64 { let (a,b,c,d) = filled(all[n]); laid(mut out,SMALL,(n%2)*(half+8),(n/2)*(half+8),half,all[n],a,b,c,d) }
+    for n in 0..4u64 { let (a,b,c,d) = filled(all[n]); laid(mut out,SMALL,(n%2)*(half+8),(n/2)*(half+8),half,all[n],a,b,c,d); if lit[n] && dark(all[n],a,b,c,d) { under(mut out,SMALL,(n%2)*(half+8),(n/2)*(half+8),half,half) } }
     .Some(out)
 }
 
@@ -419,6 +430,7 @@ fn opened(mut db: autoasset.Db, seq: u64, id: str, kind: Kind) -> Got needs { st
             if big > 2048 { i = autoasset.shrink(i,std.num.max<u64>(1,w*2048/big).to_u32(),std.num.max<u64>(1,h*2048/big).to_u32()) }
             // whole steps keep a small one's dots sharp
             else if big*2 <= 1024 { let n = 1024/big; let px = Vec.filled(w*n*h*n*4,0u8); for y in 0..h*n { for x in 0..w*n { let a = (y*w*n+x)*4; let b = ((y/n)*w+x/n)*4; for c in 0..4u64 { px[a+c] = i.pixels[b+c] } } }; i = image.Image { w: (w*n).to_u32(), h: (h*n).to_u32(), pixels: px } }
+            let (x0,y0,x1,y1) = filled(i); let lit = dark(i,x0,y0,x1,y1); let (a,b) = (i.w.to_u64(),i.h.to_u64()); if lit { under(mut i.pixels,a,0,0,a,b) }
             .Image { seq, w: i.w.to_u64(), h: i.h.to_u64(), real_w: rw, real_h: rh, px: i.pixels }
         }
         .Sound | .Music => {
