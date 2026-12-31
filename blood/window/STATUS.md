@@ -6,6 +6,7 @@ The program `autoasset`: without a command it opens the window, with one it does
 
 ```sh
 window/build                                    # Linux: build/autoasset, with build/wgpu beside it
+window/mac                                      # Apple silicon: build/autoasset and build/lib
 WINDOWS=host WINDOWS_DIR=C:/folder window/windows   # Windows: build/autoasset.exe and wgpu_native.dll
 build/autoasset [--home FOLDER] [--mute]        # the window
 build/autoasset [--home FOLDER] search tree     # a command

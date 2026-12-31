@@ -1,6 +1,10 @@
 #!/bin/bash
 # blood test, with test programs that find the drawing library. tools/test [package ...]
 set -eu
+if [[ $(uname -s) == Darwin ]]; then
+    export AUTO_WGPU_LIB=${AUTO_WGPU_LIB:-${XDG_CACHE_HOME:-$HOME/.cache}/blood/v1/pkgs/native/a5797a37b1adf720bcd5dcffb291edbbd5b7b14be0a3874c28e6393a655a7a3e/lib}
+    BLOOD_CC="$PWD/tools/mac/test-cc" exec blood test "$@"
+fi
 lib=$PWD/build/wgpu
 test -x "$lib/bin/wgpu-clang" || window/build
 printf '#!/bin/bash\nexec clang -fuse-ld=lld -Wno-unused-command-line-argument -DUI_LINUX_HAS_WGPU=1 -I"%s/include" -L"%s/lib" "-Wl,-rpath,%s/lib" "$@"\n' "$lib" "$lib" "$lib" > "$lib/bin/test-clang"

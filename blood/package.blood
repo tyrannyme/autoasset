@@ -7,6 +7,7 @@ Package {
     ffi: Ffi {
         symbols: ["sqlite3_*", "aa_hash", "aa_free_bytes", "aa_configure_heap", "memcpy"]
         // SQLite 3.55.0 (sqlite.org) and ufbx 0.25.0 (github.com/ufbx/ufbx), the versions the Rust program has.
+        macos: Link { c_sources: ["c/blake3/blake3_neon.c"] }
         common: Link {
             c_sources: ["c/sqlite3.c",
                 "c/hash.c", "c/heap.c", "c/space.c",
@@ -18,7 +19,7 @@ Package {
                 "c/blake3/blake3_avx2.c",
                 "c/blake3/blake3_avx512.c"]
             include_dirs: ["c"]
-            c_flags: ["-DSQLITE_ENABLE_FTS5", "-DSQLITE_THREADSAFE=2", "-DSQLITE_DQS=0", "-DSQLITE_OMIT_LOAD_EXTENSION", "-DSQLITE_DEFAULT_MEMSTATUS=0", "-DHAVE_USLEEP=1", "-DBLAKE3_USE_NEON=0"]
+            c_flags: ["-DSQLITE_ENABLE_FTS5", "-DSQLITE_THREADSAFE=2", "-DSQLITE_DQS=0", "-DSQLITE_OMIT_LOAD_EXTENSION", "-DSQLITE_DEFAULT_MEMSTATUS=0", "-DHAVE_USLEEP=1"]
         }
     }
 }

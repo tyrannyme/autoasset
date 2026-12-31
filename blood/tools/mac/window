@@ -1,0 +1,18 @@
+#!/bin/bash
+# Run from a kit workspace on Apple silicon. Build each host in a private tree.
+set -euo pipefail
+name=${1:?program name}
+entry=${2:-look.$name.main}
+here=$(cd "$(dirname "$0")" && pwd)
+mkdir -p build/lib
+work=$(mktemp -d "$PWD"/build/host.XXXXXXXX)
+trap 'rm -rf "$work"' EXIT
+blood build "$entry" --release --emit ir -o "$work/ir"
+cd "$work/ir"
+python3 "$here/host.py"
+gpu=${AUTO_WGPU_LIB:-${XDG_CACHE_HOME:-$HOME/.cache}/blood/v1/pkgs/native/a5797a37b1adf720bcd5dcffb291edbbd5b7b14be0a3874c28e6393a655a7a3e/lib}
+cp "$gpu/libwgpu_native.dylib" ../gpu
+mv ../gpu ../../lib/libwgpu_native.dylib
+export AUTO_WGPU_LIB=$gpu
+CC="$here/clang" JOBS=${BLOOD_JOBS:-4} sh bootstrap.sh
+mv blood0 "../../$name"

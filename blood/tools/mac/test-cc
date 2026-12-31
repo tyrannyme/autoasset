@@ -1,0 +1,4 @@
+#!/bin/bash
+# Give the transient test binaries the absolute path to this build's wgpu.
+set -eu
+exec clang -Wno-unused-command-line-argument "-Wl,-rpath,${AUTO_WGPU_LIB:?set AUTO_WGPU_LIB to the wgpu lib directory}" "$@"

@@ -5,16 +5,17 @@ namespace autoasset
 /// Until then a try can't touch it by accident.
 const FOLDER: str = "autoasset-blood"
 
-fn home_in(given: str, set: str, windows: bool, local: str, data: str, own: str) -> str {
+fn home_in(given: str, set: str, windows: bool, mac: bool, local: str, data: str, own: str) -> str {
     if given != "" { return given.clone() }
     if set != "" { return set.clone() }
     if windows && local != "" { return "$local\\$FOLDER" }
+    if mac && own != "" { return "$own/Library/Application Support/$FOLDER" }
     if data != "" { return "$data/$FOLDER" }
     "${if own == "" { "." } else { own.clone() }}/.local/share/$FOLDER"
 }
 /// The folder of the catalog: the one given, else `$AUTOASSET_HOME`, else the usual one. The window and every command ask here.
 pub fn home_of(given: str) -> str needs { std.sys.Env } {
-    home_in(given,std.sys.Env.var("AUTOASSET_HOME") ?? "",std.os.windows(),std.sys.Env.var("LOCALAPPDATA") ?? "",std.sys.Env.var("XDG_DATA_HOME") ?? "",std.sys.Env.var("HOME") ?? "")
+    home_in(given,std.sys.Env.var("AUTOASSET_HOME") ?? "",std.os.windows(),std.os.macos(),std.sys.Env.var("LOCALAPPDATA") ?? "",std.sys.Env.var("XDG_DATA_HOME") ?? "",std.sys.Env.var("HOME") ?? "")
 }
 
 // 0.1 never made this table, and everything after it does.
@@ -98,7 +99,13 @@ fn copy_db(file: str, to: str, seen: Progress, mut s: Steps) needs { Sqlite, std
 }
 
 test "the catalog is where it is told to be, else in the usual folder of each system" {
-    assert home_in("/x","/y",false,"","/d","/h") == "/x" && home_in("","/y",false,"","/d","/h") == "/y"
-    assert home_in("","",false,"","/d","/h") == "/d/$FOLDER" && home_in("","",false,"","","/h") == "/h/.local/share/$FOLDER"
-    assert home_in("","",true,"C:\\L","","") == "C:\\L\\$FOLDER"
+    assert home_in("/x","/y",false,false,"","/d","/h") == "/x" && home_in("","/y",false,false,"","/d","/h") == "/y"
+    assert home_in("","",false,false,"","/d","/h") == "/d/$FOLDER" && home_in("","",false,false,"","","/h") == "/h/.local/share/$FOLDER"
+    assert home_in("","",true,false,"C:\\L","","") == "C:\\L\\$FOLDER"
+}
+
+test "Mac catalogs live in Application Support unless a folder was specified" {
+    assert home_in("","",false,true,"","/data","/home") == "/home/Library/Application Support/$FOLDER"
+    assert home_in("","/override",false,true,"","","/home") == "/override"
+    assert home_in("/explicit","/override",false,true,"","","/home") == "/explicit"
 }
