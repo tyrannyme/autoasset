@@ -21,6 +21,12 @@ test "after a scan the same things are picked and open" {
     if t.open is .Some(o) { assert o.order.is_empty() } else { assert false }
     t.packs = [t.packs[1].clone()]; t.packs_moved(["a","b"]); assert t.wall.chosen == [PACK]
 }
+test "all packs are picked, or all things, and never both" {
+    let t = sample(); t.wall.groups = [auto.wall.Group { name: "Packs", dot: false, tiles: [t.pack_tile(0),t.pack_tile(1)] }, auto.wall.Group { name: "3D models", dot: false, tiles: [auto.wall.Tile { n: 0, name: "Barrel" }, auto.wall.Tile { n: 1, name: "Crate" }] }]
+    t.pick_all(); assert t.wall.chosen == [PACK,PACK+1]
+    t.wall.choose_none(); t.words = "b"; t.pick_all(); assert t.wall.chosen == [0,1]
+    t.wall.chosen = [PACK+1]; t.pick_all(); assert t.wall.chosen == [PACK,PACK+1]
+}
 test "a pack is called so by its first letters, not by what it holds" {
     assert named_so("Low-Poly Trees","tree") && named_so("Tree pack","trees") && named_so("sea_boats","boat")
     assert !named_so("Street props","tree") && !named_so("Harbor Props","boat") && !named_so("Anything","")

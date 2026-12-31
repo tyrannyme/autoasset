@@ -75,7 +75,7 @@ fn Auto.show_panel(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: 
         auto.look.section(mut v,"kind","Kind",false) { mut v =>
             let on = t.kind is .None; auto.look.row(mut v,k,"all",auto.look.icon.NONE,"Everything","",on,w,nth(KIND,99))
             let l = [Kind.Model,Kind.Picture,Kind.Sound,Kind.Music,Kind.Font]
-            for i in 0..5u64 { let n = t.count_of_kind(l[i]); if n == 0 && t.kind != .Some(l[i]) { continue }; auto.look.row(mut v,k,"k$i",auto.look.icon.NONE,name_of(l[i]),auto.look.thousands(n),t.kind == .Some(l[i]),w,nth(KIND,i)) }
+            for i in 0..5u64 { let n = t.counts.of(l[i]); if n == 0 && t.kind != .Some(l[i]) { continue }; auto.look.row(mut v,k,"k$i",auto.look.icon.NONE,name_of(l[i]),if t.unseen && t.at_rest() { "" } else { auto.look.thousands(n) },t.kind == .Some(l[i]),w,nth(KIND,i)) }
         }
         auto.look.section(mut v,"order","Order",false) { mut v =>
             for id in [BEST,NEWEST,BIGGEST,BY_NAME,SHUFFLE] { if id == SHUFFLE && t.pack != "" { continue }; let c = k.command(id); auto.look.row(mut v,k,"o$id",auto.look.icon.NONE,c.name,c.key,c.on,w,a(k,id)) }
@@ -93,10 +93,6 @@ fn Auto.show_panel(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: 
         }
     }
     auto.look.foot(mut v,k,"size",BIG,"Size",(t.wall.size-84.0)/196.0,w)
-}
-fn Auto.count_of_kind(t: Auto, k: Kind) -> u64 {
-    let n: u64 = 0; if t.pack != "" { for p in t.packs { if p.id == t.pack || p.id == t.other { n += match k { .Model => p.counts[0], .Picture => p.counts[1], .Sound => if p.kind is .Music { 0 } else { p.counts[2] }, .Music => if p.kind is .Music { p.counts[2] } else { 0 }, .Font => p.counts[3], .Other => 0 } } }; return n }
-    for p in t.packs { n += match k { .Model => p.counts[0], .Picture => p.counts[1], .Sound => if p.kind is .Music { 0 } else { p.counts[2] }, .Music => if p.kind is .Music { p.counts[2] } else { 0 }, .Font => p.counts[3], .Other => 0 } }; n
 }
 fn Auto.list_rows(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: f32) {
     let l = t.kept.shortlists; let sum: u64 = 0; for x in l { sum += x.items.len() }

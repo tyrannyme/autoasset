@@ -38,6 +38,9 @@ struct PackRow {
     twin: str = ""                // another pack is called the same: the folder that tells them apart
 }
 struct Source { id: i64, path: str, scanned: i64 }
+/// How many things there are of each kind: of all that match, whatever kind is shown.
+@derive(Copy) struct Counts { total: u64 = 0, models: u64 = 0, pictures: u64 = 0, sounds: u64 = 0, music: u64 = 0, fonts: u64 = 0 }
+fn Counts.of(c: Counts, k: Kind) -> u64 { match k { .Model => c.models, .Picture => c.pictures, .Sound => c.sounds, .Music => c.music, .Font => c.fonts, .Other => 0 } }
 /// What is asked for on the wall.
 struct Query { words: str = "", pack: str = "", other: str = "", kind: str = "", long: Option<bool> = .None, license: str = "", sort: str = "" }
 
@@ -45,6 +48,8 @@ struct Query { words: str = "", pack: str = "", other: str = "", kind: str = "",
 enum Ask {
     Packs
     Find { seq: u64, query: Query }
+    /// How many of each kind match.
+    Count { seq: u64, query: Query }
     Detail { id: str }
 }
 enum Job {
@@ -79,6 +84,7 @@ enum Got {
     /// A search that a later one overtook.
     Skipped
     Found { seq: u64, packs: Vec<str>, all: Vec<Asset>, total: u64 }
+    Counted { seq: u64, counts: Counts }
     Detail { id: str, value: std.json.Value }
     Picture { key: str, px: Vec<u8> }
     /// `key` has no picture, and won't get one until its file changes.
@@ -147,7 +153,7 @@ fn asked(q: Query, cmd: str, limit: u64, offset: u64) -> autoasset.Request {
     r.opt.insert("q",q.words.clone()); r.opt.insert("limit","$limit"); r.opt.insert("offset","$offset")
     if q.kind != "" { r.opt.insert("kind",q.kind.clone()) }
     if q.license != "" { r.opt.insert("license",q.license.clone()) }
-    if q.pack != "" && cmd == "search" { r.opt.insert("pack",q.pack.clone()) }
+    if q.pack != "" && cmd != "packs" { r.opt.insert("pack",q.pack.clone()) }
     if cmd == "search" && q.long is .Some(l) { r.opt.insert(if l { "min_duration" } else { "max_duration" },if l { "30" } else { "29.9999" }) }
     if q.sort != "" { r.opt.insert("sort",q.sort.clone()) }
     r
@@ -197,18 +203,24 @@ fn found(mut db: autoasset.Db, seq: u64, q: Query, most: u64) -> Got needs { aut
     }
     .Found { seq, packs, all, total }
 }
+fn counted(mut db: autoasset.Db, q: Query) -> Counts needs { autoasset.Sqlite } fails { autoasset.Failed } {
+    if q.other != "" { let a = counted(mut db,Query { other: "", ..q.clone() })?; let b = counted(mut db,Query { pack: q.other.clone(), other: "", ..q.clone() })?; return Counts { total: a.total+b.total, models: a.models+b.models, pictures: a.pictures+b.pictures, sounds: a.sounds+b.sounds, music: a.music+b.music, fonts: a.fonts+b.fonts } }
+    let v = parsed(autoasset.search(mut db,asked(Query { kind: "", long: .None, sort: "", ..q.clone() },"counts",1,0),false)?)
+    Counts { total: count_of(v,"total"), models: count_of(v,"model"), pictures: count_of(v,"image"), sounds: count_of(v,"audio"), music: count_of(v,"music"), fonts: count_of(v,"font") }
+}
 fn desk(home: str, host: u64, asks: std.sync.Channel<Ask>, got: std.sync.Channel<Got>) needs { autoasset.Sqlite, std.sys.Fs, Wake } {
     let db = try { autoasset.catalog(home,false)? } catch { autoasset.Failed { message, .. } => { let _ = got.send(.Trouble { why: "The catalog can’t be opened: $message." }); Wake.wake(host); return } }
     defer { db.close() }
     let next: Option<Ask> = .None
     let rest: Option<Ask> = .None       // the search whose first things are up, and that has more
+    let tally: Option<Ask> = .None      // and what is still to count for it
     loop {
         let whole = false
-        let a = if std.mem.replace(mut next,.None) is .Some(a) { a } else if asks.try_recv() is .Ok(a) { a } else if std.mem.replace(mut rest,.None) is .Some(a) { whole = true; a } else { try { asks.recv()? } catch { _ => return } }
+        let a = if std.mem.replace(mut next,.None) is .Some(a) { a } else if asks.try_recv() is .Ok(a) { a } else if std.mem.replace(mut tally,.None) is .Some(a) { a } else if std.mem.replace(mut rest,.None) is .Some(a) { whole = true; a } else { try { asks.recv()? } catch { _ => return } }
         // of several searches only the last one still matters
         while !whole && a is .Find { seq: _, query: _ } { match asks.try_recv() { .Ok(b) => { if b is .Find { seq: _, query: _ } { let _ = got.send(.Skipped); a = b } else { next = .Some(b); break } }, .Err(_) => break } }
-        if a is .Find { seq: _, query: _ } { rest = .None }
-        let g = try { match a.clone() { .Packs => all_packs(mut db)?, .Find { seq, query } => found(mut db,seq,query,if whole { MOST_FOUND } else { FIRST_FOUND })?, .Detail { id } => Got.Detail { id: id.clone(), value: parsed(autoasset.detail(mut db,id)?) } } } catch { autoasset.Failed { message, .. } => Got.Trouble { why: "The catalog can’t be read: $message." } }
+        if a is .Find { seq, query } { if !whole { rest = .None; tally = .Some(.Count { seq, query: query.clone() }) } }
+        let g = try { match a.clone() { .Packs => all_packs(mut db)?, .Find { seq, query } => found(mut db,seq,query,if whole { MOST_FOUND } else { FIRST_FOUND })?, .Count { seq, query } => Got.Counted { seq, counts: counted(mut db,query)? }, .Detail { id } => Got.Detail { id: id.clone(), value: parsed(autoasset.detail(mut db,id)?) } } } catch { autoasset.Failed { message, .. } => Got.Trouble { why: "The catalog can’t be read: $message." } }
         if !whole && g is .Found { all, total, .. } { if all.len() < total { rest = .Some(a.clone()) } }
         let _ = got.send(move g); Wake.wake(host)
     }
