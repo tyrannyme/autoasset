@@ -6,11 +6,11 @@ Package {
     deps: [Dep { name: "http", source: .Blood, caps: [.Clock,.Fs,.Net,.Process,.Random,.Scheduler] }, Dep { name: "auto.formats", allow_ffi: true }, Dep { name: "image", source: .Blood }]
     grants: [Grant { via: ["http","schedule"], source: .Blood, caps: [.Clock] }, Grant { via: ["http","tls"], source: .Blood, caps: [.Fs] }, Grant { via: ["http","tls.io"], source: .Blood, caps: [.Fs,.Net] }]
     ffi: Ffi {
-        symbols: ["sqlite3_*", "aa_hash", "aa_configure_heap", "memcpy"]
+        symbols: ["sqlite3_*", "aa_hash", "aa_free_bytes", "aa_configure_heap", "memcpy"]
         // SQLite 3.55.0 (sqlite.org) and ufbx 0.25.0 (github.com/ufbx/ufbx), the versions the Rust program has.
         common: Link {
             c_sources: ["c/sqlite3.c",
-                "c/hash.c", "c/heap.c",
+                "c/hash.c", "c/heap.c", "c/space.c",
                 "c/blake3/blake3.c",
                 "c/blake3/blake3_dispatch.c",
                 "c/blake3/blake3_portable.c",

@@ -43,7 +43,7 @@ fn options(cmd: str) -> str fails { Failed } {
         "counts"=>"pack license format min_triangles max_triangles min_width max_width missing sort limit offset",
         "packs"=>"kind license sort missing limit offset",
         "annotate"=>"description tags license author origin",
-        "materialize"=>"pack format all overwrite license",
+        "materialize"=>"plan pack format all overwrite license",
         "revert"=>"ai field",
         "serve"=>"addr rescan_minutes no_index threads",
         "ai"=>"provider model scope pack limit concurrency dry_run",
@@ -55,7 +55,7 @@ fn usage(cmd: str) -> str fails { Failed } {
     if cmd=="" { return HELP.clone() }
     let positional=match cmd {
         "add"=>" <PATH>","remove"=>" <SOURCE_ID>","show" | "annotate" | "notes"=>" <ID>","revert"=>" <TARGET>",
-        "search" | "packs" | "counts"=>" [QUERY]...","thumb"=>" <ID> <OUT>","materialize"=>" <ID> <DEST>",_=>""
+        "search" | "packs" | "counts"=>" [QUERY]...","thumb"=>" <ID> <OUT>","materialize"=>" <ID>... <DEST>",_=>""
     }
     let text="Usage: autoasset $cmd [OPTIONS]$positional"
     for k in options(cmd)?.split(" ") {
@@ -95,7 +95,7 @@ fn parse(args: Vec<str>) -> Request fails { Failed } {
                 fail unexpected(option.before)
             }
         }
-        let flag=k is "json" | "text" | "no_thumbs" | "no_index" | "dry_run" | "overwrite" | "all" | "ai" | "help" | "version" ||
+        let flag=k is "json" | "text" | "no_thumbs" | "no_index" | "dry_run" | "overwrite" | "plan" | "all" | "ai" | "help" | "version" ||
             (k=="license" && r.cmd=="materialize")
         let v="true"
         if short && option.before.len()>2 { v=a[2..].clone() }
@@ -132,6 +132,7 @@ fn validate(r: Request) fails { Failed } {
     if r.opt.contains("json") && r.opt.contains("text") { fail bad("choose --json or --text") }
     let n=match r.cmd {
         "add" | "remove" | "show" | "annotate" | "notes" | "revert"=>1u64,
+        "materialize" if r.get("plan")=="true" && r.args.len()>=2 => r.args.len(),
         "thumb" | "materialize"=>2u64,
         "search" | "packs" | "counts"=>r.args.len(),
         _=>0u64

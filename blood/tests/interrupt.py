@@ -23,7 +23,7 @@ def snapshot(db):
         c.rollback()
         return {name: hashlib.sha256(repr(c.execute(
             f"SELECT * FROM {name} ORDER BY 1,2").fetchall()).encode()).digest()
-                for name in ("sources", "packs", "pack_roots", "files", "assets", "asset_files",
+                for name in ("sources", "packs", "pack_roots", "pack_assets", "files", "assets", "asset_files",
                              "blobs", "notes", "assets_fts", "packs_fts")}
 
 

@@ -35,7 +35,7 @@ Use `autoasset search tree --limit 30`. Unknown options such as `-n` produce an 
 
 For multiword asset queries, 50 or more full matches keep the search restricted to all words. Otherwise it includes partial matches, with full matches first in relevance order. This decision precedes pagination and kind or duration filtering. Rust used the requested page size as the threshold.
 
-On first opening an older catalog, `catalog(home,false)?` builds `pack_assets` from the existing file and asset links and corrects pack counts in one transaction. No library scan is needed. The pack page check on an isolated catalog copy verified 362,847 distinct memberships across all 1,615 nonempty packs, including totals and kind counts. The upgrade corrected 449 pack totals. Run `tests/pack_pages.py BINARY ISOLATED_HOME` only on a scratch copy.
+On first opening an older catalog, `catalog(home,false)?` builds `pack_assets` from the existing file and asset links and corrects pack counts in one transaction. No library scan is needed. The pack page check on an isolated catalog copy verified 362,847 distinct memberships across all 1,615 nonempty packs, including totals and kind counts. The upgrade corrected 449 pack totals. Interrupting a rebuild on the copy after 1,054,752 WAL bytes left the membership table empty and the old pack counts unchanged. SQLite passed its quick check. The retry took 3.36 seconds and every page passed again. Run `tests/pack_pages.py BINARY ISOLATED_HOME` only on a scratch copy.
 
 ## Catalog operations for the window
 
@@ -58,6 +58,10 @@ Show progress during indexing. The first results become visible when the catalog
 ### Copy to a project
 
 `materialize(mut db, request, progress)?` and `autoasset materialize <ID> <DEST>` accept an asset or pack ID. The original two-argument function call also works. A pack gets its own named folder, with the tree below one cataloged pack root intact. Extracted copies take precedence over archived copies. Only cataloged pack files are included, with no ZIP containers. Format selection is for individual assets.
+
+Use `materialize --plan ID [ID ...] DEST` to estimate a list before copying. In process, pass all IDs followed by the destination in the request arguments and set `plan` to `"true"`. The result gives `files`, `bytes`, `free` and `estimate: true`. It reads the available space on the destination volume without creating the folder. Whole packs use stored counts and uncompressed bytes. Assets use the same copy selection, including dependencies and any requested license. The estimate counts repeated items and files already at the destination. It measures payload bytes and excludes filesystem allocation overhead. Changes since indexing can invalidate the estimate.
+
+On Linux, six CLI runs planning all 1,615 nonempty packs from the scratch catalog took a median 8.71 ms including process launch. Both systems checked free space against the host filesystem for a destination with missing parents.
 
 An identical file goes in `skipped_existing`. A different file at the same path moves the entire **new copy** into a sibling folder named from the item and ID. The result then includes `conflicts` (original destination paths) and `redirected_to` (the actual folder). Existing project files stay in place. Repeating the copy checks the alternate folder for identical files. If that folder also has conflicting content, the operation fails before writing. Explicit `--overwrite` replaces files at the requested paths.
 
