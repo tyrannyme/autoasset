@@ -21,3 +21,29 @@ test "Shift takes a stretch, Ctrl one more or one less, and what is gone is forg
     s.groups = [s.groups[1].clone()]; s.tidy(); assert s.chosen == [3u64,4] && s.picking
     s.choose_none(); assert !s.picking
 }
+test "pointer tips match the wall across clipped rows, sticky heads and partial final rows" {
+    let s = hung(); s.groups[1].tiles[4].about = "a model"
+    for off in [0.0f32,30.0,110.25,112.5,130.0,152.0,225.0] {
+        let seen = s.sight(off)
+        for y in [0.0f32,HEAD-1.0,HEAD,HEAD+0.5,100.0,142.5,172.5,250.0,299.5] {
+            for x in [-1.0f32,0.0,112.5,237.25,449.9,450.0] {
+                let spot: Option<(u64,f32,f32)> = if y < HEAD { .None } else { s.at(x,y+off) }
+                if spot is .Some((n,a,b)) {
+                    let .Some((m,u,v,tip)) = seen.at(x,y) else { assert false; return }
+                    assert m==n && u==a && v==b
+                    assert tip == (if n == 7 { "t7|a model|" } else { "t$n||" })
+                } else { assert seen.at(x,y) is .None }
+            }
+        }
+    }
+}
+test "a deep scroll only captures the tiles in sight" {
+    let s = Wall { size: 100.0, w: 410.0, h: HEAD+200.0 }
+    let tiles: Vec<Tile> = []
+    for n in 0..40000u64 { tiles.push(Tile { n, name: "tile $n" }) }
+    s.groups = [Group { name: "Models", tiles: move tiles }]
+    let seen = s.sight(990000.0)
+    assert seen.bands.len()==1 && seen.bands[0].tips.len()==8
+    let .Some((n,_,_,tip)) = seen.at(310.0,HEAD+199.0) else { assert false; return }
+    assert n==39607 && tip=="tile 39607||"
+}

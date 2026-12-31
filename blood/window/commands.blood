@@ -74,6 +74,6 @@ fn menus(t: Auto, k: auto.look.Look, which: u32) -> Vec<auto.look.Item> {
         M_FOLDERS => { let out: Vec<auto.look.Item> = []; for i in 0..t.sources.len() { out.push(auto.look.Item { id: LOSE, n: .Some(i), name: short(t.sources[i].path) }) }; out }
         M_TO => { let out: Vec<auto.look.Item> = []; for i in 0..t.own.recent.len() { out.push(auto.look.Item { id: TO_FOLDER, n: .Some(i), name: short(t.own.recent[i]), on: t.own.recent[i] == t.own.project }) }; if out.len() > 0 { out.push(line) }; out.push(auto.look.Item { name: "Another folder", ..k.item(COPY_TO) }); out }
         M_CHANGE => { let out: Vec<auto.look.Item> = []; for i in 0..t.own.recent.len() { out.push(auto.look.Item { id: SET_FOLDER, n: .Some(i), name: short(t.own.recent[i]), on: t.own.recent[i] == t.own.project }) }; out.push(line); out.push(auto.look.Item { id: CHANGE, name: "Another folder" }); out }
-        _ => []
+        _ => if which >= M_FOLDER { let i = (which-M_FOLDER).to_u64(); [auto.look.Item { id: SHOW_FOLDER, n: .Some(i), name: "Show in folder" }, auto.look.Item { id: LOSE, n: .Some(i), name: "Take out of your library", off: t.scanning }] } else { [] }
     }
 }

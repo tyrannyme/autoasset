@@ -160,6 +160,9 @@ the example for each of them. What a part needs to know stands in the comment ab
 - **Work that reaches the right edge**, like a sound or a long line: end it before the tools there and their names.
 - **The search** shows the first 14 finds, so give the best first.
 - **Words that are the work**, like a line someone speaks, may be larger than `type`. It's the one size of your own.
+- **In your own loop**, read fields directly from `w.app.tool`. Pass `mut w.app.tool` to a function
+  that updates it. A local binding like `let t = w.app.tool` copies the whole tool, including every
+  tile on a large wall. Keep input callbacks small too, since they retain the values they capture.
 - **What moves by itself**, like a playhead: work out where it is from `k.now`. In the loop, while it moves, call
   `w.app.look.again(16)` for the next picture and `w.changed()`.
 

@@ -11,9 +11,9 @@ const ADD_FOLDER: u32 = 60; const SCAN: u32 = 61; const UNDO: u32 = 70; const RE
 // What only this window's own parts send.
 const STOP_SCAN: u32 = 63
 const HUNG: u32 = 100; const WORDS: u32 = 101; const STAGE: u32 = 102; const WAVE: u32 = 103; const BIG: u32 = 104; const NAMING: u32 = 105; const NAMED: u32 = 106; const CANCEL: u32 = 107
-const KIND: u32 = 108; const LICENSE: u32 = 109; const TO_LIST: u32 = 110; const TO_FOLDER: u32 = 111; const FOUND_PACK: u32 = 112; const ONE_LIST: u32 = 113; const LOSE: u32 = 114; const FOLDER_ROW: u32 = 115; const READ: u32 = 116; const WHOLE: u32 = 117; const PLAIN_STAGE: u32 = 118; const PATH: u32 = 119; const PATHED: u32 = 120; const TAKE_FIRST: u32 = 121; const SET_FOLDER: u32 = 122; const CHANGE: u32 = 123; const COPY_PACK: u32 = 124; const STOP_COPY: u32 = 125
+const KIND: u32 = 108; const LICENSE: u32 = 109; const TO_LIST: u32 = 110; const TO_FOLDER: u32 = 111; const FOUND_PACK: u32 = 112; const ONE_LIST: u32 = 113; const LOSE: u32 = 114; const READ: u32 = 116; const WHOLE: u32 = 117; const PLAIN_STAGE: u32 = 118; const PATH: u32 = 119; const PATHED: u32 = 120; const TAKE_FIRST: u32 = 121; const SET_FOLDER: u32 = 122; const CHANGE: u32 = 123; const COPY_PACK: u32 = 124; const STOP_COPY: u32 = 125
 // Menus.
-const M_FILE: u32 = 200; const M_EDIT: u32 = 201; const M_VIEW: u32 = 202; const M_THING: u32 = 203; const M_ORDER: u32 = 204; const M_LISTS: u32 = 205; const M_ONES: u32 = 206; const M_WALL: u32 = 207; const M_FOLDERS: u32 = 208; const M_MINE: u32 = 209; const M_STAGE: u32 = 210; const M_TO: u32 = 211; const M_CHANGE: u32 = 212; const M_MOVE: u32 = 213
+const M_FILE: u32 = 200; const M_EDIT: u32 = 201; const M_VIEW: u32 = 202; const M_THING: u32 = 203; const M_ORDER: u32 = 204; const M_LISTS: u32 = 205; const M_ONES: u32 = 206; const M_WALL: u32 = 207; const M_FOLDERS: u32 = 208; const M_FOLDER: u32 = 1000; const SHOW_FOLDER: u32 = 126; const M_MINE: u32 = 209; const M_STAGE: u32 = 210; const M_TO: u32 = 211; const M_CHANGE: u32 = 212; const M_MOVE: u32 = 213
 
 /// On the wall, what comes from here on is a pack.
 const PACK: u64 = 1099511627776
@@ -118,6 +118,7 @@ struct Auto {
     jobs: Vec<Job> = []
     chores: Vec<Chore> = []
     scanning: bool = false
+    scan_failed: bool = false             // what the last one said still stands
     scan_line: str = ""
     scan_done: f32 = 0.0
     copying: bool = false
@@ -435,7 +436,16 @@ fn Auto.take(mut t: Auto, mut k: auto.look.Look, move g: Got) {
         }
         .Uncopied { taken, kept } => k.tell(if kept > 0 { "${many(taken,"file","files")} taken back. $kept changed since, so ${if kept == 1 { "it stays" } else { "they stay" }}." } else { "Undone: ${many(taken,"file","files")} taken back." },"",0)
         .Added { why } => { if why != "" { t.trouble = "That folder can’t be added: $why." } else { t.asks.push(.Packs); t.chores.push(.Scan) } }
-        .Scanned { why } => { t.scanning = false; t.scan_line = ""; if why == "cancelled" { t.asks.push(.Packs); k.tell("Stopped. Your library is as it was.","",0) } else if why != "" { t.trouble = "Your folders can’t be read: $why." } else { t.asks.push(.Packs); k.tell("Your library is up to date.","",0) } }
+        .Scanned { why, gone } => {
+            t.scanning = false; t.scan_line = ""; if t.scan_failed { t.scan_failed = false; k.settled() }
+            if why == "cancelled" { t.asks.push(.Packs); k.tell("Stopped. Your library is as it was.","",0); return }
+            if why != "" { t.scan_failed = true; t.trouble = "Your folders can’t be read: $why."; return }
+            t.asks.push(.Packs)
+            if gone.len() > 0 { t.scan_failed = true; t.trouble = "**${short(gone[0])}** ${if gone.len() > 1 { "and ${many(gone.len()-1,"other folder","other folders")} aren’t" } else { "isn’t" }} there now. Is a drive missing? Its packs stay in the list." }
+            else { k.tell("Your library is up to date.","",0) }
+            // what could not be shown may be there again
+            if t.open is .Some(o) { if o.shown is .Shut { why: _ } { t.jobs.push(.Open { seq: t.look_seq, id: o.thing.id.clone(), kind: o.thing.kind }) } }
+        }
         .Trouble { why } => t.trouble = why
         _ => ()
     }
@@ -554,8 +564,8 @@ fn Auto.nth(mut t: Auto, mut k: auto.look.Look, id: u32, n: u64) {
         SET_FOLDER => { t.goes_to(t.own.recent[n].clone()); k.hush() }
         TO_FOLDER => { let to = t.own.recent[n].clone(); let l = t.meant(); t.copy_these(mut k,l,to) }
         FOUND_PACK => t.open_pack(mut k,t.packs[n].id.clone())
+        SHOW_FOLDER => t.jobs.push(.Reveal { path: t.sources[n].path.clone() })
         LOSE => { if t.scanning { k.tell("Wait until your folders are read.","",0); return }; let p = t.sources[n].path.clone(); t.chores.push(.Remove { id: t.sources[n].id, path: p }) }
-        FOLDER_ROW => k.open_at(M_FOLDERS,k.w-k.panel,k.h*0.5)
         READ => { let d = t.about; let path = if n == 0 { text_of(d,"readme") } else { text_of(d.get("license_detail") ?? .Null,"file") }; t.jobs.push(.Read { pack: t.pack.clone(), path, title: if n == 0 { "Readme" } else { "License" } }) }
         WHOLE => if n == 1 { t.run(mut k,COPY_PACK) } else { t.wall.choose_none(); let i = t.pack_at(t.pack) ?? return; t.whole = true; let _ = i; if t.kept.shortlists.len() == 0 { t.run(mut k,NEW_LIST) } else { k.open_at(M_LISTS,k.w-k.panel-180.0,k.h*0.4) } }
         ONE_LIST => { t.only_list = if t.only_list == .Some(n) { .None } else { .Some(n) }; t.again(mut k) }

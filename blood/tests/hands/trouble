@@ -1,0 +1,9 @@
+# the folder goes away while the window is open, and comes back; a scan goes on while someone works
+hand 120,230 w200 down w60 up w900
+mv "$HOME/library" "$HOME/away"
+hand 120,260 w200 down w60 up w1200; see a0          # open a thing that is not there
+hand k46 w900; see a1                                # copy it: no project yet, and no file
+hand k1 w500 k63 w1500; see a2                       # look for new files: the folder is gone
+mv "$HOME/away" "$HOME/library"; hand k63 w200; see a3
+hand k1 w300 k1 w600 k63 w150 k53 w50; say crate; hand w400; see a4
+hand k28 w900; see a5

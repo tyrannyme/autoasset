@@ -1,0 +1,6 @@
+# a folder dropped from the computer's file window
+mkdir -p "$TO/more"; cp -R "$HOME/library/." "$TO/more/"
+files; sleep 2; see a0
+hand ${DROP:-1283,190} w200 down w150 1300,200 w120 1100,240 w120 700,300 w150 500,360 w250; see a1
+hand up w1500; see a2
+sleep 1.5; see a3

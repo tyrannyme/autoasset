@@ -89,7 +89,8 @@ enum Got {
     Text { title: str, text: str }
     Added { why: str }
     Removed { path: str, why: str }
-    Scanned { why: str }
+    /// `gone`: folders that aren't there now, as when a drive is missing.
+    Scanned { why: str, gone: Vec<str> }
     /// Something can't be read or written: it stays until someone has read it.
     Trouble { why: str }
 }
@@ -195,8 +196,12 @@ fn reader(home: str, host: u64, signal: autoasset.Progress, closing: std.sync.At
         signal.stop.store(false,.SeqCst); if closing.load(.SeqCst) { return }
         signal.files_total.store(0,.Relaxed); signal.files_done.store(0,.Relaxed); signal.bytes_total.store(0,.Relaxed); signal.bytes_done.store(0,.Relaxed); signal.packs_total.store(0,.Relaxed); signal.packs_done.store(0,.Relaxed); signal.errors.store(0,.Relaxed)
         let r = match c.clone() { .Add { path } => autoasset.Request { cmd: "add", args: [path] }, .Scan => autoasset.Request { cmd: "scan" }, .Remove { id, path: _ } => autoasset.Request { cmd: "remove", args: ["$id"] } }
-        let why = try { let db = autoasset.catalog(home,false)?; defer { db.close() }; let _ = autoasset.dispatch(mut db,home,r,signal)?; "" } catch { autoasset.Failed { message, .. } => message }
-        signal.set("idle"); let _ = got.send(match c { .Add { path: _ } => .Added { why }, .Scan => .Scanned { why }, .Remove { id: _, path } => .Removed { path, why } }); Wake.wake(host)
+        let gone: Vec<str> = []
+        let why = try {
+            let db = autoasset.catalog(home,false)?; defer { db.close() }; let v = parsed(autoasset.dispatch(mut db,home,r,signal)?)
+            for x in rows_of(v,"scans") { let w = x.get("walk") ?? .Null; if count_of(w,"files_seen") == 0 && count_of(w,"unreadable") > 0 { gone.push(text_of(x,"source")) } }; ""
+        } catch { autoasset.Failed { message, .. } => message }
+        signal.set("idle"); let _ = got.send(match c { .Add { path: _ } => .Added { why }, .Scan => .Scanned { why, gone }, .Remove { id: _, path } => .Removed { path, why } }); Wake.wake(host)
     }
 }
 

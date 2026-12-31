@@ -87,7 +87,7 @@ fn Live.hear(mut l: Live, mut w: auto.look.Opened<Auto>, move g: Got) needs { ui
     match g {
         .Skipped | .Packs { all: _, sources: _, things: _ } | .Found { seq: _, packs: _, all: _, total: _ } | .Detail { id: _, value: _ } => less(mut l.asked)
         .Added { why: _ } | .Removed { path: _, why: _ } => less(mut l.chored)
-        .Scanned { why: _ } => { less(mut l.chored); less(mut l.scans) }
+        .Scanned { why: _, gone: _ } => { less(mut l.chored); less(mut l.scans) }
         .Trouble { why: _ } => { l.asked = 0 }
         _ => less(mut l.worked)
     }

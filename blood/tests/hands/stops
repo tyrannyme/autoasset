@@ -1,0 +1,4 @@
+# add a big folder in the computer's own dialog, and stop looking while it is read
+sleep .5; see a0
+hand ${ADD:-518,724} w200 down w60 up w400; pick "$HOME/library"; see a1
+sleep .6; see a2; hand ${HALT:-960,86} w100 down w60 up w900; see a3

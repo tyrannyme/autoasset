@@ -58,6 +58,12 @@ fn find(l: Vec<u64>, n: u64) -> Option<u64> { l.find_index { x => x == n } }
 fn cols(size: f32, w: f32) -> u64 { std.num.max<u64>(1,(w/size).to_u64()) }
 fn cell(size: f32, w: f32) -> f32 { w/cols(size,w).to_f32() }
 fn rows(n: u64, c: u64) -> u64 { (n+c-1)/c }
+// Half-open row range intersecting [low,high). Skip long runs above and below in one step.
+fn span(top: f32, z: f32, count: u64, low: f32, high: f32) -> (u64,u64) {
+    let first = std.num.max<f32>(0.0,(low-top)/z).to_u64()
+    let end = std.f32.ceil(std.num.max<f32>(0.0,(high-top)/z)).to_u64()
+    (std.num.min(first,count),std.num.min(end,count))
+}
 /// Every picture's number, in the order they hang.
 pub fn Wall.order(s: Wall) -> Vec<u64> { let l: Vec<u64> = []; for g in s.groups { for t in g.tiles { l.push(t.n) } }; l }
 /// What is chosen, in the order it hangs.
@@ -96,20 +102,41 @@ fn Wall.at(s: Wall, x: f32, y: f32) -> Option<(u64,f32,f32)> {
 }
 // What the mouse is on. The head of a group stays at the top, and covers what goes on under it.
 fn Wall.under(s: Wall, k: auto.look.Look, me: ui.Id, t: auto.look.Touch) -> Option<(u64,f32,f32)> { if t.y < HEAD { .None } else { s.at(t.x,t.y+k.scroll_of(me.child("list"))) } }
-/// The pictures in sight, for the mouse: what hears it is kept until the next drawing, so it can't hold a whole big wall.
-struct Sight { z: f32, tick: bool, spots: Vec<Spot> }
-struct Spot { n: u64, x: f32, y: f32, tip: str }
+// Input callbacks outlive the draw. Keep only the visible rows, never the wall or its selection.
+struct Band { top: f32, first: u64, tips: Vec<(u64,str)> }
+struct Sight { off: f32, w: f32, z: f32, cols: u64, tick: bool, bands: Vec<Band> = [] }
 fn Wall.sight(s: Wall, off: f32) -> Sight {
-    let c = cols(s.size,s.room()); let z = cell(s.size,s.room()); let l: Vec<Spot> = []; let top = -off
+    let w = s.room(); let c = cols(s.size,w); let z = cell(s.size,w)
+    let visible = Sight { off, w, z, cols: c, tick: s.tick }
+    let y = 0.0f32
     for g in s.groups {
-        top += HEAD; let n = g.tiles.len(); let tall = rows(n,c).to_f32()*z
-        if top+tall > 0.0 && top < s.h {
-            let a = (std.num.max<f32>(0.0,-top)/z).to_u64(); let b = std.num.min<u64>(rows(n,c),((s.h-top)/z).to_u64()+1)
-            for i in a*c..std.num.min<u64>(n,b*c) { l.push(Spot { n: g.tiles[i].n, x: (i%c).to_f32()*z, y: top+(i/c).to_f32()*z, tip: "${g.tiles[i].name}|${g.tiles[i].about}|" }) }
-        }
-        top += tall
+        let top = y+HEAD
+        if top >= off+s.h { break }
+        let count = rows(g.tiles.len(),c)
+        y = top+count.to_f32()*z
+        let (a,b) = span(top,z,count,off+HEAD,off+s.h)
+        if a >= b { continue }
+        let first = a*c; let end = std.num.min(g.tiles.len(),b*c)
+        let tips: Vec<(u64,str)> = []
+        for i in first..end { let t = g.tiles[i]; tips.push((t.n,"${t.name}|${t.about}|")) }
+        visible.bands.push(Band { top, first, tips: move tips })
     }
-    Sight { z, tick: s.tick, spots: l }
+    move visible
+}
+fn Sight.at(s: Sight, x: f32, y: f32) -> Option<(u64,f32,f32,str)> {
+    if x < 0.0 || x >= s.w || y < HEAD { return .None }
+    let col = (x/s.z).to_u64()
+    if col >= s.cols { return .None }
+    for band in s.bands {
+        let dy = y+s.off-band.top
+        if dy < 0.0 { break }
+        let row = (dy/s.z).to_u64(); let i = row*s.cols+col
+        if i >= band.first && i-band.first < band.tips.len() {
+            let (n,tip) = band.tips[i-band.first]
+            return .Some((n,x-col.to_f32()*s.z,dy-row.to_f32()*s.z,tip.clone()))
+        }
+    }
+    .None
 }
 fn on_tick(x: f32, y: f32) -> bool { let z = auto.look.size.TICK; x >= 6.0 && x < 6.0+z && y >= 6.0 && y < 6.0+z }
 // The wall hears the mouse for all its pictures: which one it is on, for its tip, and all the rest.
@@ -117,11 +144,9 @@ fn Sight.hear(s: Sight, k: auto.look.Look, me: ui.Id, id: u32, e: ui.InputEvent)
     let t = auto.look.touch_of(k,e)
     if t.hand is .Leave { return .Send(auto.look.Do.Base { act: .Out { id: k.over } }) }
     if !(t.hand is .Move) { return .Send(auto.look.Do.Touch { id, touch: t }) }
-    if t.y >= HEAD { for p in s.spots { if t.x >= p.x && t.x < p.x+s.z && t.y >= p.y && t.y < p.y+s.z {
-        let it = me.child("t${p.n}"); if k.over == it { return if s.tick == on_tick(t.x-p.x,t.y-p.y) { .Pass } else { .Send(auto.look.Do.Touch { id, touch: t }) } }
-        return .Send(auto.look.Do.Base { act: .Over { id: it, tip: p.tip.clone(), side: .Below, at: ui.Rect.new(t.left+p.x,t.top+p.y,s.z,s.z) } })
-    } } }
-    .Send(auto.look.Do.Base { act: .Out { id: k.over } })
+    let .Some((n,x,y,tip)) = s.at(t.x,t.y) else { return .Send(auto.look.Do.Base { act: .Out { id: k.over } }) }
+    let it = me.child("t$n"); if k.over == it { return if s.tick == on_tick(x,y) { .Pass } else { .Send(auto.look.Do.Touch { id, touch: t }) } }
+    .Send(auto.look.Do.Base { act: .Over { id: it, tip, side: .Below, at: ui.Rect.new(t.left+t.x-x,t.top+t.y-y,s.z,s.z) } })
 }
 // The top of a picture, from the top of the wall.
 fn Wall.top_of(s: Wall, n: u64) -> Option<f32> {
@@ -208,7 +233,11 @@ pub fn wall(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, id: u32, 
                 let n = s.groups[g].tiles.len()
                 if y+HEAD < low || y > high { gap += HEAD } else { v.spacer("s$at",.Fixed(1.0),.Fixed(gap)); gap = 0.0; at += 1; head(mut v,"h$g",s.groups[g],w) }
                 y += HEAD
-                for r in 0..rows(n,c) {
+                let count = rows(n,c)
+                // Allow a pixel for rounding endpoints before the exact visibility test.
+                let (first,end) = span(y,z,count,low-1.0,high+1.0)
+                gap += std.f32.round(y+first.to_f32()*z)-std.f32.round(y)
+                for r in first..end {
                     let a = std.f32.round(y+r.to_f32()*z); let b = std.f32.round(y+(r+1).to_f32()*z)
                     if b < low || a > high { gap += b-a; continue }
                     v.spacer("s$at",.Fixed(1.0),.Fixed(gap)); gap = 0.0; at += 1
@@ -216,7 +245,8 @@ pub fn wall(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, id: u32, 
                         for i in 0..c { if r*c+i < n { let x = std.f32.round(i.to_f32()*z); let q = s.groups[g].tiles[r*c+i]; let over = k.over == me.child("t${q.n}"); tile(mut v,k,s,q,over,over && s.tick,std.f32.round((i+1).to_f32()*z)-x,b-a) } }
                     }
                 }
-                y += rows(n,c).to_f32()*z
+                gap += std.f32.round(y+count.to_f32()*z)-std.f32.round(y+end.to_f32()*z)
+                y += count.to_f32()*z
             }
             v.spacer("end",.Fixed(1.0),.Fixed(gap+UNDER))
         }
@@ -232,7 +262,8 @@ pub fn wall(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, id: u32, 
         }
         auto.look.thumb(mut v,k,auto.look.color.work())
     }
-    let me = v.scope_id().child(key); let sight = s.sight(k.scroll_of(me.child("list"))); v.on_input_masked(ui.InputMask.pointer(),|move e| sight.hear(k,me,id,e))
+    let me = v.scope_id().child(key); let visible = s.sight(k.scroll_of(me.child("list")))
+    v.on_input_masked(ui.InputMask.pointer(),|move e| visible.hear(k,me,id,e))
 }
 fn head(mut v: ui.View<auto.look.Do>, key: str, g: Group, w: f32) {
     let st = v.style(ui.Style { bg: .Some(auto.look.color.head()) })
