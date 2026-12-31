@@ -1,7 +1,7 @@
 """How a window does on Windows, on a desktop nobody sees: pythonw windows.py PROGRAM CATALOG RESULT [WORDS_X,Y] [enter] [open]
 It must run where a person is signed in (a scheduled task with an interactive logon), and switches to no other desktop:
 the program opens on one of its own, hears posted mouse and key messages, and is measured by its processor time and memory.
-enter: the program searches only when Enter is pressed. open: also open two of the things found, from the first row.
+enter: the program searches only when Enter is pressed. open: also open the first pack that was found, and two things in it.
 """
 import ctypes as c, ctypes.wintypes as w, os, struct, sys, time
 u = c.WinDLL("user32", use_last_error=True); k = c.WinDLL("kernel32", use_last_error=True); ps = c.WinDLL("psapi")
@@ -62,7 +62,7 @@ try:
     if enter: did("press Enter", lambda: key(13))
     picture("found"); post(0x200, 0, at(500, 500)); did("scroll what was found, 40 clicks", lambda: wheel(40)); did("scroll on, 60 clicks", lambda: wheel(60))
     if "open" in sys.argv[4:]:
-        wheel(-110); did("open a model", lambda: click(90, 200)); picture("open"); did("back", lambda: key(27)); did("open the next", lambda: click(290, 200)); did("back", lambda: key(27))
+        wheel(-110); did("open the first pack", lambda: click(90, 200)); did("open the first in it", lambda: click(90, 200)); picture("open"); did("back", lambda: key(27)); did("open the next", lambda: click(290, 200)); did("back", lambda: key(27))
     b = cpu(); time.sleep(3); say(f"left alone for 3 s: cpu {cpu()-b:.0f} ms, memory {mem()}")
 except Exception as e: say("failed:", repr(e))
 finally:

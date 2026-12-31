@@ -1,0 +1,66 @@
+# The window
+
+One program, `autoasset-window`, that calls the core directly. [person.md](person.md) lists everything a person can do in it and where. Rust 0.1.1 remains the product.
+
+## Build and try it
+
+```sh
+window/build                                    # Linux: build/autoasset-window, with build/wgpu beside it
+WINDOWS=host WINDOWS_DIR=C:/folder window/windows   # Windows: build/autoasset-window.exe and wgpu_native.dll
+build/autoasset-window --home FOLDER [--mute]
+tools/test autoasset.window
+```
+
+Without `--home` it uses `$AUTOASSET_HOME`, then `autoasset-blood` in the usual data folder. That is never the catalog of 0.1.1.
+
+`tests/hands/` holds the runs with a real mouse and keyboard, on a desktop nobody sees:
+
+```sh
+python3 tests/window_library.py /tmp/library
+tools/hidden tests/hands/try tests/hands/walk /tmp/library /tmp/pictures
+```
+
+`tests/hands/measure.py` and `tests/hands/windows.py` measure it, or any other program, the same way.
+
+## Compared with the window of 0.1.1
+
+A made-up library of 40,189 things in 400 packs, 31 December 2026. **Bold** is the better one.
+
+| Linux, integrated AMD graphics | Blood | 0.1.1 |
+| --- | --- | --- |
+| First picture after the start | 230 ms | **190 ms** |
+| Everything in place | 263 ms | **247 ms** |
+| Memory at the start | **60 to 80 MB** | 90 to 110 MB |
+| Memory after a search and scrolling | **103 MB** | 173 MB |
+| Results | **16 to 45 ms after each letter** | 90 to 100 ms after Enter |
+| Pictures a second while scrolling | 59 to 60 | 59 to 60 |
+| Reading the library | **5.5 s** | 14.7 s |
+
+| Windows, GTX 1050 Ti | Blood | 0.1.1 |
+| --- | --- | --- |
+| Window after the start | 243 to 297 ms | **230 to 236 ms** |
+| Everything in place | **319 to 390 ms** | 356 to 577 ms |
+| Private memory at the start | 248 MB | **132 MB** |
+| Private memory after a search and scrolling | 307 to 316 MB | **147 MB** |
+| Private memory after the first model | 533 to 547 MB | not measured |
+| Results | **46 to 62 ms after each letter** | 92 ms after Enter |
+| Processor time for 100 clicks of the wheel | 360 to 750 ms | **200 to 280 ms** |
+| First model of a run | 1.2 s | not measured |
+
+What it loses:
+
+- **Memory on Windows.** An empty library already takes 221 MB, nearly all of it the drawing library and its device. The first model opens a second device with 235 MB more.
+- **The start, by about 40 ms** on Linux and 10 to 60 ms on Windows.
+- **Scrolling on Windows** takes two to three times the processor time. Both stay smooth.
+- **The first model on Windows** takes 1.2 s. The window goes on meanwhile, and later ones come at once.
+
+On a real library of 210,468 things in 1,635 packs, the window stands after 250 to 390 ms and takes 78 MB. Results come 20 to 45 ms after a letter, scrolling gives 57 to 60 pictures a second, and it uses 113 MB after that. At rest it draws nothing. On a computer that was fully busy, the start took up to 1 s and the first letter 0.7 s.
+
+## Tried by hand
+
+- **Linux, real mouse and keyboard:** adding a folder in the computer's dialog and by dropping it, reading and stopping, searching, opening, playing sounds, copying one thing and several, dragging three things out into a file manager, lists, comparing two packs, and a window of 720 × 480.
+- **When something is wrong:** the library's folder gone and back, a broken model, a copy of 17,000 files stopped and undone, other files with the same names in the project, a folder taken out, undone and redone.
+- **Windows, on a hidden desktop or by a script without a window:** starting, searching, scrolling, adding and reading a folder, drawing a model, copying, undo and redo.
+- **Someone who had never seen it** was given the program without a word of explanation. They found and copied a barrel and a wood sound, and took the barrel back. What they stumbled over is fixed.
+
+Not tried: dragging out of the window on Windows, playing sound aloud, and macOS.
