@@ -23,7 +23,7 @@ positionrule=2
 size=740,700
 sizerule=2
 DOC
-qdbus-qt6 org.kde.KWin /KWin reconfigure
+qdbus-qt6 org.kde.KWin /KWin reconfigure; sleep .6   # it reads the rules 200 ms later, and the window can be faster
 mkdir -p "$TO" "$AT"; cp -R "$library" "$HOME/library"; if [[ -z ${EMPTY:-} ]]; then ${CORE:-build/autoasset} --home "$AT" add "$HOME/library" >/dev/null; ${CORE:-build/autoasset} --home "$AT" scan -j 6 >/dev/null; fi
 hand() { build/inject "$@"; }
 # words as key presses, on a US keyboard
