@@ -21,10 +21,21 @@ fn normal(a: Point,b: Point,c: Point,dist: f32) -> Point {
     let eye = Point { x:0.0,y:0.0,z:dist }
     if dot(n,diff(eye,a))<0.0 { Point { x: -n.x,y: -n.y,z: -n.z } } else { n }
 }
+// The open view's studio sun and hemisphere, rotated into this camera.
+// Apply the exposure as a multiplier on the already sRGB material color.
 fn light(n: Point) -> f32 {
-    0.37+0.07*(0.9063078*n.y+0.42261827*n.z)
-       +0.62*std.num.max(0.0,(-0.45*n.x+0.7*n.y+0.55*n.z)/0.997497)
-       +0.12*std.num.max(0.0,(0.7*n.x+0.1*n.y+0.3*n.z)/0.7681146)
+    let up=0.9063078*n.y+0.42261827*n.z
+    let sun=std.num.max(0.0,-0.58227163*n.x+0.57520275*n.y+0.57454455*n.z)
+    studio_factor(0.323+0.0955*up+0.6525*sun)
+}
+
+// Smooth normals need this conversion per sample. Interpolate x^0.41666
+// in sqrt(x) at six Chebyshev nodes on [0.47,1]. The darkest possible
+// exposure is 0.2275. The error stays below 0.000001 over this range.
+fn studio_factor(x: f32) -> f32 {
+    if x>=1.0 { return 1.0 }
+    let t=std.f32.sqrt(x)-0.735
+    0.77370312+t*(0.87720121+t*(-0.09936592+t*(0.05252777+t*(-0.04241332+t*0.03708943))))
 }
 fn srgb(x: f32) -> f32 {
     if x<=0.0031308 { x*12.92 } else { 1.055*std.f32.pow(x,1.0/2.4)-0.055 }

@@ -1,20 +1,38 @@
 namespace autoasset
 
 pub struct AssetFile {
-    source: i64, root: str, path: str, ext: str, size: u64, pack: str
+    source: i64, root: str, path: str, ext: str, size: u64, pack: str, zip: Member = Member {}
 }
 
 // Prefer the primary member in the pack the catalog displays. Keep the
 // relative path intact, including the !/ separator for archive members.
-pub fn asset_file(mut db: Db,id: str) -> AssetFile needs { Sqlite } fails { Failed } {
+pub fn asset_file(mut db: Db,id: str) -> AssetFile needs { Sqlite,std.sys.Fs } fails { Failed } {
     let q=db.query(r#"SELECT f.source_id,s.path,f.path,f.ext,f.size,f.pack_id
         FROM assets a JOIN asset_files af ON af.asset_id=a.id JOIN files f ON f.id=af.file_id
         JOIN sources s ON s.id=f.source_id WHERE a.id=? AND f.error IS NULL
         ORDER BY f.hash=a.primary_hash DESC,f.pack_id=a.pack_id DESC,f.ext,f.path,f.source_id LIMIT 1"#,[txt(id)])?
     defer { q.done() }
     if !q.step()? { fail bad("no readable file for asset $id") }
-    AssetFile { source:q.get_int(0),root:q.get_text(1),path:q.get_text(2),ext:q.get_text(3),
+    let file=AssetFile { source:q.get_int(0),root:q.get_text(1),path:q.get_text(2),ext:q.get_text(3),
         size:q.get_int(4).to_u64(),pack:q.get_text(5) }
+    if file.path.contains("!/") {
+        let member=locate(file.root,file.path)?
+        if member.size!=file.size { fail bad("archive member changed since scan") }
+        file.zip=member.zip.clone()
+    }
+    file
+}
+
+pub enum ThumbnailStatus { Pending, Ready, Failed, Unsupported }
+
+// A thumbnail can come from a different variant than the primary file.
+pub fn thumbnail_status(mut db: Db,id: str) -> ThumbnailStatus needs { Sqlite } fails { Failed } {
+    let q=db.query("SELECT coalesce(b.thumb,3) FROM assets a LEFT JOIN blobs b ON b.hash=a.thumb_hash WHERE a.id=?",[txt(id)])?
+    defer { q.done() }
+    if !q.step()? { fail bad("no asset with id $id") }
+    match q.get_int(0) {
+        0 => .Pending, 1 => .Ready, 2 => .Failed, _ => .Unsupported
+    }
 }
 
 // Removing a source can change the preferred pack, name, variants and

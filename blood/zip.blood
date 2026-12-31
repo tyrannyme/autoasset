@@ -1,6 +1,6 @@
 namespace autoasset
 
-struct Member { offset: u64 = 0, compressed: u64 = 0, method: u64 = 0, crc: u64 = 0 }
+pub struct Member { offset: u64 = 0, compressed: u64 = 0, method: u64 = 0, crc: u64 = 0 }
 struct BadZip {}
 fn le(b: [u8], at: u64, n: u64) -> u64 {
     let x = 0u64
