@@ -5,16 +5,28 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Not found · Autoasset</title>
     <meta name="robots" content="noindex" />
+    <meta name="theme-color" content="#131316" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link
+      rel="preload"
+      href="/fonts/instrument-sans-latin-standard-normal.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
     <link rel="stylesheet" href="/style.css" />
   </head>
-  <body>
+  <body class="page lost">
+    <header class="top">
+      <a href="/" aria-label="Autoasset"
+        ><img src="/autoasset.svg" width="48" height="48" alt=""
+      /></a>
+    </header>
     <main>
-      <section class="lost">
-        <p class="mono dim">404 · no asset with that id</p>
-        <h1>This page isn’t in the catalog.</h1>
-        <div class="ctas"><a class="button" href="/">Back to Autoasset</a></div>
-      </section>
+      <p class="mono">404 · no asset with that id</p>
+      <h1>This page isn’t in the catalog.</h1>
+      <a class="download" href="/">Back to Autoasset</a>
     </main>
   </body>
 </html>
