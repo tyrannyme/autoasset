@@ -92,7 +92,7 @@ enum Got {
     NoPicture { key: str, soon: bool = false }
     Model { seq: u64, mesh: Shape }
     Image { seq: u64, w: u64, h: u64, real_w: u64, real_h: u64, px: Vec<u8> }
-    Sound { seq: u64, pcm: Vec<i16>, sides: u32, rate: u32, peaks: Vec<f32>, seconds: f64 }
+    Sound { seq: u64, pcm: Vec<i16>, sides: u32, rate: u32, peaks: Vec<u8>, seconds: f64 }
     Font { seq: u64, bytes: Vec<u8> }
     /// It can't be shown.
     Shut { seq: u64, why: str }
@@ -419,8 +419,8 @@ fn opened(mut db: autoasset.Db, seq: u64, id: str, kind: Kind) -> Got needs { st
             try {
                 let info = auto.formats.probe(codec,data)?; if info.sample_rate == 0 || info.frames > info.sample_rate.to_u64()*1200 { fail auto.formats.Error.Limit }
                 // both sides of a WAV; the readers give the others as one
-                if info.channels == 2 { let b = auto.formats.stereo(codec,data,info.sample_rate.to_u64()*1200)?; if b.samples.is_empty() { fail auto.formats.Error.Invalid }; let n = b.samples.len()/2; .Sound { seq, peaks: peaks(b.samples,2,2048), seconds: n.to_f64()/info.sample_rate.to_f64(), pcm: whole(b.samples), sides: 2, rate: info.sample_rate } }
-                else { let mono = auto.formats.waveform(codec,data,info.sample_rate.to_u64()*1200)?; if mono.is_empty() { fail auto.formats.Error.Invalid }; .Sound { seq, peaks: peaks(mono,1,2048), seconds: mono.len().to_f64()/info.sample_rate.to_f64(), pcm: whole(mono), sides: 1, rate: info.sample_rate } }
+                if info.channels == 2 { let b = auto.formats.stereo(codec,data,info.sample_rate.to_u64()*1200)?; if b.samples.is_empty() { fail auto.formats.Error.Invalid }; let n = b.samples.len()/2; .Sound { seq, peaks: peaks(b.samples,2,info.sample_rate), seconds: n.to_f64()/info.sample_rate.to_f64(), pcm: whole(b.samples), sides: 2, rate: info.sample_rate } }
+                else { let mono = auto.formats.waveform(codec,data,info.sample_rate.to_u64()*1200)?; if mono.is_empty() { fail auto.formats.Error.Invalid }; .Sound { seq, peaks: peaks(mono,1,info.sample_rate), seconds: mono.len().to_f64()/info.sample_rate.to_f64(), pcm: whole(mono), sides: 1, rate: info.sample_rate } }
             }
             catch { auto.formats.Error.Limit => fail autoasset.bad("This sound is longer than 20 minutes. You can still copy it."), _ => fail autoasset.bad("This sound can’t be read") }
         }
@@ -428,11 +428,11 @@ fn opened(mut db: autoasset.Db, seq: u64, id: str, kind: Kind) -> Got needs { st
         .Other => fail autoasset.bad("There is no way to look at this here. You can still copy it.")
     }
 }
-fn peaks(x: [f32], sides: u64, n: u64) -> Vec<f32> {
-    let out = Vec.filled(n,0.0f32); let top: f32 = 0.0001; let long = x.len()/sides
-    for i in 0..n { let a = i*long/n; let b = std.num.min<u64>(long,std.num.max<u64>(a+1,(i+1)*long/n)); for j in a*sides..b*sides { if std.f32.is_finite(x[j]) { out[i] = std.num.max<f32>(out[i],std.f32.abs(x[j])) } }; top = std.num.max<f32>(top,out[i]) }
-    for i in 0..n { out[i] = out[i]/top }
-    out
+/// How loud it is, a hundred times a second and at least 2048 times, against its loudest.
+fn peaks(x: [f32], sides: u64, rate: u32) -> Vec<u8> {
+    let long = x.len()/sides; let n = std.num.min<u64>(long,std.num.max<u64>(2048,long*100/rate.to_u64())); let all = Vec.filled(n,0.0f32); let top: f32 = 0.0001
+    for i in 0..n { let a = i*long/n; let b = std.num.min<u64>(long,std.num.max<u64>(a+1,(i+1)*long/n)); for j in a*sides..b*sides { if std.f32.is_finite(x[j]) { all[i] = std.num.max<f32>(all[i],std.f32.abs(x[j])) } }; top = std.num.max<f32>(top,all[i]) }
+    [(p/top*255.0).to_u8() for p in all]
 }
 fn whole(x: [f32]) -> Vec<i16> { let out: Vec<i16> = Vec.with_capacity(x.len()); for v in x { out.push((std.num.clamp(if std.f32.is_finite(v) { v } else { 0.0 },-1.0,1.0)*32767.0).to_i16()) }; out }
 fn light(x: f32) -> f32 { if x <= 0.04045 { x/12.92 } else { std.f32.pow((x+0.055)/1.055,2.4) } }

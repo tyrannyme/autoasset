@@ -2,7 +2,7 @@
 namespace autoasset.window
 
 fn all_commands(t: Auto) -> Vec<auto.look.Command> {
-    let one = t.is_open(); let lib = t.place == LIBRARY; let lists = t.place == LISTS; let wall = there(!one,"with nothing open"); let look = there(one,"on an open thing"); let hears = there(t.sounds(),"on an open sound"); let turns = there(t.solid(),"on an open model")
+    let one = t.is_open(); let lib = t.place == LIBRARY; let lists = t.place == LISTS; let wall = there(!one,"with nothing open"); let look = there(one,"on an open thing"); let turns = there(t.solid(),"on an open model")
     let n = t.wall.chosen.len(); let any = one || n > 0; let pick = "Pick something first."; let folders = t.sources.len() > 0; let none = "Add a folder first."
     let two = n == 2 && t.wall.chosen[0] >= PACK && t.wall.chosen[1] >= PACK; let list = t.one_list() is .Some(_); let full = false; for l in t.kept.shortlists { if l.items.len() > 0 { full = true } }
     let pack = if one { t.open is .Some(_) } else { t.the_pack() is .Some(_) }; let inside = t.pack != "" && t.other == ""; let step = there(one || inside,"in a pack")
@@ -14,6 +14,7 @@ fn all_commands(t: Auto) -> Vec<auto.look.Command> {
         auto.look.Command { id: BEFORE, name: "Previous", key: "←", icon: auto.look.icon.LEFT, group: "Go to", away: if one { "" } else { step.clone() } }
         auto.look.Command { id: AFTER, name: "Next", key: "→", icon: auto.look.icon.RIGHT, group: "Go to", away: if one { "" } else { step } }
         auto.look.Command { id: BACK, name: "Back", key: "⌫", group: "Go to" }
+        auto.look.Command { id: HOME, name: "All packs", tip: "Back to every pack you own", group: "Go to", on: !one && t.pack == "" }
         auto.look.Command { id: OPEN, name: "Open", key: "↵", group: "Pick", away: wall.clone(), off: n == 0, first: pick.clone() }
         auto.look.Command { id: ALL, name: "Pick all", key: "Ctrl A", group: "Edit", away: wall.clone() }
         auto.look.Command { id: NONE, name: "Pick none", group: "Pick", away: wall.clone(), off: n == 0, first: "Nothing is picked." }
@@ -30,12 +31,8 @@ fn all_commands(t: Auto) -> Vec<auto.look.Command> {
         auto.look.Command { id: RENAME, name: "Rename the list", group: "Lists", away: there(lists && !one,"in Lists"), off: !list, first: "Pick one list in the panel." }
         auto.look.Command { id: DROP_LIST, name: "Delete the list", icon: auto.look.icon.BIN, group: "Lists", away: there(lists && !one,"in Lists"), off: !list, first: "Pick one list in the panel." }
         auto.look.Command { id: TAKE_OUT, name: "Take out of the list", key: "Del", group: "Lists", away: there(lists && !one,"in Lists"), off: n == 0, first: pick }
-        auto.look.Command { id: PLAY, name: if t.play is .Some(_) { "Stop" } else { "Play" }, key: "Space", icon: if t.play is .Some(_) { auto.look.icon.STOP } else { auto.look.icon.PLAY }, group: "View", away: there(t.sounds() || t.picked_sound() is .Some(_),"on a sound"), on: t.play is .Some(_) }
-        auto.look.Command { id: STEP_BACK, name: "A little back", key: "Shift ←", group: "View", away: hears.clone() }
-        auto.look.Command { id: STEP_ON, name: "A little on", key: "Shift →", group: "View", away: hears }
         auto.look.Command { id: FIT, name: "Fit in the window", icon: auto.look.icon.VIEWS, group: "View", away: turns.clone() }
         auto.look.Command { id: WIRE, name: "Wireframe", key: "Z", also: "W", tip: "Show the triangles", icon: auto.look.icon.WIRE, group: "View", away: turns, on: t.lines }
-        auto.look.Command { id: TOOLS, name: "More tools", key: "M", tip: "Everything else you can do here", icon: auto.look.icon.TOOLS, group: "View", away: look.clone(), on: t.tools }
         auto.look.Command { id: FACTS, name: "Facts", key: "I", tip: "Size, license, where it is", icon: auto.look.icon.FACTS, group: "View", away: look.clone(), on: t.facts }
         auto.look.Command { id: TO_PACK, name: "Open its pack", key: "P", icon: auto.look.icon.MODELS, group: "Go to", away: look }
         auto.look.Command { id: IN_FOLDER, name: "Show in folder", key: if any { "O" } else { "" }, tip: "In your computer’s own window of files", icon: auto.look.icon.FOLDER, group: "Use", off: !pack && t.meant().len() != 1, first: "Pick one thing or a pack first." }
@@ -56,6 +53,13 @@ fn all_commands(t: Auto) -> Vec<auto.look.Command> {
         auto.look.Command { id: TAKE_BACK, name: "Take back its copy", tip: "Deletes what was copied into your project", group: "Use", off: t.its_copy() is .None, first: "It wasn’t copied since the start." }
         auto.look.Command { id: REDO, name: "Redo", key: "Ctrl Shift Z", also: "Ctrl Y", icon: auto.look.icon.REDO, group: "Edit", off: t.forth.len() == 0, first: "Nothing to redo." }
     ]
+    // the keys of time while a sound is open. The arrows alone go to the next sound; one sound has no parts to go to
+    if t.sounds() {
+        for c in t.time.commands(TIME) {
+            if c.id == TIME+auto.time.BEFORE || c.id == TIME+auto.time.AFTER { continue }
+            list.push(if c.id == STEP_BACK { auto.look.Command { name: "A little back", key: "Shift ←", ..c.clone() } } else if c.id == STEP_ON { auto.look.Command { name: "A little on", key: "Shift →", ..c.clone() } } else { c.clone() })
+        }
+    } else { let on = t.time.playing; list.push(auto.look.Command { id: PLAY, name: if on { "Stop" } else { "Play" }, key: "Space", icon: if on { auto.look.icon.STOP } else { auto.look.icon.PLAY }, group: "View", away: there(t.picked_sound() is .Some(_),"on a sound"), on }) }
     // Blender's keys while a model is open: sides, steps, flat. One model has nothing to pick, so "." and Home are the same.
     if t.solid() {
         auto.space.bind(mut list,false,[(FIT,auto.space.HOME)])
@@ -72,9 +76,10 @@ fn menus(t: Auto, k: auto.look.Look, which: u32) -> Vec<auto.look.Item> {
         M_FILE => [k.item(ADD_FOLDER), k.item(SCAN), k.item(STOP_SCAN), sub("Remove a folder",M_FOLDERS,t.sources.len() == 0 || t.scanning)]
         M_EDIT => [k.item(UNDO), k.item(REDO), line.clone(), k.item(ALL), k.item(NONE), sub("Move",M_MOVE), line, k.item(FIND)]
         M_MOVE => [k.item(LEFT), k.item(RIGHT), k.item(UP), k.item(DOWN)]
-        M_VIEW => [k.item(LIBRARY), k.item(LISTS), line.clone(), sub("Order",M_ORDER), k.item(CLEAR), line.clone(), k.item(FIT), sub("Look from",M_SIDES,!t.solid()), k.item(WIRE), line, k.item(PANEL), k.item(TOOLS), k.item(FACTS), k.item(auto.look.FULL)]
-        M_THING => [k.item(OPEN), k.item(BEFORE), k.item(AFTER), k.item(BACK), line.clone(), k.item(COPY), k.item(COPY_TO), k.item(COPY_PACK), k.item(TAKE_BACK), k.item(STOP_COPY), k.item(LIST), line.clone(), k.item(PLAY), k.item(STEP_BACK), k.item(STEP_ON), line.clone(), k.item(TO_PACK), k.item(IN_FOLDER), line, k.item(COMPARE)]
-        M_SIDES => if t.solid() { [k.item(auto.space.FRONT), k.item(auto.space.BACK), k.item(auto.space.LEFT), k.item(auto.space.RIGHT), k.item(auto.space.TOP), k.item(auto.space.BOTTOM), line, k.item(auto.space.FLAT)] } else { [] }
+        M_VIEW => [k.item(LIBRARY), k.item(LISTS), line.clone(), sub("Order",M_ORDER), k.item(CLEAR), line.clone(), k.item(FIT), sub("Look from",M_SIDES,!t.solid()), k.item(WIRE), line, k.item(PANEL), k.item(FACTS), k.item(auto.look.FULL)]
+        M_THING => [k.item(OPEN), k.item(BEFORE), k.item(AFTER), k.item(BACK), k.item(HOME), line.clone(), k.item(COPY), k.item(COPY_TO), k.item(COPY_PACK), k.item(TAKE_BACK), k.item(STOP_COPY), k.item(LIST), line.clone(), k.item(PLAY), sub("Time",M_TIME,!t.sounds()), line.clone(), k.item(TO_PACK), k.item(IN_FOLDER), line, k.item(COMPARE)]
+        M_SIDES => if t.solid() { [k.item(auto.space.FRONT), k.item(auto.space.BACK), k.item(auto.space.LEFT), k.item(auto.space.RIGHT), k.item(auto.space.TOP), k.item(auto.space.BOTTOM), line.clone(), k.item(auto.space.TURN_LEFT), k.item(auto.space.TURN_RIGHT), k.item(auto.space.UP), k.item(auto.space.DOWN), line, k.item(auto.space.FLAT)] } else { [] }
+        M_TIME => if t.sounds() { [k.item(STEP_BACK), k.item(STEP_ON), k.item(TIME+auto.time.START), k.item(TIME+auto.time.END), k.item(TIME+auto.time.REPEAT), line, k.item(TIME+auto.time.CLOSER), k.item(TIME+auto.time.FURTHER), k.item(TIME+auto.time.WHOLE)] } else { [] }
         M_ORDER => [k.item(BEST), k.item(NEWEST), k.item(BIGGEST), k.item(BY_NAME), k.item(SHUFFLE), line, k.item(UNSEEN)]
         M_MINE => [k.item(NEW_LIST), k.item(RENAME), k.item(DROP_LIST), line, k.item(COPY_LIST), k.item(TAKE_OUT)]
         M_LISTS => { let out: Vec<auto.look.Item> = []; for i in 0..t.kept.shortlists.len() { out.push(auto.look.Item { id: TO_LIST, n: .Some(i), name: t.kept.shortlists[i].name.clone(), key: "${t.kept.shortlists[i].items.len()}" }) }; if out.len() > 0 { out.push(line) }; out.push(k.item(NEW_LIST)); out }
@@ -82,7 +87,7 @@ fn menus(t: Auto, k: auto.look.Look, which: u32) -> Vec<auto.look.Item> {
         M_WALL => if t.place == LISTS { [k.item(NEW_LIST), k.item(COPY_LIST), line, k.item(ALL), k.item(PANEL)] } else { [k.item(ALL), sub("Order",M_ORDER), k.item(PANEL), line, k.item(ADD_FOLDER), k.item(SCAN)] }
         M_STAGE => {
             let l = [k.item(COPY), k.item(COPY_TO), sub("Add to list",M_LISTS), line.clone()]
-            if t.solid() { l.push(k.item(FIT)); l.push(sub("Look from",M_SIDES)); l.push(k.item(WIRE)); l.push(line.clone()) } else if t.sounds() { l.push(k.item(PLAY)); l.push(line.clone()) }
+            if t.solid() { l.push(k.item(FIT)); l.push(sub("Look from",M_SIDES)); l.push(k.item(WIRE)); l.push(line.clone()) } else if t.sounds() { l.push(k.item(PLAY)); l.push(sub("Time",M_TIME)); l.push(line.clone()) }
             for c in [FACTS,TO_PACK,IN_FOLDER,TAKE_BACK] { l.push(k.item(c)) }; l
         }
         M_FOLDERS => { let out: Vec<auto.look.Item> = []; for i in 0..t.sources.len() { out.push(auto.look.Item { id: LOSE, n: .Some(i), name: short(t.sources[i].path) }) }; out }

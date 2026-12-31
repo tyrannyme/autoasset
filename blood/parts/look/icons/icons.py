@@ -8,6 +8,8 @@ Needs fonttools and shapely. A drawing sits on 20 x 20, y down:
   d  solid at 45%, as a glyph of its own, drawn under the other
 A mark sits on 48 x 48: the sheet, then the fold, each a glyph of its own.
 
+Larger drawings say their own size and line once: "grid" and "line", as in instruments.json.
+
 A tool's own icons are face 20: icons.py mine.json mine.ttf icon.blood mytool.icon 20
 """
 import json, sys
@@ -80,12 +82,13 @@ def main(src, ttf, blood, namespace, face):
         nonlocal code
         glyphs[name] = glyph(shape, grid); cmap[code] = name; code += 1
         return f"0x{code - 1:x}"
+    grid, line = data.get("grid", 20), data.get("line", 1.4)
     for n, p in data.get("icons", {}).items():
         parts = [solid(p["f"])] if "f" in p else []
-        if "s" in p: parts.append(stroke(p["s"], p.get("w", 1.4), p.get("dash")))
+        if "s" in p: parts.append(stroke(p["s"], p.get("w", line), p.get("dash")))
         if "x" in p: parts.append(stroke(p["x"], 1.6))
-        ink = add(n, unary_union(parts), 20)
-        under = add(n + ".under", solid(p["d"]), 20) if "d" in p else "0"
+        ink = add(n, unary_union(parts), grid)
+        under = add(n + ".under", solid(p["d"]), grid) if "d" in p else "0"
         consts.append((n, ink, under))
     marks = [(n, add(n + ".sheet", solid(p), 48), add(n + ".fold", solid("M48 31.5L31.5 48V31.5Z"), 48)) for n, p in data.get("marks", {}).items()]
     fb = FontBuilder(EM, isTTF=True)

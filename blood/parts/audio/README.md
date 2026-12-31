@@ -1,0 +1,46 @@
+# auto.audio
+
+Plays a sound and says which part of it is coming out of the card, so that a picture can keep up with it.
+
+```blood
+namespace beep
+// Plays one second of a tone, and says how far the sound card is.
+pub fn main() -> u8 {
+    provide { std.sys.Host, auto.audio.Device } {
+        let sound: Vec<i16> = []
+        for i in 0..48000u64 { sound.push((std.f32.sin(i.to_f32()*440.0*2.0*std.f32.PI/48000.0)*8000.0).to_i16()) }
+        if !auto.audio.play_once(sound,1,0) { std.sys.Stdio.eprintln("Nothing here plays sound."); return 1 }
+        while !auto.audio.ended() {
+            std.sys.Stdio.eprintln("sample ${auto.audio.Device.clock()}")
+            std.sys.Clock.sleep(std.time.millis(100))
+        }
+        auto.audio.Device.stop()
+        0
+    }
+}
+```
+
+`just try beep` builds it and runs it.
+
+In your package: `Dep { name: "auto.audio", allow_ffi: true }`
+
+## Good to know
+
+- **Let the picture follow the sound, not a timer.** Each time you draw, ask `Device.clock()` for the sample and `picture(sample,rate,fps)` for the
+  frame that belongs to it. A timer and a sound card run apart within minutes.
+- `play_once` plays to the end, one or two channels at any rate. `play` goes round and round: one channel at 48,000 a second.
+- To start in the middle, give `offset`. To jump, play again from there.
+- One sound plays at a time. Mix yours before you play it.
+- `ended()` is true once it's over. Until you call `stop`, the clock stays at the end. With nothing playing it gives the largest number there is.
+- Call it all from one thread.
+- [The sound player](../../examples/player/main.blood) opens a file, plays it and lets you drag through it.
+
+## On each system
+
+| | |
+| --- | --- |
+| Linux | ALSA, which PipeWire and PulseAudio also answer. Building needs its headers: `just needs` names the package |
+| Windows | waveOut |
+| macOS | Audio Queue |
+
+A computer without a sound card gives `false` from `play`. Say so, and let the rest of your tool work.

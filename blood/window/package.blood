@@ -12,6 +12,8 @@ Package {
         Dep { name: "auto.desktop", allow_ffi: true }
         Dep { name: "auto.look", allow_ffi: true }
         Dep { name: "auto.space", allow_ffi: true }
+        Dep { name: "auto.time", allow_ffi: true }
+        Dep { name: "motion", source: .Blood }
         Dep { name: "auto.wall", allow_ffi: true }
         Dep { name: "auto.audio", allow_ffi: true }
         Dep { name: "auto.update", allow_ffi: true }

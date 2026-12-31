@@ -1,0 +1,85 @@
+namespace auto.time
+fn film(long: f64) -> Time { let t = Time { long, frame: 1.0/24.0, w: 960.0 }; t.parts = [Part { name: "One", from: 0.0, to: long*0.25 },Part { name: "Two", from: long*0.25, to: long }]; t.layers = [Layer { name: "A" },Layer { name: "B" }]; t.things = [Thing { id: 1, from: long*0.1, to: long*0.2, name: "First" },Thing { id: 2, from: long*0.3, to: long*0.5, name: "Second" },Thing { id: 3, layer: 1, from: 0.0, to: long, name: "Third" }]; t.changed(); t }
+fn hand(h: auto.look.Hand, x: f32, y: f32) -> auto.look.Touch { auto.look.Touch { hand: h, x, y: y+1.0, w: 960.0, clicks: 1 } }
+fn look() -> auto.look.Look { auto.look.Look { w: 960.0, h: 600.0, now: 1000000000 } }
+
+test "the needle stays on its moment however close one looks, from one second to two hours" {
+    for long in [1.0f64,48.0,7200.0] {
+        let t = film(long); t.go(long*0.4); let now = t.now
+        for k in [0.5f64,0.1,0.01,3.0,1.0e9] { t.zoom(k); assert t.now == now && std.f64.abs(t.at(480.0)-now) < 1.0e-9 }
+        assert t.span() <= long*2.1+0.001 && t.x(0.0) > 0.0 && t.x(long) < 960.0
+        t.zoom(0.000001); assert t.span() > 0.0 && t.span() <= std.f64.max(0.25,long)
+        for x in [0.0f32,100.0,959.0] { assert std.f32.abs(t.x(t.at(x))-x) < 0.01 }
+    }
+}
+test "steps go by whole frames and end at the true end, also between two frames" {
+    let t = Time { long: 0.81, frame: 1.0/30.0, w: 960.0 }; t.changed()
+    for i in 0..24u64 { assert t.frame_now() == i; t.step(1.0) }
+    assert t.frame_now() == 24; t.step(1.0); assert t.now > 0.808 && t.now < 0.81; t.step(1.0); assert t.now > 0.808
+    t.step(-1.0); assert std.f64.abs(t.now-0.8) < 1.0e-6; t.step(-1.0); assert t.frame_now() == 23
+    let q = Time { long: 7200.0, w: 960.0 }; q.go(7199.0); for _ in 0..30u64 { q.step(1.0) }; assert q.now < 7200.0 && q.frame_now() == 172799; q.go(-4.0); assert q.now == 0.0
+    let s = Time { long: 80.0, count: .Bars { long: 2.5, beats: 4 }, w: 960.0 }; s.go(3.0); s.step(1.0); assert std.f64.abs(s.now-3.125) < 1.0e-9 && s.said(s.now) == "Bar 2"
+}
+test "parts and marks are jumped to, one after the other" {
+    let t = film(48.0); t.marks = [5.0,30.0]; let l: Vec<f64> = []; for _ in 0..4u64 { t.part(true); l.push(t.now) }
+    assert l[0] == 5.0 && l[1] == 12.0 && l[2] == 30.0 && l[3] > 47.9; t.part(false); assert t.now == 30.0; t.part(false); t.part(false); t.part(false); assert t.now == 0.0
+}
+test "times are written as people say them" {
+    assert clock(0.0) == "0:00" && clock(48.0) == "0:48" && clock(3725.0) == "1:02:05" && clock(1.4,1) == "0:01.4" && clock(59.999) == "0:59"
+    let t = film(48.0); assert t.lasts(2.4) == "2.4 s" && t.lasts(3.0) == "3 s" && t.lasts(90.0) == "1:30"
+    t.count = .Frames; assert t.lasts(1.0) == "24 frames" && t.lasts(1.0/24.0) == "1 frame" && t.said(19.0/24.0) == "Frame 19"
+}
+test "a drag slides the tape, and a fast one rolls on until it rests" {
+    let t = film(48.0); t.go(20.0); let k = look(); let _ = t.touch(mut k,hand(.Down,500.0,60.0))
+    for i in 1..6u64 { k.now += 8000000; let _ = t.touch(mut k,hand(.Drag,500.0-i.to_f32()*20.0,60.0)) }
+    assert std.f64.abs(t.now-20.0-100.0/t.per()) < 0.001; let _ = t.touch(mut k,hand(.Up,400.0,60.0)); assert t.roll > 0.0
+    let was = t.now; let n: u64 = 0; while t.roll != 0.0 && n < 1000 { k.now += 16000000; let _ = t.tick(mut k,960.0); n += 1 }; assert t.now > was+1.0 && n < 300
+    t.go(20.0); let _ = t.touch(mut k,hand(.Down,500.0,60.0)); k.now += 8000000; let _ = t.touch(mut k,hand(.Drag,440.0,60.0)); k.now += 500000000; let _ = t.touch(mut k,hand(.Up,440.0,60.0)); assert t.roll == 0.0       // held still first
+}
+test "a click picks, a second drags, an edge stops at its neighbour, and Escape puts it back" {
+    let t = film(48.0); t.packs = false; t.changed(); t.go(15.0); let k = look(); let y = t.rows_top()+5.0; let x = t.x(16.0)
+    let _ = t.touch(mut k,hand(.Down,x,y)); let h = t.touch(mut k,hand(.Up,x,y)); assert h is .Chosen && t.chosen == .Some(2)
+    let _ = t.touch(mut k,hand(.Down,x,y)); for to in [x+30.0,x+62.5] { let h = t.touch(mut k,hand(.Drag,to,y)); assert t.apply(h) }; assert t.things[1].from > 14.9 && std.f64.abs(t.things[1].to-t.things[1].from-9.6) < 0.001
+    let h = t.back(); assert t.apply(h) && std.f64.abs(t.things[1].from-14.4) < 1.0e-6 && !t.held()
+    let e = t.x(14.4)+2.0; let _ = t.touch(mut k,hand(.Down,e,y)); for to in [e-100.0,e-2000.0] { let h = t.touch(mut k,hand(.Drag,to,y)); let _ = t.apply(h) }; assert std.f64.abs(t.things[1].from-9.6) < 0.001
+    let h = t.touch(mut k,hand(.Up,e-2000.0,y)); let _ = t.apply(h); assert std.f64.abs(t.things[1].from-9.6) < 0.001 && std.f64.abs(t.things[1].to-24.0) < 0.001
+}
+test "what is pulled holds on to the needle, unless Alt is down" {
+    let t = film(48.0); t.go(20.0); let near = 20.0+3.0/t.per(); assert t.place(look(),near,false,.End { id: 1 }) == 20.0 && t.caught is .Some(_); let free = t.place(look(),near,true,.End { id: 1 }); assert free != 20.0 && t.caught is .None
+}
+test "a jump on the strip goes anywhere in two hours at once" {
+    let t = film(7200.0); let k = look(); let foot = t.foot_top(k); let _ = t.touch(mut k,hand(.Down,720.0,foot+44.0)); assert std.f64.abs(t.now-5400.0) < 0.01; let _ = t.touch(mut k,hand(.Drag,0.0,foot-300.0)); assert t.now == 0.0; let _ = t.touch(mut k,hand(.Up,0.0,foot)); assert t.press is .None
+}
+test "two fingers move or zoom, not both, and a pinch keeps the needle" {
+    let t = film(48.0); t.go(20.0); let k = look(); let span = t.span(); let f = auto.look.Touch { hand: .Wheel, fine: true, side: 12.0, wheel: 5.0, w: 960.0 }
+    for _ in 0..5u64 { k.now += 8000000; let _ = t.touch(mut k,f) }; assert t.now > 20.3 && t.span() == span
+    f.ends = true; f.side = 0.0; f.wheel = 0.0; let _ = t.touch(mut k,f); assert t.roll > 0.0
+    k.now += 900000000; let now = t.now; let p = auto.look.Touch { hand: .Wheel, fine: true, ctrl: true, wheel: -69.3, w: 960.0 }; let _ = t.touch(mut k,p); assert t.now == now && std.f64.abs(t.span()/span-0.5) < 0.01 && t.roll == 0.0
+    k.now += 900000000; let _ = t.touch(mut k,auto.look.Touch { hand: .Wheel, wheel: 100.0, w: 960.0 }); assert t.span() > span*0.6
+}
+test "it plays round and round without a gap, and stops at the end when it should" {
+    let t = film(1.0); let k = look(); t.loops = true; t.play(); let _ = t.tick(mut k,960.0); for _ in 0..120u64 { k.now += 16000000; let _ = t.tick(mut k,960.0); assert t.now >= 0.0 && t.now < 1.0 && t.playing; if t.now > 0.8 || t.now < 0.2 { assert t.rounds().len() == 2 } }
+    t.loops = false; for _ in 0..80u64 { k.now += 16000000; let _ = t.tick(mut k,960.0) }; assert !t.playing && t.now > 0.99 && t.rounds().len() == 1; t.play(); assert t.now == 0.0
+}
+test "small pictures are asked for from the needle outwards, once, and the oldest are given back" {
+    let t = film(7200.0); t.lead = .Pictures; t.go(3600.0); let l = t.wants(4); assert l.len() == 4 && std.f64.abs(l[0].to_f64()/24.0-3600.0) < 4.0
+    let n: u64 = 0; while n < 200 { let l = t.wants(8); if l.len() == 0 { break }; for f in l { t.give(f,ui.ImageId.none()) }; n += 1 }; assert t.shots.len() > 10 && t.shots.len() < 60
+    let many = t.shots.len(); t.zoom(0.9); let fresh = t.wants(100).len(); assert fresh < many
+    assert t.spare(10).len() == many-10 && t.shots.len() == 10
+}
+test "a wave of two hours is as loud from afar as from near, and may still be on its way" {
+    let w = Wave { rate: 100.0 }; let l = Vec.filled(4000,20u8); l[3000] = 255; w.more(l[0..1000]); assert w.high(20.0,30.0) == 0.0; w.more(l[1000..4000]); assert w.high(29.9,30.1) == 1.0 && w.high(0.0,40.0) == 1.0 && w.high(0.0,20.0) < 0.1 && w.high(50.0,60.0) == 0.0
+}
+test "seeing all of it shows both ends, wherever the needle stands" {
+    for long in [1.0f64,48.0,7200.0] { for part in [0.0f64,0.1,0.5,0.9,1.0] {
+        let t = film(long); t.go(long*part); let now = t.now; let _ = t.run(100,100+WHOLE); assert t.now == now && t.x(0.0) >= 0.0 && t.x(long) <= 960.0 && t.x(long)-t.x(0.0) > 440.0
+    } }
+}
+test "at two hours the frame on the strip can still be held, and comes along without a jump" {
+    let t = film(7200.0); let k = look(); let foot = t.foot_top(k); t.go(3600.0); let (a,b) = t.sight(); assert b-a == 24.0
+    let _ = t.touch(mut k,hand(.Down,a+3.0,foot+44.0)); assert t.now == 3600.0
+    let _ = t.touch(mut k,hand(.Drag,a+13.0,foot+44.0)); assert std.f64.abs(t.now-3675.0) < 0.01; let _ = t.touch(mut k,hand(.Up,a+13.0,foot+44.0)); assert std.f64.abs(t.now-3675.0) < 0.01
+    // a click in it still goes to the spot
+    let _ = t.touch(mut k,hand(.Down,480.0,foot+44.0)); let _ = t.touch(mut k,hand(.Up,480.0,foot+44.0)); assert std.f64.abs(t.now-3600.0) < 0.01
+    let _ = t.touch(mut k,hand(.Move,480.0,foot+46.0)); assert k.at_foot; let _ = t.touch(mut k,hand(.Move,480.0,60.0)); assert !k.at_foot
+}

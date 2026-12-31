@@ -77,10 +77,8 @@ pub const ANSWER: f32 = 48.0
 pub const ANSWER_ICON: f32 = 46.0  // the square before its words
 pub const BUTTON: f32 = 24.0
 pub const SMALL: f32 = 26.0        // an icon alone: 28 wide, this high
-pub const TOOL: f32 = 36.0
-pub const TOOL_LOW: f32 = 32.0     // in a window up to LOW high
-pub const TOOL_WIDE: f32 = 38.0
-pub const LOW: f32 = 760.0
+pub const TILES: f32 = 46.0        // the tools beside the answers: with their rim as high as those
+pub const TOOL_WIDE: f32 = 38.0    // the icon of a tool in a strip
 // Rows
 pub const ROW: f32 = 24.0          // menus, lists, objects
 pub const PICTURE_ROW: f32 = 34.0  // found things, with a picture
@@ -131,8 +129,9 @@ pub fn inside(outer: f32,gap: f32) -> f32 { if outer > gap { outer-gap } else { 
 
 /// Gaps.
 namespace auto.look.gap
-pub const EDGE: f32 = 8.0          // from the window's edge to what stands there, and between groups
-pub const DOCK: f32 = 18.0         // under the answers
+pub const EDGE: f32 = 8.0          // between groups
+pub const AWAY: f32 = 16.0         // from the window's side to what floats: nothing touches it
+pub const DOCK: f32 = 18.0         // under the answers and the tools beside them
 pub const UNDER: f32 = 122.0       // what must stay in sight ends this far above the window's foot: the answers and their line are there
 pub const LINE: f32 = 10.0         // between the line of words and the answers
 pub const ANSWERS: f32 = 6.0
@@ -173,10 +172,14 @@ pub const ANSWER: Shade = Shade { down: 6.0, blur: 22.0, dark: 0.4 }
 pub const SAID: Shade = Shade { down: 3.0, blur: 12.0, dark: 0.333 }
 pub const TIP: Shade = Shade { down: 4.0, blur: 14.0, dark: 0.533 }
 
-/// Movement, in milliseconds. Everything else changes at once.
+/// Movement. Every part takes one of these three, so that all of a window moves as one thing. None of them bounces.
+/// The first is for coming, the second, shorter one for going.
 namespace auto.look.time
-pub const TURN: u64 = 220          // to another view, easing out
-pub const TURN_SCENE: u64 = 260
+pub const QUICK: motion.Token = motion.Token { enter: motion.Spring { duration: 0.14, bounce: 0.0 }, exit: motion.Spring { duration: 0.12, bounce: 0.0 } }    // a light, a fade, what goes away
+pub const COME: motion.Token = motion.Token { enter: motion.Spring { duration: 0.24, bounce: 0.0 }, exit: motion.Spring { duration: 0.18, bounce: 0.0 } }     // what opens: a menu, a box, a page
+pub const GO: motion.Token = motion.Token { enter: motion.Spring { duration: 0.36, bounce: 0.0 }, exit: motion.Spring { duration: 0.3, bounce: 0.0 } }        // what travels: the panel, a picture, the camera
+pub const NOW: motion.Token = motion.Token { enter: motion.Spring { duration: 0.01, bounce: 0.0 }, exit: motion.Spring { duration: 0.01, bounce: 0.0 } }      // under the hand
+// In milliseconds
 pub const TIP: u64 = 650           // before the first tip
 pub const TIP_NEXT: u64 = 60       // before the next one
 pub const TIP_WARM: u64 = 250      // how long "the next one" lasts

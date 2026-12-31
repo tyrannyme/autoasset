@@ -9,10 +9,11 @@ pub fn switched(mut v: ui.View<Do>, k: Look, key: str, name: str, on: bool, d: D
         press(mut v,k,"switch",ui.Box { h: .Fixed(26.0), pad: ui.Insets.xy(10.0,0.0) },lane(false),d) { mut v =>
             let ground = auto.look.color.ground(); let faint: f32 = if d.off { 0.4 } else { 1.0 }
             words(mut v,"t",name,auto.look.type.HEAD,auto.look.color.part(ground,auto.look.color.soft(),faint)); v.space()
+            let to = if on { SWITCH-13.0 } else { 3.0 }; let x = if k.cuts { to } else { glide(mut v,k,"knob",to,auto.look.time.QUICK) }
             v.stack("s",ui.Box.fixed(SWITCH,14.0)) { mut v =>
                 let r = auto.look.corner.KEY; let track = if on { auto.look.color.answer() } else { auto.look.color.field() }; let dot = if on { auto.look.color.on_answer() } else { auto.look.color.soft() }
                 let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,0.0,SWITCH,14.0), fill: auto.look.color.part(ground,track,faint), radius: r+1.0, border_w: 1.0, border_color: if on { auto.look.color.part(ground,track,faint) } else { auto.look.color.line() } })
-                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(if on { SWITCH-13.0 } else { 3.0 },3.0,10.0,8.0), fill: auto.look.color.part(ground,dot,faint), radius: r-1.0 })
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x,3.0,10.0,8.0), fill: auto.look.color.part(ground,dot,faint), radius: r-1.0 })
             }
         }
         let _ = w; if on { body(mut v) }

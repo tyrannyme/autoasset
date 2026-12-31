@@ -1,0 +1,207 @@
+// How time looks. Everything stands where `Time` says; nothing here remembers anything.
+namespace auto.time
+
+const NAME: auto.look.type.Type = auto.look.type.Type { face: 17, size: 11.5, line: 14.0 }
+const NUMBER: auto.look.type.Type = auto.look.type.Type { face: 18, size: 10.5, line: 14.0 }
+fn fill(mut v: ui.View<auto.look.Do>, x: f32, y: f32, w: f32, h: f32, c: ui.Color, r: f32 = 0.0) { if w > 0.0 && h > 0.0 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x,y,w,h), fill: c, radius: r }) } }
+// Words with their middle at `y`.
+fn say(mut v: ui.View<auto.look.Do>, s: str, t: auto.look.type.Type, c: ui.Color, x: f32, y: f32, w: f32) { auto.look.paint_words(mut v,s,t,c,x,y-t.line*0.5,w) }
+fn wide_of(mut v: ui.View<auto.look.Do>, s: str, t: auto.look.type.Type) -> f32 { v.measure_text(s,auto.look.font(t)) }
+fn rnd(x: f32) -> f32 { std.f32.round(x) }
+// A box of its own over what is there, cut off at its edges. What is painted beside boxes lies under all of them: paint first.
+fn pane(mut v: ui.View<auto.look.Do>, key: str, x: f32, y: f32, w: f32, h: f32, body: |mut ui.View<auto.look.Do>| -> ()) {
+    if w <= 0.0 || h <= 0.0 { return }
+    auto.look.at(mut v,key,x,y) { mut v => let st = v.style(ui.Style { clip_children: true }); v.stack("in",ui.Box { w: .Fixed(w), h: .Fixed(h), style: st }) { mut v => body(mut v) } }
+}
+
+/// Time at the foot of the window, `s.tall(k)` high and as wide as `tick` was told. `first`: the number of its first command.
+/// What the hand does arrives as Do.Touch with `id`: hand it to `touch`.
+pub fn tape(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, id: u32, first: u32, s: Time) { tape_of(mut v,k,key,id,first,s) { mut v => () } }
+/// The same with the big answers in the row of the button, at its right end, so that nothing lies on the work. Set `foot: 60.0`.
+/// `hint` stands at the left, and news in its place for its few seconds. With a time bar this comes instead of `dock`.
+pub fn answered(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, id: u32, first: u32, s: Time, hint: str, answers: |mut ui.View<auto.look.Do>| -> ()) {
+    let top = s.tall(k)-1.0-s.foot; let W = s.wide(); let room = s.middle().to_f32()-32.0-90.0-14.0; let t = auto.look.type.BODY
+    tape_of(mut v,k,key,id,first,s) { mut v =>
+        let news = k.news(); let text = if news is .Some(n) { n.text.clone() } else { hint.clone() }
+        if text.len() > 0 { pane(mut v,"said",14.0,top+18.0,room,18.0) { mut v => v.row("r",ui.Box { w: .Hug, h: .Fixed(t.line), gap: 8.0 }) { mut v =>
+            auto.look.words(mut v,"t",text,t,if news is .Some(_) { auto.look.color.text() } else { auto.look.color.soft() })
+            if news is .Some(n) { if n.word.len() > 0 { auto.look.link(mut v,k,"w",n.word,auto.look.type.STRONG,auto.look.Does { what: .Base { act: .Word } }) } }
+        } } }
+        auto.look.at(mut v,"answers",0.0,top+3.0) { mut v => v.row("in",ui.Box { w: .Fixed(W), h: .Fixed(auto.look.size.ANSWER), justify: .End, gap: auto.look.gap.ANSWERS, pad: ui.Insets { right: 8.0 } }) { mut v => answers(mut v) } }
+    }
+}
+fn tape_of(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, id: u32, first: u32, s: Time, more: |mut ui.View<auto.look.Do>| -> ()) {
+    let W = s.wide(); let H = s.tall(k)-1.0; let foot = H-s.foot; let cx = s.middle().to_f32()
+    let st = v.style(ui.Style { bg: .Some(auto.look.color.tape()), clip_children: true })
+    v.stack(key,ui.Box { w: .Fixed(W), h: .Fixed(H+1.0), style: st }) { mut v =>
+        fill(mut v,0.0,0.0,W,1.0,auto.look.color.line())
+        pane(mut v,"t",0.0,1.0,W,H) { mut v =>
+            for o in s.rounds() { let e = s.eye(o); pane(mut v,"r${std.f64.round(o/s.long).to_i64()}",0.0,0.0,W,foot) { mut v => s.round(e,mut v,W,foot,cx) } }
+            pane(mut v,"edge",0.0,0.0,W,1.0) { mut v => fill(mut v,0.0,0.0,W,1.0,ui.Color.srgb(255,255,255,0.05)) }
+            pane(mut v,"foot",0.0,foot,W,s.foot) { mut v => s.whole_of(mut v,k,first,W,cx) }
+            pane(mut v,"needle",cx-1.0,0.0,2.0,foot+8.0) { mut v => fill(mut v,0.0,0.0,2.0,foot+8.0,auto.look.color.answer()) }
+            if s.caught is .Some((t,_)) { let x = rnd(s.x(t)); pane(mut v,"caught",x,20.0,1.0,foot-20.0) { mut v => fill(mut v,0.0,0.0,1.0,foot,auto.look.color.answer()) } }
+            s.held_words(mut v,W); more(mut v)
+        }
+        auto.look.touched(mut v,k,id)      // it belongs to the box that was closed last: nothing may stand between
+    }
+}
+// Time as one round sees it. While it plays round and round, the end of one stands before the start of the next.
+@derive(Copy) struct Eye { now: f64, middle: f64, per: f64 }
+fn Time.eye(s: Time, o: f64) -> Eye { Eye { now: s.now-o, middle: s.middle(), per: s.per() } }
+fn Eye.x(e: Eye, t: f64) -> f32 { (e.middle+(t-e.now)*e.per).to_f32() }
+fn Eye.at(e: Eye, x: f32) -> f64 { e.now+(x.to_f64()-e.middle)/e.per }
+fn Time.round(s: Time, o: Eye, mut v: ui.View<auto.look.Do>, W: f32, foot: f32, cx: f32) {
+    let p = o.per; let x0 = std.num.max<f32>(0.0,o.x(0.0)); let x1 = std.num.min<f32>(W,o.x(s.long)); if x1 <= x0 { return }
+    let a = std.f64.max(0.0,o.at(0.0)); let b = std.f64.min(s.long,o.at(W)); let tick = auto.look.color.tip_line()
+    fill(mut v,x0,0.0,x1-x0,foot,auto.look.color.ground())
+    // the names of the parts, each kept in sight as long as its part is
+    let last = -10.0f32
+    for i in 0..s.parts.len() {
+        let q = s.parts[i]; let l = o.x(q.from); let r = o.x(q.to); if r < 0.0 || l > W { continue }
+        let n = std.num.max<f32>(l,4.0); let w = r-n-12.0
+        if w > 10.0 { let t = auto.look.cut(mut v,q.name,NAME,w); if t.len() > 3 || t == q.name { say(mut v,t,NAME,auto.look.color.text(),n+5.0,12.0,w+8.0) } }
+        if l > 0.0 && q.from > 0.0 && l-last >= 3.0 { last = l; let on = s.over == (What.Part { n: i }) || (if s.press is .Some(h) { h.what == (What.Part { n: i }) } else { false }); fill(mut v,rnd(l),2.0,if on { 2.0 } else { 1.0 },36.0,if on { auto.look.color.answer() } else { tick }) }
+    }
+    s.ruler(o,mut v,a,b,p,x1)
+    for t in s.marks { let x = rnd(o.x(t)); if x > -4.0 && x < W+4.0 { for i in 0..4 { let z = i.to_f32(); fill(mut v,x-z,TOP-8.0+z,z*2.0+1.0,1.0,auto.look.color.text()); if i < 3 { fill(mut v,x-z,TOP-2.0-z,z*2.0+1.0,1.0,auto.look.color.text()) } } } }
+    pane(mut v,"lead",x0,TOP,x1-x0,s.lead_tall()) { mut v => s.leads(o,mut v,a,b,x0,x1-x0,p) }
+    pane(mut v,"rows",0.0,s.rows_top(),W,foot-s.rows_top()) { mut v => s.items(o,mut v,x0,x1,cx,W,foot-s.rows_top()) }
+    pane(mut v,"past",x0,0.0,std.num.min<f32>(cx,x1)-x0,foot) { mut v => fill(mut v,0.0,0.0,cx,foot,auto.look.color.tape().with_alpha(0.775)) }
+    if s.stretch is .Some((f,t)) {
+        let l = o.x(std.f64.min(f,t)); let r = o.x(std.f64.max(f,t))
+        pane(mut v,"stretch",0.0,0.0,W,foot) { mut v => fill(mut v,l,20.0,r-l,foot-20.0,auto.look.color.answer().with_alpha(0.13)); fill(mut v,rnd(l),20.0,1.0,foot,auto.look.color.answer()); fill(mut v,rnd(r)-1.0,20.0,1.0,foot,auto.look.color.answer()) }
+    }
+    pane(mut v,"marks",0.0,0.0,W,foot) { mut v => for i in 0..s.remarks.len() {
+        let m = s.remarks[i]; let x = rnd(o.x(m.at)); let far = o.x(m.to); if m.to > m.at && far > 0.0 && x < W { fill(mut v,x-1.0,TOP-2.0,far-x,2.0,auto.look.color.mark()) }
+        if x < -10.0 || x > W+10.0 { continue }
+        let y = s.mark_top(); if !(s.lead is .Stands) { fill(mut v,x-0.5,y+14.0,2.0,std.num.max<f32>(0.0,s.lead_tall()-15.0),auto.look.color.mark()) }
+        fill(mut v,x-8.0,y,17.0,16.0,auto.look.color.mark_edge(),3.0); fill(mut v,x-7.0,y+1.0,15.0,14.0,auto.look.color.mark(),2.0)
+        let n = "${i+1}"; let w = wide_of(mut v,n,NUMBER); say(mut v,n,NUMBER,auto.look.color.on_answer(),x+0.5-w*0.5,y+8.0,w+4.0)
+    } }
+}
+// A remark's number stands on the main thing itself, so it never covers a word.
+fn Time.mark_top(s: Time) -> f32 { if s.lead is .Stands { TOP+s.lead_tall()-16.0 } else { TOP+1.0 } }
+fn Time.ruler(s: Time, o: Eye, mut v: ui.View<auto.look.Do>, a: f64, b: f64, p: f64, x1: f32) {
+    let (step,sub) = s.steps(); let each = std.f64.round(step/sub).to_i64(); let i = std.f64.ceil(a/sub-1.0e-6).to_i64(); let foot: f32 = 39.0
+    // frames show between them once there is room
+    if s.count is .Clock { let f = s.frame; if sub > f*1.5 && f*p >= 5.0 { let j = std.f64.ceil(a/f-1.0e-6); while j*f <= b+1.0e-6 { fill(mut v,rnd(o.x(j*f)),foot-2.0,1.0,2.0,auto.look.color.tip_line()); j += 1.0 } } }
+    while i.to_f64()*sub <= b+1.0e-6 {
+        let t = i.to_f64()*sub; let x = rnd(o.x(t)); let big = i%each == 0; i += 1
+        if !big && sub*p < 4.0 { continue }
+        let h: f32 = if big { 6.0 } else { 3.0 }; fill(mut v,x,foot-h,1.0,h,if big { auto.look.color.dim() } else { auto.look.color.tip_line() })
+        if big && t < s.long-1.0e-6 && x1-x > 16.0 { say(mut v,s.label(t),auto.look.type.SMALL,auto.look.color.soft(),x+4.0,29.5,80.0) }
+    }
+}
+// The main thing, between two times. Its left edge is at `x` of the tape.
+fn Time.leads(s: Time, o: Eye, mut v: ui.View<auto.look.Do>, a: f64, b: f64, x: f32, w: f32, p: f64) {
+    let h = s.lead_tall()
+    match s.lead {
+        .Pictures => {
+            let far = std.f64.round(LEAD.to_f64()*s.shape.to_f64()*2.0/p/s.frame).to_u64(); let n: u64 = 0
+            for q in s.tiles(a,b) {
+                let l = o.x(q.x)-x; let wide = (q.wide*p).to_f32(); let whole = h*s.shape; let cut = wide < whole-0.5; let room = if cut { wide-1.0 } else { wide }
+                pane(mut v,"p$n",l,0.0,room,h) { mut v => fill(mut v,0.0,0.0,room,h,auto.look.color.field()); if s.shown(q.frame,far) is .Some(i) { v.image("i",ui.Size { w: whole, h },i) } }; n += 1
+            }
+        }
+        .Notes => {
+            let i = first_note(s.notes,a-s.longest)
+            while i < s.notes.len() && s.notes[i].at < b { let n = s.notes[i]; i += 1; if n.at+n.long < a { continue }
+                fill(mut v,o.x(n.at)-x,h-3.0-n.high*(h-6.0)-1.5,std.num.max<f32>(2.0,(n.long*p).to_f32()-1.0),if n.strong { 3.0 } else { 2.5 },if n.strong { auto.look.color.text() } else { auto.look.color.dim() }) }
+        }
+        .Wave => {
+            if s.wave < s.waves.len() { bars(mut v,o,s.waves[s.wave],0.0,a,b,x,h*0.5,h*0.5-2.0,0.62*1.6,auto.look.color.wave()) }
+            for c in s.cuts { if c > a && c < b { fill(mut v,rnd(o.x(c)-x)-1.0,0.0,1.0,h,auto.look.color.ground()) } }
+        }
+        .Stands => {
+            fill(mut v,0.0,h-6.0,w,1.0,auto.look.color.dim()); let f = s.frame; if f*p >= 5.0 { let j = std.f64.ceil(a/f-1.0e-6); while j*f <= b+1.0e-6 { fill(mut v,rnd(o.x(j*f)-x),h-6.0,1.0,3.0,auto.look.color.dim()); j += 1.0 } }
+            for i in 0..s.stands.len() { let q = s.stands[i]; let m = o.x(q.at)-x; if m < -40.0 || m > w+40.0 { continue }
+                let tall = (h-8.0)*q.high; let wide = tall*q.wide; let edge = o.x(0.0)-x+(h-8.0)*0.34; m = std.num.max<f32>(m,edge)
+                auto.look.at(mut v,"s$i",m-wide*0.5,h-6.0-tall) { mut v => v.image("i",ui.Size { w: wide, h: tall },q.picture) } }
+        }
+        .Nothing => ()
+    }
+}
+fn first_note(l: Vec<Note>, t: f64) -> u64 { let lo: u64 = 0; let hi = l.len(); while lo < hi { let m = (lo+hi)/2; if l[m].at < t { lo = m+1 } else { hi = m } }; lo }
+// Bars that say how loud it is. They belong to their moment, so they slide along and don't dance.
+fn bars(mut v: ui.View<auto.look.Do>, o: Eye, w: Wave, shift: f64, a: f64, b: f64, x: f32, middle: f32, most: f32, grow: f32, c: ui.Color) {
+    let each = 3.0/o.per; let j = std.f64.ceil(a/each)
+    while (j+0.7)*each < b { let t = j*each; j += 1.0; let z = std.num.max<f32>(1.0,std.num.min<f32>(1.0,w.high(t+shift,t+each+shift)*grow)*most); fill(mut v,o.x(t)-x,middle-z,2.0,z*2.0,c) }
+}
+// The things on their layers. `H`: how much of the rows shows.
+fn Time.items(s: Time, o: Eye, mut v: ui.View<auto.look.Do>, x0: f32, x1: f32, cx: f32, W: f32, H: f32) {
+    let rh = s.row(); let h = rh-2.0
+    for r in 0..s.rows.len() {
+        let y = r.to_f32()*rh-s.up; if y > H || y+rh < 0.0 { continue }
+        for i in s.rows[r] { let q = s.things[i]
+            if s.old(q.id) is .Some(z) { if z.from < q.from || z.to > q.to { fill(mut v,o.x(z.from),y,o.x(z.to)-o.x(z.from)-1.0,h,auto.look.color.thing().with_alpha(0.35),3.0) } }      // what is being cut off
+            let l = rnd(o.x(q.from)); let e = std.num.max<f32>(l+3.0,rnd(o.x(q.to))-1.0); if e <= 0.0 || l >= W { continue }
+            s.item(o,mut v,q,l,e,y,h,x0,x1,cx)
+        }
+    }
+    if s.all { for r in 0..s.rows.len() { let y = r.to_f32()*rh-s.up; if y > H || y+rh < 0.0 { continue }
+        if s.all && r < s.layers.len() {
+            let n = s.layers[r]; let w = wide_of(mut v,n.name,auto.look.type.SMALL)+16.0; let on = s.over == (What.Layer { n: r })
+            pane(mut v,"l$r",0.0,y,w,h) { mut v => fill(mut v,0.0,0.0,w,h,(if on { auto.look.color.thing_over() } else { auto.look.color.head() }).with_alpha(auto.look.dark(0.88))); say(mut v,n.name,auto.look.type.SMALL,if n.off { auto.look.color.dim() } else { auto.look.color.soft() },8.0,h*0.5+0.5,w) }
+        }
+    } }
+    if s.visitor is .Some(q) { let y = q.layer.to_f32()*rh-s.up; pane(mut v,"visitor",0.0,y,W,h) { mut v => let l = o.x(q.from); let w = std.num.max<f32>(3.0,o.x(q.to)-l-1.0); let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(l,0.0,w,h), fill: auto.look.color.picked().with_alpha(0.7), radius: 3.0, border_w: 1.5, border_color: auto.look.color.answer() }); say(mut v,auto.look.cut(mut v,q.name,NAME,w-12.0),auto.look.type.CAPTION,auto.look.color.text(),l+7.0,h*0.5+0.5,w) } }
+    let tall = s.rows_tall(); let room = H-4.0
+    if tall > room+0.5 { let bar = std.num.max<f32>(20.0,room*room/tall); pane(mut v,"bar",W-8.0,0.0,6.0,room) { mut v => fill(mut v,0.0,(room-bar)*s.up/(tall-room),6.0,bar,auto.look.color.thumb(auto.look.color.ground()),3.0) } }
+}
+fn Time.item(s: Time, o: Eye, mut v: ui.View<auto.look.Do>, q: Thing, l: f32, e: f32, y: f32, h: f32, x0: f32, x1: f32, cx: f32) {
+    let w = e-l; let on = s.chosen == .Some(q.id); let mine = match s.over { .Thing { id } => id == q.id, .Start { id } => id == q.id, .End { id } => id == q.id, _ => false }
+    let ground = if on { auto.look.color.picked() } else if mine { auto.look.color.thing_over() } else { auto.look.color.thing() }
+    if q.tint is .Some(c) { ground = ui.Color.mix_srgb(ground,c,0.3) }
+    let off = q.layer < s.layers.len() && s.layers[q.layer].off; if off { ground = ui.Color.mix_srgb(ground,auto.look.color.ground(),0.6) }
+    // no wider than the tape: far edges are cut off a little outside it
+    let a = std.num.max<f32>(l,-20.0); let z = std.num.min<f32>(e,s.wide()+20.0)
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(a,y,z-a,h), fill: ground, radius: 3.0, border_w: if on { 1.5 } else { 0.0 }, border_color: auto.look.color.answer() })
+    // an edge under the mouse shows it can be pulled
+    match s.edge() { .Start { id } => if id == q.id { fill(mut v,l+1.5,y+3.0,2.0,h-6.0,auto.look.color.answer(),1.0) }, .End { id } => if id == q.id { fill(mut v,e-3.5,y+3.0,2.0,h-6.0,auto.look.color.answer(),1.0) }, _ => () }
+    // its name stays in sight, and steps to the right of the needle while the thing is under it
+    let x = std.num.max<f32>(l,x0); if q.from <= o.now && e > cx+46.0 && l+30.0 < cx+8.0 { x = std.num.max<f32>(x,cx+3.0) }
+    let room = std.num.min<f32>(e,x1)-x-12.0; let t = auto.look.type.CAPTION; let words = if room < 9.0 { "" } else { auto.look.cut(mut v,q.name,t,room) }; if words != q.name && words.len() < 5 { words = "" }
+    // how loud it is, but not under its name
+    let past = if words.len() > 0 { x+10.0+wide_of(mut v,words,t) } else { -1.0 }
+    if q.wave is .Some(n) { if n < s.waves.len() { let c = ui.Color.mix_srgb(ground,auto.look.color.wave(),0.35); let a = std.f64.max(q.from,o.at(0.0)); let b = std.f64.min(q.to,o.at(s.wide()))
+        for (f,t) in (if past < 0.0 { [(a,b),(b,b)] } else { [(a,std.f64.min(b,o.at(x+3.0))),(std.f64.max(a,o.at(past)),b)] }) { bars(mut v,o,s.waves[n],q.into-q.from,f,t,0.0,y+h*0.5,h*0.5-2.0,1.0,c) } } }
+    if words.len() > 0 { say(mut v,words,t,if off { auto.look.color.dim() } else { auto.look.color.text() },x+7.0,y+h*0.5,room+6.0) }
+}
+// The edge that is under the mouse or in the hand.
+fn Time.edge(s: Time) -> What { if s.press is .Some(p) { p.what } else { s.over } }
+fn Time.old(s: Time, id: u64) -> Option<Thing> { if !s.held() { return .None }; let mine = match s.edge() { .Start { id: n } => n == id, .End { id: n } => n == id, _ => false }; if !mine { return .None }; for q in s.was { if q.id == id { return .Some(q.clone()) } }; .None }
+// While something is dragged: where it is or how long, and what it holds on to.
+fn Time.held_words(s: Time, mut v: ui.View<auto.look.Do>, W: f32) {
+    if !s.held() { return }
+    let id = match s.edge() { .Thing { id } => id, .Start { id } => id, .End { id } => id, _ => return }; let .Some(i) = s.thing(id) else { return }
+    let q = s.things[i]; let whole = s.edge() is .Thing { id: _ }; let words = if whole { if s.count is .Clock { clock(q.from,std.num.max<u32>(1,s.digits())) } else { s.said(q.from) } } else { s.lasts(q.to-q.from) }; if s.caught is .Some((_,n)) { words = "$words, $n" }
+    let x = s.x(if s.edge() is .End { id: _ } { q.to } else { q.from }); let y = s.rows_top()-19.0; for r in 0..s.rows.len() { if s.rows[r].contains(i) { y += r.to_f32()*s.row()-s.up } }
+    let w = std.f32.ceil(wide_of(mut v,words,auto.look.type.HEAD))+12.0; let l = rnd(std.num.max<f32>(2.0,std.num.min<f32>(W-w-2.0,x-w*0.5)))
+    pane(mut v,"held",l,std.num.max<f32>(0.0,y),w,17.0) { mut v => fill(mut v,0.0,0.0,w,17.0,auto.look.color.answer(),3.0); say(mut v,words,auto.look.type.HEAD,auto.look.color.on_answer(),6.0,9.0,w) }
+}
+// The foot: the button, where you are, and the strip that is all of time. Under the mouse the strip rises and shows
+// what is in it: the parts, the remarks, and what of it the window shows.
+fn Time.whole_of(s: Time, mut v: ui.View<auto.look.Do>, k: auto.look.Look, first: u32, W: f32, cx: f32) {
+    let g = s.grown; let soft = auto.look.color.soft(); let mid = std.num.max<f32>(23.0,s.foot*0.5-4.0); let up = std.num.max<f32>(0.0,mid+29.0-s.foot)*g      // the button makes room for the strip
+    fill(mut v,0.0,0.0,W,1.0,auto.look.color.line()); fill(mut v,0.0,1.0,W,s.foot-1.0,auto.look.color.ground())
+    let part = s.now/s.long; let y = s.foot-4.0-6.0*g; let h = 4.0+6.0*g; let q = W.to_f64()/s.long; let mark = std.num.max<f32>(0.0,std.num.min<f32>(W-2.0,(W.to_f64()*part).to_f32()-1.0))
+    fill(mut v,0.0,y,W,h,auto.look.color.field()); fill(mut v,0.0,y,(W.to_f64()*part).to_f32(),h,soft)
+    let last = -10.0f32; for c in s.cuts { if c > 0.0 && c < s.long { let x = rnd((c*q).to_f32()); if x-last >= 4.0 { last = x; fill(mut v,x,y,2.0,h,auto.look.color.ground()) } } }
+    if g > 0.0 {
+        for m in s.remarks { fill(mut v,rnd((m.at*q).to_f32())-1.0,y+1.0,3.0,h-2.0,auto.look.color.mark().with_alpha(g)) }
+        if s.over is .Slide { fill(mut v,rnd(s.spot),y,1.0,h,auto.look.color.answer()) }
+    }
+    fill(mut v,mark,s.foot-7.0-6.0*g,2.0,7.0+6.0*g,auto.look.color.answer())
+    let now = s.said(s.now); let big = auto.look.type.ANSWER; let w = wide_of(mut v,now,big); say(mut v,now,big,auto.look.color.text(),cx-32.0-w,mid+0.5-up*0.5,w+4.0)
+    say(mut v,s.whole(),auto.look.type.BODY,soft,cx+32.0,mid+0.5-up*0.5,200.0)
+    if g > 0.0 { // what the window shows of it
+        let (a,b) = s.sight(); let c = auto.look.color.answer()
+        if b-a < W-1.0 { pane(mut v,"sight",a,y,b-a,h) { mut v => let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,0.0,b-a,h), fill: c.with_alpha(0.16*g), border_w: 1.0, border_color: c.with_alpha(0.7*g) }) } }
+    }
+    auto.look.at(mut v,"play at",cx-19.0,rnd(mid-18.0-up)) { mut v =>
+        let d = auto.look.does(k,first+PLAY); d.side = .Above
+        auto.look.press(mut v,k,"play",ui.Box { w: .Fixed(38.0), h: .Fixed(36.0), justify: .Center },auto.look.Face { ground: .Some(auto.look.color.answer()), over: .Some(auto.look.color.answer_over()), down: .Some(auto.look.color.answer_down()), radii: auto.look.round(auto.look.corner.TOOL) },d) { mut v =>
+            auto.look.icon(mut v,"i",if s.playing { auto.look.icon.PAUSE } else { auto.look.icon.PLAY },auto.look.size.ICON_TOOL,auto.look.color.on_answer()) }
+    }
+}

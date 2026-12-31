@@ -10,7 +10,8 @@ pub fn dock(mut v: ui.View<Do>, k: Look, hint: str, body: |mut ui.View<Do>| -> (
 pub fn hinted(mut v: ui.View<Do>, k: Look, hint: str, word: str, d: Does, body: |mut ui.View<Do>| -> ()) {
     v.col("dock",ui.Box { h: .Fill, align: .Center, justify: .End, gap: if k.news() is .Some(_) || k.on_picture { auto.look.gap.LINE-1.0 } else { auto.look.gap.LINE }, pad: ui.Insets { bottom: auto.look.gap.DOCK } }) { mut v =>
         if k.news() is .Some(t) { line_box(mut v,k,t.text,t.word,true) } else if hint.len() > 0 { line_box(mut v,k,hint,word,false,d) }
-        v.row("answers",ui.Box { w: .Hug, h: .Hug, gap: auto.look.gap.ANSWERS }) { mut v => body(mut v) }
+        let st = v.style(ui.Style { animate: k.moves.answers && k.slides() && !k.panel_moves() })
+        v.row("answers",ui.Box { w: .Hug, h: .Hug, style: st, gap: auto.look.gap.ANSWERS }) { mut v => body(mut v) }
     }
 }
 /// The line itself: what to do here, or with `told` what just happened, with a word to press.
@@ -30,7 +31,7 @@ pub fn line_box(mut v: ui.View<Do>, k: Look, text: str, word: str, told: bool, d
         return
     }
     let grey = auto.look.color.ground(); let f = auto.look.shade.FLOAT
-    let outer = v.style(style_of(Face { ground: .Some(auto.look.color.rim()), radii: round(9.0), shade: .Some(f) },true)); let inner = v.style(ui.Style { bg: .Some(grey), radius: 8.0 })
+    let outer = v.style(comes(style_of(Face { ground: .Some(auto.look.color.rim()), radii: round(9.0), shade: .Some(f) },true))); let inner = v.style(ui.Style { bg: .Some(grey), radius: 8.0 })
     v.row("told",ui.Box { w: .Hug, h: .Fixed(36.0), style: outer, pad: ui.Insets.all(1.0) }) { mut v =>
         v.row("in",ui.Box { w: .Hug, h: .Fixed(34.0), align: .Center, style: inner, pad: ui.Insets.xy(14.0,0.0) }) { mut v =>
             rich(mut v,text,t,c)
@@ -73,7 +74,7 @@ pub fn answer(mut v: ui.View<Do>, k: Look, key: str, i: auto.look.icon.Icon, nam
         ground: .Some(if given { auto.look.color.button() } else { auto.look.color.answer() })
         over: .Some(if given { auto.look.color.button_over() } else { auto.look.color.answer_over() })
         down: .Some(if given { auto.look.color.button_over() } else { auto.look.color.answer_down() })
-        radii: round(auto.look.corner.BIG), shade: .Some(auto.look.shade.ANSWER), ring: 2.0
+        radii: round(auto.look.corner.BIG), shade: .Some(auto.look.shade.ANSWER), ring: 2.0, slides: true, fades: true
     }
     press(mut v,k,key,ui.Box { w: .Hug, h: .Fixed(auto.look.size.ANSWER), gap: 14.0, pad: ui.Insets { right: 22.0 } },f,d) { mut v =>
         let square = v.style(ui.Style { bg: .Some(if kind is .Mark { auto.look.color.mark() } else { ui.Color.clear().with_alpha(dark(0.059)) }), radii: .Some(ui.CornerRadii.new(auto.look.corner.BIG,0.0,0.0,auto.look.corner.BIG)) })
@@ -120,49 +121,19 @@ pub fn back_wide<M>(mut v: ui.View<M>, name: str, w: f32 = 180.0) -> f32 { let s
 /// A small button with only an icon.
 pub fn small(mut v: ui.View<Do>, k: Look, key: str, i: auto.look.icon.Icon, size: f32, ground: ui.Color, d: Does) { icon_button(mut v,k,key,i,d,if size < 15.0 { 26.0 } else { 28.0 },if size < 15.0 { 24.0 } else { 26.0 },size,ground) }
 
-// ---- named tools at the edge
-/// A tool at the edge. Name and icon come from the command when they are left out.
-pub struct Handle {
-    pub id: u32
-    pub name: str = ""
-    pub sub: str = ""                // how it stands now, under the name
-    pub on: bool = false
-    pub icon: auto.look.icon.Icon = auto.look.icon.NONE
-    pub menu: u32 = 0                // then a press opens this menu
-}
-/// Tools at the left or right edge, in groups. Every one shows its name.
-pub fn edge(mut v: ui.View<Do>, k: Look, key: str, side: Side, groups: Vec<Vec<Handle>>) {
-    let right = side is .Right
-    v.col(key,ui.Box { w: .Hug, h: .Hug, gap: auto.look.gap.EDGE, align: if right { .End } else { .Start } }) { mut v =>
-        for g in 0..groups.len() {
-            v.col_ix(g,ui.Box { w: .Hug, h: .Hug, align: if right { .End } else { .Start } }) { mut v =>
-                let n = groups[g].len()
-                for i in 0..n { handle(mut v,k,groups[g][i],right,i == 0,i+1 == n) }
-            }
+/// One instrument of a song on a card `z` wide and high: its drawing from `auto.look.instrument`, its name, and how loud it is
+/// now, 0 to 1. One that doesn't play just now is dim. `on`: it is picked. Load the drawings first, see `icons`.
+pub fn instrument(mut v: ui.View<Do>, k: Look, key: str, i: auto.look.icon.Icon, name: str, z: f32, plays: bool, loud: f32, on: bool, d: Does) {
+    let ground = if on { auto.look.color.tile_on() } else { auto.look.color.ground() }
+    press(mut v,k,key,ui.Box { w: .Fixed(z), h: .Fixed(z) },Face { ground: .Some(ground), over: .Some(if on { ground } else { auto.look.color.over(ground) }), radii: round(auto.look.corner.BIG), line: if on { .Some(auto.look.color.answer()) } else { .None } },d) { mut v =>
+        let c = auto.look.color.text().with_alpha(if plays { 1.0 } else { 0.35 }); let much = std.num.min<f32>(1.0,std.num.max<f32>(0.0,loud)); let t = auto.look.type.TOOL
+        // it grows a little with the sound, in steps, so that few sizes are drawn
+        let size = std.f32.round(z*0.5*(1.0+0.12*much)*2.0)*0.5; let f = ui.Font { face: i.face, explicit_face: true, size_pt: size, line_height: size, trim_line_height: false }
+        v.stack("in",ui.Box.fixed(z,z)) { mut v =>
+            let _ = v.paint_text(letter(i.ink),ui.PaintText { at: ui.Rect.new((z-size)*0.5,z*0.42-size*0.5,size,size), color: c, font: f })
+            let w = v.measure_text(name,font(t)); paint_words(mut v,name,t,c,std.f32.round((z-w)*0.5),z-(if z > 100.0 { 28.0 } else { 18.0 })-t.line*0.5,w+2.0)
+            if much > 0.0 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(16.0,z-12.0,(z-32.0)*std.num.min<f32>(1.0,much*1.1),3.0), fill: auto.look.color.answer() }) }
         }
-    }
-}
-fn handle(mut v: ui.View<Do>, k: Look, t: Handle, right: bool, first: bool, last: bool) {
-    let c = k.command(t.id); let name = if t.name.len() > 0 { t.name.clone() } else { c.name.clone() }
-    let r = auto.look.corner.TOOL; let h = if k.low() { auto.look.size.TOOL_LOW } else { auto.look.size.TOOL }; let key = "t${t.id}"
-    let away: Side = if right { .Left } else { .Right }; let tip = tip_of(c,name)
-    let d = if t.menu != 0 { opens(t.menu,away,tip) } else { Does { what: .Run { id: t.id }, tip, side: away } }
-    let held = k.from == v.scope_id().child(key) && k.menus.len() > 0
-    let radii = if right { ui.CornerRadii.new(r,0.0,0.0,r) } else { ui.CornerRadii.new(0.0,r,r,0.0) }
-    press(mut v,k,key,ui.Box { w: .Hug, h: .Fixed(h) },Face { radii, ring: 0.0 },d) { mut v =>
-        let over = is_over(mut v,k); let plate = auto.look.color.plate()
-        let on = t.on || held || (over && (k.held || k.pose == .Down))
-        let ground = if on { auto.look.color.picked() } else if over { ui.Color.mix_srgb(plate,auto.look.color.text(),0.12) } else { plate }
-        let st = v.style(ui.Style { bg: .Some(ground), radii: .Some(if right { ui.CornerRadii.new(if first { r } else { 0.0 },0.0,0.0,if last { r } else { 0.0 }) } else { ui.CornerRadii.new(0.0,if first { r } else { 0.0 },if last { r } else { 0.0 },0.0) }) })
-        if !right { tile(mut v,if t.icon.ink != 0 { t.icon } else { c.icon },h,st,ground,first,t.menu != 0,right) }
-        let tall: f32 = if t.sub.len() > 0 { 32.0 } else { 26.0 }
-        let tag: Option<ui.Color> = if k.on_picture { .Some(plate.with_alpha(0.965)) } else { .None }
-        let back = v.style(ui.Style { bg: tag, radius: r })
-        v.col("l",ui.Box { w: .Hug, h: .Fixed(tall), justify: .Center, align: if right { .End } else { .Start }, style: back, pad: if right { ui.Insets { left: 9.0, right: 10.0 } } else { ui.Insets { left: 10.0, right: 9.0 } } }) { mut v =>
-            words(mut v,"t",name,auto.look.type.TOOL,auto.look.color.text())
-            if t.sub.len() > 0 { words(mut v,"s",t.sub,auto.look.type.Type { face: 16, size: 11.0, line: 12.0 },auto.look.color.soft()) }
-        }
-        if right { tile(mut v,if t.icon.ink != 0 { t.icon } else { c.icon },h,st,ground,first,t.menu != 0,right) }
     }
 }
 /// The same tool standing in a strip, at its right end.
@@ -177,31 +148,30 @@ pub fn flat(mut v: ui.View<Do>, k: Look, t: Handle) {
         let _ = ground; v.row("i",ui.Box { w: .Fixed(auto.look.size.TOOL_WIDE), h: .Fixed(43.0), align: .Center, justify: .Center, style: st }) { mut v => icon(mut v,"i",if t.icon.ink != 0 { t.icon } else { c.icon },auto.look.size.ICON_TOOL,auto.look.color.text()) }
     }
 }
-fn tile(mut v: ui.View<Do>, i: auto.look.icon.Icon, h: f32, st: ui.StyleId, ground: ui.Color, first: bool, more: bool, right: bool) {
-    v.row("i",ui.Box { w: .Fixed(auto.look.size.TOOL_WIDE), h: .Fixed(h), align: .Center, justify: .Center, style: st }) { mut v =>
-        if first { lit(mut v,ground,auto.look.size.TOOL_WIDE-2.0,if right { 2.0 } else { 0.0 }) }
-        if more { for j in 0..5u64 { let x = j.to_f32(); let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(38.0-3.0-1.0-x,h-3.0-5.0+x,1.0+x,1.0), fill: auto.look.color.soft() }) } }
-        icon(mut v,"i",i,auto.look.size.ICON_TOOL,auto.look.color.text())
-    }
-}
 
 // ---- the one panel
 /// The work, and the panel at its right while `open`. The line between them can be dragged;
 /// far enough to the right, it runs `fold`, the command that opens and closes the panel.
-pub fn beside(mut v: ui.View<Do>, k: Look, open: bool, fold: u32, work: |mut ui.View<Do>| -> (), side: |mut ui.View<Do>, f32| -> ()) {
+/// `kept`: `side` can still draw what was in the panel once it is closed, and does so while it slides away. Without that the
+/// panel goes empty.
+pub fn beside(mut v: ui.View<Do>, k: Look, open: bool, fold: u32, work: |mut ui.View<Do>| -> (), side: |mut ui.View<Do>, f32| -> (), kept: bool = false) {
+    let shows = k.panel_shows(open)
     v.stack("beside",ui.Box { h: .Fill }) { mut v =>
         v.row("row",ui.Box { h: .Fill }) { mut v =>
-            v.stack("work",ui.Box { h: .Fill }) { mut v => work(mut v) }
-            if open {
+            if !k.cuts && k.moves.place != 0 && k.moves.page.is < 1.0 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,0.0,k.w-shows,k.h), fill: auto.look.color.work() }) }
+            let there = v.style(ui.Style { opacity: if k.cuts || k.moves.place == 0 { 1.0 } else { seen(k.moves.page.is) } })
+            v.stack("work",ui.Box { w: if shows > 0.0 { .Fixed(k.w-shows) } else { .Fill }, h: .Fill, style: there }) { mut v => work(mut v) }
+            if shows > 0.0 {
                 let st = v.style(ui.Style { bg: .Some(auto.look.color.ground()) })
                 v.col("panel",ui.Box { w: .Fixed(k.panel), h: .Fill, style: st, pad: ui.Insets { left: 1.0 } }) { mut v =>
                     let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,0.0,1.0,k.h), fill: auto.look.color.line() })
-                    side(mut v,k.panel-1.0)
+                    if open || kept { side(mut v,k.panel-1.0) }
                 }
             }
         }
-        if open {
-            at(mut v,"grip at",k.w-k.panel-4.0,0.0) { mut v =>
+        if open { v.spacer("open",.Fixed(0.0),.Fixed(0.0)) }       // the base sees by this how the panel stands
+        if shows > 0.0 && open {
+            at(mut v,"grip at",k.w-shows-4.0,0.0) { mut v =>
                 v.col("grip",ui.Box { w: .Fixed(8.0), h: .Fixed(k.h-auto.look.size.BAR) }) { mut v =>
                     let on = k.grip > 0.0 || v.hover_within(v.scope_id())
                     if on { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(3.0,0.0,2.0,k.h), fill: auto.look.color.answer() }) }
@@ -268,15 +238,16 @@ fn rail(mut v: ui.View<Do>, k: Look, h: f32, off: f32, most: f32, ground: ui.Col
     }
 }
 /// A part of a panel, with a line under it unless it is the last. `name` may be empty.
-pub fn section(mut v: ui.View<Do>, key: str, name: str, last: bool, body: |mut ui.View<Do>| -> ()) {
-    v.col(key,ui.Box { pad: ui.Insets { top: 6.0, bottom: if last { 6.0 } else { 0.0 } } }) { mut v =>
+pub fn section(mut v: ui.View<Do>, key: str, name: str, last: bool, body: |mut ui.View<Do>| -> (), slides: bool = true) {
+    let st = v.style(ui.Style { animate: slides })
+    v.col(key,ui.Box { style: st, pad: ui.Insets { top: 6.0, bottom: if last { 6.0 } else { 0.0 } } }) { mut v =>
         if name.len() > 0 { v.row("name",ui.Box { h: .Fixed(26.0), pad: ui.Insets { left: 10.0, top: 4.0 } }) { mut v => words(mut v,"t",name,auto.look.type.HEAD,auto.look.color.soft()) } }
         body(mut v)
         if !last { v.spacer("gap",.Fixed(1.0),.Fixed(6.0)); let a = v.style(ui.Style { bg: .Some(auto.look.color.line()) }); let b = v.style(ui.Style { bg: .Some(auto.look.color.edge(auto.look.color.ground())) }); v.rect("line",ui.Box { h: .Fixed(1.0), style: a }); v.col("light",ui.Box { h: .Fixed(0.0) }) { mut v => v.rect("edge",ui.Box { h: .Fixed(1.0), style: b }) } }
     }
 }
 /// How a row that you press looks: straight, and lit when it is the one.
-pub fn lane(on: bool) -> Face { let g = auto.look.color.ground(); if on { Face { ground: .Some(auto.look.color.picked()), over: .Some(auto.look.color.picked()) } } else { Face { over: .Some(auto.look.color.over(g)) } } }
+pub fn lane(on: bool) -> Face { let g = auto.look.color.ground(); if on { Face { ground: .Some(auto.look.color.picked()), over: .Some(auto.look.color.picked()), slides: true } } else { Face { over: .Some(auto.look.color.over(g)), slides: true } } }
 /// One line of a list: an icon, a name, and a number or a word at the right. `state` puts a dot
 /// in the icon's place. `deep` is for what belongs to the row over it.
 pub fn row(mut v: ui.View<Do>, k: Look, key: str, i: auto.look.icon.Icon, name: str, detail: str, on: bool, w: f32, d: Does, state: Option<State> = .None, deep: bool = false) {
@@ -311,7 +282,7 @@ pub fn shot(mut v: ui.View<Do>, k: Look, key: str, p: ui.ImageId, name: str, sma
 pub fn remark(mut v: ui.View<Do>, k: Look, key: str, n: u64, text: str, under: Vec<str>, on: bool, w: f32, d: Does) {
     let faint = if on { auto.look.color.text() } else { auto.look.color.soft() }; let left = w-20.0-18.0-9.0; let body = auto.look.type.BODY
     let rows = breaks(mut v,text,body,left).len().to_f32(); let h = 12.0+rows*16.0+under.len().to_f32()*15.0
-    press(mut v,k,key,ui.Box { h: .Fixed(h) },lane(on),d) { mut v =>
+    press(mut v,k,key,ui.Box { h: .Fixed(h) },Face { fades: true, ..lane(on) },d) { mut v =>
         v.row("in",ui.Box { h: .Fixed(h), gap: 9.0, pad: ui.Insets.xy(10.0,6.0) }) { mut v =>
             chip(mut v,"n",n)
             v.col("w",ui.Box { w: .Fixed(left), h: .Hug, gap: 1.0 }) { mut v =>
@@ -398,11 +369,11 @@ pub fn slider(mut v: ui.View<Do>, k: Look, key: str, id: u32, name: str, at: f32
 }
 fn way(mut v: ui.View<Do>, k: Look, id: u32, at: f32, long: f32) {
     let x = std.num.max<f32>(0.0,std.num.min<f32>(1.0,at))
-    let me = v.scope_id().child("way")
+    let me = v.scope_id().child("way"); let q = if k.cuts { x } else { glide(mut v,k,"goes",x) }
     v.stack("way",ui.Box.fixed(long,16.0)) { mut v =>
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,7.0,long,2.0), fill: auto.look.color.field() })
-        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,7.0,long*x,2.0), fill: auto.look.color.soft() })
-        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new((long-8.0)*x,1.0,8.0,14.0), fill: auto.look.color.answer(), radius: auto.look.corner.KEY })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,7.0,long*q,2.0), fill: auto.look.color.soft() })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new((long-8.0)*q,1.0,8.0,14.0), fill: auto.look.color.answer(), radius: auto.look.corner.KEY })
         if (k.ring && k.focus == me) || k.pose == .Focus { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(1.0,1.0,long-2.0,14.0), fill: ui.Color.clear(), border_w: 1.0, border_color: auto.look.color.text() }) }
         v.spacer("slides",.Fixed(0.0),.Fixed(0.0))       // the base sees by this that the arrow keys belong here
     }
@@ -440,14 +411,18 @@ pub fn touch_of(k: Look, e: ui.InputEvent) -> Touch {
     t
 }
 /// How wide the work is beside the panel, when that is open or not.
-pub fn Look.work_wide(k: Look, open: bool) -> f32 { if open { k.w-k.panel } else { k.w } }
+/// While the panel slides it is what is left of the window now; `lands`: how wide it ends.
+pub fn Look.work_wide(k: Look, open: bool, lands: bool = false) -> f32 { if lands { if open { k.w-k.panel } else { k.w } } else { k.w-k.panel_shows(open) } }
 /// Two to four ways to do one thing: one of them is on.
 pub fn ways(mut v: ui.View<Do>, k: Look, key: str, ids: Vec<u32>, w: f32) {
     let st = v.style(ui.Style { bg: .Some(auto.look.color.field()), radius: 7.0 }); let n = ids.len().to_f32(); let each = (w-4.0-(n-1.0))/n
+    let at: Option<f32> = .None; for i in 0..ids.len() { if k.command(ids[i]).on { at = .Some(2.0+i.to_f32()*(each+1.0)) } }
+    let x: f32 = 0.0; let goes = false; if at is .Some(to) && !k.cuts { x = glide(mut v,k,"$key light",to); goes = std.f32.abs(x-to) > 0.2 }
     v.row(key,ui.Box { w: .Fixed(w), h: .Fixed(30.0), gap: 1.0, style: st, pad: ui.Insets.all(2.0) }) { mut v =>
+        if goes { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x,2.0,each,26.0), fill: auto.look.color.picked(), radius: auto.look.corner.TOOL }) }
         for id in ids {
-            let c = k.command(id); let on = c.on
-            press(mut v,k,"w$id",ui.Box { w: .Fixed(each), h: .Fixed(26.0), gap: 6.0, justify: .Center },Face { ground: if on { .Some(auto.look.color.picked()) } else { .None }, over: if on { .Some(auto.look.color.picked()) } else { .None }, radii: round(auto.look.corner.TOOL) },does(k,id)) { mut v =>
+            let c = k.command(id); let on = c.on; let lit = on && !goes
+            press(mut v,k,"w$id",ui.Box { w: .Fixed(each), h: .Fixed(26.0), gap: 6.0, justify: .Center },Face { ground: if lit { .Some(auto.look.color.picked()) } else { .None }, over: if lit { .Some(auto.look.color.picked()) } else { .None }, radii: round(auto.look.corner.TOOL) },does(k,id)) { mut v =>
                 let ink = if on || is_over(mut v,k) { auto.look.color.text() } else { auto.look.color.soft() }
                 icon(mut v,"i",c.icon,auto.look.size.ICON_WAY,ink); words(mut v,"t",c.name,auto.look.type.STRONG,ink)
             }
@@ -503,7 +478,7 @@ fn arrow(mut v: ui.View<Do>, k: Look, key: str, i: auto.look.icon.Icon, d: Does,
 /// A box over the work that belongs to one spot of it: what is asked, or what was said.
 pub fn note(mut v: ui.View<Do>, key: str, gap: f32, body: |mut ui.View<Do>| -> ()) { note_on(mut v,key,gap,ui.NO_KEY,body) }
 fn note_on(mut v: ui.View<Do>, key: str, gap: f32, words: ui.Id, body: |mut ui.View<Do>| -> ()) {
-    floats_on(mut v,key,.Fixed(auto.look.size.NOTE),.Hug,auto.look.corner.FLOAT,auto.look.color.rim(),auto.look.color.ground(),auto.look.shade.FLOAT,words) { mut v =>
+    floats_on(mut v,key,.Fixed(auto.look.size.NOTE),.Hug,auto.look.corner.FLOAT,auto.look.color.rim(),auto.look.color.ground(),auto.look.shade.FLOAT,words,false,true) { mut v =>
         v.col("all",ui.Box { w: .Fixed(auto.look.size.NOTE), h: .Hug, gap, pad: ui.Insets.xy(12.0,10.0) }) { mut v => body(mut v) }
     }
 }
@@ -548,8 +523,12 @@ pub fn opened(mut v: ui.View<Do>, k: Look, key: str, n: u64, text: str, under: V
 }
 /// A question or a word that has to come first. It dims the window; `close` runs on Escape too.
 pub fn dialog(mut v: ui.View<Do>, k: Look, title: str, close: u32, body: |mut ui.View<Do>| -> ()) {
-    let veil = v.style(ui.Style { bg: .Some(ui.Color.clear().with_alpha(dark(0.4))), overlay: true })
-    v.col("dialog",ui.Box { h: .Fill, align: .Center, justify: .Center, style: veil }) { mut v =>
+    // it comes a little way from the spot that was pressed for it
+    let m = if k.cuts || k.asking == 0 { 1.0f32 } else { k.moves.asks.is }; let dx: f32 = 0.0; let dy: f32 = 10.0
+    if k.moves.from_x >= 0.0 { dx = (k.moves.from_x-k.w*0.5)*0.06; dy = (k.moves.from_y-k.h*0.5)*0.06 }
+    let far = if k.still { 0.0 } else { 1.0-m }; dx = std.f32.round(dx*far)*2.0; dy = std.f32.round(dy*far)*2.0
+    let veil = v.style(ui.Style { bg: .Some(ui.Color.clear().with_alpha(dark(0.4))), overlay: true, opacity: seen(m), fade_exit: true })
+    v.col("dialog",ui.Box { h: .Fill, align: .Center, justify: .Center, style: veil, pad: ui.Insets { left: std.num.max<f32>(0.0,dx), right: std.num.max<f32>(0.0,-dx), top: std.num.max<f32>(0.0,dy), bottom: std.num.max<f32>(0.0,-dy) } }) { mut v =>
         floats(mut v,"box",.Fixed(auto.look.size.DIALOG),.Hug,auto.look.corner.FLOAT,auto.look.color.rim(),auto.look.color.ground(),auto.look.shade.FLOAT) { mut v =>
             let ground = auto.look.color.head(); let st = v.style(ui.Style { bg: .Some(ground) }); let w = auto.look.size.DIALOG
             v.row("head",ui.Box { w: .Fixed(w), h: .Fixed(auto.look.size.HEAD), align: .Center, style: st, pad: ui.Insets { left: 10.0, right: 2.0 } }) { mut v =>

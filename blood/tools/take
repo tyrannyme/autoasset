@@ -4,7 +4,7 @@
 set -eu
 cd "$(dirname "$0")/.."; kit=${1:?the folder of an unpacked kit}; test -f "$kit/pkg/look/package.blood"
 put() { rm -rf "${2:?}"; mkdir -p "$(dirname "$2")"; cp -R "$kit/$1" "$2"; }
-for p in audio command desktop formats look space stage update wall; do put pkg/$p parts/$p; done
+for p in audio command desktop formats look space stage time update wall; do put pkg/$p parts/$p; done
 for f in VERSION LICENSE; do put $f parts/$f; done
 put patches/blood patches/blood
 for f in hidden replace-file mac package/linux; do put tools/$f tools/$f; done

@@ -2,18 +2,20 @@
 namespace autoasset.window
 
 // Commands. The base keeps 1 to 9 for itself.
-const LIBRARY: u32 = 10; const LISTS: u32 = 11; const FIND: u32 = 12; const BEFORE: u32 = 13; const AFTER: u32 = 14; const BACK: u32 = 15; const OUT: u32 = 129
+const LIBRARY: u32 = 10; const LISTS: u32 = 11; const FIND: u32 = 12; const BEFORE: u32 = 13; const AFTER: u32 = 14; const BACK: u32 = 15; const OUT: u32 = 129; const HOME: u32 = 130
 const OPEN: u32 = 20; const ALL: u32 = 21; const NONE: u32 = 22; const LEFT: u32 = 23; const RIGHT: u32 = 24; const UP: u32 = 25; const DOWN: u32 = 26; const CLEAR: u32 = 27
 const COPY: u32 = 30; const COPY_TO: u32 = 31; const LIST: u32 = 32; const NEW_LIST: u32 = 33; const TAKE_OUT: u32 = 34; const RENAME: u32 = 35; const DROP_LIST: u32 = 36; const COPY_LIST: u32 = 37
-const PLAY: u32 = 40; const FIT: u32 = 41; const WIRE: u32 = 42; const TOOLS: u32 = 43; const FACTS: u32 = 44; const TO_PACK: u32 = 45; const IN_FOLDER: u32 = 46; const COMPARE: u32 = 47; const STEP_BACK: u32 = 48; const STEP_ON: u32 = 49
+const FIT: u32 = 41; const WIRE: u32 = 42; const FACTS: u32 = 44; const TO_PACK: u32 = 45; const IN_FOLDER: u32 = 46; const COMPARE: u32 = 47
+// Time has twelve numbers of its own, from here on.
+const TIME: u32 = 900; const PLAY: u32 = 900; const STEP_BACK: u32 = 901; const STEP_ON: u32 = 902
 const PANEL: u32 = 50; const NEWEST: u32 = 51; const BIGGEST: u32 = 52; const BY_NAME: u32 = 53; const BEST: u32 = 54; const SHUFFLE: u32 = 55; const UNSEEN: u32 = 56
 const ADD_FOLDER: u32 = 60; const SCAN: u32 = 61; const UNDO: u32 = 70; const REDO: u32 = 71
 // What only this window's own parts send.
 const STOP_SCAN: u32 = 63
-const HUNG: u32 = 100; const WORDS: u32 = 101; const STAGE: u32 = 102; const WAVE: u32 = 103; const BIG: u32 = 104; const NAMING: u32 = 105; const NAMED: u32 = 106; const CANCEL: u32 = 107
-const KIND: u32 = 108; const LICENSE: u32 = 109; const TO_LIST: u32 = 110; const TO_FOLDER: u32 = 111; const FOUND_PACK: u32 = 112; const ONE_LIST: u32 = 113; const LOSE: u32 = 114; const READ: u32 = 116; const WHOLE: u32 = 117; const PLAIN_STAGE: u32 = 118; const PATH: u32 = 119; const PATHED: u32 = 120; const TAKE_FIRST: u32 = 121; const SET_FOLDER: u32 = 122; const CHANGE: u32 = 123; const COPY_PACK: u32 = 124; const STOP_COPY: u32 = 125; const TAKE_BACK: u32 = 127; const SURE: u32 = 128
+const HUNG: u32 = 100; const WORDS: u32 = 101; const STAGE: u32 = 102; const TAPE: u32 = 103; const BIG: u32 = 104; const NAMING: u32 = 105; const NAMED: u32 = 106; const CANCEL: u32 = 107
+const KIND: u32 = 108; const LICENSE: u32 = 109; const TO_LIST: u32 = 110; const TO_FOLDER: u32 = 111; const FOUND_PACK: u32 = 112; const ONE_LIST: u32 = 113; const LOSE: u32 = 114; const READ: u32 = 116; const WHOLE: u32 = 117; const PLAIN_STAGE: u32 = 118; const PATH: u32 = 119; const PATHED: u32 = 120; const TAKE_FIRST: u32 = 121; const SET_FOLDER: u32 = 122; const CHANGE: u32 = 123; const COPY_PACK: u32 = 124; const STOP_COPY: u32 = 125; const TAKE_BACK: u32 = 127; const SURE: u32 = 128; const CUBE: u32 = 131
 // Menus.
-const M_FILE: u32 = 200; const M_SIDES: u32 = 240; const M_EDIT: u32 = 201; const M_VIEW: u32 = 202; const M_THING: u32 = 203; const M_ORDER: u32 = 204; const M_LISTS: u32 = 205; const M_ONES: u32 = 206; const M_WALL: u32 = 207; const M_FOLDERS: u32 = 208; const M_FOLDER: u32 = 1000; const SHOW_FOLDER: u32 = 126; const M_MINE: u32 = 209; const M_STAGE: u32 = 210; const M_TO: u32 = 211; const M_CHANGE: u32 = 212; const M_MOVE: u32 = 213
+const M_FILE: u32 = 200; const M_SIDES: u32 = 240; const M_TIME: u32 = 241; const M_EDIT: u32 = 201; const M_VIEW: u32 = 202; const M_THING: u32 = 203; const M_ORDER: u32 = 204; const M_LISTS: u32 = 205; const M_ONES: u32 = 206; const M_WALL: u32 = 207; const M_FOLDERS: u32 = 208; const M_FOLDER: u32 = 1000; const SHOW_FOLDER: u32 = 126; const M_MINE: u32 = 209; const M_STAGE: u32 = 210; const M_TO: u32 = 211; const M_CHANGE: u32 = 212; const M_MOVE: u32 = 213
 
 /// On the wall, what comes from here on is a pack.
 const PACK: u64 = 1099511627776
@@ -31,15 +33,14 @@ enum Shown {
     Waits
     Model
     Image { picture: ui.ImageId, w: u64, h: u64, real_w: u64, real_h: u64 }
-    Sound { peaks: Vec<f32>, seconds: f64, samples: u64 }
+    Sound
     Font
     Shut { why: str }
 }
-struct Opened { thing: Asset, shown: Shown = .Waits, floor: [f32; 2] = [0.0,0.0], detail: std.json.Value = .Null, order: Vec<u64> = [], at: u64 = 0, since: u64 = 0 }
+/// `small`: what its picture on the wall is called.
+struct Opened { thing: Asset, small: str = "", shown: Shown = .Waits, floor: [f32; 2] = [0.0,0.0], detail: std.json.Value = .Null, order: Vec<u64> = [], at: u64 = 0, since: u64 = 0 }
 /// What of the wall the pictures were last given to.
 @derive(Copy, Eq) struct Seen { off: f32 = -1.0, w: f32 = 0.0, h: f32 = 0.0, size: f32 = 0.0, turn: u64 = 0 }
-/// Samples from the start, while the sound plays.
-struct Playing { from: u64, at: u64 }
 /// A name is being typed: for a new list with these in it, or for the list with this number.
 struct Naming { text: str = "", of: Option<u64> = .None, with: Vec<Item> = [] }
 enum Order { Usual, New, Size, Name, Mixed }
@@ -102,9 +103,9 @@ struct Auto {
     // one thing
     open: Option<Opened> = .None
     look_seq: u64 = 0
-    tools: bool = false
     facts: bool = false
-    stage: auto.space.Space = auto.space.Space { points_at: false }
+    beside: bool = false                  // the panel that stood there last was about one thing
+    stage: auto.space.Space = auto.space.Space { points_at: false, cube: true }
     paints: Vec<u32> = []
     lines: bool = false
     pcm: Vec<i16> = []
@@ -114,11 +115,12 @@ struct Auto {
     out_to: str = ""
     outs: u64 = 0
     turned: bool = false                  // the person has turned the model: a new size of the window leaves it so
+    lands: Option<ui.Rect> = .None        // where on the stage the small picture of this model lies right over it
     fit_w: f32 = 0.0
     fit_h: f32 = 0.0
-    play: Option<Playing> = .None
-    start: Option<u64> = .None            // play from here
-    hush: bool = false                    // stop what plays
+    time: auto.time.Time = auto.time.Time {}   // of the sound that is open, or that plays where it hangs
+    row_w: f32 = 0.0                      // how wide the answers over its tape are
+    moved: bool = false                   // someone put it somewhere else: the sound goes on from there
     // saved
     kept: Kept = Kept {}
     keeps: bool = true                    // false when the file is there and can't be read
@@ -157,6 +159,9 @@ struct Auto {
 }
 
 fn wall_id() -> ui.Id { auto.look.work().child("all").child("wall") }
+fn stage_id() -> ui.Id { auto.look.work().child("shown").child("stage") }
+/// The square of the stage that a small picture travels to and from.
+fn spot_id() -> ui.Id { auto.look.work().child("lands").child("in").child("spot") }
 fn list_id() -> ui.Id { wall_id().child("list") }
 fn there(on: bool, s: str) -> str { if on { "" } else { s.clone() } }
 
@@ -167,7 +172,7 @@ fn Auto.pack_name(t: Auto, id: str) -> str { if t.pack_at(id) is .Some(i) { t.pa
 fn PackRow.called(p: PackRow) -> str { if p.twin == "" { p.name.clone() } else { "${p.name} (${p.twin})" } }
 fn Auto.lists(t: Auto) -> Vec<List> { t.kept.shortlists.clone() }
 fn Auto.is_open(t: Auto) -> bool { t.open is .Some(_) }
-fn Auto.sounds(t: Auto) -> bool { if t.open is .Some(o) { o.shown is .Sound { peaks: _, seconds: _, samples: _ } } else { false } }
+fn Auto.sounds(t: Auto) -> bool { if t.open is .Some(o) { o.shown is .Sound } else { false } }
 /// The sound that is picked on the wall: it plays where it hangs.
 fn Auto.picked_sound(t: Auto) -> Option<Asset> { if t.is_open() || t.wall.chosen.len() != 1 { return .None }; let n = t.wall.chosen[0]; if n < PACK && n < t.things.len() && (t.things[n].kind == .Sound || t.things[n].kind == .Music) { .Some(t.things[n].clone()) } else { .None } }
 fn Auto.solid(t: Auto) -> bool { if t.open is .Some(o) { o.shown is .Model } else { false } }
@@ -427,11 +432,36 @@ fn Auto.open_pack(mut t: Auto, mut k: auto.look.Look, id: str) {
 }
 fn Auto.open_at(mut t: Auto, mut k: auto.look.Look, order: Vec<u64>, at: u64) {
     let a = t.things[order[at]].clone(); if a.kind == .Other && a.id == a.pack { t.open_pack(mut k,a.pack); return }
-    t.hush = true; t.play = .None; t.start = .None; t.look_seq += 1; t.wall.last = .Some(order[at]); k.hush(); k.let_go()
+    let small = t.key_of(order[at]); if t.open is .None && pictured(a.kind) { k.fly(t.pictures.get_cloned(small) ?? ui.ImageId.none(),t.wall.spot(wall_id(),order[at]),spot_id()) }
+    t.lands = .None; t.quiet(); t.look_seq += 1; t.wall.last = .Some(order[at]); k.hush(); k.let_go()
     t.jobs.push(.Open { seq: t.look_seq, id: a.id.clone(), kind: a.kind }); t.asks.push(.Detail { id: a.id.clone() })
-    t.open = .Some(Opened { thing: a, order: order.clone(), at, since: k.now })
+    t.open = .Some(Opened { thing: a, small, order: order.clone(), at, since: k.now })
 }
-fn Auto.close(mut t: Auto) { if t.open is .None { return }; t.open = .None; t.look_seq += 1; t.hush = true; t.play = .None; t.start = .None; t.dress_at = Seen {} }
+fn Auto.close(mut t: Auto) { if t.open is .None { return }; t.open = .None; t.look_seq += 1; t.quiet(); t.dress_at = Seen {} }
+/// Nothing plays any more.
+fn Auto.quiet(mut t: Auto) { t.time = auto.time.Time { loops: t.time.loops } }
+/// A small picture is as wide as the model it shows, and this much round it: see `render`.
+const FILLS: f32 = 0.88
+/// Where the small picture lies right over the model, as that stands now.
+fn Auto.measure(mut t: Auto) {
+    let l = t.stage.lens(); let lo = [1.0e9f32,1.0e9]; let hi = [-1.0e9f32,-1.0e9]
+    for m in t.stage.meshes { let step = m.points.len()/20000+1; let i: u64 = 0; while i < m.points.len() { let p = l.pixel(m.points[i]); lo = [std.num.min<f32>(lo[0],p.x),std.num.min<f32>(lo[1],p.y)]; hi = [std.num.max<f32>(hi[0],p.x),std.num.max<f32>(hi[1],p.y)]; i += step } }
+    let z = std.num.max<f32>(hi[0]-lo[0],hi[1]-lo[1])/FILLS; t.lands = if z > 1.0 && z < 1.0e5 { .Some(ui.Rect.new((lo[0]+hi[0]-z)*0.5,(lo[1]+hi[1]-z)*0.5,z,z)) } else { .None }
+}
+/// A sound came: it plays at once.
+fn Auto.hears(mut t: Auto, seconds: f64, peaks: [u8]) {
+    let w = auto.time.Wave { rate: peaks.len().to_f64()/std.f64.max(0.001,seconds) }; w.more(peaks)
+    t.time = auto.time.Time { long: seconds, frame: 0.01, lead: .Wave, runs: false, foot: 60.0, loops: t.time.loops, playing: true }; t.time.waves = [move w]; t.time.changed(); t.moved = true
+}
+/// Which panel stood there last.
+fn Auto.stood(mut t: Auto) { if t.is_open() { if t.facts { t.beside = true } } else if t.panel { t.beside = false } }
+/// Its picture on the wall looks like the thing itself, so it can travel to the stage and back.
+fn pictured(k: Kind) -> bool { k == .Model || k == .Picture }
+/// Back to the wall this was opened from.
+fn Auto.shut(mut t: Auto, mut k: auto.look.Look) {
+    let .Some(o) = t.open else { return }; let small = o.small.clone(); let flies = pictured(o.thing.kind); t.close()
+    let n = t.wall.last ?? return; t.wall.show(mut k,wall_id(),n); if flies { k.fly(t.pictures.get_cloned(small) ?? ui.ImageId.none(),spot_id(),t.wall.spot(wall_id(),n)) }
+}
 fn Auto.go(mut t: Auto, mut k: auto.look.Look, by: i64) {
     if t.open is .Some(o) { let n = o.at.to_i64()+by; if n >= 0 && n < o.order.len().to_i64() { let l = o.order.clone(); t.open_at(mut k,l,n.to_u64()) }; return }
     if t.pack != "" && t.place == LIBRARY { let l: Vec<str> = []; for g in t.hang_packs() { for x in g.tiles { l.push(t.packs[x.n-PACK].id.clone()) } }; if l.find_index({ x => x == t.pack }) is .Some(i) { let n = i.to_i64()+by; if n >= 0 && n < l.len().to_i64() { t.open_pack(mut k,l[n.to_u64()].clone()) } } }
@@ -562,7 +592,7 @@ impl auto.look.Tool for Auto {
     fn commands(t: Auto) -> Vec<auto.look.Command> { all_commands(t) }
     fn bar(t: Auto, k: auto.look.Look) -> auto.look.Bar {
         let any = !k.command(UNDO).off || !k.command(REDO).off
-        let b = auto.look.Bar { things: "Packs", mark: auto.look.icon.MARK_AUTOASSET, color: auto.look.color.tool("autoasset"), places: [LIBRARY,LISTS], undo: if any { UNDO } else { 0 }, redo: REDO, news: t.newer.calls(), show: UPDATES, asks: if t.newer.open && !(t.newer.state is .None) { LATER } else if t.naming is .Some(_) || t.asking is .Some(_) || t.sure is .Some(_) { CANCEL } else { 0 } }
+        let b = auto.look.Bar { things: "Packs", mark: auto.look.icon.MARK_AUTOASSET, color: auto.look.color.tool("autoasset"), places: [LIBRARY,LISTS], home: HOME, undo: if any { UNDO } else { 0 }, redo: REDO, news: t.newer.calls(), show: UPDATES, asks: if t.newer.open && !(t.newer.state is .None) { LATER } else if t.naming is .Some(_) || t.asking is .Some(_) || t.sure is .Some(_) { CANCEL } else { 0 } }
         if t.open is .Some(o) {
             b.name = o.thing.name.clone(); b.detail = short_name(o.thing.of); b.opens = TO_PACK; b.before = BEFORE; b.after = AFTER
             if o.shown is .Waits && k.now > o.since+300000000 { b.done = 0.4 }
@@ -577,7 +607,9 @@ impl auto.look.Tool for Auto {
     }
     fn draw(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
         let side = if t.is_open() { t.facts } else { t.panel }
-        auto.look.beside(mut v,k,side,if t.is_open() { FACTS } else { PANEL },{ mut v => if t.is_open() { t.one(k,mut v) } else { t.many(k,mut v) } },{ mut v, w => if t.is_open() { t.fact_panel(k,mut v,w) } else { t.show_panel(k,mut v,w) } })
+        // on its way out it shows what stood in it
+        let facts = if side { t.is_open() } else { t.beside }
+        auto.look.beside(mut v,k,side,if t.is_open() { FACTS } else { PANEL },{ mut v => if t.is_open() { t.one(k,mut v) } else { t.many(k,mut v) } },{ mut v, w => if facts { t.fact_panel(k,mut v,w) } else { t.show_panel(k,mut v,w) } },true)
     }
     fn ask(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
         if t.newer.open && !(t.newer.state is .None) { t.ask_newer(k,mut v); return }
@@ -624,7 +656,8 @@ impl auto.look.Tool for Auto {
                 BIG => if touch.hand is .Down || touch.hand is .Drag { t.wall.size = std.f32.round(84.0+touch.share()*196.0); t.own.size = t.wall.size.to_f64(); t.dirty = true }
                 PLAIN_STAGE => if touch.hand is .Down && touch.right { k.open_at(M_STAGE,touch.left+touch.x,touch.top+touch.y) }
                 STAGE => { let q = k.clone(); if touch.hand is .Down && touch.clicks == 2 { t.stage.fit(q) } else { if touch.hand is .Drag || touch.hand is .Wheel { t.turned = true }; if t.stage.touch(q,touch) is .Menu { left, top, .. } { k.open_at(M_STAGE,left,top) } } }
-                WAVE => if t.open is .Some(o) { if o.shown is .Sound { samples, .. } { if touch.hand is .Down || touch.hand is .Drag { let (from,long) = wave_at(touch.w,t.tools); let at = std.num.clamp((touch.x-from)/long,0.0,1.0); t.start = .Some(std.num.min<u64>(samples-1,(at*samples.to_f32()).to_u64())) } } }
+                CUBE => if t.stage.touch_cube(touch) is .Some(s) { let q = k.clone(); t.stage.side(q,s); t.turned = true }
+                TAPE => match t.time.touch(mut k,touch) { .Went => t.moved = true, .Menu { left, top, .. } => k.open_at(M_STAGE,left,top), _ => () }
                 _ => ()
             }
             .Back => t.step_back(mut k)
@@ -642,20 +675,21 @@ impl auto.look.Tool for Auto {
 fn Auto.step_back(mut t: Auto, mut k: auto.look.Look) {
     if t.naming is .Some(_) || t.asking is .Some(_) { t.naming = .None; t.asking = .None; return }
     if t.reading is .Some(_) { t.reading = .None; return }
-    if t.is_open() { t.close(); if t.wall.last is .Some(n) { t.wall.show(mut k,wall_id(),n) }; return }
+    if t.is_open() { t.shut(mut k); return }
     if t.wall.chosen.len() > 0 { t.wall.choose_none(); return }
     if t.words != "" { t.words = ""; t.things.clear(); t.matching.clear(); t.again(mut k); return }
     if t.other != "" { t.other = ""; t.again(mut k); return }
     if t.pack != "" { let was = t.pack.clone(); t.pack = ""; t.things.clear(); t.words = t.came.words.clone(); t.order = t.came.order.clone(); t.kind = t.came.kind; t.came = Came {}; t.again(mut k); if t.pack_at(was) is .Some(i) { t.back_at = .Some(PACK+i); t.wall.last = .Some(PACK+i); t.wall.show(mut k,wall_id(),PACK+i) }; return }
     if t.kind is .Some(_) || t.license != "" || t.unseen { t.kind = .None; t.license = ""; t.unseen = false; t.again(mut k) }
 }
-/// Where the way back leads, by its name: the search, the pack or the list this was opened from.
+/// Where the way back leads, by its name: the search, the pack or the list this was opened from. Nothing when that is
+/// every pack: the bar has the way there.
 fn Auto.leads(t: Auto) -> str {
     if t.is_open() {
         if t.words.trim() != "" { return t.words.trim() }
-        return if t.place == LISTS { if t.one_list() is .Some(i) { t.kept.shortlists[i].name.clone() } else { "Lists" } } else if t.other != "" { "Both packs" } else if t.pack != "" { t.pack_name(t.pack) } else { "Library" }
+        return if t.place == LISTS { if t.one_list() is .Some(i) { t.kept.shortlists[i].name.clone() } else { "Lists" } } else if t.other != "" { "Both packs" } else if t.pack != "" { t.pack_name(t.pack) } else { "" }
     }
-    if t.place == LISTS || t.pack == "" { "" } else if t.other != "" { t.pack_name(t.pack) } else if t.came.words != "" { t.came.words.clone() } else { "Library" }
+    if t.place == LISTS || t.pack == "" { "" } else if t.other != "" { t.pack_name(t.pack) } else if t.came.words != "" { t.came.words.clone() } else { "" }
 }
 /// One place out, whatever is picked, written or read here.
 fn Auto.out(mut t: Auto, mut k: auto.look.Look) { t.reading = .None; if !t.is_open() { t.wall.choose_none(); t.words = "" }; t.step_back(mut k) }
@@ -715,6 +749,8 @@ fn Auto.run(mut t: Auto, mut k: auto.look.Look, id: u32) {
         LISTS => { t.close(); t.place = LISTS; t.words = ""; t.pack = ""; t.other = ""; t.only_list = .None; t.again(mut k) }
         FIND => { t.close(); k.focus_on(strip_id()) }
         BEFORE => t.go(mut k,-1), AFTER => t.go(mut k,1), BACK => t.step_back(mut k), OUT => t.out(mut k)
+        // from where that is one step, back to the same spot of the wall
+        HOME => if t.leads() == "" { t.out(mut k) } else { t.run(mut k,LIBRARY) }
         OPEN => { let l = t.chosen(); if l.len() > 0 { t.open_one(mut k,l[0]) } }
         ALL => t.pick_all(), NONE => t.wall.choose_none()
         TAKE_FIRST => { let l = t.chosen(); if l.len() == 0 { l = t.wall.order() }; k.let_go(); if l.len() > 0 && t.answered == t.seq { t.open_one(mut k,l[0]) } }
@@ -732,11 +768,11 @@ fn Auto.run(mut t: Auto, mut k: auto.look.Look, id: u32) {
         SURE => if t.sure.clone() is .Some(b) { t.sure = .None; t.copies(.Copy { seq: 0, what: b.what, ids: b.ids, to: b.to }) }
         DROP_LIST => if t.one_list() is .Some(i) { let l: Vec<List> = []; for j in 0..t.kept.shortlists.len() { if j != i { l.push(t.kept.shortlists[j].clone()) } }; let name = t.kept.shortlists[i].name.clone(); t.only_list = .None; t.change_lists("deleting $name",l); k.tell("$name deleted. The things are still in your library.","Undo",UNDO) }
         TAKE_OUT => t.take_out(mut k)
-        PLAY => if t.play is .Some(_) { t.hush = true; t.play = .None } else if t.sounds() { t.start = .Some(0) } else if t.picked_sound() is .Some(a) { t.look_seq += 1; t.jobs.push(.Open { seq: t.look_seq, id: a.id, kind: a.kind }) }
-        STEP_BACK | STEP_ON => if t.play is .Some(p) { let long = t.pcm.len()/t.sides.to_u64(); let n = std.num.max<u64>(t.rate.to_u64()/10,long/50); t.start = .Some(if id == STEP_ON { std.num.min<u64>(long-1,p.at+n) } else if p.at > n { p.at-n } else { 0 }) } else if t.sounds() { t.start = .Some(0) }
+        PLAY => if t.sounds() { t.time.play(); t.moved = true } else if t.time.playing { t.quiet() } else if t.picked_sound() is .Some(a) { t.look_seq += 1; t.jobs.push(.Open { seq: t.look_seq, id: a.id, kind: a.kind }) }
+        STEP_BACK | STEP_ON => if t.sounds() { let n = std.f64.max(0.1,t.time.long/50.0); t.time.go(t.time.now+(if id == STEP_ON { n } else { -n })); t.moved = true }
         FIT => { let q = k.clone(); t.turned = false; t.stage.fit(q) }
         WIRE => { t.lines = !t.lines; t.stage.look.lines = t.lines; t.stage.changed() }
-        TOOLS => t.tools = !t.tools, FACTS => t.facts = !t.facts
+        FACTS => t.facts = !t.facts
         PANEL => if t.is_open() { t.facts = !t.facts } else { t.panel = !t.panel }
         TO_PACK => if t.open is .Some(o) { let p = o.thing.pack.clone(); t.open_pack(mut k,p) }
         IN_FOLDER => if t.open is .Some(o) { let f = rows_of(o.detail,"files_detail"); if f.len() > 0 { t.jobs.push(.Reveal { path: text_of(f[0],"location").split("!/")[0].clone() }) } } else { let l = t.meant(); if l.len() == 1 && l[0].kind != "pack" { t.jobs.push(.RevealThing { id: l[0].asset.clone() }) } else if l.len() == 1 { t.jobs.push(.RevealPack { id: l[0].pack.clone() }) } else if t.the_pack() is .Some(p) { t.jobs.push(.RevealPack { id: p }) } }
@@ -753,7 +789,7 @@ fn Auto.run(mut t: Auto, mut k: auto.look.Look, id: u32) {
         TAKE_BACK => if t.its_copy() is .Some(i) { t.unstep(mut k,true,.Some(i)) }
         UPDATES | UPDATE | LATER => t.run_newer(mut k,id)
         UNDO => t.unstep(mut k,true), REDO => t.unstep(mut k,false)
-        _ => ()
+        _ => if t.sounds() && t.time.run(TIME,id) { t.moved = true }
     }
 }
 fn naming_id() -> ui.Id { ui.key("window").child("dialog").child("box").child("in").child("all").child("name").child("words") }

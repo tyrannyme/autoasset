@@ -1,35 +1,51 @@
-# Commands
+# auto.command
 
-![Blood 0.0.28](https://shieldcn.dev/badge/Blood_0.0.28.svg?variant=branded&size=xs)
-
-Use one list of operations to parse command lines and MCP calls, write help and offer a short guide.
-
-## The smallest example
-
-Add `Dep { name: "auto.command", caps: [.Fs] }` to the dependencies of a package named `desk` with the Stdio and Fs capabilities.
+A command line and an MCP server from one list of what your tool can do. The help, a short guide, spelling hints and clear errors come with it.
 
 ```blood
-namespace desk
-
-pub fn main() fails { std.sys.IoError } {
+namespace shout
+// One command. Try: shout say hello, shout say, shout sya hello, shout guide
+fn book() -> auto.command.Book {
+    auto.command.Book { name: "shout", start: "shout say hello", operations: [
+        auto.command.Operation { name: "say", about: "Say a word loudly.", fields: [
+            auto.command.Field { name: "word", about: "What to say", required: true, positional: true }
+        ] }
+    ] }
+}
+fn answer(move asked: Result<auto.command.Request,auto.command.Problem>) -> auto.command.Answer {
+    match move asked {
+        .Ok(.Run(call)) => auto.command.Answer { text: "${call.string("word").upper()}!" }
+        .Ok(.Reply(a)) => move a                              // help, the guide, or what was missing
+        .Err(e) => auto.command.problems([move e])
+    }
+}
+pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.Host } {
-        let book = auto.command.Book { name:"desk", start:"desk list" }
-        std.sys.Stdio.write_out(auto.command.guide(book).text)?
+        let args = std.os.args()
+        let a = answer(try auto.command.from_cli(book(),args))
+        std.sys.Stdio.write_out("${auto.command.render(a,auto.command.wants_json(args))}\n")?
+        if a.ok { 0 } else { 2 }
     }
 }
 ```
 
-For a working server see [shelf](../../examples/shelf/main.blood) and its [manifest](../../examples/shelf/package.blood). Run `tools/build shelf`, then `build/shelf guide`. Run `tools/test auto.command` for the package and `tests/run command` for a real stdio session.
+`just try shout say hello` builds it and runs it.
 
-## What to know
+In your package: `Dep { name: "auto.command", caps: [.Fs] }`
 
-- [Commands](../../docs/autobody/commands.md) gives the rules for a first job and for returning to work.
-- Add an `Operation` to the book. Use one word per name. Reserve `guide`, `help`, `mcp`, `--json`, `--text` and `--help`. An alias accepts an old spelling without adding it to the menu. Keep previously advertised MCP tools registered in the host.
-- `Field` takes string, integer, number, boolean, object or array. Pass an object or array as one JSON argument. Use `--flag=value` for a value starting with two dashes. After `--`, words are literal. A positional field also accepts its named flag.
-- Use `from_cli` or `from_mcp` to get a ready answer or a call with named, typed inputs. Parse failures carry a `Problem`. Use `problems` for one or many findings. The host owns the work, storage, checks and undo. It can keep its parser and use just `nearest`, `guide`, `tools` or `welcome`.
-- `render(answer,true)` writes one JSON object with `ok`, `text`, `data`, `omitted` and `errors`. Use `wants_json` even on failure. Each error gives `code`, `message`, `places` and `next`.
-- Call `welcome` for a new folder with the command name and the project's style reference. It returns false if AGENTS.md already exists.
+[The shelf example](../../examples/shelf/main.blood) serves the same list over MCP too: `just window shelf guide` shows it. [Commands](../../docs/autobody/commands.md) says what makes a
+command easy to start with and to come back to.
 
-## What to know per system
+## Good to know
 
-The package uses Blood's standard library on Linux, macOS and Windows. Only `welcome` needs file access. The example uses Blood's MCP and stdio packages. Reserve stdout for protocol messages when serving MCP.
+- `guide`, `help`, `mcp`, `--json`, `--text` and `--help` are taken. Your own commands are one word each.
+- A field is a `string`, `integer`, `number`, `boolean`, `object` or `array`. The last two are written as JSON. For a value that starts with two dashes, write `--flag=value`. After `--`
+  every word is taken as it is.
+- With `--json` the answer is one object: `ok`, `text`, `data`, `omitted` and `errors`. Each error has a `code`, a `message`, the `places` it is about and what to try `next`.
+- `aliases` keeps an old name working without showing it.
+- The work is yours: the package reads what was asked and writes the answer. Keep standard output free of anything else while you serve MCP.
+- `welcome` writes three lines on how to begin into the `AGENTS.md` of a new folder. It leaves an existing one alone.
+
+## On each system
+
+The same everywhere. Only `welcome` touches a file.

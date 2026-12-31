@@ -1,5 +1,5 @@
 #!/bin/bash
-# Usage: tools/publish DEST COMMAND [ARGS...]
+# Usage: tools/replace-file DEST COMMAND [ARGS...]
 # Append a fresh output path to COMMAND. Rename only after a successful write.
 # Existing mappings keep their original inode, even if the producer truncates its output.
 set -eu

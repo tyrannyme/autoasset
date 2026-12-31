@@ -1,7 +1,7 @@
 // What the window looks like: the wall, one thing, and the panel beside them.
 namespace autoasset.window
 
-const EDGE: f32 = 64.0            // left and right of a sound's wave
+const EDGE: f32 = 64.0            // left and right of a picture
 const TOP: f32 = 18.0
 const UNDER: f32 = 122.0
 /// A thing's own typeface, where the window keeps it.
@@ -84,11 +84,11 @@ fn Auto.show_panel(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: 
         if t.pack == "" {
             auto.look.section(mut v,"license","License",false) { mut v =>
                 auto.look.row(mut v,k,"any",auto.look.icon.NONE,"Any license","",t.license == "",w,nth(LICENSE,99))
-                let l = t.licenses(); for i in 0..l.len() { auto.look.row(mut v,k,"l$i",auto.look.icon.NONE,license_name(l[i].0),if t.at_rest() { many(l[i].1,"pack","packs") } else { "" },t.license == l[i].0,w,nth(LICENSE,i)) }
+                let l = t.licenses(); for i in 0..l.len() { auto.look.row(mut v,k,"l ${l[i].0}",auto.look.icon.NONE,license_name(l[i].0),if t.at_rest() { many(l[i].1,"pack","packs") } else { "" },t.license == l[i].0,w,nth(LICENSE,i)) }
             }
             auto.look.section(mut v,"old","Forgotten",false) { mut v => auto.look.row(mut v,k,"y",auto.look.icon.NONE,"Not opened for a year","",t.unseen,w,a(k,UNSEEN)) }
             auto.look.section(mut v,"folders","Folders",true) { mut v =>
-                for i in 0..t.sources.len() { auto.look.row(mut v,k,"f$i",auto.look.icon.FOLDER,short(t.sources[i].path),"",false,w,auto.look.opens(M_FOLDER+i.to_u32(),.Below,"")) }
+                for i in 0..t.sources.len() { auto.look.row(mut v,k,"f ${t.sources[i].path}",auto.look.icon.FOLDER,short(t.sources[i].path),"",false,w,auto.look.opens(M_FOLDER+i.to_u32(),.Below,"")) }
                 auto.look.row(mut v,k,"add",auto.look.icon.ADD,"Add a folder","",false,w,a(k,ADD_FOLDER)); auto.look.row(mut v,k,"again",auto.look.icon.TURN,if t.scanning { "Stop looking" } else { "Look for new files" },"",false,w,a(k,if t.scanning { STOP_SCAN } else { SCAN }))
             }
         }
@@ -99,7 +99,7 @@ fn Auto.list_rows(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: f
     let l = t.kept.shortlists; let sum: u64 = 0; for x in l { sum += x.items.len() }
     auto.look.section(mut v,"lists","",false) { mut v =>
         auto.look.row(mut v,k,"all",auto.look.icon.NONE,"All lists",auto.look.thousands(sum),t.only_list is .None,w,nth(ONE_LIST,99999))
-        for i in 0..l.len() { auto.look.row(mut v,k,"l$i",auto.look.icon.GROUP,l[i].name,auto.look.thousands(l[i].items.len()),t.only_list == .Some(i),w,nth(ONE_LIST,i)) }
+        for i in 0..l.len() { auto.look.row(mut v,k,"l ${l[i].name}",auto.look.icon.GROUP,l[i].name,auto.look.thousands(l[i].items.len()),t.only_list == .Some(i),w,nth(ONE_LIST,i)) }
         auto.look.row(mut v,k,"new",auto.look.icon.ADD,"New list","",false,w,a(k,NEW_LIST))
     }
     if t.one_list() is .Some(i) { auto.look.section(mut v,"this",l[i].name,true) { mut v => auto.look.row(mut v,k,"name",auto.look.icon.WRITE,"Rename","",false,w,a(k,RENAME)); auto.look.row(mut v,k,"copy",auto.look.icon.FOLDER,"Copy to project","",false,w,a(k,COPY_LIST)); auto.look.row(mut v,k,"drop",auto.look.icon.BIN,"Delete","",false,w,a(k,DROP_LIST)) } }
@@ -137,55 +137,71 @@ fn Auto.read_panel(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: 
 fn Auto.one(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
     let .Some(o) = t.open else { return }; let w = k.work_wide(t.facts); let h = k.h-auto.look.size.BAR
     match o.shown {
-        .Model => auto.space.stage(mut v,k,"stage",STAGE,t.stage)
-        .Image { picture, w: _, h: _, real_w, real_h } => {
-            let room_w = w-EDGE*2.0; let room_h = h-TOP-UNDER; let pw = real_w.to_f32(); let ph = real_h.to_f32(); let q = std.num.min<f32>(room_w/pw,room_h/ph)
-            // whole steps up, so dots stay sharp; anything down
-            if q > 1.0 { q = std.f32.floor(std.num.min<f32>(q,std.num.max<f32>(1.0,768.0/std.num.max<f32>(pw,ph)))); if q < 1.0 { q = 1.0 } }
-            let a = std.f32.round(pw*q); let b = std.f32.round(ph*q)
-            v.stack("stage",ui.Box { h: .Fill }) { mut v => ground(mut v); auto.look.at(mut v,"p",std.f32.round((w-a)*0.5),TOP+std.f32.round((room_h-b)*0.5)) { mut v => v.image("i",ui.Size { w: a, h: b },picture) } }; auto.look.touched(mut v,k,PLAIN_STAGE)
+        .Model => {
+            ground(mut v); let r = t.lands ?? ui.Rect.new(0.0,0.0,0.0,0.0); lands(mut v,r.x,r.y,r.w) { mut v => () }
+            let there = v.style(ui.Style { opacity: k.lands(spot_id()) }); v.col("shown",ui.Box { h: .Fill, style: there }) { mut v => auto.space.stage(mut v,k,"stage",STAGE,t.stage) }
         }
-        .Sound { peaks, seconds, samples } => t.wave(k,mut v,peaks,seconds,samples,w,h)
+        .Image { picture, w: _, h: _, real_w, real_h } => t.hung_at(k,mut v,w,h,framed(w,h,real_w,real_h),picture)
+        .Sound => { t.heard(k,mut v,w,h); return }
         .Font => t.letters(k,mut v,w,h)
         .Shut { why } => { v.stack("stage",ui.Box { h: .Fill }) { mut v => ground(mut v); v.col("why",ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top: std.f32.round(h*0.4) } }) { mut v => auto.look.words(mut v,"t","$why${if why.ends_with(".") || why.ends_with("?") { "" } else { "." }}",auto.look.type.HINT,auto.look.color.text()) } }; auto.look.touched(mut v,k,PLAIN_STAGE) }
-        .Waits => { v.stack("stage",ui.Box { h: .Fill }) { mut v => ground(mut v); if k.now > o.since+400000000 { v.col("why",ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top: std.f32.round(h*0.4) } }) { mut v => auto.look.words(mut v,"t","Opening…",auto.look.type.HINT,auto.look.color.soft()) } } }; auto.look.touched(mut v,k,PLAIN_STAGE) }
+        .Waits => {
+            // until it is read, its picture from the wall stands there, as big as the thing will be
+            let small = if pictured(o.thing.kind) { t.pictures.get_cloned(o.small) ?? ui.ImageId.none() } else { ui.ImageId.none() }
+            if !small.is_none() { t.hung_at(k,mut v,w,h,if o.thing.kind == .Picture && o.thing.w > 0 { framed(w,h,o.thing.w,o.thing.h) } else { (0.0,0.0) },small) }
+            else { v.stack("stage",ui.Box { h: .Fill }) { mut v => ground(mut v); if k.now > o.since+400000000 { v.col("why",ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top: std.f32.round(h*0.4) } }) { mut v => auto.look.words(mut v,"t","Opening…",auto.look.type.HINT,auto.look.color.soft()) } } }; auto.look.touched(mut v,k,PLAIN_STAGE) }
+        }
     }
-    auto.look.back(mut v,k,"out",OUT,t.leads())
-    if t.sounds() { v.col("left",ui.Box { h: .Fill, justify: .Center }) { mut v => auto.look.edge(mut v,k,"e",.Left,[[auto.look.Handle { id: PLAY, on: t.play is .Some(_) }]]) } }
-    v.col("right",ui.Box { h: .Fill, align: .End, pad: ui.Insets { top: 8.0 } }) { mut v =>
-        let first = auto.look.Handle { id: TOOLS, on: t.tools, sub: if t.tools { "" } else if t.solid() { "Wireframe, facts, folder" } else { "Facts, folder" } }; if !t.tools { auto.look.edge(mut v,k,"e",.Right,[[first]]); return }
-        let see: Vec<auto.look.Handle> = []; if t.solid() { see.push(auto.look.Handle { id: WIRE, on: t.lines }); see.push(auto.look.Handle { id: FIT }) }
-        let l: Vec<Vec<auto.look.Handle>> = [[first]]; if see.len() > 0 { l.push(see) }
-        l.push([auto.look.Handle { id: FACTS, on: t.facts },auto.look.Handle { id: IN_FOLDER }]); auto.look.edge(mut v,k,"e",.Right,l)
-    }
+    t.tools(k,mut v)
     t.docked(k,mut v,true) { mut v => t.answers(k,mut v) }
+}
+/// What stands in the corners over a thing: the way back, unless the bar has it, its tools, and the view cube of a model.
+fn Auto.tools(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
+    if t.leads() != "" { auto.look.back(mut v,k,"out",OUT,t.leads()) }
+    let l: Vec<Vec<auto.look.Handle>> = []; if t.solid() { l.push([auto.look.Handle { id: WIRE, on: t.lines },auto.look.Handle { id: FIT, name: "Fit" }]) }
+    l.push([auto.look.Handle { id: FACTS, on: t.facts },auto.look.Handle { id: IN_FOLDER, name: "Folder" }])
+    auto.look.tools(mut v,k,"tools",auto.look.Tools { left: l, middle: if t.sounds() { t.row_w } else { 0.0 } }) { mut v => if t.solid() { auto.space.cube(mut v,k,"cube",CUBE,t.stage) } }
+}
+/// How big a picture is shown on a stage: whole steps up, so dots stay sharp; anything down.
+fn framed(w: f32, h: f32, real_w: u64, real_h: u64) -> (f32,f32) {
+    let pw = real_w.to_f32(); let ph = real_h.to_f32(); let q = std.num.min<f32>((w-EDGE*2.0)/pw,(h-TOP-UNDER)/ph)
+    if q > 1.0 { q = std.f32.floor(std.num.min<f32>(q,std.num.max<f32>(1.0,768.0/std.num.max<f32>(pw,ph)))); if q < 1.0 { q = 1.0 } }
+    (std.f32.round(pw*q),std.f32.round(ph*q))
+}
+/// The square that small pictures travel to and from, and what stands in it.
+fn lands(mut v: ui.View<auto.look.Do>, x: f32, y: f32, z: f32, body: |mut ui.View<auto.look.Do>| -> ()) {
+    v.col("lands",ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x, top: y } }) { mut v => v.stack("in",ui.Box { w: .Fixed(z), h: .Fixed(z) }) { mut v => v.spacer("spot",.Fixed(z),.Fixed(z)); body(mut v) } }
+}
+/// A picture on its stage. The square round it is the spot that small pictures travel to and from. Without a size it stands
+/// where a model will.
+fn Auto.hung_at(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: f32, h: f32, size: (f32,f32), picture: ui.ImageId) {
+    let (a,b) = size; let pads = t.stage.pads; let tall = h-pads.top-pads.bottom; let z = std.num.max<f32>(a,b); let top = TOP+std.f32.round((h-TOP-UNDER-z)*0.5); if z == 0.0 { z = tall/FILLS/auto.stage.FIT; a = z; b = z; top = pads.top+(tall-z)*0.5 }
+    v.stack("stage",ui.Box { h: .Fill }) { mut v => ground(mut v) }
+    let there = v.style(ui.Style { opacity: k.lands(spot_id()) })
+    lands(mut v,std.f32.round((w-z)*0.5),top,z) { mut v => auto.look.at(mut v,"p",std.f32.round((z-a)*0.5),std.f32.round((z-b)*0.5)) { mut v => v.image_styled("i",ui.Size { w: a, h: b },picture,there) } }
+    v.stack("over",ui.Box { h: .Fill }) { mut v => v.spacer("all",.Fill,.Fill) }; auto.look.touched(mut v,k,PLAIN_STAGE)
+}
+/// The answers stand in the tape's own row where they leave the button free, and over the tape in a narrow window.
+const ROW_WIDE: f32 = 880.0
+/// A sound: what is heard, over its tape.
+fn Auto.heard(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: f32, h: f32) {
+    let loud = if t.time.playing && t.time.waves.len() > 0 { t.time.waves[0].high(t.time.now-0.03,t.time.now+0.03) } else { 0.0 }
+    v.col("one",ui.Box { h: .Fill }) { mut v =>
+        v.stack("work",ui.Box { h: .Fixed(h-t.time.tall(k)) }) { mut v =>
+            v.stack("stage",ui.Box { h: .Fill }) { mut v => ground(mut v); v.col("middle",ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => auto.look.icon(mut v,"loud",auto.look.icon.SOUND,std.f32.round(120.0+80.0*loud),if t.time.playing { auto.look.color.text() } else { auto.look.color.soft() }) } }
+            auto.look.touched(mut v,k,PLAIN_STAGE); t.tools(k,mut v); if w < ROW_WIDE { t.docked(k,mut v,true) { mut v => t.answers(k,mut v) } }
+        }
+        if w < ROW_WIDE { auto.time.tape(mut v,k,"time",TAPE,TIME,t.time) } else { auto.time.answered(mut v,k,"time",TAPE,TIME,t.time,t.goes_where()) { mut v => t.answers(k,mut v) } }
+    }
+}
+/// Where a copy goes, or where it is already.
+fn Auto.goes_where(t: Auto) -> str {
+    if t.own.project == "" { return "" }
+    if t.its_copy() is .Some(i) { if t.back[i] is .Copy { to, .. } { return "In ${short(to)} already" } }
+    "Copies into ${short(t.own.project)}"
 }
 fn short_name(s: str) -> str { if s.char_count() <= 22 { return s.clone() }; let out = ""; let n: u64 = 0; for c in s.chars() { if n >= 20 { break }; out.push_char(c); n += 1 }; "${out.trim()}…" }
 fn ground(mut v: ui.View<auto.look.Do>) { let st = v.style(ui.Style { bg: .Some(auto.look.color.work()) }); v.rect("ground",ui.Box { h: .Fill, style: st }) }
-/// Where a wave begins and how long it is, in work `w` wide: it ends before the tools at the edges and their names.
-fn wave_at(w: f32, tools: bool) -> (f32,f32) { let left: f32 = 104.0; let right: f32 = if tools { 200.0 } else { 140.0 }; (left,std.num.max<f32>(60.0,std.f32.floor(w-left-right))) }
-/// The wave of a sound, the part that was heard, and where it plays. PROVISIONAL: the kit has no part for time yet.
-fn Auto.wave(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, peaks: [f32], seconds: f64, samples: u64, w: f32, h: f32) {
-    let at: Option<f32> = if t.play is .Some(p) { .Some(std.num.min<f32>(1.0,p.at.to_f32()/std.num.max<f32>(1.0,samples.to_f32()))) } else { .None }
-    v.stack("stage",ui.Box { h: .Fill }) { mut v =>
-        ground(mut v); let (from,long) = wave_at(w,t.tools); let tall = std.num.min<f32>(260.0,(h-TOP-UNDER)*0.7); let middle = std.f32.round(TOP+(h-TOP-UNDER)*0.5)
-        v.canvas("wave",ui.Size { w, h }) { mut c, _t =>
-            // quiet parts are part of it too: a line as long as the sound
-            c.line(ui.canvas.Pt.new(from,middle),ui.canvas.Pt.new(from+long,middle),ui.canvas.StrokeStyle { width: 1.0, ink: auto.look.color.soft() })
-            let n = (long/3.0).to_u64(); let x = std.f32.round(long*(at ?? 0.0))
-            for i in 0..n {
-                let a = i*peaks.len()/n; let b = std.num.min<u64>(peaks.len(),std.num.max<u64>(a+1,(i+1)*peaks.len()/n)); let top: f32 = 0.0; for j in a..b { top = std.num.max<f32>(top,peaks[j]) }
-                let y = std.num.max<f32>(1.0,std.f32.round(top*tall*0.5)); let left = from+i.to_f32()*3.0; let ink = if at is .Some(_) && i.to_f32()*3.0 <= x { auto.look.color.text() } else { auto.look.color.soft() }
-                c.line(ui.canvas.Pt.new(left+1.0,middle-y),ui.canvas.Pt.new(left+1.0,middle+y),ui.canvas.StrokeStyle { width: 2.0, ink })
-            }
-            if at is .Some(_) { c.line(ui.canvas.Pt.new(from+x+0.5,middle-tall*0.5-10.0),ui.canvas.Pt.new(from+x+0.5,middle+tall*0.5+10.0),ui.canvas.StrokeStyle { width: 1.0, ink: auto.look.color.answer() }) }
-        }
-        let y = middle+std.f32.round(tall*0.5)+14.0
-        auto.look.at(mut v,"now",from,y) { mut v => auto.look.words(mut v,"t",if at is .Some(q) { length(seconds*q.to_f64()) } else { "Click the wave to play from there" },auto.look.type.BODY,auto.look.color.soft()) }
-        let s = length(seconds); let q = v.measure_text(s,auto.look.font(auto.look.type.BODY)); auto.look.at(mut v,"all",from+long-q,y) { mut v => auto.look.words(mut v,"t",s,auto.look.type.BODY,auto.look.color.soft()) }
-    }
-    auto.look.touched(mut v,k,WAVE)
-}
 fn Auto.letters(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: f32, h: f32) {
     let _ = t; let _ = h
     v.stack("stage",ui.Box { h: .Fill }) { mut v =>
@@ -204,7 +220,7 @@ fn Auto.fact_panel(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: 
     auto.look.head(mut v,k,"Facts",x.name,w,FACTS)
     auto.look.list(mut v,k,"facts") { mut v =>
         auto.look.section(mut v,"what","",false) { mut v =>
-            let rw = x.w; let rh = x.h; if o.shown is .Image { picture: _, w: _, h: _, real_w, real_h } { rw = real_w; rh = real_h }; let sec = x.seconds; if o.shown is .Sound { peaks: _, seconds, samples: _ } { sec = seconds }
+            let rw = x.w; let rh = x.h; if o.shown is .Image { picture: _, w: _, h: _, real_w, real_h } { rw = real_w; rh = real_h }; let sec = x.seconds; if o.shown is .Sound { sec = t.time.long }
             let v2 = rows_of(o.detail,"formats"); let formats = x.formats.clone(); if formats == "" { for f in v2 { if formats != "" { formats.push(", ") }; formats.push(std.text.ascii_upper_str(f.as_str() ?? "")) } }
             tell(mut v,"kind","Kind",match x.kind { .Model => "3D model", .Picture => "Picture", .Sound => "Sound", .Music => "Music", .Font => "Font", .Other => "Other" },w); tell(mut v,"form","Format",formats,w)
             let tri = std.num.max<u64>(x.triangles,count_of(o.detail,"triangles")); if tri > 0 { tell(mut v,"tri","Triangles",auto.look.thousands(tri),w) }; let m = std.num.max<u64>(x.materials,count_of(o.detail,"materials")); if m > 0 { tell(mut v,"mat","Materials",auto.look.thousands(m),w) }

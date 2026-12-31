@@ -1,0 +1,210 @@
+// What the hand does to time: slides it, flicks it, jumps, picks things and pulls them.
+namespace auto.time
+
+fn Time.foot_top(s: Time, k: auto.look.Look) -> f32 { s.tall(k)-1.0-s.foot }
+// The frame on the strip: from where to where the window shows time. In a long film it is wider than that, or no hand could hold it.
+const SIGHT: f32 = 24.0
+fn Time.sight(s: Time) -> (f32,f32) {
+    let W = s.wide(); let q = W.to_f64()/s.long; let a = std.num.max<f32>(0.0,(s.at(0.0)*q).to_f32()); let b = std.num.min<f32>(W,(s.at(W)*q).to_f32()); if b-a >= SIGHT { return (a,b) }
+    let l = std.num.max<f32>(0.0,std.num.min<f32>(W-SIGHT,rnd((s.now*q).to_f32()-SIGHT*0.5))); (l,l+SIGHT)
+}
+// What is under a spot of the tape.
+fn Time.under(s: Time, k: auto.look.Look, x: f32, y: f32) -> What {
+    let foot = s.foot_top(k)
+    if y >= foot { return if y >= foot+s.foot-14.0 { .Slide } else { .Foot } }
+    let n = s.remarks.len(); let top = s.mark_top()
+    while n > 0 { n -= 1; if y >= top-4.0 && y < top+20.0 && std.f32.abs(x-s.x(s.remarks[n].at)) <= 12.0 { return .Remark { n } } }
+    if y < TOP-2.0 && s.cuts_move { for i in 0..s.parts.len() { if s.parts[i].from > 0.0 && std.f32.abs(x-s.x(s.parts[i].from)) <= 4.0 { return .Part { n: i } } } }
+    let first = s.rows_top(); if y < first || y >= foot-4.0 { return .Nothing }
+    let r = ((y-first+s.up)/s.row()).to_u64(); if r >= s.rows.len() { return .Nothing }
+    if s.all && s.sorts && r < s.layers.len() { if x < s.layers[r].name.len().to_f32()*6.0+14.0 { return .Layer { n: r } } }
+    for i in s.rows[r] {
+        let q = s.things[i]; let l = s.x(q.from); let e = std.num.max<f32>(l+3.0,s.x(q.to)-1.0); if x < l || x >= e { continue }
+        if !q.held && e-l >= 24.0 { if x < l+GRIP { return .Start { id: q.id } }; if x >= e-GRIP { return .End { id: q.id } } }
+        return .Thing { id: q.id }
+    }
+    .Nothing
+}
+fn Time.near_what(s: Time, w: What) -> bool { let _ = s; match w { .Start { id: _ } | .End { id: _ } | .Part { n: _ } => true, _ => false } }
+// The mouse goes over it: its hand, and a tip where words are hidden.
+fn Time.hover(mut s: Time, mut k: auto.look.Look, t: auto.look.Touch, y: f32) {
+    let to = s.under(k,t.x,y); s.over = to; s.spot = t.x; k.at_foot = to is .Slide
+    let me = ui.key("time tip"); let up = t.top+1.0
+    k.hand(me,if s.near_what(to) { .ResizeEW } else if to is .Thing { id: _ } || to is .Remark { n: _ } || to is .Slide { .Pointer } else { .Default })
+    match to {
+        .Remark { n } => { let q = s.remarks[n]; k.tip(me.child("r$n"),"${q.words}||",.Above,ui.Rect.new(t.left+s.x(q.at)-8.0,up+s.mark_top(),17.0,16.0)) }
+        .Slide => { let at = clamp((t.x/s.wide()).to_f64(),0.0,1.0)*s.long; let name = ""; for p in s.parts { if at >= p.from && at < p.to { name = p.name.clone() } }
+            k.tip(me,if name.len() > 0 { "$name|${s.said(at)}|" } else { "${s.said(at)}||" },.Above,ui.Rect.new(t.left+t.x-1.0,up+s.foot_top(k)+s.foot-14.0,2.0,14.0)); if !k.menu_open() { k.shown = true } }
+        .Thing { id } => { let hidden = false; if s.thing(id) is .Some(i) { let q = s.things[i]; hidden = s.x(q.to)-s.x(q.from) < q.name.len().to_f32()*6.0+14.0; if hidden { k.tip(me.child("t$id"),"${q.name}|${s.lasts(q.to-q.from)}|",.Above,ui.Rect.new(t.left+t.x-1.0,t.top+t.y-8.0,2.0,16.0)) } }; if !hidden { k.tip(me,"",.Above,ui.Rect.new(0.0,0.0,0.0,0.0)) } }
+        _ => k.tip(me,"",.Above,ui.Rect.new(0.0,0.0,0.0,0.0))
+    }
+}
+/// The mouse, the wheel and the trackpad on time. Hand every Do.Touch of it to this.
+pub fn Time.touch(mut s: Time, mut k: auto.look.Look, t: auto.look.Touch) -> Heard {
+    let y = t.y-1.0
+    match t.hand {
+        .Move => { s.hover(mut k,t,y); .Nothing }
+        .Leave => { s.over = .Nothing; k.at_foot = false; k.tip(ui.NO_KEY,"",.Above,ui.Rect.new(0.0,0.0,0.0,0.0)); k.hand(ui.NO_KEY,.Default); k.again(0); s.moves = true; .Nothing }
+        .Wheel => s.wheel(k,t)
+        .Down => s.down(k,t,y)
+        .Drag => s.drag(k,t,y)
+        .Up => s.let_go(k,t,y)
+    }
+}
+fn Time.jump(mut s: Time, x: f32) -> Heard { s.go(clamp((x/s.wide()).to_f64(),0.0,1.0)*s.long); .Went }
+fn Time.down(mut s: Time, k: auto.look.Look, t: auto.look.Touch, y: f32) -> Heard {
+    let what = s.under(k,t.x,y); s.roll = 0.0; s.trail.clear(); s.over = what; s.spot = t.x
+    if t.right {
+        let on = match what { .Start { id } => What.Thing { id }, .End { id } => What.Thing { id }, w => w }
+        if on is .Thing { id } { s.chosen = .Some(id) }
+        return .Menu { on, at: clamp(s.at(t.x),0.0,s.end()), left: t.left+t.x, top: t.top+t.y }
+    }
+    if t.middle { what = .Nothing }
+    let grab = 0.0f64
+    match what {
+        // a hold on the frame pulls it along from where it is; anywhere else it comes to the hand
+        .Slide => { let (a,b) = s.sight(); let held = t.x >= a && t.x <= b; s.press = .Some(Press { what, x: t.x, y, now: s.now, up: s.up, grab: if held { 1.0 } else { 0.0 } }); return if held { .Nothing } else { s.jump(t.x) } }
+        .Thing { id } | .Start { id } | .End { id } => {
+            if s.thing(id) is .Some(i) { grab = s.at(t.x)-(if what is .End { id: _ } { s.things[i].to } else { s.things[i].from }) }
+        }
+        .Part { n } => grab = s.at(t.x)-s.parts[n].from
+        _ => ()
+    }
+    if t.shift && (what is .Nothing || what is .Thing { id: _ }) { what = .Stretch }
+    s.press = .Some(Press { what, x: t.x, y, now: s.now, up: s.up, grab, twice: t.clicks == 2 }); .Nothing
+}
+fn Time.drag(mut s: Time, k: auto.look.Look, t: auto.look.Touch, y: f32) -> Heard {
+    let .Some(p) = s.press else { return .Nothing }; s.spot = t.x
+    if p.what is .Slide {
+        if p.grab == 0.0 { return s.jump(t.x) }
+        if !p.moved { if std.f32.abs(t.x-p.x) < 3.0 { return .Nothing }; p.moved = true; s.press = .Some(p) }
+        s.go(p.now+((t.x-p.x)/s.wide()).to_f64()*s.long); return .Went
+    }
+    let begins = !p.moved
+    if begins {
+        if std.f32.hypot(t.x-p.x,y-p.y) < 4.0 { return .Nothing }
+        // only what is picked is moved: a drag anywhere else slides the tape
+        if p.what is .Thing { id } { let mine = s.chosen == .Some(id); if s.thing(id) is .Some(i) { if s.things[i].held { mine = false } }; if !mine { p.what = .Nothing } }
+        match p.what { .Start { id } => s.chosen = .Some(id), .End { id } => s.chosen = .Some(id), _ => () }
+        p.moved = true; s.press = .Some(p); s.was = s.things.clone(); s.were = s.parts.clone()
+    }
+    match p.what {
+        .Nothing | .Foot | .Remark { n: _ } => {
+            s.go(p.now-(t.x-p.x).to_f64()/s.per()); s.up = std.num.max<f32>(0.0,std.num.min<f32>(s.most_up(k),p.up-(y-p.y)))
+            s.follow(k.now)
+            .Went
+        }
+        .Stretch => { let a = s.place(k,s.at(p.x),t.alt,.Stretch); s.stretch = .Some((a,s.place(k,s.at(t.x),t.alt,.Stretch))); .Stretch }
+        w => s.dragged(k,t,if begins { .Begins } else { .Goes },w,y)
+    }
+}
+fn Time.dragged(mut s: Time, k: auto.look.Look, t: auto.look.Touch, stage: Stage, w: What, y: f32) -> Heard {
+    let .Some(p) = s.press else { return .Nothing }; s.gone = t.x
+    let r = (y-s.rows_top()+s.up)/s.row(); let last = if s.layers.len() > 0 { s.layers.len()-1 } else { 0 }; let layer = if r <= 0.0 { 0 } else { std.num.min<u64>(last,r.to_u64()) }
+    .Drag { what: w, at: s.place(k,s.at(t.x)-p.grab,t.alt,w), layer, stage }
+}
+fn Time.let_go(mut s: Time, k: auto.look.Look, t: auto.look.Touch, y: f32) -> Heard {
+    let .Some(p) = s.press else { return .Nothing }
+    if t.right || t.middle && !p.moved { return .Nothing }
+    if p.what is .Slide { if p.grab == 1.0 && !p.moved { let _ = s.jump(t.x) }; s.press = .None; s.over = s.under(k,t.x,y); return .Went }
+    if p.moved {
+        let heard = match p.what {
+            .Nothing | .Foot | .Remark { n: _ } => {
+                // it rolls on as fast as it was let go, unless the hand had stopped
+                if s.trail.len() > 1 { let (a,x) = s.trail[0]; let (b,z) = s.trail[s.trail.len()-1]; if b > a && k.now-b < 60000000 { s.flick((z-x)/((b-a).to_f64()/1.0e9),k) } }
+                Heard.Went
+            }
+            .Stretch => { if s.stretch is .Some((a,b)) { s.stretch = if close(a,b) { .None } else { .Some((std.f64.min(a,b),std.f64.max(a,b))) } }; Heard.Stretch }
+            w => s.dragged(k,t,.Done,w,y)
+        }
+        s.press = .None; s.caught = .None; s.over = s.under(k,t.x,y); return heard
+    }
+    s.press = .None
+    match p.what {
+        .Thing { id } | .Start { id } | .End { id } => { if p.twice { s.chosen = .Some(id); return .Open { id } }; s.chosen = if s.chosen == .Some(id) { .None } else { .Some(id) }; .Chosen }
+        .Remark { n } => { s.go(s.remarks[n].at); .Remark { n } }
+        .Stretch => { s.stretch = .None; .Stretch }
+        .Foot | .Layer { n: _ } => .Nothing
+        _ => { s.go(s.at(t.x)); .Went }
+    }
+}
+// Where time was in the last tenth of a second.
+fn Time.follow(mut s: Time, now: u64) { s.trail.push((now,s.now)); let n: u64 = 0; while s.trail.len()-n > 2 && now-s.trail[n].0 > 90000000 { n += 1 }; if n > 0 { s.trail = s.trail.slice(n,s.trail.len()) } }
+fn Time.flick(mut s: Time, speed: f64, k: auto.look.Look) { if k.still || std.f64.abs(speed*s.per()) < 90.0 { return }; s.roll = clamp(speed*s.per(),-9000.0,9000.0)/s.per(); s.moves = false }
+/// Escape while something is dragged: all goes back as it was. Nothing when nothing is.
+pub fn Time.back(mut s: Time) -> Heard {
+    if !s.held() { return .Nothing }; let .Some(p) = s.press else { return .Nothing }
+    s.press = .None; s.caught = .None
+    match p.what { .Thing { id: _ } | .Start { id: _ } | .End { id: _ } | .Part { n: _ } | .Layer { n: _ } => .Drag { what: p.what, at: 0.0, layer: 0, stage: .Back }, .Stretch => { s.stretch = .None; .Stretch }, _ => { s.go(p.now); .Went } }
+}
+// Where an edge goes: on a whole frame, and onto what is near: the needle, the start and the end, other edges.
+fn Time.place(mut s: Time, k: auto.look.Look, t: f64, free: bool, what: What) -> f64 {
+    let _ = k; s.caught = .None; let g = s.grain(); let near = 7.0/s.per(); let best = near; let to = std.f64.round(t/g)*g; if free { return to }
+    let mine: Option<u64> = match what { .Thing { id } => .Some(id), .Start { id } => .Some(id), .End { id } => .Some(id), _ => .None }
+    let spots: Vec<(f64,str)> = [(s.now,"the needle"),(0.0,"the start"),(s.long,"the end")]
+    for i in 0..s.parts.len() { if what != (What.Part { n: i }) { spots.push((s.parts[i].from,s.parts[i].name.clone())) } }
+    for q in s.things { if mine != .Some(q.id) { spots.push((q.from,q.name.clone())); spots.push((q.to,q.name.clone())) } }
+    let more = 0.0f64; if what is .Thing { id } { if s.thing(id) is .Some(i) { more = s.things[i].to-s.things[i].from } }
+    for (at,name) in spots {
+        let edge = std.f64.round(at/g)*g; for off in [0.0f64,more] { let d = std.f64.abs(t+off-edge); if d < best { best = d; to = edge-off; s.caught = .Some((edge,name.clone())) } }
+    }
+    to
+}
+// Near the window's edge what is dragged pulls time along.
+fn Time.pull(mut s: Time, dt: f64) -> bool {
+    if !s.held() { return false }; match s.edge() { .Thing { id: _ } | .Start { id: _ } | .End { id: _ } | .Part { n: _ } => (), _ => return false }
+    let w = s.wide(); let over = if s.gone < 28.0 { s.gone-28.0 } else if s.gone > w-28.0 { s.gone-w+28.0 } else { 0.0 }; if over == 0.0 { return false }
+    let was = s.now; s.go(s.now+clamp(over.to_f64()*16.0,-900.0,900.0)/s.per()*dt); s.now != was || dt == 0.0
+}
+/// What most tools want of a drag: a thing goes where it is pulled, its edges stop at their limits and at the next one on its
+/// layer, what follows stays. True when something changed. For undo, keep yours at `.Begins`.
+pub fn Time.apply(mut s: Time, h: Heard) -> bool {
+    let .Drag { what, at, layer, stage } = h else { return false }
+    if stage is .Back { s.things = s.was.clone(); s.parts = s.were.clone(); s.changed(); return true }
+    match what {
+        .Thing { id } | .Start { id } | .End { id } => {
+            let .Some(i) = s.thing(id) else { return false }; let q = s.things[i].clone(); let old = q.clone(); for o in s.was { if o.id == id { old = o.clone() } }
+            let long = q.to-q.from
+            if what is .Thing { id: _ } {
+                let from = clamp(at,0.0,std.f64.max(0.0,s.long-long)); for o in s.things { if o.id != id && o.layer == q.layer && o.from < from+long-1.0e-6 && o.to > from+1.0e-6 { return false } }
+                s.things[i].from = from; s.things[i].to = from+long
+            } else {
+                let lo = std.f64.max(0.0,q.least); let hi = std.f64.min(s.long,q.most)
+                for o in s.things { if o.id != id && o.layer == q.layer { if o.to <= old.from+1.0e-6 { lo = std.f64.max(lo,o.to) }; if o.from >= old.to-1.0e-6 { hi = std.f64.min(hi,o.from) } } }
+                if what is .Start { id: _ } { let to = clamp(at,std.f64.min(lo,q.to-s.frame),q.to-s.frame); s.things[i].into = old.into+to-old.from; s.things[i].from = to } else { s.things[i].to = clamp(at,q.from+s.frame,std.f64.max(hi,q.from+s.frame)) }
+            }
+        }
+        .Part { n } => {
+            if n >= s.parts.len() { return false }; let lo = if n > 0 { s.parts[n-1].from+s.frame } else { 0.0 }; let to = clamp(at,lo,std.f64.max(lo,s.parts[n].to-s.frame))
+            if n > 0 { if close(s.parts[n-1].to,s.parts[n].from) { s.parts[n-1].to = to } }; s.parts[n].from = to
+        }
+        .Layer { n } => {
+            if !(stage is .Done) || n == layer || n >= s.layers.len() { return false }
+            let one = s.layers.remove(n) ?? Layer { name: "" }; s.layers.insert(layer,one) ?? ()
+            for i in 0..s.things.len() { let l = s.things[i].layer; s.things[i].layer = if l == n { layer } else if l > n && l <= layer { l-1 } else if l < n && l >= layer { l+1 } else { l } }
+        }
+        _ => return false
+    }
+    s.changed(); true
+}
+// ---- the wheel looks closer round the needle; sideways, or with Shift, it moves along
+fn Time.wheel(mut s: Time, k: auto.look.Look, t: auto.look.Touch) -> Heard {
+    if s.held() { return .Nothing }
+    s.roll = 0.0
+    if t.ends { // the fingers are gone: it rolls on, where the system doesn't do that itself
+        if s.way == 1 && s.trail.len() > 1 { let (a,x) = s.trail[0]; let (b,z) = s.trail[s.trail.len()-1]; if b > a && k.now-b < 60000000 { s.flick((z-x)/((b-a).to_f64()/1.0e9),k) } }
+        s.way = 0; s.trail.clear(); return .Nothing
+    }
+    let dx = t.side; let dy = t.wheel; if t.shift && dx == 0.0 { dx = dy; dy = 0.0 }
+    if k.now-s.way_at > 160000000 { s.way = 0; s.risen = 0.0; s.gone = 0.0; s.trail.clear() }; s.way_at = k.now
+    // two fingers do one thing at a time, whatever they began with
+    if t.ctrl { s.way = 2; dx = 0.0 } else if s.way == 0 || !t.fine {
+        s.gone += dx; s.risen += dy; if t.fine && std.f32.abs(s.gone)+std.f32.abs(s.risen) < 4.0 { return .Nothing }
+        s.way = if std.f32.abs(s.gone) > std.f32.abs(s.risen) { 1 } else { 2 }; dx = s.gone; dy = s.risen; s.gone = 0.0; s.risen = 0.0
+    }
+    if s.way == 1 {
+        s.go(s.now+dx.to_f64()/s.per()); if t.fine { s.follow(k.now) }
+        return .Went
+    }
+    s.zoom(std.f64.exp(clamp(dy.to_f64(),-240.0,240.0)*(if t.ctrl && t.fine { 0.01 } else { 0.0022 }))); .Nothing
+}

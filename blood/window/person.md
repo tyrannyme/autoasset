@@ -9,14 +9,14 @@ Saved things: **lists** and **opened** live in `app.json` beside the catalog, in
 The main job: find the thing I own, see or hear it, get it into my project.
 
 - **Library** is the first place and one wall. At rest it hangs every pack, by kind. Words in the search turn it into what matches: packs called so, then things by kind. A kind with something that has all the words comes before the others, and what has no picture stands behind what has one. A click on a pack hangs that pack's things on the same wall. A click on a thing shows it as large as the window.
-- **"Library" always leads to every pack**, from anywhere. One step out is the button at the top left, Backspace or Esc.
+- **"Library" always leads to every pack**, from anywhere. “All packs” in the title bar does the same from an open thing or a pack. One step out is the button under it, Backspace or Esc.
 - **Lists** is the second place: what was put aside for a game, each list a group on the wall.
 - The keyboard stands in the search at the start, because the first thing a person does is type. Later a letter on the wall begins a new search. Single letters are commands only on an open thing or with something picked.
 - Every number counts what matches: the bar, the heads on the wall and the panel say the same.
 - A copy of more than 2,000 files or 1 GB says how much it is and asks first. If the disk has no room for it, it says so and doesn’t start.
 - **The one big answer is "Copy to project"**, on an open thing and on what is picked. It copies at once to the last folder used, says where, and offers Undo. The second is "Add to list".
 - With no folders yet, the wall is empty and says what to do: "Add a folder" is the only answer.
-- Everything else is one step away: the panel at the right ("Kinds and folders", or "About" in a pack) filters, sorts and sets picture size; "More tools" on an open thing has facts, the pack, the folder; the rest is in the menu and in Search.
+- Everything else is one step away: the panel at the right ("Kinds and folders", or "About" in a pack) filters, sorts and sets picture size; an open thing has its tools at the bottom left, always in sight: wireframe and fit for a model, facts and the folder for everything; the rest is in the menu and in Search.
 
 ## Finding
 
@@ -50,15 +50,15 @@ The main job: find the thing I own, see or hear it, get it into my project.
 
 | Ability in 0.1.1 | Saves | Place |
 | --- | --- | --- |
-| T1. See a model in 3D: turn, zoom, back to the start | - | a click on it. Drag turns it, Shift and the middle button move it, the wheel zooms. Blender’s keys: 1, 3, 7 look from the front, right and top (Ctrl the other side), 2, 4, 6, 8 turn, 5 is flat, Home or . fits it, Z is the wireframe |
+| T1. See a model in 3D: turn, zoom, back to the start | - | a click on it. Drag turns it, Shift and the middle button move it, the wheel zooms. Blender’s keys: 1, 3, 7 look from the front, right and top (Ctrl the other side), 2, 4, 6, 8 turn, 5 is flat, Home or . fits it, Z is the wireframe. The cube in the corner does the sides with the mouse |
 | T2. See a picture large | - | a click on it |
-| T3. Hear a sound, see its wave, play and stop with Space | - | a click on it plays it; Space |
+| T3. Hear a sound, see its wave, play and stop with Space | - | a click on it plays it; Space or its button; drag its tape to go anywhere in it, Shift ← → for a little, Repeat in its menu |
 | T4. See a font's letters | - | a click on it |
 | T5. Hear sounds by resting on them, or by arrow keys | - | arrow keys on the open sound; see "Left out" for hovering |
-| T6. Name, path, formats, triangles, materials, size, length, license | - | More tools > Facts; its pack stands beside its name, a click leads there |
+| T6. Name, path, formats, triangles, materials, size, length, license | - | Facts, at the bottom left; its pack stands beside its name, a click leads there |
 | T7. Copy into a project folder | files | the big answer |
 | T8. Drag it out of the window as real files | files | drag it from the wall |
-| T9. Next and previous (arrow keys), back (Alt ←, Backspace, Esc) | - | the arrows by the name; “‹ tree” or “‹ Library” at the top left; Backspace and Esc |
+| T9. Next and previous (arrow keys), back (Alt ←, Backspace, Esc) | - | the arrows by the name; “‹ tree” at the top left, “‹ All packs” in the bar; Backspace and Esc |
 
 ## Lists
 

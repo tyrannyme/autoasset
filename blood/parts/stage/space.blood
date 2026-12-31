@@ -133,23 +133,21 @@ pub fn fit(points: [V3], b: Bounds, dir: V3, w: f32, h: f32, pads: Pads, margin:
     Camera { eye: c.plus(z.times(far*margin)), at: c }
 }
 
-/// A turn of the camera, 220 ms, fast first and slowing down.
-@derive(Copy) pub struct Turn { from: Camera, to: Camera, start_ms: f32 }
-pub const TURN_MS: f32 = 220.0
+/// A turn of the camera, round what it looks at.
+@derive(Copy) pub struct Turn { from: Camera, to: Camera }
 @derive(Copy) struct Ball { r: f32, down: f32, round: f32 }
 fn ball(v: V3) -> Ball { let r = v.len(); Ball { r, down: if r > 0.0 { std.f32.acos(std.f32.clamp(v.y/r,-1.0,1.0)) } else { 0.0 }, round: std.f32.atan2(v.x,v.z) } }
 fn unball(b: Ball) -> V3 {
     let d = std.f32.clamp(b.down,0.000001,std.f32.PI-0.000001); let s = std.f32.sin(d)*b.r
     v3(s*std.f32.sin(b.round),std.f32.cos(d)*b.r,s*std.f32.cos(b.round))
 }
-/// The camera at a moment, and whether the turn is over.
-pub fn Turn.now(t: Turn, ms: f32) -> (Camera, bool) {
-    let k0 = std.f32.clamp((ms-t.start_ms)/TURN_MS,0.0,1.0); let k = 1.0-(1.0-k0)*(1.0-k0)*(1.0-k0)
-    if k0 >= 1.0 { return (t.to,true) }
+/// The camera on its way, `k` from 0 to 1.
+pub fn Turn.at(t: Turn, k: f32) -> Camera {
+    if k >= 1.0 { return t.to }
     let a = ball(t.from.eye.minus(t.from.at)); let b = ball(t.to.eye.minus(t.to.at))
     let d = b.round-a.round; d = std.f32.atan2(std.f32.sin(d),std.f32.cos(d))
     let c = t.from.at.toward(t.to.at,k)
-    (Camera { eye: c.plus(unball(Ball { r: a.r+(b.r-a.r)*k, down: a.down+(b.down-a.down)*k, round: a.round+d*k })), at: c },false)
+    Camera { eye: c.plus(unball(Ball { r: a.r+(b.r-a.r)*k, down: a.down+(b.down-a.down)*k, round: a.round+d*k })), at: c }
 }
 /// Drag to turn: a drag as tall as the picture is one full turn.
 pub fn Camera.orbit(c: Camera, dx: f32, dy: f32, h: f32) -> Camera {

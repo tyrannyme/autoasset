@@ -111,7 +111,7 @@ pub fn line() -> Item { Item { line: true } }
 /// Something of the tool's own that the search finds: a model, a clip. Taking it sends Do.Nth.
 pub struct Found { pub id: u32, pub n: u64, pub name: str, pub detail: str = "", pub picture: ui.ImageId = ui.ImageId.none() }
 
-pub struct Level { menu: u32, at: Option<u64>, x: f32, y: f32, right: bool = false, up: bool = false, least: f32 = 0.0 }
+@derive(Copy) pub struct Level { menu: u32, at: Option<u64>, x: f32, y: f32, right: bool = false, up: bool = false, least: f32 = 0.0 }
 pub struct Told { pub text: str, pub word: str, pub id: u32, until: u64 }
 @derive(Copy, Eq) pub struct Scrolled { id: ui.Id, off: f32, most: f32, tall: f32 }
 
@@ -119,6 +119,7 @@ pub struct Told { pub text: str, pub word: str, pub id: u32, until: u64 }
 pub struct Bar {
     pub mark: auto.look.icon.Mark
     pub color: ui.Color              // auto.look.color.tool("automodel")
+    pub home: u32 = 0                // the way back out of what is open, before the places: "All packs". Not shown while its command is on
     pub places: Vec<u32> = []        // commands; the one that is on is where you are
     pub undo: u32 = 0                // shown once there is something to undo or redo
     pub redo: u32 = 0
@@ -161,8 +162,11 @@ pub struct Look {
     pub scale: f32 = 1.0             // the screen's pixels to a point
     pub now: u64 = 0                 // nanoseconds
     pub still: bool = false          // the person asked their computer for less motion: go there at once, and let nothing move by itself
+    pub cuts: bool = false           // nothing moves at all, as in a script: everything is where it ends
+    moves: Moves = Moves {}
     pub commands: Vec<Command> = []
     pub big: bool = false            // the window fills the screen
+    pub at_foot: bool = false            // the mouse is on something along the window's lower edge: only the very last point there makes the window higher
     pub on_picture: bool = false     // the work is bright or many-coloured: what stands on it needs a ground
     pub capture: bool = false        // route the next events to Do.Input
     pub pressed_at: u64 = 0          // host time of this key, before it waited for a redraw
@@ -234,8 +238,6 @@ pub fn Look.item(k: Look, id: u32) -> Item {
     let c = k.command(id)
     Item { id, name: c.name, key: if c.hold { "Hold ${c.key}" } else { c.key.clone() }, on: c.on, off: c.off || c.away.len() > 0 }
 }
-/// A window up to 760 high: the tools at the edge get lower.
-pub fn Look.low(k: Look) -> bool { k.h <= auto.look.size.LOW }
 /// Milliseconds since the window opened.
 pub fn Look.ms(k: Look) -> u64 { k.now/1000000 }
 

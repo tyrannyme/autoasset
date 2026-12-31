@@ -16,6 +16,7 @@ pub struct Opened<T> {
     fresh: bool = true
     beat: u64 = 0
     waited: u64 = 0
+    filmed: u64 = 0
     drawn: u64 = 0
     queue: Vec<ui.engine.HostEvent> = []     // came in, and waits for the picture before it
     rests: bool = false                      // once round without them: the tool sees where things stand now
@@ -34,13 +35,14 @@ pub fn open<T: Tool>(title: str, w: f32, h: f32, move tool: T, script: Vec<str>)
     if !fonts(mut sh) { return .None }
     let _ = sh.set_min_size(720.0,480.0)
     let scene = ui.Scene.open<Do>(256,w,h)
-    scene.prefer(.Instant)
     scene.eph.pointer_x = -1.0; scene.eph.pointer_y = -1.0        // nobody knows yet where the mouse is
-    let k = Look { w, h }
+    let k = Look { w, h, cuts: off }
     if !off { k.still = auto.desktop.Desktop.still() != 0 }
+    scene.prefer(prefers(k))
     k.commands = commands(tool)
     .Some(Opened<T> { sh: move sh, scene: move scene, app: Both<T> { tool: move tool, look: move k }, off, steps: script.clone() })
 }
+fn prefers(k: Look) -> ui.MotionPref { if k.cuts { .Instant } else if k.still { .Reduced } else { .Full } }
 fn commands<T: Tool>(t: T) -> Vec<Command> {
     let all = t.commands()
     if !has(all,SEARCH) { all.push(Command { id: SEARCH, name: "Search", key: "Ctrl K", also: "Ctrl F", tip: "Every command", icon: auto.look.icon.SEARCH, group: "Help" }) }     // a tool may bring its own, with better words
@@ -59,14 +61,16 @@ fn draw<T: Tool>(a: Both<T>, mut v: ui.View<Do>) {
     let k = a.look
     let st = v.style(ui.Style { bg: .Some(auto.look.color.line()) })
     v.stack("window",ui.Box { h: .Fill, style: st }) { mut v =>
-        let b = a.tool.bar(k); let w = k.w*b.done
+        let b = a.tool.bar(k); let w = k.w*(if k.cuts || b.done <= 0.0 { b.done } else { glide(mut v,k,"done",b.done) })
         v.col("top",ui.Box { h: .Fixed(auto.look.size.BAR) }) { mut v => bar(mut v,k,b) }
         v.col("tool",ui.Box { h: .Fill, pad: ui.Insets { top: auto.look.size.BAR } }) { mut v => a.tool.draw(k,mut v) }
         a.tool.ask(k,mut v)
         if w > 0.0 { at(mut v,"done",0.0,43.0) { mut v => let st = v.style(ui.Style { bg: .Some(auto.look.color.answer()) }); v.rect("it",ui.Box { w: .Fixed(w), h: .Fixed(2.0), style: st }) } }
-        if k.finding { find(mut v,k,a.tool,k.w) }
-        for i in 0..k.menus.len() { let l = k.menus[i]; menu(mut v,k,l,i,a.tool.menu(k,l.menu)) }
-        if k.shown && k.menus.len() == 0 { tip(mut v,k) }
+        for f in k.moves.flights { flying(mut v,f) }
+        let m = k.moves; if k.finding || m.find.is > 0.0 { find(mut v,k,a.tool,k.w) }
+        for i in 0..m.left.len() { menu(mut v,k,"left$i",m.left[i].l,m.left[i].items,m.left[i].g.is,true) }
+        for i in 0..k.menus.len() { let l = k.menus[i]; menu(mut v,k,"at$i",l,a.tool.menu(k,l.menu),if i < m.menus.len() { m.menus[i].g.is } else { 0.0 },false) }
+        if (k.shown && k.menus.len() == 0) || m.tip.is > 0.0 { tip(mut v,k) }
         if k.load is .Some(l) { ghost(mut v,k,l) }
     }
 }
@@ -102,7 +106,7 @@ fn run<T: Tool>(mut a: Both<T>, id: u32) {
     a.look.menus.clear()
     if c.off || c.away.len() > 0 { if c.first.len() > 0 { a.look.tell(c.first,"",0) }; return }
     match id {
-        SEARCH => { a.look.finding = !a.look.finding; a.look.text = ""; a.look.at = 0; a.look.asked = .Some(if a.look.finding { find_field() } else { ui.NO_KEY }) }
+        SEARCH => { a.look.finding = !a.look.finding; if a.look.finding { a.look.text = ""; a.look.at = 0 }; a.look.asked = .Some(if a.look.finding { find_field() } else { ui.NO_KEY }) }
         FULL => a.look.want.push(.Window { what: 6 })
         CLOSE => a.look.want.push(.Window { what: 5 })
         SMALLER => a.look.want.push(.Window { what: 3 })
@@ -192,11 +196,9 @@ fn Opened.under<T: Tool>(o: Opened<T>, x: f32, y: f32) -> Option<(u64,Option<u64
     let i = o.app.look.menus.len()
     while i > 0 {
         i -= 1
-        let .Some(r) = o.scene.rect_of(menu_box(i)) else { continue }
-        if !r.contains(x,y) { continue }
-        let n = rows_of(o.items(i))
+        let n = rows_of(o.items(i))      // the rows first: a menu that still opens is not as high as it will be
         for j in 0..n { if o.scene.rect_of(menu_box(i).child("in").child("lane$j")) is .Some(q) { if q.contains(x,y) { return .Some((i,.Some(j))) } } }
-        return .Some((i,.None))
+        if o.scene.rect_of(menu_box(i)) is .Some(r) { if r.contains(x,y) { return .Some((i,.None)) } }
     }
     .None
 }
@@ -239,7 +241,7 @@ fn Opened.before<T: Tool>(mut o: Opened<T>, ev: ui.engine.HostEvent) -> bool nee
     }
     let left = ui.engine.button_from_mods(ev.mods) is .Left
     if kind == ui.engine.EV_DOWN {
-        let_key(mut o.app)
+        o.app.look.moves.from_x = o.x; o.app.look.moves.from_y = o.y; let_key(mut o.app)
         let rim = o.rim(o.x,o.y); if left && rim != 0 { o.window(rim); return true }
         if left { o.app.look.held = true } else { o.app.look.held_other = true }
         untip(mut o.app.look)
@@ -256,7 +258,7 @@ fn Opened.before<T: Tool>(mut o: Opened<T>, ev: ui.engine.HostEvent) -> bool nee
     if kind == ui.engine.EV_SCROLL { o.app.look.fingers = ui.engine.wheel_phase(ev.mods); o.app.look.rolling = ui.engine.wheel_momentum_phase(ev.mods); untip(mut o.app.look); o.fresh = true }        // what it spoke of moves away
     if kind == ui.engine.EV_FOCUS && !o.off {
         let still = auto.desktop.Desktop.still() != 0
-        if still != o.app.look.still { o.app.look.still = still; o.fresh = true }
+        if still != o.app.look.still { o.app.look.still = still; o.scene.prefer(prefers(o.app.look)); o.fresh = true }
     }
     if kind == ui.engine.EV_BLUR || kind == ui.engine.EV_RESIZE { o.app.look.menus.clear(); untip(mut o.app.look); o.fresh = true }
     if kind == ui.engine.EV_BLUR { o.app.look.held = false; o.app.look.held_other = false; o.app.look.space = false; let_key(mut o.app) }
@@ -280,7 +282,7 @@ fn Opened.before<T: Tool>(mut o: Opened<T>, ev: ui.engine.HostEvent) -> bool nee
     }
     if kind != ui.engine.EV_KEY && kind != ui.engine.EV_TEXT { return false }
     if ev.mods&ui.engine.MOD_REPEAT != 0 && (o.app.look.holding != 0 || o.app.look.space) { return true }
-    let .Some(input) = ev.input(0.0,0.0) else { return false }
+    o.app.look.moves.from_x = -1.0; o.app.look.moves.from_y = -1.0; let .Some(input) = ev.input(0.0,0.0) else { return false }
     let ui.Input.Key { key, mods } = input else { return false }
     o.app.look.mods = mods
     if ev.mods&ui.engine.MOD_REPEAT != 0 && o.app.look.asking != 0 && !o.app.look.is_writing() && (key is .Enter || key is .Space) { return true }     // the key that opened it, still down, isn't an answer
@@ -448,7 +450,8 @@ fn Opened.window<T: Tool>(mut o: Opened<T>, what: u32) needs { ui.WindowHost, au
 // Which edge or corner of the window a spot is on: a number for `window`, or 0.
 fn Opened.rim<T: Tool>(o: Opened<T>, x: f32, y: f32) -> u32 {
     if std.os.macos() || o.off || o.app.look.big { return 0 }
-    let l = x < RIM; let r = x >= o.app.look.w-RIM; let t = y < RIM; let b = y >= o.app.look.h-RIM
+    let l = x < RIM; let r = x >= o.app.look.w-RIM; let t = y < RIM
+    let b = y >= o.app.look.h-(if o.app.look.at_foot && x > 16.0 && x < o.app.look.w-16.0 { 1.0 } else { RIM })
     if t && l { 14 } else if t && r { 15 } else if b && l { 16 } else if b && r { 17 } else if l { 10 } else if r { 11 } else if t { 12 } else if b { 13 } else { 0 }
 }
 const RIM: f32 = 4.0
@@ -506,7 +509,7 @@ pub fn Opened.next<T: Tool>(mut o: Opened<T>) -> bool needs { ui.WindowHost, aut
 }
 /// Draw the window, if anything in it changed.
 pub fn Opened.show<T: Tool>(mut o: Opened<T>) needs { ui.WindowHost, auto.desktop.Desktop } {
-    if o.fresh { o.scene.invalidate(); o.fresh = false }
+    o.glides(); if o.fresh { o.scene.invalidate(); o.fresh = false }
     let kind = o.scene.step_host_with(o.app,mut o.sh,|a, mut v| draw(a,mut v))
     let active = o.scene.wants_frame()
     let px = o.sh.pixel_size(); if px.w > 0 && o.app.look.w > 0.0 { let q = std.f32.round(px.w.to_f32()/o.app.look.w*24.0)/24.0; if q != o.app.look.scale { o.app.look.scale = q; o.fresh = true } }
@@ -516,14 +519,15 @@ pub fn Opened.show<T: Tool>(mut o: Opened<T>) needs { ui.WindowHost, auto.deskto
     }
     let all = std.mem.replace(mut o.later,[])
     for (q,n) in all { let id = match q.clone() { .Top { id, y: _ } => id, .See { id, y: _, h: _ } => id, _ => ui.NO_KEY }; if o.scene.scroll_range_of(id) is .Some(_) { o.app.look.want.push(q.clone()) } else if n < 3 { o.later.push((q.clone(),n+1)) }; o.fresh = true }
-    o.look_at_scrolls(); o.focus_at()
+    o.learns(); o.look_at_scrolls(); o.focus_at()
 }
 /// The tool's own icons, made with icons/icons.py for face 20. Call it once, before the first picture.
-pub fn Opened.icons<T: Tool>(mut o: Opened<T>, font: [u8]) -> bool needs { ui.WindowHost, Fonts } {
-    let spec = Vec.filled(512,0u8); let n = Fonts.font_of(font,20,mut spec)
+/// The instruments are drawn already: `w.icons(auto.look.instrument.FONT,21)`.
+pub fn Opened.icons<T: Tool>(mut o: Opened<T>, font: [u8], face: u64 = 20) -> bool needs { ui.WindowHost, Fonts } {
+    let spec = Vec.filled(512,0u8); let n = Fonts.font_of(font,face.to_i32(),mut spec)
     if n < 1 { return false }
-    if n.to_u64() > spec.len() { return register(mut o.sh,20,font) }
-    register(mut o.sh,20,spec[0..n.to_u64()])
+    if n.to_u64() > spec.len() { return register(mut o.sh,face,font) }
+    register(mut o.sh,face,spec[0..n.to_u64()])
 }
 /// Where the thing `id` stands in the window: `auto.look.id("stage")`.
 pub fn Opened.place<T: Tool>(o: Opened<T>, id: ui.Id) -> Option<ui.Rect> { o.scene.rect_of(id) }
@@ -590,12 +594,21 @@ fn Opened.act<T: Tool>(mut o: Opened<T>, s: str) needs { ui.WindowHost, auto.des
             let left = v[0]-16.0*o.waited.to_f32()
             if left <= 0.0 { o.waited = 0; o.step += 1 } else { o.pass(if left < 16.0 { left.to_u64()+1 } else { 16 }); o.waited += 1 }
         }
+        // from here on things move, as they do for a person. Then `film FOLDER MS` makes a picture for every 60th of a second
+        "motion" => { o.app.look.cuts = false; o.scene.prefer(prefers(o.app.look)); o.step += 1 }
+        "still" => { o.app.look.still = true; o.scene.prefer(prefers(o.app.look)); o.step += 1 }
+        "film" => {
+            let words = rest.split(" ")
+            if o.waited > 0 { let name = "0000${o.filmed}"; if !o.sh.screenshot("${words[0]}/${name[name.len()-5..name.len()]}.png") { o.quit = true }; o.filmed += 1 }
+            if o.waited.to_f32()*16.6667 >= v[1] { o.waited = 0; o.step += 1 } else { o.now_on(16666667); o.waited += 1 }
+        }
         "shot" => { if o.waited < 3 { o.waited += 1; o.fresh = true } else { o.waited = 0; o.step += 1; if !o.sh.screenshot(rest) { o.quit = true } } }
         _ => o.step += 1
     }
     if many { o.step = step }
 }
-fn Opened.pass<T: Tool>(mut o: Opened<T>, ms: u64) needs { ui.WindowHost, auto.desktop.Desktop } { o.app.look.now += ms*1000000; o.host(ui.engine.EV_TICK,0,0,0) }
+fn Opened.pass<T: Tool>(mut o: Opened<T>, ms: u64) needs { ui.WindowHost, auto.desktop.Desktop } { o.now_on(ms*1000000) }
+fn Opened.now_on<T: Tool>(mut o: Opened<T>, ns: u64) needs { ui.WindowHost, auto.desktop.Desktop } { o.app.look.now += ns; o.host(ui.engine.EV_TICK,0,0,0) }
 fn Opened.host<T: Tool>(mut o: Opened<T>, kind: u32, mods: u32, a: i32, b: i32) needs { ui.WindowHost, auto.desktop.Desktop } {
     o.app.look.now += 1000; let ev = ui.engine.HostEvent { kind, mods, a, b, t_ns: o.app.look.now }
     if o.off && kind != ui.engine.EV_TICK && o.step < o.steps.len() && o.steps[o.step].contains(";") { o.queue.push(ev) } else { o.send(ev) }

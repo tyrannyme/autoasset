@@ -62,7 +62,8 @@ pub struct Space {
     h: f32 = 0.0
     scale: f32 = 1.0
     turn: Option<auto.stage.Turn> = .None
-    began: u64 = 0
+    going: auto.look.Goes = auto.look.Goes {}      // how far the turn is
+    wide: f32 = 0.0                      // how wide the picture is, in points: more than the stage while the panel slides in
     picture: ui.ImageId = ui.ImageId.none()
     bytes: Vec<u8> = []
     dots: [u64; 2] = [0,0]               // how many `bytes` is wide and high
@@ -113,7 +114,7 @@ const SIDES: f32 = 18.0
 pub fn Space.aim_at(mut s: Space, b: auto.stage.Bounds, light: auto.stage.Light, keep: bool) {
     s.bounds = b; s.light = light; s.stale = true; s.shade = true; s.turn = .None
     let d = s.cam.eye.minus(s.cam.at); let dir = if keep && d.len() > 0.0 { d.unit() } else { auto.stage.Side.Corner.dir() }
-    if s.w > 0.0 { s.cam = s.fitted(dir) } else { s.cam = auto.stage.Camera { eye: b.middle().plus(dir), at: b.middle() }; s.began = 0; s.fits = true }
+    if s.w > 0.0 { s.cam = s.fitted(dir) } else { s.cam = auto.stage.Camera { eye: b.middle().plus(dir), at: b.middle() }; s.fits = true }
 }
 /// Start from this camera, and leave it as it is.
 pub fn Space.look_from(mut s: Space, c: auto.stage.Camera) { s.cam = c; s.fits = false; s.turn = .None; s.auto_flat = false; s.stale = true }
@@ -127,8 +128,8 @@ fn Space.fitted(s: Space, dir: auto.stage.V3) -> auto.stage.Camera {
     if points.len() == 0 { points = [s.bounds.lo,s.bounds.hi] }
     auto.stage.fit(points,s.bounds,dir,s.w,s.h,s.pads)
 }
-/// Move the camera there, in 220 ms.
-pub fn Space.go(mut s: Space, k: auto.look.Look, c: auto.stage.Camera) { s.began = k.now; s.tall_from = s.tall; s.tall_to = s.tall; s.turn = .Some(auto.stage.Turn { from: s.cam, to: c, start_ms: 0.0 }); s.stale = true }
+/// Move the camera there. From mid-way it goes on without a stop.
+pub fn Space.go(mut s: Space, k: auto.look.Look, c: auto.stage.Camera) { s.going = (if s.turn is .Some(_) { s.going } else { auto.look.Goes {} }).again(k,auto.look.time.GO); s.tall_from = s.tall; s.tall_to = s.tall; s.turn = .Some(auto.stage.Turn { from: s.cam, to: c }); s.stale = true }
 /// Look from a side, as big as fits.
 pub fn Space.side(mut s: Space, k: auto.look.Look, from: auto.stage.Side) { let c = s.fitted(from.dir()); s.go(k,c) }
 /// Look at some of the things, from the same side.
@@ -285,8 +286,11 @@ pub fn Space.edges(s: Space) -> (f32,f32) {
 pub fn Space.stands(mut s: Space, k: auto.look.Look, r: ui.Rect) {
     let w = std.f32.round(r.w); let h = std.f32.round(r.h)
     s.origin = P { x: r.x, y: r.y }
-    if w == s.w && h == s.h && s.scale == k.scale { return }
-    let first = s.w == 0.0; s.w = w; s.h = h; s.scale = k.scale; s.stale = true
+    // while the panel slides in or out, the picture stays as wide as it is without the panel, and is only moved
+    let (now,wide) = k.while_sliding(w); let first = s.w == 0.0; let same = h == s.h && s.scale == k.scale; s.w = now; s.h = h; s.scale = k.scale
+    if wide > 0.0 { if !same || s.wide < now { s.wide = wide; s.stale = true }; s.ring.clear(); return }
+    if same && s.wide == w { return }
+    s.wide = w; s.stale = true
     if first && s.fits && !s.follows { s.cam = s.fitted(s.cam.eye.minus(s.cam.at).unit()) }
 }
 /// Make the picture when something changed. On a slow card it has fewer dots while the hand moves. While nothing changes, a scene's picture gets cleaner over the
@@ -297,18 +301,18 @@ pub fn Space.draw(mut s: Space, mut sh: ui.Window, k: auto.look.Look, at: Option
     if r.w < 8.0 || r.h < 8.0 { return false }
     s.stands(k,r)
     if s.turn is .Some(t) {
-        let ms = ((k.now-s.began)/1000).to_f32()/1000.0; if s.picks { ms = ms*auto.look.time.TURN.to_f32()/auto.look.time.TURN_SCENE.to_f32() }; if k.still { ms = 60000.0 }
-        let (c,done) = t.now(ms); s.cam = c; s.stale = true
-        if s.tall > 0.0 { let q = 1.0-std.num.min<f32>(1.0,ms/auto.look.time.TURN.to_f32()); s.tall = s.tall_to+(s.tall_from-s.tall_to)*q*q*q }
-        s.by_hand = k.now; if done { s.turn = .None; s.by_hand = 0 }
+        let more = s.going.step(k,1.0,auto.look.time.GO); let q = s.going.is; s.cam = t.at(q); s.stale = true
+        if s.tall > 0.0 { s.tall = s.tall_to+(s.tall_from-s.tall_to)*(1.0-q) }
+        s.by_hand = k.now; if !more { s.turn = .None; s.by_hand = 0 }
     }
     let cube = s.cube && s.draw_cube(mut sh)
     let held = s.by_hand > 0 && k.now < s.by_hand+HELD
     if s.few < 1.0 && !held { s.stale = true } // the hand rests: sharp again
     if !s.stale && s.few < 1.0 { return true }
+    if !s.stale && k.panel_moves() { return cube }
     if !s.stale && (s.settled >= auto.stage.SETTLES || s.alive || !s.alone || s.light.crisp <= 0.0) { return cube }
     let few = if held { share(s.took) } else { 1.0f32 }; let to = s.scale*few
-    let pw = std.f32.round(s.w*to); let ph = std.f32.round(s.h*to)
+    let pw = std.f32.round(s.wide*to); let ph = std.f32.round(s.h*to)
     let l = auto.stage.Lens { w: pw, h: ph, dots: to, pads: auto.stage.Pads { top: s.pads.top*to, bottom: s.pads.bottom*to }, ..s.lens() }
     let n = pw.to_u64()*ph.to_u64()*4; if s.bytes.len() != n { s.bytes = Vec.filled(n,0u8) }; s.dots = [pw.to_u64(),ph.to_u64()]
     let ow: u32 = 0; let oh: u32 = 0
@@ -340,9 +344,20 @@ pub fn Space.is_moving(s: Space) -> bool { s.turn is .Some(_) }
 /// The stage itself, as big as what it stands in. Everything over it comes after it.
 pub fn stage(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, id: u32, s: Space) {
     let st = v.style(ui.Style { bg: .Some(auto.look.color.work()) })
-    v.stack(key,ui.Box { h: .Fill, style: st }) { mut v => if !s.picture.is_none() { v.image("picture",ui.Size { w: s.w, h: s.h },s.picture) } }
+    v.stack(key,ui.Box { h: .Fill, style: st }) { mut v =>
+        if !s.picture.is_none() {
+            let there = v.style(ui.Style { opacity: k.lands(spot(v.scope_id())) })
+            v.col("slid",ui.Box { w: .Fixed(s.w), h: .Fixed(s.h), align: .Center }) { mut v => v.image_styled("picture",ui.Size { w: std.num.max<f32>(s.wide,s.w), h: s.h },s.picture,there) }
+        }
+        let tall = std.num.max<f32>(8.0,s.h-s.pads.top-s.pads.bottom); let z = tall*ROOM/auto.stage.FIT
+        v.col("spot at",ui.Box { w: .Fixed(s.w), h: .Hug, align: .Center, pad: ui.Insets { top: s.pads.top } }) { mut v => v.row("mid",ui.Box { w: .Fixed(z), h: .Fixed(tall), align: .Center }) { mut v => v.spacer("spot",.Fixed(z),.Fixed(z)) } }
+    }
     auto.look.touched(mut v,k,id)
 }
+/// Where the work stands on a stage, for `k.fly`. A small picture lands right on it when it is square, from the same side, and
+/// made with `ROOM` as the margin of `auto.stage.fit`. `stage` is the stage's own id.
+pub fn spot(stage: ui.Id) -> ui.Id { stage.child("spot at").child("mid").child("spot") }
+pub const ROOM: f32 = 1.26
 /// The frame of the shot looked through: what lies outside it is a little darker. It comes right after the stage.
 pub fn frame(mut v: ui.View<auto.look.Do>, key: str, s: Space) {
     if s.shot <= 0.0 { return }

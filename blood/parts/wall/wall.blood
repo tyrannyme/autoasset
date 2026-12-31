@@ -148,6 +148,12 @@ fn Sight.hear(s: Sight, k: auto.look.Look, me: ui.Id, id: u32, e: ui.InputEvent)
     let it = me.child("t$n"); if k.over == it { return if s.tick == on_tick(x,y) { .Pass } else { .Send(auto.look.Do.Touch { id, touch: t }) } }
     .Send(auto.look.Do.Base { act: .Over { id: it, tip, side: .Below, at: ui.Rect.new(t.left+t.x-x,t.top+t.y-y,s.z,s.z) } })
 }
+/// Where a picture hangs, for `k.fly`. `me` is the wall's own id.
+pub fn Wall.spot(s: Wall, me: ui.Id, n: u64) -> ui.Id {
+    let c = cols(s.size,s.room())
+    for g in 0..s.groups.len() { for i in 0..s.groups[g].tiles.len() { if s.groups[g].tiles[i].n == n { return me.child("list").child("r${g}_${i/c}").child("t$n").child("p").child("i") } } }
+    ui.NO_KEY
+}
 // The top of a picture, from the top of the wall.
 fn Wall.top_of(s: Wall, n: u64) -> Option<f32> {
     let c = cols(s.size,s.room()); let z = cell(s.size,s.room()); let top: f32 = 0.0
@@ -284,7 +290,7 @@ fn tile(mut v: ui.View<auto.look.Do>, k: auto.look.Look, s: Wall, t: Tile, over:
         if on || over || s.last == .Some(t.n) { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,0.0,W,H), fill: ui.Color.clear(), border_w: wide, border_color: edge }) }
         let (name,more) = auto.look.two(mut v,t.name,auto.look.type.CAPTION,W-14.0); let up = if more.len() > 0 { auto.look.type.CAPTION.line } else { 0.0 }
         let tall = if up > 0.0 { std.num.min<f32>(H*0.8,H*0.96-20.0-up) } else { H*0.8 }     // a name in two lines takes its room from the picture
-        if !t.picture.is_none() { let side = std.num.min<f32>(W*0.84,tall); auto.look.at(mut v,"p",W*0.08+(W*0.84-side)*0.5,H*0.04+(tall-side)*0.5) { mut v => v.image("i",ui.Size { w: side, h: side },t.picture) } }
+        if !t.picture.is_none() { let side = std.num.min<f32>(W*0.84,tall); auto.look.at(mut v,"p",W*0.08+(W*0.84-side)*0.5,H*0.04+(tall-side)*0.5) { mut v => let there = v.style(ui.Style { opacity: k.lands(v.scope_id().child("i")) }); v.image_styled("i",ui.Size { w: side, h: side },t.picture,there) } }
         if t.picture.is_none() && t.words.len() > 0 {
             let small = auto.look.type.SMALL; let z: f32 = if W < 120.0 { 20.0 } else { 26.0 }; let room = W-20.0; let signed = t.sign.ink != 0; let top = if signed { z+6.0 } else { 0.0 }
             let most = std.num.max<u64>(1,((tall-top)/small.line).to_u64()); let n = std.num.min<u64>(most,auto.look.breaks(mut v,t.words,small,room).len()); let y = std.f32.round(H*0.04+tall*0.5-(top+n.to_f32()*small.line)*0.5)

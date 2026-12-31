@@ -32,13 +32,20 @@ test "packs without a picture hang behind the others, on the whole wall and in a
     t.hang(); assert t.wall.order() == [PACK+1,PACK] && t.shown_packs == 2
     t.packs[0].name = "Meadow 0"; t.words = "meadow"; t.matching = ["a","b"]; t.hang(); assert t.wall.order() == [PACK+1,PACK]
 }
+fn k_home(t: Auto) -> bool { for c in all_commands(t) { if c.id == HOME { return c.on } }; false }
+test "every command of an open sound and of an open model has its menu and its own key" {
+    let t = sample(); t.open = .Some(Opened { thing: t.things[0].clone(), shown: .Sound }); t.hears(1.0,[0u8,255]); assert std.text.join(auto.look.faults(t)," ") == ""
+    t.quiet(); t.open = .Some(Opened { thing: t.things[0].clone(), shown: .Model }); assert std.text.join(auto.look.faults(t)," ") == ""
+}
 test "the way back says where it leads, and goes there" {
     let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }
     assert t.leads() == ""
     t.words = "tree"; t.open_pack(mut k,"a"); assert t.leads() == "tree" && t.words == ""
     t.open = .Some(Opened { thing: Asset { id: "1", name: "Barrel", kind: .Model, pack: "a", of: "Harbor" } }); assert t.leads() == "Harbor"; t.out(mut k); assert !t.is_open() && t.pack == "a"
     t.words = "crate"; t.wall.chosen = [0]; t.out(mut k); assert t.pack == "" && t.words == "tree"
-    t.words = ""; t.open_pack(mut k,"b"); assert t.leads() == "Library"; t.out(mut k); assert t.at_rest() && t.leads() == ""
+    t.words = ""; t.open_pack(mut k,"b"); assert t.leads() == "" && !k_home(t); t.run(mut k,HOME); assert t.at_rest() && k_home(t)
+    // from a thing in a pack it goes all the way, whatever was typed there
+    t.open_pack(mut k,"b"); t.words = "crate"; t.open = .Some(Opened { thing: Asset { id: "1", name: "Barrel", kind: .Model, pack: "b", of: "Meadow" } }); t.run(mut k,HOME); assert t.at_rest() && !t.is_open()
 }
 test "the arrow keys begin at the first result of a new search" {
     let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; t.hang()

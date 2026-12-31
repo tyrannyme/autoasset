@@ -1,0 +1,375 @@
+// Time, the way a tape runs: the needle stands still in the middle and time slides under it. Left is past, right
+// comes next. One part for a film, a song and a clip. The tool keeps what is in time and changes it; this shows it,
+// and says what the hand did.
+namespace auto.time
+
+/// How time is counted: minutes and seconds, frames, or bars of so many seconds and so many beats.
+@derive(Copy) pub enum Count { Clock, Frames, Bars { long: f64, beats: u32 } }
+/// What the strip in the middle shows: the main thing.
+@derive(Copy, Eq) pub enum Lead { Nothing, Pictures, Notes, Wave, Stands }
+/// A named stretch: a shot, a verse, "In the air". Moments with a name are parts too, each up to the next.
+pub struct Part { pub name: str, pub from: f64, pub to: f64 }
+pub struct Layer { pub name: str, pub off: bool = false }
+/// Something that lasts: words on the picture, rain, a voice. `id` is the tool's own number for it.
+pub struct Thing {
+    pub id: u64
+    pub layer: u64 = 0
+    pub from: f64
+    pub to: f64
+    pub name: str
+    pub tint: Option<ui.Color> = .None   // a colour of its own, mixed into the ground
+    pub wave: Option<u64> = .None        // which of `waves` is drawn in it
+    pub into: f64 = 0.0                  // where in that sound it begins
+    pub least: f64 = 0.0                 // its edges can't go before this,
+    pub most: f64 = 1.0e9                // or after this: there is no more in the file
+    pub held: bool = false               // can't be dragged
+}
+/// Someone's words about a moment, or about a stretch when `to` is after `at`.
+pub struct Remark { pub at: f64, pub to: f64 = 0.0, pub words: str }
+/// `high` goes from 0 to 1.
+@derive(Copy) pub struct Note { pub at: f64, pub long: f64, pub high: f32, pub strong: bool = false }
+/// A pose on the clip's floor. `wide` is its width for a height of 1.
+@derive(Copy) pub struct Stand { pub at: f64, pub picture: ui.ImageId, pub wide: f32 = 1.0, pub high: f32 = 1.0 }
+struct Shot { frame: u64, picture: ui.ImageId, seen: u64 }
+
+/// What is under the mouse, or in the hand.
+@derive(Copy, Eq) pub enum What { Nothing, Foot, Slide, Thing { id: u64 }, Start { id: u64 }, End { id: u64 }, Part { n: u64 }, Layer { n: u64 }, Remark { n: u64 }, Stretch }
+@derive(Copy, Eq) pub enum Stage { Begins, Goes, Done, Back }
+/// What the hand did that the tool may care about.
+pub enum Heard {
+    Nothing
+    /// `now` is another time.
+    Went
+    /// `chosen` is another thing, or none.
+    Chosen
+    /// A double click on it.
+    Open { id: u64 }
+    /// A click on a remark's number. `now` is there already.
+    Remark { n: u64 }
+    /// `stretch` is another one.
+    Stretch
+    /// The right button: on what, at which time. The spot is in the window, for `k.open_at`.
+    Menu { on: What, at: f64, left: f32, top: f32 }
+    /// Something is dragged. `at` is where its start goes, or the edge that is held, on a whole frame. For a layer
+    /// `layer` is its new place. Change what you keep, or hand it to `apply`. `.Back` puts all back as it was.
+    Drag { what: What, at: f64, layer: u64, stage: Stage }
+}
+@derive(Copy) struct Press { what: What, x: f32, y: f32, now: f64, up: f32, grab: f64, moved: bool = false, twice: bool = false }
+
+/// Time and all it remembers. Fill it, call `changed`, then `tick` once each time round, and draw it.
+pub struct Time {
+    pub long: f64 = 1.0                  // seconds
+    pub frame: f64 = 0.041666666666666664   // how long one is
+    pub now: f64 = 0.0
+    pub count: Count = .Clock
+    pub total: str = ""                  // beside the button, when the length alone doesn't say it: "32 bars"
+    pub lead: Lead = .Nothing
+    pub shape: f32 = 1.7777778          // of the small pictures
+    pub parts: Vec<Part> = []
+    pub layers: Vec<Layer> = []
+    pub things: Vec<Thing> = []
+    pub remarks: Vec<Remark> = []
+    pub marks: Vec<f64> = []             // moments without a name: where the camera has a key. Small marks under the ruler
+    pub notes: Vec<Note> = []            // in order
+    pub stands: Vec<Stand> = []
+    pub waves: Vec<Wave> = []
+    pub wave: u64 = 0                    // which of them is the main thing
+    pub usual: f64 = 0.0                 // how much time a window shows at first. 0: what suits the length
+    pub packs: bool = true               // layers that never meet share a row. false: a row for each
+    pub foot: f32 = 48.0                 // how high the row with the button is. 60 where your answers stand in it, on top of this part
+    pub all: bool = false                // all layers, each with its name
+    pub cuts_move: bool = false          // the line before a part can be dragged
+    pub sorts: bool = false              // a layer can be dragged to another place by its name
+    pub loops: bool = false
+    pub playing: bool = false
+    pub runs: bool = true                // it moves `now` itself while playing. false: the tool does
+    pub chosen: Option<u64> = .None
+    pub stretch: Option<(f64,f64)> = .None
+    pub visitor: Option<Thing> = .None   // what is about to be dropped here, drawn as a guest
+    near: f64 = 0.0                      // how much time shows, once someone chose
+    w: f32 = 0.0
+    up: f32 = 0.0                        // how far the rows are scrolled
+    rows: Vec<Vec<u64>> = []
+    cuts: Vec<f64> = []
+    longest: f64 = 0.0                   // of all notes
+    shots: Vec<Shot> = []
+    turn: u64 = 0
+    over: What = .Nothing
+    press: Option<Press> = .None
+    was: Vec<Thing> = []                 // before the drag
+    were: Vec<Part> = []
+    caught: Option<(f64,str)> = .None    // what the edge in the hand holds on to
+    trail: Vec<(u64,f64)> = []           // where time was in the last moments, to know how fast it was let go
+    roll: f64 = 0.0                      // seconds a second, after a flick
+    way: u32 = 0                         // what two fingers do: 0 nobody knows yet, 1 move, 2 zoom
+    way_at: u64 = 0
+    gone: f32 = 0.0
+    risen: f32 = 0.0
+    spot: f32 = 0.0                      // the mouse
+    grown: f32 = 0.0                     // the strip of the whole under the mouse, 0 to 1
+    grows: auto.look.Goes = auto.look.Goes {}
+    moves: bool = false
+    beat: u64 = 0
+}
+const TOP: f32 = 40.0            // names and the ruler
+const LEAD: f32 = 50.0
+const GRIP: f32 = 6.0            // so near is on an edge
+
+fn clamp(x: f64, lo: f64, hi: f64) -> f64 { if x < lo { lo } else if x > hi { hi } else { x } }
+fn close(a: f64, b: f64) -> bool { std.f64.abs(a-b) < 1.0e-6 }
+fn Time.wide(s: Time) -> f32 { if s.w > 0.0 { s.w } else { 960.0 } }
+/// How much time the window shows.
+pub fn Time.span(s: Time) -> f64 {
+    if s.near > 0.0 { return s.near }
+    let u = if s.usual > 0.0 { s.usual } else { std.f64.min(s.long*0.625,match s.count { .Clock => 15.0, .Frames => 30.0*s.frame, .Bars { long, beats: _ } => 8.0*long }) }
+    u*clamp(s.wide().to_f64()/900.0,0.5,1.6)
+}
+fn Time.per(s: Time) -> f64 { s.wide().to_f64()/s.span() }
+fn Time.middle(s: Time) -> f64 { std.f64.round(s.wide().to_f64()*0.5) }
+/// The time under a spot, from the tape's left edge.
+pub fn Time.at(s: Time, x: f32) -> f64 { s.now+(x.to_f64()-s.middle())/s.per() }
+fn Time.x(s: Time, t: f64) -> f32 { (s.middle()+(t-s.now)*s.per()).to_f32() }
+fn Time.end(s: Time) -> f64 { std.f64.max(0.0,s.long-0.001) }
+/// Which frame the needle is on, from 0.
+pub fn Time.frame_now(s: Time) -> u64 { std.f64.floor(std.f64.max(0.0,s.now)/s.frame+1.0e-6).to_u64() }
+pub fn Time.go(mut s: Time, t: f64) { s.now = clamp(t,0.0,s.end()) }
+/// Closer below 1, further away above it. The needle stays on its moment.
+pub fn Time.zoom(mut s: Time, k: f64) {
+    let hi = s.long*2.1; let lo = std.f64.min(hi,0.6*match s.count { .Bars { long, beats: _ } => 2.0*long, _ => 8.0*s.frame })
+    s.near = clamp(s.span()*k,lo,hi)
+}
+/// Frames back or on. In a song, beats. A clip that ends between two frames is stepped to its true end, and back from there.
+pub fn Time.step(mut s: Time, n: f64) {
+    let g = s.grain(); let at = std.f64.floor(s.now/g+1.0e-3); let over = s.long-std.f64.floor(s.long/g+1.0e-3)*g
+    if n < 0.0 && s.now >= s.end()-1.0e-6 && over > 0.002 { at += 1.0 }; s.go((at+n)*g)
+}
+fn Time.grain(s: Time) -> f64 { match s.count { .Bars { long, beats } => long/beats.to_f64(), _ => s.frame } }
+/// To the start of the part, or the mark, before or after. Without them, to the start or the end.
+pub fn Time.part(mut s: Time, on: bool) {
+    let to: f64 = if on { s.end() } else { 0.0 }
+    let l: Vec<f64> = s.marks.clone(); for p in s.parts { l.push(p.from) }
+    for t in l { if on { if t > s.now+1.0e-6 { to = std.f64.min(to,t) } } else if t < s.now-(if s.playing { 0.4 } else { 1.0e-3 }) { to = std.f64.max(to,t) } }
+    s.go(to)
+}
+
+// ---- how it is written
+fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+/// 0:48, 1:02:05, and with digits 0:01.4
+pub fn clock(t: f64, digits: u32 = 0) -> str {
+    let many: u64 = if digits == 0 { 1 } else if digits == 1 { 10 } else { 100 }
+    let n = std.f64.floor(std.f64.max(0.0,t)*many.to_f64()+1.0e-4).to_u64(); let q = n/many; let h = q/3600; let m = q/60%60; let c = q%60; let r = n%many
+    let more = if digits == 0 { "" } else if digits == 1 { ".$r" } else { ".${two(r)}" }
+    if h > 0 { "$h:${two(m)}:${two(c)}$more" } else { "$m:${two(c)}$more" }
+}
+fn Time.digits(s: Time) -> u32 { if s.frame*s.per() >= 12.0 { 2 } else if s.steps().0 < 1.0 || s.long < 10.0 { 1 } else { 0 } }
+/// A moment in words: 0:11, Bar 14, Frame 19.
+pub fn Time.said(s: Time, t: f64) -> str {
+    match s.count { .Clock => clock(t,s.digits()), .Frames => "Frame ${std.f64.floor(std.f64.max(0.0,t)/s.frame+1.0e-4).to_u64()}", .Bars { long, beats: _ } => "Bar ${std.f64.floor(std.f64.max(0.0,t)/long+1.0e-4).to_u64()+1}" }
+}
+/// How long something lasts, in words: 2.4 s, 16 frames, 4 bars.
+pub fn Time.lasts(s: Time, t: f64) -> str {
+    match s.count {
+        .Clock => if t >= 60.0 { clock(t,if close(t,std.f64.round(t)) { 0 } else { 1 }) } else { "${tenth(t)} s" }
+        .Frames => { let n = std.f64.round(t/s.frame).to_u64(); if n == 1 { "1 frame" } else { "$n frames" } }
+        .Bars { long, beats: _ } => { let n = tenth(t/long); if n == "1" { "1 bar" } else { "$n bars" } }
+    }
+}
+fn tenth(t: f64) -> str { let n = std.f64.round(t*10.0).to_u64(); if n%10 == 0 { "${n/10}" } else { "${n/10}.${n%10}" } }
+fn Time.whole(s: Time) -> str { if s.total.len() > 0 { return s.total.clone() }; match s.count { .Clock => clock(s.long,if s.long < 10.0 && !close(s.long,std.f64.round(s.long)) { 1 } else { 0 }), _ => s.lasts(s.long) } }
+fn Time.label(s: Time, t: f64) -> str { match s.count { .Clock => clock(t,if s.steps().0 < 1.0 && !close(t,std.f64.round(t)) { 1 } else { 0 }), .Frames => "${std.f64.round(t/s.frame).to_u64()}", .Bars { long, beats: _ } => "${std.f64.round(t/long).to_u64()+1}" } }
+// The ruler: a line with a number at every one of these, and small lines between.
+fn Time.steps(s: Time) -> (f64,f64) {
+    let p = s.per(); let f = s.frame
+    let l: Vec<(f64,f64)> = match s.count {
+        .Clock => [(0.1f64,f),(0.2,0.1),(0.5,0.1),(1.0,0.2),(2.0,1.0),(5.0,1.0),(10.0,2.0),(20.0,5.0),(60.0,10.0),(120.0,30.0),(300.0,60.0),(600.0,120.0),(1800.0,300.0),(3600.0,600.0)]
+        .Frames => [(f,f),(f*2.0,f),(f*4.0,f),(f*8.0,f*2.0),(f*12.0,f*4.0),(f*24.0,f*6.0),(f*48.0,f*12.0),(f*120.0,f*24.0),(f*240.0,f*48.0),(f*480.0,f*120.0),(f*1200.0,f*240.0),(f*2400.0,f*480.0),(f*4800.0,f*1200.0)]
+        .Bars { long, beats } => { let b = long/beats.to_f64(); [(long,b),(long*2.0,b),(long*4.0,long),(long*8.0,long),(long*16.0,long*4.0),(long*32.0,long*8.0),(long*64.0,long*16.0),(long*128.0,long*32.0),(long*512.0,long*128.0)] }
+    }
+    for q in l { if q.0*p >= 46.0 { return q } }
+    l[l.len()-1]
+}
+
+// ---- how loud a sound is, for any length and at any distance
+/// Peaks from 0 to 255, `rate` of them a second. `more` adds to it while the sound is still being read.
+pub struct Wave { pub rate: f64 = 100.0, levels: Vec<Vec<u8>> = [] }
+pub fn Wave.more(mut w: Wave, peaks: [u8]) {
+    if w.levels.len() == 0 { w.levels.push([]) }
+    for p in peaks { w.levels[0].push(p) }
+    let i: u64 = 0
+    while w.levels[i].len() >= 4 {
+        if w.levels.len() == i+1 { w.levels.push([]) }
+        while (w.levels[i+1].len()+1)*4 <= w.levels[i].len() { let k = w.levels[i+1].len()*4; let m = 0u8; for j in k..k+4 { m = std.num.max<u8>(m,w.levels[i][j]) }; w.levels[i+1].push(m) }
+        i += 1
+    }
+}
+/// The loudest between two moments, 0 to 1. Nothing where it hasn't been read yet.
+pub fn Wave.high(w: Wave, a: f64, b: f64) -> f32 {
+    if w.levels.len() == 0 || b <= 0.0 { return 0.0 }
+    let from = std.f64.max(0.0,a)*w.rate; let to = b*w.rate; let i: u64 = 0; let each = 1.0f64
+    while (to-from)/each > 8.0 && i+1 < w.levels.len() { i += 1; each *= 4.0 }
+    let m = 0u8; let k = std.f64.floor(from/each).to_u64(); let end = std.num.max<u64>(k+1,std.f64.ceil(to/each).to_u64())
+    while k < end && k < w.levels[i].len() { m = std.num.max<u8>(m,w.levels[i][k]); k += 1 }
+    m.to_f32()/255.0
+}
+
+// ---- after the tool changed something
+/// Call it after parts, layers, things or notes changed.
+pub fn Time.changed(mut s: Time) {
+    let c: Vec<f64> = [0.0,s.long]; for p in s.parts { for t in [p.from,p.to] { if t > 0.0 && t < s.long { c.push(t) } } }
+    c.sort_by({ a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }); s.cuts.clear()
+    for t in c { if s.cuts.len() == 0 || !close(s.cuts[s.cuts.len()-1],t) { s.cuts.push(t) } }
+    s.longest = 0.0; for n in s.notes { s.longest = std.f64.max(s.longest,n.long) }
+    s.now = clamp(s.now,0.0,s.end())
+    if s.chosen is .Some(id) { if s.thing(id) is .None { s.chosen = .None } }
+    // what is dragged stays in its row until it is let go
+    if s.held() { let n: u64 = 0; for r in s.rows { n += r.len() }; if n == s.things.len() { return } }
+    s.rows.clear()
+    if s.all || !s.packs {
+        for l in 0..s.layers.len() { let r: Vec<u64> = []; for i in 0..s.things.len() { if s.things[i].layer == l { r.push(i) } }; if s.all || r.len() > 0 { s.rows.push(move r) } }
+        return
+    }
+    // things that never meet share a row, the long ones first, so no row stands empty
+    let order: Vec<u64> = []; for i in 0..s.things.len() { order.push(i) }
+    order.sort_by({ a, b => let x = s.things[a].to-s.things[a].from; let y = s.things[b].to-s.things[b].from; if x > y+1.0e-9 { .Less } else if y > x+1.0e-9 { .Greater } else if a < b { .Less } else { .Greater } })
+    for i in order {
+        let q = s.things[i]; let at: Option<u64> = .None
+        for r in 0..s.rows.len() { let free = true; for o in s.rows[r] { if s.things[o].from < q.to-1.0e-6 && s.things[o].to > q.from+1.0e-6 { free = false; break } }; if free { at = .Some(r); break } }
+        if at is .Some(r) { s.rows[r].push(i) } else { s.rows.push([i]) }
+    }
+}
+/// Where it is in `things`.
+pub fn Time.thing(s: Time, id: u64) -> Option<u64> { s.things.find_index { x => x.id == id } }
+/// Something is dragged now, or time itself.
+pub fn Time.held(s: Time) -> bool { if s.press is .Some(p) { p.moved } else { false } }
+
+// ---- how high it is
+fn Time.lead_tall(s: Time) -> f32 { match s.lead { .Nothing => 0.0, .Stands => LEAD+14.0, _ => LEAD } }
+fn Time.rows_top(s: Time) -> f32 { TOP+s.lead_tall()+4.0 }
+fn Time.row(s: Time) -> f32 { if s.all { 24.0 } else { 20.0 } }
+fn Time.rows_tall(s: Time) -> f32 { s.rows.len().to_f32()*s.row() }
+/// How high it stands in the window. Never more than half of it: many rows scroll.
+pub fn Time.tall(s: Time, k: auto.look.Look) -> f32 {
+    let rest = 1.0+s.rows_top()+4.0+s.foot; let most = std.num.max<f32>(rest+2.0*s.row(),std.f32.floor((k.h-auto.look.size.BAR)*0.5)+1.0)
+    std.num.min<f32>(rest+s.rows_tall(),most)
+}
+fn Time.most_up(s: Time, k: auto.look.Look) -> f32 { std.num.max<f32>(0.0,s.rows_tall()-(s.tall(k)-1.0-s.rows_top()-4.0-s.foot)) }
+
+// ---- the small pictures
+const AHEAD: f64 = 1.0
+fn Time.last(s: Time) -> u64 { let n = std.f64.ceil(s.long/s.frame-1.0e-6).to_u64(); if n > 0 { n-1 } else { 0 } }
+// How far apart in time the pictures are taken: always half, a quarter, and so on, so that a look from closer finds most of them.
+fn Time.apart(s: Time) -> f64 { std.f64.pow(2.0,std.f64.floor(std.f64.log2((LEAD*s.shape).to_f64()/s.per()*0.5))) }
+struct Tile { x: f64, wide: f64, frame: u64 }
+// The pictures between two times. Each stretch between two cuts begins with its own first one.
+fn Time.tiles(s: Time, a: f64, b: f64) -> Vec<Tile> {
+    let out: Vec<Tile> = []; let p = s.per(); let wide = (LEAD*s.shape).to_f64(); let g = s.apart(); let each = wide/p
+    for i in 0..(if s.cuts.len() > 1 { s.cuts.len()-1 } else { 0 }) {
+        let from = s.cuts[i]; let to = s.cuts[i+1]; if to <= a || from >= b { continue }
+        let n = std.f64.floor(std.f64.max(0.0,a-from)/each).to_u64()
+        while true {
+            let t = from+n.to_f64()*each; if t >= to || t >= b { break }
+            let want = std.f64.max(from,std.f64.min(std.f64.round((t+g*0.5)/g)*g,to-g)); out.push(Tile { x: t, wide: std.f64.min(each,to-t), frame: std.num.min<u64>(s.last(),std.f64.round(want/s.frame).to_u64()) }); n += 1
+        }
+    }
+    out
+}
+fn Time.shot(s: Time, f: u64) -> Option<u64> { s.shots.find_index { x => x.frame == f } }
+/// The frames it would like small pictures of, LEAD high: those in sight first, from the needle outwards, then the
+/// next window's. Ask again each time round: what isn't asked for any more needn't be made.
+pub fn Time.wants(mut s: Time, most: u64 = 8) -> Vec<u64> {
+    let out: Vec<u64> = []; if !(s.lead is .Pictures) { return out }
+    let half = s.span()*0.5; s.turn += 1
+    for (a,b) in [(s.now-half,s.now+half),(s.now+half,s.now+half*3.0)] {
+        let l = s.tiles(a,b); let mid = s.now; l.sort_by({ q, r => let x = std.f64.abs(q.x+q.wide*0.5-mid); let y = std.f64.abs(r.x+r.wide*0.5-mid); if x < y { .Less } else if x > y { .Greater } else { .Equal } })
+        for q in l { if s.shot(q.frame) is .Some(i) { s.shots[i].seen = s.turn } else if out.len() < most && !out.contains(q.frame) { out.push(q.frame) } }
+    }
+    out
+}
+/// Here is one of them.
+pub fn Time.give(mut s: Time, frame: u64, picture: ui.ImageId) { if s.shot(frame) is .Some(i) { s.shots[i].picture = picture } else { s.shots.push(Shot { frame, picture, seen: s.turn }) } }
+/// Give back the pictures that were out of sight the longest, so that no more than `most` are kept.
+pub fn Time.spare(mut s: Time, most: u64 = 240) -> Vec<ui.ImageId> {
+    let out: Vec<ui.ImageId> = []; if s.shots.len() <= most { return out }
+    s.shots.sort_by({ a, b => if a.seen > b.seen { .Less } else if a.seen < b.seen { .Greater } else { .Equal } })
+    for i in most..s.shots.len() { out.push(s.shots[i].picture) }; s.shots = s.shots.slice(0,most); out
+}
+/// The film looks different now: all of them go.
+pub fn Time.forget(mut s: Time) -> Vec<ui.ImageId> { let out: Vec<ui.ImageId> = []; for q in s.shots { out.push(q.picture) }; s.shots.clear(); out }
+// The picture for a frame, or the nearest there is, no more than `far` away.
+fn Time.shown(s: Time, f: u64, far: u64) -> Option<ui.ImageId> {
+    let best: Option<ui.ImageId> = .None; let least = far+1
+    for q in s.shots { let d = if q.frame > f { q.frame-f } else { f-q.frame }; if d < least { least = d; best = .Some(q.picture); if d == 0 { break } } }
+    best
+}
+
+// ---- each time round
+/// Call it once each time round, with how wide it stands. It rolls on after a flick and plays. True when it wants to be drawn.
+pub fn Time.tick(mut s: Time, mut k: auto.look.Look, w: f32) -> bool {
+    let news = w != s.w; s.w = w; let dt = if s.moves && k.now > s.beat { std.f64.min((k.now-s.beat).to_f64()/1.0e9,0.1) } else { 0.0 }; s.beat = k.now
+    let was = s.now; let busy = false; let hand = s.press is .Some(_)
+    let goal: f32 = if s.over is .Foot || s.over is .Slide || (if s.press is .Some(p) { p.what is .Slide } else { false }) { 1.0 } else { 0.0 }
+    if s.grows.step(k,goal,auto.look.time.QUICK) { busy = true }; if s.grows.is != s.grown { s.grown = s.grows.is; news = true }
+    if s.roll != 0.0 && !hand {
+        s.go(s.now+s.roll*dt); s.roll *= std.f64.exp(-(dt/0.35)); busy = true
+        if std.f64.abs(s.roll*s.per()) < 14.0 || s.now <= 0.0 || s.now >= s.end() { s.roll = 0.0 }
+    } else if s.playing && s.runs && !hand {
+        busy = true; s.now += dt
+        if s.now >= s.long { if s.loops { s.now = s.now%s.long } else { s.now = s.end(); s.playing = false; busy = false; news = true } }
+    }
+    if s.pull(dt) { busy = true }
+    s.moves = busy; if busy { k.again(0) }
+    news || s.now != was
+}
+/// The button: it plays from the start when it stands at the end.
+pub fn Time.play(mut s: Time) { s.playing = !s.playing; s.roll = 0.0; if s.playing && s.now >= s.end()-0.01 { s.now = 0.0 } }
+// The end meets the start while it plays round and round: how far each round in sight is moved.
+fn Time.rounds(s: Time) -> Vec<f64> {
+    if !s.loops || !s.playing { return [0.0] }
+    let out: Vec<f64> = []; let half = s.span()*0.5; let r = std.f64.floor((s.now-half)/s.long)
+    while r*s.long < s.now+half { out.push(r*s.long); r += 1.0 }
+    out
+}
+
+// ---- what every tool can do with time, as commands. `first` is the number of the first of them
+pub const PLAY: u32 = 0; pub const BACK: u32 = 1; pub const ON: u32 = 2; pub const BEFORE: u32 = 3; pub const AFTER: u32 = 4; pub const START: u32 = 5; pub const END: u32 = 6
+pub const CLOSER: u32 = 7; pub const FURTHER: u32 = 8; pub const WHOLE: u32 = 9; pub const REPEAT: u32 = 10; pub const LAYERS: u32 = 11
+pub const MANY: u32 = 12         // so many numbers it takes
+/// `again` is what going round is called here: Repeat, or Loop in music.
+pub fn Time.commands(s: Time, first: u32, again: str = "Repeat") -> Vec<auto.look.Command> {
+    let beat = s.count is .Bars { long: _, beats: _ }; let named = s.parts.len()+s.marks.len() > 0; let part = if s.parts.len() > 0 || !named { "part" } else { "mark" }
+    let l: Vec<auto.look.Command> = [
+        auto.look.Command { id: first+PLAY, name: if s.playing { "Pause" } else { "Play" }, key: "Space", icon: if s.playing { auto.look.icon.PAUSE } else { auto.look.icon.PLAY }, group: "Time" }
+        auto.look.Command { id: first+BACK, name: if beat { "One beat back" } else { "One frame back" }, key: "←", icon: auto.look.icon.LEFT, group: "Time" }
+        auto.look.Command { id: first+ON, name: if beat { "One beat on" } else { "One frame on" }, key: "→", icon: auto.look.icon.RIGHT, group: "Time" }
+        auto.look.Command { id: first+BEFORE, name: if part == "part" { "Part before" } else { "Mark before" }, key: "↑", icon: auto.look.icon.UP, group: "Time", off: !named }
+        auto.look.Command { id: first+AFTER, name: "Next $part", key: "↓", icon: auto.look.icon.DOWN, group: "Time", off: !named }
+        auto.look.Command { id: first+START, name: "To the start", key: "Home", group: "Time" }
+        auto.look.Command { id: first+END, name: "To the end", key: "End", group: "Time" }
+        auto.look.Command { id: first+CLOSER, name: "Closer", key: "+", also: "=", icon: auto.look.icon.CLOSER, group: "Time" }
+        auto.look.Command { id: first+FURTHER, name: "Further away", key: "-", icon: auto.look.icon.FURTHER, group: "Time" }
+        auto.look.Command { id: first+WHOLE, name: "See all of it", key: "0", group: "Time" }
+        auto.look.Command { id: first+REPEAT, name: again.clone(), icon: auto.look.icon.TURN, group: "Time", on: s.loops }
+    ]
+    if s.layers.len() > 0 { l.push(auto.look.Command { id: first+LAYERS, name: "All layers", icon: auto.look.icon.ALL, group: "Time", on: s.all }) }
+    move l
+}
+/// Carries out one of them. False when `id` isn't one.
+pub fn Time.run(mut s: Time, first: u32, id: u32) -> bool {
+    if id < first || id >= first+MANY { return false }
+    s.roll = 0.0
+    match id-first {
+        PLAY => s.play()
+        BACK => s.step(-1.0)
+        ON => s.step(1.0)
+        BEFORE => s.part(false)
+        AFTER => s.part(true)
+        START => s.go(0.0)
+        END => s.go(s.long)
+        CLOSER => s.zoom(0.7)
+        FURTHER => s.zoom(1.0/0.7)
+        WHOLE => { s.near = 1.0; s.zoom(2.08*std.f64.max(s.long*0.55,std.f64.max(s.now,s.long-s.now))) }      // both ends in sight, wherever the needle stands
+        REPEAT => s.loops = !s.loops
+        _ => { s.all = !s.all; s.up = 0.0; s.changed() }
+    }
+    true
+}
