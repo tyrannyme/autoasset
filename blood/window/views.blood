@@ -1,0 +1,219 @@
+// What the window looks like: the wall, one thing, and the panel beside them.
+namespace autoasset.window
+
+const EDGE: f32 = 64.0            // left and right of a sound's wave
+const TOP: f32 = 18.0
+const UNDER: f32 = 122.0
+/// A thing's own typeface, where the window keeps it.
+const FACE: u8 = 24
+
+fn a(k: auto.look.Look, id: u32) -> auto.look.Does { auto.look.does(k,id) }
+/// A list to put it in: a menu of them, or a name for the first one.
+fn Auto.to_list(t: Auto, k: auto.look.Look) -> auto.look.Does { if t.kept.shortlists.len() == 0 { auto.look.does_as(k,NEW_LIST,"Add to list") } else { auto.look.opens(M_LISTS,.Above,"Add to list|Put it aside for a game|L") } }
+/// The answers for what is meant: into the project, or aside.
+fn Auto.answers(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
+    auto.look.answer(mut v,k,"copy",auto.look.icon.FOLDER,"Copy to project",.Plain,a(k,COPY))
+    if t.own.project != "" { auto.look.few(mut v,k,"other",[auto.look.Few { name: "Other folder", does: auto.look.opens(M_TO,.Above,"Copy to another folder||Shift C") }]) }
+    auto.look.answer(mut v,k,"list",auto.look.icon.ADD,"Add to list",.Plain,t.to_list(k))
+}
+fn Auto.into(t: Auto) -> str { if t.own.project == "" { "" } else { "Copies into ${short(t.own.project)}" } }
+
+// ---- the wall
+fn Auto.many(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
+    let w = k.work_wide(t.panel); let lists = t.place == LISTS
+    if !lists && t.ready && t.packs.len() == 0 { t.first(k,mut v); return }
+    v.col("all",ui.Box { h: .Fill }) { mut v =>
+        let hint = if lists { "Find in your lists" } else if t.other != "" { "Find in both packs" } else if t.pack != "" { "Find in this pack" } else { "Find models, pictures, sounds" }
+        auto.wall.strip(mut v,k,"strip",WORDS,hint,t.words,w,auto.look.Handle { id: PANEL, sub: t.narrowed(), on: t.panel }); typing(mut v,k,strip_id(),.Down,DOWN); typing(mut v,k,strip_id(),.Enter,TAKE_FIRST)
+        let (none,clear) = t.nothing(k); auto.wall.wall(mut v,k,"wall",HUNG,t.wall,none,clear)
+    }
+    let n = t.wall.chosen.len(); let packs = false; for c in t.wall.chosen { if c >= PACK { packs = true } }
+    if n > 0 {
+        auto.look.dock(mut v,k,if packs { "" } else { t.into() }) { mut v =>
+            if packs { if n == 2 && t.wall.chosen[0] >= PACK && t.wall.chosen[1] >= PACK { auto.look.answer(mut v,k,"both",auto.look.icon.COMPARE,"Compare",.Plain,a(k,COMPARE)) } else if n == 1 { auto.look.answer(mut v,k,"open",auto.look.icon.MODELS,"Open pack",.Plain,a(k,OPEN)) }; auto.look.answer(mut v,k,"list",auto.look.icon.ADD,"Add to list",.Plain,t.to_list(k)) }
+            else { t.answers(k,mut v) }
+            let l: Vec<auto.look.Few> = []; if lists { l.push(auto.look.Few { name: "Take out", does: a(k,TAKE_OUT) }) }; l.push(auto.look.Few { name: "Pick none", does: a(k,NONE) }); auto.look.few(mut v,k,"rest",l)
+        }
+    } else if lists && t.things.len() > 0 && t.words == "" {
+        auto.look.dock(mut v,k,t.into()) { mut v => auto.look.answer(mut v,k,"copy",auto.look.icon.FOLDER,if t.one_list() is .Some(_) { "Copy the list to project" } else { "Copy all to project" },.Plain,a(k,COPY_LIST)) }
+    } else {
+        // what to click, until it was done once
+        let hint = if lists { "" } else if t.pack == "" && t.kept.opened.is_empty() && t.words == "" { "Click a pack to see what is in it" } else if t.pack != "" && t.own.project == "" && t.kept.shortlists.len() == 0 { "Click one to see it, tick more to copy them" } else { "" }
+        auto.look.dock(mut v,k,hint) { mut v => let _ = v }
+    }
+}
+/// What the wall is narrowed to, in two or three words.
+fn Auto.narrowed(t: Auto) -> str {
+    if t.place == LISTS { return if t.only_list is .Some(i) { t.kept.shortlists[i].name.clone() } else { "All" } }
+    let l: Vec<str> = []; if t.kind is .Some(x) { l.push(name_of(x)) }; if t.license != "" { l.push(license_name(t.license)) }; if t.unseen { l.push("Forgotten") }
+    if l.len() == 0 { if t.pack != "" { "This pack" } else { "Everything" } } else if l.len() == 1 { l[0].clone() } else { "${l[0]} +${l.len()-1}" }
+}
+fn license_name(l: str) -> str { if l == "unknown" { "Not known" } else { l.clone() } }
+fn Auto.nothing(t: Auto, k: auto.look.Look) -> (str,auto.look.Few) {
+    if t.place == LISTS { if t.words != "" { return ("Nothing in your lists is called that.",auto.look.Few { name: "Show all", does: a(k,CLEAR) }) }; return (if t.kept.shortlists.len() == 0 { "Put things aside for a game: pick them, then Add to list." } else { "This list is empty. Add things to it from the library." },auto.look.Few { name: "To the library", does: a(k,LIBRARY) }) }
+    if !t.ready || t.answered != t.seq { return ("Looking…",auto.look.Few { name: "Back", does: a(k,BACK) }) }
+    (if t.words.trim() != "" && t.words.trim().len() < 3 { "Type a little more." } else if t.words.trim() != "" { "Nothing is called “${t.words.trim()}”." } else { "Nothing here fits what the panel asks for." },auto.look.Few { name: "Show everything", does: a(k,CLEAR) })
+}
+/// Before there is anything: the one thing to do.
+fn Auto.first(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
+    let big = auto.look.type.Type { face: 17, size: 18.0, line: 24.0 }
+    v.col("first",ui.Box { h: .Fill, align: .Center, gap: 8.0, pad: ui.Insets { top: std.f32.round(k.h*0.32) } }) { mut v =>
+        let (one,two) = if t.scanning { ("Looking through your folders",if t.scan_line == "" { "Your packs appear here when it is done." } else { t.scan_line.clone() }) } else if t.sources.len() > 0 { ("No packs found","There are no models, pictures, sounds or fonts in ${short(t.sources[0].path)}.") } else { ("Find the packs you already own","Models, pictures, sounds and fonts, also inside ZIP files.") }
+        auto.look.words(mut v,"one",one,big,auto.look.color.text()); auto.look.words(mut v,"two",two,auto.look.type.HINT,auto.look.color.soft())
+    }
+    auto.look.dock(mut v,k,if t.scanning { "Your packs appear here when it is done" } else { "Choose the folder your packs are in, or drop it here" }) { mut v => if !t.scanning { auto.look.answer(mut v,k,"add",auto.look.icon.FOLDER,"Add a folder",.Plain,a(k,ADD_FOLDER)) } else { auto.look.few(mut v,k,"stop",[auto.look.Few { name: "Stop", does: a(k,STOP_SCAN) }]) } }
+}
+
+// ---- the panel beside the wall
+fn nth(id: u32, n: u64) -> auto.look.Does { auto.look.Does { what: .Nth { id, n } } }
+fn Auto.show_panel(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: f32) {
+    let lists = t.place == LISTS
+    if t.reading is .Some(r) { t.read_panel(k,mut v,w,r.0,r.1); return }
+    auto.look.head(mut v,k,if lists { "Lists" } else if t.other != "" { "Two packs" } else if t.pack != "" { "About this pack" } else { "Show" },"",w,PANEL)
+    auto.look.list(mut v,k,"show") { mut v =>
+        if lists { t.list_rows(k,mut v,w); return }
+        if t.pack != "" { t.about_pack(k,mut v,w) }
+        auto.look.section(mut v,"kind","Kind",false) { mut v =>
+            let on = t.kind is .None; auto.look.row(mut v,k,"all",auto.look.icon.NONE,"Everything","",on,w,nth(KIND,99))
+            let l = [Kind.Model,Kind.Picture,Kind.Sound,Kind.Music,Kind.Font]
+            for i in 0..5u64 { let n = t.count_of_kind(l[i]); if n == 0 && t.kind != .Some(l[i]) { continue }; auto.look.row(mut v,k,"k$i",auto.look.icon.NONE,name_of(l[i]),thousands(n),t.kind == .Some(l[i]),w,nth(KIND,i)) }
+        }
+        auto.look.section(mut v,"order","Order",false) { mut v =>
+            for id in [BEST,NEWEST,BIGGEST,BY_NAME,SHUFFLE] { if id == SHUFFLE && t.pack != "" { continue }; let c = k.command(id); auto.look.row(mut v,k,"o$id",auto.look.icon.NONE,c.name,c.key,c.on,w,a(k,id)) }
+        }
+        if t.pack == "" {
+            auto.look.section(mut v,"license","License",false) { mut v =>
+                auto.look.row(mut v,k,"any",auto.look.icon.NONE,"Any license","",t.license == "",w,nth(LICENSE,99))
+                let l = t.licenses(); for i in 0..l.len() { auto.look.row(mut v,k,"l$i",auto.look.icon.NONE,license_name(l[i].0),many(l[i].1,"pack","packs"),t.license == l[i].0,w,nth(LICENSE,i)) }
+            }
+            auto.look.section(mut v,"old","Forgotten",false) { mut v => auto.look.row(mut v,k,"y",auto.look.icon.NONE,"Not opened for a year","",t.unseen,w,a(k,UNSEEN)) }
+            auto.look.section(mut v,"folders","Folders",true) { mut v =>
+                for i in 0..t.sources.len() { auto.look.row(mut v,k,"f$i",auto.look.icon.FOLDER,short(t.sources[i].path),"",false,w,nth(FOLDER_ROW,i)) }
+                auto.look.row(mut v,k,"add",auto.look.icon.ADD,"Add a folder","",false,w,a(k,ADD_FOLDER)); auto.look.row(mut v,k,"again",auto.look.icon.TURN,if t.scanning { "Stop looking" } else { "Look for new files" },"",false,w,a(k,if t.scanning { STOP_SCAN } else { SCAN }))
+            }
+        }
+    }
+    auto.look.foot(mut v,k,"size",BIG,"Size",(t.wall.size-84.0)/196.0,w)
+}
+fn Auto.count_of_kind(t: Auto, k: Kind) -> u64 {
+    let n: u64 = 0; if t.pack != "" { for p in t.packs { if p.id == t.pack || p.id == t.other { n += match k { .Model => p.counts[0], .Picture => p.counts[1], .Sound => if p.kind is .Music { 0 } else { p.counts[2] }, .Music => if p.kind is .Music { p.counts[2] } else { 0 }, .Font => p.counts[3], .Other => 0 } } }; return n }
+    for p in t.packs { n += match k { .Model => p.counts[0], .Picture => p.counts[1], .Sound => if p.kind is .Music { 0 } else { p.counts[2] }, .Music => if p.kind is .Music { p.counts[2] } else { 0 }, .Font => p.counts[3], .Other => 0 } }; n
+}
+fn Auto.list_rows(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: f32) {
+    let l = t.kept.shortlists; let sum: u64 = 0; for x in l { sum += x.items.len() }
+    auto.look.section(mut v,"lists","",false) { mut v =>
+        auto.look.row(mut v,k,"all",auto.look.icon.NONE,"All lists",thousands(sum),t.only_list is .None,w,nth(ONE_LIST,99999))
+        for i in 0..l.len() { auto.look.row(mut v,k,"l$i",auto.look.icon.GROUP,l[i].name,thousands(l[i].items.len()),t.only_list == .Some(i),w,nth(ONE_LIST,i)) }
+        auto.look.row(mut v,k,"new",auto.look.icon.ADD,"New list","",false,w,a(k,NEW_LIST))
+    }
+    if t.one_list() is .Some(i) { auto.look.section(mut v,"this",l[i].name,true) { mut v => auto.look.row(mut v,k,"name",auto.look.icon.WRITE,"Rename","",false,w,a(k,RENAME)); auto.look.row(mut v,k,"copy",auto.look.icon.FOLDER,"Copy to project","",false,w,a(k,COPY_LIST)); auto.look.row(mut v,k,"drop",auto.look.icon.BIN,"Delete","",false,w,a(k,DROP_LIST)) } }
+}
+/// One line of facts, cut to what fits.
+fn tell(mut v: ui.View<auto.look.Do>, key: str, name: str, value: str, w: f32) { if value == "" { return }; let s = auto.look.cut(mut v,value,auto.look.type.BODY,w-102.0); auto.look.told(mut v,key,name,s) }
+fn day(at: i64) -> str {
+    // days since 1970 to a date, by the civil calendar
+    let z = at/86400+719468; let era = z/146097; let d = z-era*146097; let y = (d-d/1460+d/36524-d/146096)/365; let doy = d-(365*y+y/4-y/100); let m = (5*doy+2)/153
+    let month = if m < 10 { m+3 } else { m-9 }; "${doy-(153*m+2)/5+1} ${["January","February","March","April","May","June","July","August","September","October","November","December"][(month-1).to_u64()]} ${y+era*400+(if month <= 2 { 1i64 } else { 0i64 })}"
+}
+fn Auto.about_pack(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: f32) {
+    for (n,id) in [("one",t.pack.clone()),("two",t.other.clone())] {
+        let .Some(i) = t.pack_at(id) else { continue }; let p = t.packs[i]; let d = if n == "one" { t.about.clone() } else { t.about_two.clone() }
+        auto.look.section(mut v,"facts $n",if t.other != "" { p.name.clone() } else { "" },false) { mut v =>
+            let text = text_of(d,"description"); if text != "" { v.col("say",ui.Box { h: .Hug, pad: ui.Insets { left: 10.0, right: 10.0, top: 2.0, bottom: 6.0 } }) { mut v => let _ = auto.look.lines(mut v,"t",text,auto.look.type.PLAIN,auto.look.color.text(),w-20.0,8) } }
+            tell(mut v,"things","Things",thousands(p.things),w); tell(mut v,"bytes","Size",weight(p.bytes),w); tell(mut v,"license","License",if p.license == "" { "Not known" } else { p.license.clone() },w); tell(mut v,"from","From",text_of(d,"origin"),w); tell(mut v,"added","Added",if p.added > 0 { day(p.added) } else { "" },w)
+            let f = text_of(d.get("license_detail") ?? .Null,"file"); let r = text_of(d,"readme")
+            if n == "one" {
+                if r != "" { auto.look.row(mut v,k,"readme",auto.look.icon.FACTS,"Read the readme","",false,w,nth(READ,0)) }
+                if f != "" { auto.look.row(mut v,k,"terms",auto.look.icon.FACTS,"Read the license","",false,w,nth(READ,1)) }
+                if t.other == "" { auto.look.row(mut v,k,"folder",auto.look.icon.FOLDER,"Show in folder","",false,w,a(k,IN_FOLDER)); auto.look.row(mut v,k,"list",auto.look.icon.ADD,"Add the pack to a list","",false,w,nth(WHOLE,0)) }
+            }
+        }
+    }
+}
+fn Auto.read_panel(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: f32, title: str, text: str) {
+    let _ = t; auto.look.head(mut v,k,title,"",w,READ)
+    auto.look.list(mut v,k,"read") { mut v => v.col("in",ui.Box { h: .Hug, pad: ui.Insets.xy(10.0,8.0) }) { mut v => let _ = auto.look.lines(mut v,"t",text,auto.look.type.PLAIN,auto.look.color.text(),w-20.0,0) } }
+}
+
+// ---- one thing
+fn Auto.one(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
+    let .Some(o) = t.open else { return }; let w = k.work_wide(t.facts); let h = k.h-auto.look.size.BAR
+    match o.shown {
+        .Model => auto.space.stage(mut v,k,"stage",STAGE,t.stage)
+        .Image { picture, w: _, h: _, real_w, real_h } => {
+            let room_w = w-EDGE*2.0; let room_h = h-TOP-UNDER; let pw = real_w.to_f32(); let ph = real_h.to_f32(); let q = std.num.min<f32>(room_w/pw,room_h/ph)
+            // whole steps up, so dots stay sharp; anything down
+            if q > 1.0 { q = std.f32.floor(std.num.min<f32>(q,std.num.max<f32>(1.0,768.0/std.num.max<f32>(pw,ph)))); if q < 1.0 { q = 1.0 } }
+            let a = std.f32.round(pw*q); let b = std.f32.round(ph*q)
+            v.stack("stage",ui.Box { h: .Fill }) { mut v => ground(mut v); auto.look.at(mut v,"p",std.f32.round((w-a)*0.5),TOP+std.f32.round((room_h-b)*0.5)) { mut v => v.image("i",ui.Size { w: a, h: b },picture) } }; auto.look.touched(mut v,k,PLAIN_STAGE)
+        }
+        .Sound { peaks, seconds, samples } => t.wave(k,mut v,peaks,seconds,samples,w,h)
+        .Font => t.letters(k,mut v,w,h)
+        .Shut { why } => { v.stack("stage",ui.Box { h: .Fill }) { mut v => ground(mut v); v.col("why",ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top: std.f32.round(h*0.4) } }) { mut v => auto.look.words(mut v,"t","$why${if why.ends_with(".") { "" } else { "." }}",auto.look.type.HINT,auto.look.color.text()) } }; auto.look.touched(mut v,k,PLAIN_STAGE) }
+        .Waits => { v.stack("stage",ui.Box { h: .Fill }) { mut v => ground(mut v); if k.now > o.since+400000000 { v.col("why",ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top: std.f32.round(h*0.4) } }) { mut v => auto.look.words(mut v,"t","Opening…",auto.look.type.HINT,auto.look.color.soft()) } } }; auto.look.touched(mut v,k,PLAIN_STAGE) }
+    }
+    if t.sounds() { v.col("left",ui.Box { h: .Fill, justify: .Center }) { mut v => auto.look.edge(mut v,k,"e",.Left,[[auto.look.Handle { id: PLAY, on: t.play is .Some(_) }]]) } }
+    v.col("right",ui.Box { h: .Fill, justify: .Center, align: .End }) { mut v =>
+        let first = auto.look.Handle { id: TOOLS, on: t.tools }; if !t.tools { auto.look.edge(mut v,k,"e",.Right,[[first]]); return }
+        let see: Vec<auto.look.Handle> = []; if t.solid() { see.push(auto.look.Handle { id: WIRE, on: t.lines }); see.push(auto.look.Handle { id: FIT }) }
+        let l: Vec<Vec<auto.look.Handle>> = [[first]]; if see.len() > 0 { l.push(see) }
+        l.push([auto.look.Handle { id: FACTS, on: t.facts },auto.look.Handle { id: TO_PACK, sub: short_name(o.thing.of) },auto.look.Handle { id: IN_FOLDER }]); auto.look.edge(mut v,k,"e",.Right,l)
+    }
+    auto.look.dock(mut v,k,t.into()) { mut v => t.answers(k,mut v) }
+}
+fn short_name(s: str) -> str { if s.char_count() <= 22 { return s.clone() }; let out = ""; let n: u64 = 0; for c in s.chars() { if n >= 20 { break }; out.push_char(c); n += 1 }; "${out.trim()}…" }
+fn ground(mut v: ui.View<auto.look.Do>) { let st = v.style(ui.Style { bg: .Some(auto.look.color.work()) }); v.rect("ground",ui.Box { h: .Fill, style: st }) }
+/// Where a wave begins and how long it is, in work `w` wide: it ends before the tools at the edges and their names.
+fn wave_at(w: f32, tools: bool) -> (f32,f32) { let left: f32 = 104.0; let right: f32 = if tools { 200.0 } else { 140.0 }; (left,std.num.max<f32>(60.0,std.f32.floor(w-left-right))) }
+/// The wave of a sound, the part that was heard, and where it plays. PROVISIONAL: the kit has no part for time yet.
+fn Auto.wave(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, peaks: [f32], seconds: f64, samples: u64, w: f32, h: f32) {
+    let at: Option<f32> = if t.play is .Some(p) { .Some(std.num.min<f32>(1.0,p.at.to_f32()/std.num.max<f32>(1.0,samples.to_f32()))) } else { .None }
+    v.stack("stage",ui.Box { h: .Fill }) { mut v =>
+        ground(mut v); let (from,long) = wave_at(w,t.tools); let tall = std.num.min<f32>(260.0,(h-TOP-UNDER)*0.7); let middle = std.f32.round(TOP+(h-TOP-UNDER)*0.5)
+        v.canvas("wave",ui.Size { w, h }) { mut c, _t =>
+            let n = (long/3.0).to_u64(); let x = std.f32.round(long*(at ?? 0.0))
+            for i in 0..n {
+                let a = i*peaks.len()/n; let b = std.num.min<u64>(peaks.len(),std.num.max<u64>(a+1,(i+1)*peaks.len()/n)); let top: f32 = 0.0; for j in a..b { top = std.num.max<f32>(top,peaks[j]) }
+                let y = std.num.max<f32>(1.0,std.f32.round(top*tall*0.5)); let left = from+i.to_f32()*3.0; let ink = if at is .Some(_) && i.to_f32()*3.0 <= x { auto.look.color.text() } else { auto.look.color.soft() }
+                c.line(ui.canvas.Pt.new(left+1.0,middle-y),ui.canvas.Pt.new(left+1.0,middle+y),ui.canvas.StrokeStyle { width: 2.0, ink })
+            }
+            if at is .Some(_) { c.line(ui.canvas.Pt.new(from+x+0.5,middle-tall*0.5-10.0),ui.canvas.Pt.new(from+x+0.5,middle+tall*0.5+10.0),ui.canvas.StrokeStyle { width: 1.0, ink: auto.look.color.answer() }) }
+        }
+        let y = middle+std.f32.round(tall*0.5)+14.0
+        auto.look.at(mut v,"now",from,y) { mut v => auto.look.words(mut v,"t",if at is .Some(q) { length(seconds*q.to_f64()) } else { "Click the wave to play from there" },auto.look.type.BODY,auto.look.color.soft()) }
+        let s = length(seconds); let q = v.measure_text(s,auto.look.font(auto.look.type.BODY)); auto.look.at(mut v,"all",from+long-q,y) { mut v => auto.look.words(mut v,"t",s,auto.look.type.BODY,auto.look.color.soft()) }
+    }
+    auto.look.touched(mut v,k,WAVE)
+}
+fn Auto.letters(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: f32, h: f32) {
+    let _ = t; let _ = h
+    v.stack("stage",ui.Box { h: .Fill }) { mut v =>
+        ground(mut v); let clip = v.style(ui.Style { clip_children: true })
+        v.col("all",ui.Box { h: .Fill, style: clip, gap: 10.0, pad: ui.Insets { left: EDGE, right: EDGE, top: 28.0, bottom: UNDER } }) { mut v =>
+            let ink = auto.look.color.text(); let i: u64 = 0
+            for (text,size) in [("Aa Bb Cc 123",64.0f32),("The quick brown fox jumps over the lazy dog",32.0),("ABCDEFGHIJKLMNOPQRSTUVWXYZ",24.0),("abcdefghijklmnopqrstuvwxyz",24.0),("0123456789 ! ? & % @ # ( ) + =",24.0),("Press start to play. Coins 250, lives 3.",16.0)] {
+                let f = auto.look.type.Type { face: FACE, size, line: std.f32.round(size*1.35) }; let s = auto.look.cut(mut v,text,f,w-EDGE*2.0); i += 1; auto.look.words(mut v,"l$i",s,f,ink)
+            }
+        }
+    }
+    auto.look.touched(mut v,k,PLAIN_STAGE)
+}
+fn Auto.fact_panel(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: f32) {
+    let .Some(o) = t.open else { return }; let x = o.thing; let files = rows_of(o.detail,"files_detail")
+    auto.look.head(mut v,k,"Facts",x.name,w,FACTS)
+    auto.look.list(mut v,k,"facts") { mut v =>
+        auto.look.section(mut v,"what","",false) { mut v =>
+            let rw = x.w; let rh = x.h; if o.shown is .Image { picture: _, w: _, h: _, real_w, real_h } { rw = real_w; rh = real_h }; let sec = x.seconds; if o.shown is .Sound { peaks: _, seconds, samples: _ } { sec = seconds }
+            let v2 = rows_of(o.detail,"formats"); let formats = x.formats.clone(); if formats == "" { for f in v2 { if formats != "" { formats.push(", ") }; formats.push(std.text.ascii_upper_str(f.as_str() ?? "")) } }
+            tell(mut v,"kind","Kind",match x.kind { .Model => "3D model", .Picture => "Picture", .Sound => "Sound", .Music => "Music", .Font => "Font", .Other => "Other" },w); tell(mut v,"form","Format",formats,w)
+            let tri = std.num.max<u64>(x.triangles,count_of(o.detail,"triangles")); if tri > 0 { tell(mut v,"tri","Triangles",thousands(tri),w) }; let m = std.num.max<u64>(x.materials,count_of(o.detail,"materials")); if m > 0 { tell(mut v,"mat","Materials",thousands(m),w) }
+            if x.kind is .Picture && rw > 0 { tell(mut v,"dots","Dots","$rw × $rh",w) }; if sec > 0.0 { tell(mut v,"long","Length",length(sec),w) }
+            let b = std.num.max<u64>(x.bytes,count_of(o.detail,"bytes")); if b > 0 { tell(mut v,"size","Size",weight(b),w) }
+            tell(mut v,"license","License",{ let l = if x.license != "" { x.license.clone() } else { text_of(o.detail,"license") }; if l == "" { "Not known" } else { l } },w); tell(mut v,"pack","Pack",x.of,w)
+        }
+        auto.look.section(mut v,"where","Where it is",true) { mut v =>
+            let n: u64 = 0; for f in files { if n < 6 { v.col("f$n",ui.Box { h: .Hug, pad: ui.Insets { left: 10.0, right: 10.0, top: 2.0, bottom: 4.0 } }) { mut v => let _ = auto.look.lines(mut v,"t",text_of(f,"location"),auto.look.type.PLAIN,auto.look.color.text(),w-20.0,4) } }; n += 1 }
+            auto.look.row(mut v,k,"show",auto.look.icon.FOLDER,"Show in folder","",false,w,a(k,IN_FOLDER)); auto.look.row(mut v,k,"pack",auto.look.icon.MODELS,"Open its pack","",false,w,a(k,TO_PACK))
+        }
+    }
+}

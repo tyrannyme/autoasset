@@ -1,13 +1,48 @@
 #ifdef _WIN32
 #include <stdint.h>
+#define COBJMACROS
 #include <windows.h>
+#include <shobjidl.h>
 // after windows.h: it uses its types
 #include <commdlg.h>
 static WCHAR selected[32768];
 static int result;
+static int folder_dialog(void) {
+  HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+  if (FAILED(hr))
+    return -2;
+  IFileOpenDialog *dialog = NULL;
+  IShellItem *item = NULL;
+  PWSTR path = NULL;
+  FILEOPENDIALOGOPTIONS opts;
+  hr = CoCreateInstance(&CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER,
+                        &IID_IFileOpenDialog, (void **)&dialog);
+  if (SUCCEEDED(hr))
+    hr = IFileOpenDialog_GetOptions(dialog, &opts);
+  if (SUCCEEDED(hr))
+    hr = IFileOpenDialog_SetOptions(dialog, opts | FOS_PICKFOLDERS |
+        FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR | FOS_DONTADDTORECENT);
+  if (SUCCEEDED(hr))
+    hr = IFileOpenDialog_Show(dialog, GetActiveWindow());
+  if (SUCCEEDED(hr))
+    hr = IFileOpenDialog_GetResult(dialog, &item);
+  if (SUCCEEDED(hr))
+    hr = IShellItem_GetDisplayName(item, SIGDN_FILESYSPATH, &path);
+  if (SUCCEEDED(hr) && wcscpy_s(selected, 32768, path))
+    hr = E_FAIL;
+  CoTaskMemFree(path);
+  if (item) IShellItem_Release(item);
+  if (dialog) IFileOpenDialog_Release(dialog);
+  CoUninitialize();
+  return SUCCEEDED(hr) ? 1 : hr == HRESULT_FROM_WIN32(ERROR_CANCELLED) ? -1 : -2;
+}
 int studio_portal(int save, const char *name, size_t n) {
   if (result || n > 4096)
     return 0;
+  if (save == 2) {
+    result = folder_dialog();
+    return 1;
+  }
   int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name, (int)n,
                                    selected, 32767);
   selected[length] = 0;

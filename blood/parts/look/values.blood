@@ -62,6 +62,7 @@ pub fn tool(name: str) -> ui.Color {
 /// Sizes, in points.
 namespace auto.look.size
 // The window
+pub const WAY: f32 = 10.0        // where the bar to scroll with stands
 pub const BAR: f32 = 44.0
 pub const LOGO: f32 = 20.0
 pub const WINDOW_BUTTON: f32 = 44.0

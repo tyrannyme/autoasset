@@ -14,7 +14,7 @@ struct View {
   soft: f32, crisp: f32, exposure: f32, slack: f32, // soft, crisp: width of the shadow's edge, of either kind; slack: how much nearer the shadow test is
   forward: vec3f, flat_view: f32, // the way a flat camera looks, and whether it is one
   top: vec3f, back: f32,          // back: 0 the ground, 1 one colour, 2 a sky from top to low, 3 nothing
-  low: vec3f, pad: f32,
+  low: vec3f, suns: f32,          // suns: how many of the many lights of a fine picture are the sun, the rest are the sky
 }
 struct Item { place: mat4x4f, square: mat4x4f, tint: vec4f } // tint.a: opacity of a handle, strength of an outline
 struct Skin { base: vec4f, glow: vec3f, rough: f32, metal: f32, cut: f32, bump: f32, two: f32, line: vec4f, hidden: vec4f } // hidden.x: how much of the red of rough_map counts, as light that corners keep out
@@ -104,6 +104,37 @@ fn sunlit(at: vec3f, px: vec2f) -> f32 {
   return clamp((spread / (spread + off * off) - 0.3) / 0.65, 0.0, 1.0);
 }
 
+// ---- a fine picture: the sun as many small suns over its disc, the sky as lights from all over it, each with its own shadow.
+// Each has two maps: a sharp one of what the camera looks at, and a coarse one of everything.
+struct Lamp { near: mat4x4f, wide: mat4x4f, dir: vec3f, near_step: f32, middle: vec3f, wide_step: f32, reach: f32, a: f32, b: f32, c: f32 }
+@group(1) @binding(3) var big: texture_depth_2d_array;
+@group(1) @binding(4) var small: texture_depth_2d_array;
+@group(1) @binding(5) var<storage, read> lamps: array<Lamp>;
+struct Lit { sun: f32, sky: f32 } // how much of the sun and of the sky reaches a point
+fn reached(m: texture_depth_2d_array, layer: u32, at: mat4x4f, p: vec3f, turn: f32) -> f32 {
+  let q = at * vec4f(p, 1.0); let uv = vec2f(q.x * 0.5 + 0.5, 0.5 - q.y * 0.5);
+  if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0)) || q.z > 1.0) { return 1.0; }
+  let r = vec2f(cos(turn), sin(turn)) * 0.9 / f32(textureDimensions(m).x); let s = vec2f(-r.y, r.x);
+  return 0.25 * (textureSampleCompareLevel(m, compare, uv + r, layer, q.z) + textureSampleCompareLevel(m, compare, uv - r, layer, q.z)
+    + textureSampleCompareLevel(m, compare, uv + s, layer, q.z) + textureSampleCompareLevel(m, compare, uv - s, layer, q.z));
+}
+fn many(p: vec3f, n: vec3f) -> Lit {
+  let all = arrayLength(&lamps); let suns = u32(v.suns);
+  let far = smoothstep(0.8, 0.97, distance(p, lamps[0].middle) / lamps[0].reach);
+  var sun = 0.0; var sky = 0.0; var whole = 0.0001;
+  for (var i = 0u; i < all; i++) {
+    let is_sun = i < suns; let w = dot(n, lamps[i].dir); if (w <= 0.0) { continue; }
+    let turn = f32(i) * 2.4; var s = 0.0;
+    if (far < 1.0) {
+      let q = p + n * lamps[i].near_step;
+      if (is_sun) { s += (1.0 - far) * reached(big, i, lamps[i].near, q, turn); } else { s += (1.0 - far) * reached(small, i, lamps[i].near, q, turn); }
+    }
+    if (far > 0.0) { s += far * reached(small, all + i, lamps[i].wide, p + n * lamps[i].wide_step, turn); }
+    if (is_sun) { sun += s; } else { sky += s * w; whole += w; }
+  }
+  return Lit(sun / v.suns, sky / whole);
+}
+
 // ---- the room's light, kept as a stack of ever softer cube faces on one sheet
 const TOP = 7.0;
 fn sheet(d: vec3f, level: f32) -> f32 {
@@ -147,10 +178,14 @@ fn shown(c: vec3f) -> vec3f {
   let k = clamp(c, vec3f(0.0), vec3f(1.0));
   return select(1.055 * pow(k, vec3f(0.41666)) - 0.055, k * 12.92, k <= vec3f(0.0031308));
 }
-fn dull_light(n: vec3f, b: Bit) -> vec3f {
-  return (mix(v.earth, v.sky, 0.5 * n.y + 0.5) + saturate(dot(n, v.to_sun)) * v.sunlight * sunlit(b.lit, b.px.xy)) / PI + room_light(n, 1.0);
+fn dull_light(n: vec3f, lit: Lit) -> vec3f {
+  return (mix(v.earth, v.sky * lit.sky, 0.5 * n.y + 0.5) + saturate(dot(n, v.to_sun)) * v.sunlight * lit.sun) / PI + room_light(n, 1.0) * mix(1.0, lit.sky, 0.5 * n.y + 0.5);
 }
-@fragment fn body_fs(b: Bit, @builtin(front_facing) front: bool) -> @location(0) vec4f {
+@fragment fn body_fs(b: Bit, @builtin(front_facing) front: bool) -> @location(0) vec4f { return body(b, front, Lit(sunlit(b.lit, b.px.xy), 1.0)); }
+@fragment fn body_fine_fs(b: Bit, @builtin(front_facing) front: bool) -> @location(0) vec4f {
+  return body(b, front, many(b.at, normalize(b.normal) * select(1.0, -1.0, !front && skin.two > 0.0)));
+}
+fn body(b: Bit, front: bool, lit: Lit) -> vec4f {
   let base = textureSample(base_map, paint, b.uv) * skin.base * b.color;
   let orm = textureSample(rough_map, paint, b.uv);
   let glow = textureSample(glow_map, paint, b.uv).rgb * skin.glow;
@@ -168,7 +203,7 @@ fn dull_light(n: vec3f, b: Bit) -> vec3f {
     let det = max(dot(t, t), dot(u, u));
     if (det > 0.0) { let k = inverseSqrt(det); n = normalize(t * k * bent.x * skin.bump + u * k * bent.y * skin.bump + n * bent.z); }
   }
-  if (skin.metal < 0.0) { return vec4f(shown(neutral(dull_light(n, b) * base.rgb * v.exposure)), 1.0); }
+  if (skin.metal < 0.0) { return vec4f(shown(neutral(dull_light(n, lit) * base.rgb * v.exposure)), 1.0); }
   let metal = skin.metal * orm.b;
   let rough = min(max(skin.rough * orm.g, 0.0525) + max(max(edge.x, edge.y), edge.z), 1.0);
   let away = normalize(select(v.eye - b.at, -v.forward, v.flat_view > 0.0)); let facing = saturate(dot(n, away));
@@ -185,12 +220,12 @@ fn dull_light(n: vec3f, b: Bit) -> vec3f {
   let mean = f0 + (1.0 - f0) * 0.047619;
   let shine = (f0 * (1.0 - kick) + kick) * vis * a2 / (PI * den * den)
     + (f0 * fab.x + fab.y) * (f0 * fal.x + fal.y) * mean / (1.0 - lost * mean + 1e-6) * lost;
-  let sun = nl * v.sunlight * sunlit(b.lit, b.px.xy);
+  let sun = nl * v.sunlight * lit.sun;
   var c = sun * (shine + dull / PI);
   // sky and earth, then the room. Corners keep out both, but not the sun
-  let open = (orm.r - 1.0) * skin.hidden.x + 1.0;
+  let seen_sky = mix(1.0, lit.sky, 0.5 * n.y + 0.5); let open = ((orm.r - 1.0) * skin.hidden.x + 1.0) * seen_sky;
   let open_shine = saturate(pow(facing + open, exp2(-16.0 * rough - 1.0)) - 1.0 + open);
-  c += mix(v.earth, v.sky, 0.5 * n.y + 0.5) * dull / PI * open;
+  c += mix(v.earth, v.sky * lit.sky, 0.5 * n.y + 0.5) * dull / PI * ((orm.r - 1.0) * skin.hidden.x + 1.0);
   let r = normalize(mix(reflect(-away, n), n, rough * rough * rough * rough));
   let near = room_light(r, rough); let around = room_light(n, 1.0);
   let plain = bounce(vec3f(0.04), fab); let metallic = bounce(base.rgb, fab);
@@ -230,6 +265,7 @@ fn floor_at(i: u32) -> vec3f {
 // the ground is in its own shadow map: that is what gives the shadow its wide, even edge
 @vertex fn floor_cast_vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return v.sun * vec4f(floor_at(i), 1.0); }
 @fragment fn floor_fs(p: Floor) -> @location(0) vec4f { return vec4f(0.0, 0.0, 0.0, v.shade * (1.0 - sunlit(p.lit, p.px.xy))); }
+@fragment fn floor_fine_fs(p: Floor) -> @location(0) vec4f { let l = many(p.at, vec3f(0.0, 1.0, 0.0)); return vec4f(0.0, 0.0, 0.0, 1.0 - (1.0 - v.shade * (1.0 - l.sun)) * mix(1.0, l.sky, 0.6)); }
 fn rule(q: vec2f, s: f32) -> f32 {
   let g = q / s; let d = fwidth(g); let a = abs(fract(g - 0.5) - 0.5) / d;
   let e = (1.0 - min(a, vec2f(1.0))) * (1.0 - smoothstep(vec2f(0.25), vec2f(0.7), d));
@@ -243,7 +279,7 @@ fn rule(q: vec2f, s: f32) -> f32 {
 // ---- mesh lines, and one mip from the next
 @fragment fn fill_fs(b: Bit, @builtin(front_facing) front: bool) -> @location(0) vec4f {
   let n = normalize(b.normal);
-  return vec4f(shown(neutral(dull_light(n, b) * skin.line.rgb * v.exposure)), 1.0);
+  return vec4f(shown(neutral(dull_light(n, Lit(sunlit(b.lit, b.px.xy), 1.0)) * skin.line.rgb * v.exposure)), 1.0);
 }
 @fragment fn line_fs() -> @location(0) vec4f { return vec4f(0.0627, 0.0627, 0.0784, 0.55); }
 // ---- what is picked: an outline over the finished picture. Handles: plain colours, in front of everything

@@ -60,10 +60,14 @@ enum Job {
     /// Show a file in the computer's own window of files.
     Reveal { path: str }
     RevealPack { id: str }
+    /// A readme or a license, to be read here.
+    Read { pack: str, path: str, title: str }
 }
-enum Chore { Add { path: str }, Scan }
+enum Chore { Add { path: str }, Scan, Remove { id: i64, path: str } }
 enum Got {
     Packs { all: Vec<PackRow>, sources: Vec<Source>, things: u64 }
+    /// A search that a later one overtook.
+    Skipped
     Found { seq: u64, packs: Vec<str>, all: Vec<Asset>, total: u64 }
     Detail { id: str, value: std.json.Value }
     Picture { key: str, px: Vec<u8> }
@@ -75,10 +79,12 @@ enum Got {
     Font { seq: u64, bytes: Vec<u8> }
     /// It can't be shown.
     Shut { seq: u64, why: str }
-    Copied { seq: u64, what: str, files: Vec<(str,u64)>, there: u64, missing: u64, failed: u64, why: str }
+    Copied { seq: u64, what: str, ids: Vec<str>, to: str, files: Vec<(str,u64)>, there: u64, missing: u64, failed: u64, why: str }
     Uncopied { taken: u64, kept: u64 }
     Staged { id: str, path: str }
+    Text { title: str, text: str }
     Added { why: str }
+    Removed { path: str, why: str }
     Scanned { why: str }
     /// Something can't be read or written: it stays until someone has read it.
     Trouble { why: str }
@@ -146,15 +152,15 @@ fn all_packs(mut db: autoasset.Db) -> Got needs { autoasset.Sqlite } fails { aut
 }
 fn found(mut db: autoasset.Db, seq: u64, q: Query) -> Got needs { autoasset.Sqlite } fails { autoasset.Failed } {
     let packs: Vec<str> = []; let all: Vec<Asset> = []; let total: u64 = 0
-    if q.words != "" && q.pack == "" { let p = Query { sort: "", ..q.clone() }; for v in rows_of(parsed(autoasset.search(mut db,asked(p,"packs",24,0),true)?),"items") { packs.push(text_of(v,"id")) } }
+    if q.words != "" && q.pack == "" { let p = Query { sort: "", ..q.clone() }; for v in rows_of(parsed(autoasset.search(mut db,asked(p,"packs",24,0),false)?),"items") { packs.push(text_of(v,"id")) } }
     // a pack hangs whole, words only bring the best
     if q.other != "" {
-        for id in [q.pack.clone(),q.other.clone()] { let one = found(mut db,seq,Query { pack: id, other: "", ..q.clone() })?; if one is .Found { all: l, total: n, .. } { total += n; for a in l { all.push(a.clone()) } } }
+        for id in [q.pack.clone(),q.other.clone()] { let one = found(mut db,seq,Query { pack: id.clone(), other: "", ..q.clone() })?; if one is .Found { all: l, total: n, .. } { total += n; for a in l { all.push(a.clone()) } } }
         return .Found { seq, packs, all, total }
     }
     let most: u64 = if q.pack != "" && q.words == "" { 100000 } else { MOST_FOUND }
     while all.len() < most {
-        let want = std.num.min<u64>(5000,most-all.len()); let page = parsed(autoasset.search(mut db,asked(q,"search",want,all.len()),true)?); total = count_of(page,"total"); let items = rows_of(page,"items")
+        let want = std.num.min<u64>(5000,most-all.len()); let page = parsed(autoasset.search(mut db,asked(q,"search",want,all.len()),false)?); total = count_of(page,"total"); let items = rows_of(page,"items")
         for v in items { all.push(Asset.of(v)) }
         if items.len() < want { break }
     }
@@ -167,20 +173,23 @@ fn desk(home: str, host: u64, asks: std.sync.Channel<Ask>, got: std.sync.Channel
     loop {
         let a = if std.mem.replace(mut next,.None) is .Some(a) { a } else { try { asks.recv()? } catch { _ => return } }
         // of several searches only the last one still matters
-        while a is .Find { seq: _, query: _ } { match asks.try_recv() { .Ok(b) => { if b is .Find { seq: _, query: _ } { a = b } else { next = .Some(b); break } }, .Err(_) => break } }
+        while a is .Find { seq: _, query: _ } { match asks.try_recv() { .Ok(b) => { if b is .Find { seq: _, query: _ } { let _ = got.send(.Skipped); a = b } else { next = .Some(b); break } }, .Err(_) => break } }
         let g = try { match a.clone() { .Packs => all_packs(mut db)?, .Find { seq, query } => found(mut db,seq,query)?, .Detail { id } => Got.Detail { id: id.clone(), value: parsed(autoasset.detail(mut db,id)?) } } } catch { autoasset.Failed { message, .. } => Got.Trouble { why: "The catalog can’t be read: $message." } }
         let _ = got.send(move g); Wake.wake(host)
     }
 }
 
 // ---- folders into the catalog
-fn reader(home: str, host: u64, signal: autoasset.Progress, chores: std.sync.Channel<Chore>, got: std.sync.Channel<Got>)
+fn reader(home: str, host: u64, signal: autoasset.Progress, closing: std.sync.Atomic<bool>, chores: std.sync.Channel<Chore>, got: std.sync.Channel<Got>)
     needs { std.sys.Process, autoasset.Digest, autoasset.Sqlite, auto.formats.Reader, std.tasks.Tasks, std.sys.Clock, std.sys.Fs, Wake } {
     loop {
         let c = try { chores.recv()? } catch { _ => return }
-        let r = match c { .Add { path } => autoasset.Request { cmd: "add", args: [path] }, .Scan => autoasset.Request { cmd: "scan" } }
+        // one token serves scan after scan, so it is set back first; closing says it may not begin
+        signal.stop.store(false,.SeqCst); if closing.load(.SeqCst) { return }
+        signal.files_total.store(0,.Relaxed); signal.files_done.store(0,.Relaxed); signal.bytes_total.store(0,.Relaxed); signal.bytes_done.store(0,.Relaxed); signal.packs_total.store(0,.Relaxed); signal.packs_done.store(0,.Relaxed); signal.errors.store(0,.Relaxed)
+        let r = match c.clone() { .Add { path } => autoasset.Request { cmd: "add", args: [path] }, .Scan => autoasset.Request { cmd: "scan" }, .Remove { id, path: _ } => autoasset.Request { cmd: "remove", args: ["$id"] } }
         let why = try { let db = autoasset.catalog(home,false)?; defer { db.close() }; let _ = autoasset.dispatch(mut db,home,r,signal)?; "" } catch { autoasset.Failed { message, .. } => message }
-        signal.set("idle"); let _ = got.send(if r.cmd == "add" { .Added { why } } else { .Scanned { why } }); Wake.wake(host)
+        signal.set("idle"); let _ = got.send(match c { .Add { path: _ } => .Added { why }, .Scan => .Scanned { why }, .Remove { id: _, path } => .Removed { path, why } }); Wake.wake(host)
     }
 }
 
@@ -206,6 +215,10 @@ fn hand(home: str, host: u64, jobs: std.sync.Channel<Job>, got: std.sync.Channel
                 let _ = got.send(.Uncopied { taken, kept }); Wake.wake(host)
             }
             .Save { path, text } => { let bad = (try std.sys.Fs.write_atomic(path,text)) is .Err(_); if bad { let _ = got.send(.Trouble { why: "Your lists can’t be saved: $path can’t be written." }); Wake.wake(host) } }
+            .Read { pack, path, title } => {
+                let text = try { let f = db.query("SELECT s.path,f.path FROM files f JOIN sources s ON s.id=f.source_id WHERE f.pack_id=? AND f.path=? LIMIT 1",[autoasset.txt(pack),autoasset.txt(path)])?; if !f.step()? { fail autoasset.bad("") }; let a = f.get_text(0); let b = f.get_text(1); f.done(); plain_text(autoasset.load(a,b)?) } catch { _ => "" }
+                let _ = got.send(if text == "" { .Trouble { why: "This text can’t be read. Is a drive missing?" } } else { .Text { title, text } }); Wake.wake(host)
+            }
             .Reveal { path } => { reveal(path,got); Wake.wake(host) }
             .RevealPack { id } => { let path = db.first("SELECT s.path||'/'||r.root FROM pack_roots r JOIN sources s ON s.id=r.source_id WHERE pack_id=? LIMIT 1",[autoasset.txt(id)]) ?? ""; reveal(path.split("!/")[0].clone(),got); Wake.wake(host) }
             .Stage { id, to } => {
@@ -216,13 +229,20 @@ fn hand(home: str, host: u64, jobs: std.sync.Channel<Job>, got: std.sync.Channel
         }
     }
 }
+/// The first 60,000 letters, whatever they were written with.
+fn plain_text(b: [u8]) -> str {
+    let n = std.num.min<u64>(b.len(),60000); while n > 0 && n < b.len() && b[n]&0xc0 == 0x80 { n -= 1 }
+    let s = try { std.bytes.to_str(b[0..n])?.replace("\r\n","\n") } catch { _ => { let o = std.bytes.Bytes.new(); for x in b[0..n] { if x >= 32 && x < 127 || x == 10 { o.push_byte(x) } }; o.to_str() ?? "" } }
+    s.trim()
+}
 fn reveal(path: str, got: std.sync.Channel<Got>) needs { std.sys.Process, std.sys.Fs } {
     let there = try { let _ = std.sys.Fs.lstat(path)?; path != "" } catch { _ => false }
     if !there { let _ = got.send(.Trouble { why: "The folder isn’t there now. Is a drive missing?" }); return }
     let win = std.os.target() is .Windows
-    let cmd = if win { std.sys.command("explorer.exe").arg("/select,${autoasset.native(path).replace("/","\\")}") } else { std.sys.command("dbus-send").arg("--session").arg("--dest=org.freedesktop.FileManager1").arg("--type=method_call").arg("/org/freedesktop/FileManager1").arg("org.freedesktop.FileManager1.ShowItems").arg("array:string:file://${escaped(path)}").arg("string:") }
+    let cmd = std.sys.command(if win { "explorer.exe" } else { "dbus-send" })
+    cmd.args = if win { ["/select,${autoasset.native(path).replace("/","\\")}"] } else { ["--session","--dest=org.freedesktop.FileManager1","--type=method_call","/org/freedesktop/FileManager1","org.freedesktop.FileManager1.ShowItems","array:string:file://${escaped(path)}","string:"] }
     // Explorer says 1 also when it worked
-    let done = try std.sys.Process.run(cmd); if !win && done is .Err(_) { let _ = got.send(.Trouble { why: "Your file manager can’t be opened. The folder is $path." }) }
+    let done = try { let _ = std.sys.Process.run(cmd)?; true } catch { _ => false }; if !win && !done { let _ = got.send(.Trouble { why: "Your file manager can’t be opened. The folder is $path." }) }
 }
 fn escaped(s: str) -> str {
     let out = std.bytes.Bytes.new(); for i in 0..s.len() { let b = s.byte(i); if (b >= 97 && b <= 122) || (b >= 64 && b <= 90) || (b >= 45 && b <= 57) || b == 95 || b == 126 { out.push_byte(b) } else { out.push_str("%"); out.push_str(std.enc.hex_str([b])) } }
@@ -275,9 +295,8 @@ fn face(mut db: autoasset.Db, mut store: autoasset.Db, preview: str, faces: Vec<
 
 // ---- opening one thing
 fn opened(mut db: autoasset.Db, seq: u64, id: str, kind: Kind) -> Got needs { std.sys.Process, autoasset.Sqlite, std.sys.Fs, auto.formats.Reader } fails { autoasset.Failed } {
-    let q = db.query("SELECT s.path,f.path,f.ext,f.size,f.source_id,f.pack_id FROM assets a JOIN asset_files af ON af.asset_id=a.id JOIN files f ON f.id=af.file_id JOIN sources s ON s.id=f.source_id WHERE a.id=? ORDER BY f.hash=a.primary_hash DESC,f.path LIMIT 1",[autoasset.txt(id)])?
-    if !q.step()? { fail autoasset.bad("It is no longer in the library") }
-    let job = autoasset.Job { hash: [], root: q.get_text(0), path: q.get_text(1), ext: q.get_text(2), size: q.get_int(3).to_u64(), kind: "", pack: 0 }; let source = q.get_int(4); let pack = q.get_text(5); q.done()
+    let f = autoasset.asset_file(mut db,id)?
+    let job = autoasset.Job { hash: [], root: f.root, path: f.path, ext: f.ext, size: f.size, kind: "", pack: 0 }; let source = f.source; let pack = f.pack
     let gone = try { let f = job.path.split("!/")[0].clone(); let _ = std.sys.Fs.lstat(autoasset.disk_path(job.root,f))?; false } catch { _ => true }
     if gone { let away = try { let _ = std.sys.Fs.lstat(job.root)?; false } catch { _ => true }; fail autoasset.bad(if away { "Its folder isn’t there now. Is a drive missing?" } else { "Its file is gone. Look through your folders again." }) }
     match kind {
@@ -359,5 +378,5 @@ fn copied(mut db: autoasset.Db, seq: u64, what: str, ids: Vec<str>, to: str) -> 
             for f in rows_of(v,"copied") { let path = text_of(f,"to"); files.push((path.clone(),try { std.sys.Fs.lstat(path)?.len } catch { _ => 0u64 })) }
         } else if done is .Err(e) { failed += 1; why = e.message.clone() }
     }
-    .Copied { seq, what: what.clone(), files, there, missing, failed, why }
+    .Copied { seq, what: what.clone(), ids: ids.clone(), to: to.clone(), files, there, missing, failed, why }
 }

@@ -120,10 +120,11 @@ starter's mark with its grey fold.
 | words | `field` for one line, `paper` for several |
 | something about one spot of the work | `ask`, then `opened`. In 3D, `space.beside` says where the box stands. Elsewhere: beside the spot, never on it |
 | to say what happened | `k.tell` |
+| to say what went wrong, until they press OK | `k.keep`, and `k.settled` once it is no longer so |
 | how a thing stands | `dot`: a ring waits for you, yellow has a remark, grey is done. Any other state is a word in the row |
 | how many stand how | a `row` for each state, with its dot and the number. A press shows only those |
 | hundreds of rows | `many` in a `list` |
-| many things with a picture | `auto.wall` |
+| many things with a picture | `auto.wall`. A group whose name says it all, like Favourites, has `dot: false` |
 | a model or a scene | `auto.space` |
 
 `tools/window gallery`, then `build/gallery`, shows every part in every state. Its code, `look/sheet.blood`, is

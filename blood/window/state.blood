@@ -11,7 +11,7 @@ namespace autoasset.window
 }
 @derive(std.Json) struct List { name: str, dest: Option<str> = .None, items: Vec<Item> = [] }
 struct Kept { shortlists: Vec<List> = [], opened: Map<str,i64> = Map.new<str,i64>() }
-@derive(std.Json) struct Own { project: str = "", recent: Vec<str> = [], size: f64 = 160.0, muted: bool = false }
+@derive(std.Json) struct Own { project: str = "", recent: Vec<str> = [], size: f64 = 160.0, panel: bool = false }
 
 fn Kept.text(k: Kept) -> str { "{\"shortlists\":${std.json.encode(k.shortlists)},\"opened\":${std.json.encode(k.opened)}}" }
 /// None when the file is there but can't be read: then it must not be written over.
@@ -25,7 +25,7 @@ fn Kept.read(path: str) -> Option<Kept> needs { std.sys.Fs } {
         for i in rows_of(l,"items") { let t = text_of(i,"thumb"); items.push(Item { asset: text_of(i,"asset"), name: text_of(i,"name"), pack: text_of(i,"pack"), kind: text_of(i,"kind"), thumb: if t == "" { .None } else { .Some(t) } }) }
         let to = text_of(l,"dest"); out.shortlists.push(List { name: text_of(l,"name"), dest: if to == "" { .None } else { .Some(to) }, items })
     }
-    if v.get_view("opened") is .Some(o) { if o is .Map { entries } { for (key,at) in entries { out.opened.insert(key.clone(),at.as_i64() ?? 0) } } }
+    if v.get_view("opened") is .Some(o) { if o is .Object { keys, values } { for i in 0..keys.len() { out.opened.insert(keys[i].clone(),values[i].as_i64() ?? 0) } } }
     .Some(out)
 }
 fn Own.read(path: str) -> Own needs { std.sys.Fs } { try { std.json.decode<Own>(std.sys.Fs.read_text(path)?)? } catch { _ => Own {} } }

@@ -17,18 +17,19 @@ static const uint8_t room[] = {
 static const uint8_t fresnel[] = {
 #embed "dfg.rg16f"
 };
-enum { SHADOW = 1024, CRISP = 4096, MESHES = 512, PARTS = 64, TEXTURES = 1024, RING = 3, VIEW = 448, ITEM = 144, SKIN = 80, CORNER = 48 };
-enum { P_BODY, P_BODY_BOTH, P_CLEAR, P_CAST, P_CAST_BACK, P_CUT, P_CAST_FLOOR, P_DOWN, P_ACROSS, P_BACK, P_FLOOR, P_GRID, P_FILL, P_LINE, P_HALF, P_HALF_PLAIN, P_CAST_FRONT, P_OVER, P_MASK, P_OUTLINE, P_FIRST, P_FIRST_BOTH, P_COUNT };
+enum { SHADOW = 1024, CRISP = 4096, MESHES = 4096, TEXTURES = 4096, BIG = 2048, SMALL = 512, LAMP = 176, RING = 3, VIEW = 448, ITEM = 144, SKIN = 80, CORNER = 48 };
+enum { P_BODY, P_BODY_BOTH, P_CLEAR, P_CAST, P_CAST_BACK, P_CUT, P_CAST_FLOOR, P_DOWN, P_ACROSS, P_BACK, P_FLOOR, P_GRID, P_FILL, P_LINE, P_HALF, P_HALF_PLAIN, P_CAST_FRONT, P_OVER, P_MASK, P_OUTLINE, P_FIRST, P_FIRST_BOTH, P_FINE, P_FINE_BOTH, P_FINE_CLEAR, P_FINE_FLOOR, P_FINE_CAST, P_FINE_FRONT, P_FINE_CUT, P_COUNT };
 typedef struct { uint32_t first, count, flags; WGPUBindGroup skin; WGPUBuffer params; } Part;
-typedef struct { WGPUBuffer corners, order, lines; uint32_t count; uint32_t parts; Part part[PARTS]; } Mesh;
+typedef struct { WGPUBuffer corners, order, lines; uint32_t count; uint32_t parts, room; Part *part; } Mesh;
 typedef struct { WGPUBuffer buf; uint32_t w, h; atomic_int state; } Slot; // 0 free, 1 on its way, 2 ready, 3 failed
 static struct {
     WGPUInstance inst; WGPUAdapter adapter; WGPUDevice dev; WGPUQueue q; WGPUShaderModule mod;
-    WGPUBindGroupLayout l_view, l_shadow, l_skin, l_down, l_across, l_half, l_none; WGPURenderPipeline p[P_COUNT];
+    WGPUBindGroupLayout l_view, l_shadow, l_skin, l_down, l_across, l_half, l_none, l_fine; WGPURenderPipeline p[P_COUNT];
     WGPUBuffer view, items; uint32_t item_cap; WGPUBindGroup g_view, g_shadow, g_down, g_across, g_none, g_crisp, g_mask; WGPUSampler linear, paint, cmp;
     WGPUTexture depth_t, soft_t, pass_t; WGPUTextureView depth, soft, pass, room, fres; WGPUTexture crisp_t; WGPUTextureView crisp;
     WGPUTexture color_t, ms_t, z_t, mask_t, mask_ms_t; WGPUTextureView color, ms, z, mask, mask_ms; uint32_t w, h;
     WGPUTexture tex[TEXTURES]; WGPUTextureView tv[TEXTURES]; Mesh *mesh[MESHES]; Slot ring[RING]; uint32_t next, taken;
+    WGPUTexture big_t, small_t; uint32_t suns, lamps; // a fine picture's shadows, kept until an ordinary one is drawn
     char name[128]; int slow; atomic_int broken;
 } S;
 static WGPUStringView sv(const char *s) { return (WGPUStringView){s, strlen(s)}; }
@@ -52,7 +53,7 @@ static void write_texture(WGPUTexture t, const void *px, uint32_t w, uint32_t h,
     WGPUTexelCopyBufferLayout lay = {.offset = 0, .bytesPerRow = row, .rowsPerImage = h}; WGPUExtent3D e = {w, h, 1};
     wgpuQueueWriteTexture(S.q, &to, px, (size_t)row * h, &lay, &e);
 }
-typedef struct { int kind; WGPUTextureSampleType st; WGPUSamplerBindingType sm; } Bind; // kind 0 uniform, 1 storage, 2 texture, 3 sampler
+typedef struct { int kind; WGPUTextureSampleType st; WGPUSamplerBindingType sm; } Bind; // kind 0 uniform, 1 storage, 2 texture, 3 sampler, 4 a stack of textures
 static WGPUBindGroupLayout layout(const Bind *b, uint32_t n, uint32_t base) {
     WGPUBindGroupLayoutEntry e[8];
     for (uint32_t i = 0; i < n; i++) {
@@ -60,19 +61,20 @@ static WGPUBindGroupLayout layout(const Bind *b, uint32_t n, uint32_t base) {
         if (b[i].kind == 0) e[i].buffer.type = WGPUBufferBindingType_Uniform;
         if (b[i].kind == 1) e[i].buffer.type = WGPUBufferBindingType_ReadOnlyStorage;
         if (b[i].kind == 2) { e[i].texture.sampleType = b[i].st; e[i].texture.viewDimension = WGPUTextureViewDimension_2D; }
+        if (b[i].kind == 4) { e[i].texture.sampleType = b[i].st; e[i].texture.viewDimension = WGPUTextureViewDimension_2DArray; }
         if (b[i].kind == 3) e[i].sampler.type = b[i].sm;
     }
     WGPUBindGroupLayoutDescriptor d = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT; d.entryCount = n; d.entries = e;
     return wgpuDeviceCreateBindGroupLayout(S.dev, &d);
 }
-typedef struct { WGPUBuffer b; WGPUTextureView t; WGPUSampler s; } Thing;
+typedef struct { WGPUBuffer b; WGPUTextureView t; WGPUSampler s; uint64_t at, size; } Thing;
 static WGPUBindGroup group(WGPUBindGroupLayout l, const Thing *t, uint32_t n, uint32_t base) {
     WGPUBindGroupEntry e[8];
-    for (uint32_t i = 0; i < n; i++) { e[i] = (WGPUBindGroupEntry)WGPU_BIND_GROUP_ENTRY_INIT; e[i].binding = base + i; e[i].buffer = t[i].b; e[i].size = WGPU_WHOLE_SIZE; e[i].textureView = t[i].t; e[i].sampler = t[i].s; }
+    for (uint32_t i = 0; i < n; i++) { e[i] = (WGPUBindGroupEntry)WGPU_BIND_GROUP_ENTRY_INIT; e[i].binding = base + i; e[i].buffer = t[i].b; e[i].offset = t[i].at; e[i].size = t[i].size ? t[i].size : WGPU_WHOLE_SIZE; e[i].textureView = t[i].t; e[i].sampler = t[i].s; }
     WGPUBindGroupDescriptor d = WGPU_BIND_GROUP_DESCRIPTOR_INIT; d.layout = l; d.entryCount = n; d.entries = e;
     return wgpuDeviceCreateBindGroup(S.dev, &d);
 }
-typedef struct { const char *vs, *fs; WGPUTextureFormat color; int samples, corners, blend, depth, write, cull, lines, offset; WGPUBindGroupLayout l[3]; } Shape;
+typedef struct { const char *vs, *fs; WGPUTextureFormat color; int samples, corners, blend, depth, write, cull, lines, offset; WGPUBindGroupLayout l[3]; int small; } Shape;
 static WGPURenderPipeline pipeline(Shape s) {
     uint32_t n = 0; while (n < 3 && s.l[n]) n++;
     WGPUPipelineLayoutDescriptor pd = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT; pd.bindGroupLayoutCount = n; pd.bindGroupLayouts = s.l;
@@ -84,7 +86,7 @@ static WGPURenderPipeline pipeline(Shape s) {
     WGPUBlendState over = {.color = {WGPUBlendOperation_Add, WGPUBlendFactor_SrcAlpha, WGPUBlendFactor_OneMinusSrcAlpha}, .alpha = {WGPUBlendOperation_Add, WGPUBlendFactor_One, WGPUBlendFactor_OneMinusSrcAlpha}};
     WGPUColorTargetState ct = WGPU_COLOR_TARGET_STATE_INIT; ct.format = s.color; ct.writeMask = s.blend < 0 ? WGPUColorWriteMask_None : WGPUColorWriteMask_All; if (s.blend > 0) ct.blend = &over;
     WGPUFragmentState f = WGPU_FRAGMENT_STATE_INIT; f.module = S.mod; f.entryPoint = sv(s.fs ? s.fs : ""); f.targetCount = s.color ? 1 : 0; f.targets = &ct;
-    WGPUDepthStencilState z = WGPU_DEPTH_STENCIL_STATE_INIT; z.format = WGPUTextureFormat_Depth32Float; z.depthCompare = s.depth == 2 ? WGPUCompareFunction_Always : WGPUCompareFunction_LessEqual; z.depthWriteEnabled = s.write ? WGPUOptionalBool_True : WGPUOptionalBool_False;
+    WGPUDepthStencilState z = WGPU_DEPTH_STENCIL_STATE_INIT; z.format = s.small ? WGPUTextureFormat_Depth16Unorm : WGPUTextureFormat_Depth32Float; z.depthCompare = s.depth == 2 ? WGPUCompareFunction_Always : WGPUCompareFunction_LessEqual; z.depthWriteEnabled = s.write ? WGPUOptionalBool_True : WGPUOptionalBool_False;
     if (s.offset) { z.depthBias = 1; z.depthBiasSlopeScale = 1; }
     WGPURenderPipelineDescriptor d = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
     d.layout = pl; d.vertex.module = S.mod; d.vertex.entryPoint = sv(s.vs); if (s.corners) { d.vertex.bufferCount = 1; d.vertex.buffers = &vb; }
@@ -100,6 +102,7 @@ static int build(void) {
     S.l_view = layout((Bind[]){{0}, {1}, {2, F}, {2, F}, {3, 0, L}}, 5, 0);
     S.l_shadow = layout((Bind[]){{2, F}, {2, D}, {3, 0, C}}, 3, 0);
     S.l_skin = layout((Bind[]){{0}, {3, 0, L}, {2, F}, {2, F}, {2, F}, {2, F}}, 6, 0);
+    S.l_fine = layout((Bind[]){{3, 0, C}, {4, D}, {4, D}, {1}}, 4, 2);
     S.l_across = layout((Bind[]){{2, F}}, 1, 0); S.l_down = layout((Bind[]){{2, WGPUTextureSampleType_UnfilterableFloat}}, 1, 1); S.l_half = layout((Bind[]){{2, F}, {3, 0, L}}, 2, 0); S.l_none = layout(NULL, 0, 0);
     const WGPUTextureFormat RGBA = WGPUTextureFormat_RGBA8Unorm, RG = WGPUTextureFormat_RG16Float;
     WGPUBindGroupLayout v = S.l_view, s = S.l_shadow, k = S.l_skin;
@@ -125,6 +128,14 @@ static int build(void) {
     S.p[P_OUTLINE] = pipeline((Shape){"page_vs", "outline_fs", RGBA, 1, 0, 1, 0, 0, 0, 0, 0, {S.l_half}});
     S.p[P_FIRST] = pipeline((Shape){"body_vs", "first_fs", RGBA, 4, 4, -1, 1, 1, 1, 0, 0, {v}});
     S.p[P_FIRST_BOTH] = pipeline((Shape){"body_vs", "first_fs", RGBA, 4, 4, -1, 1, 1, 0, 0, 0, {v}});
+    WGPUBindGroupLayout m = S.l_fine;
+    S.p[P_FINE] = pipeline((Shape){"body_vs", "body_fine_fs", RGBA, 4, 4, 0, 1, 1, 1, 0, 0, {v, m, k}});
+    S.p[P_FINE_BOTH] = pipeline((Shape){"body_vs", "body_fine_fs", RGBA, 4, 4, 0, 1, 1, 0, 0, 0, {v, m, k}});
+    S.p[P_FINE_CLEAR] = pipeline((Shape){"body_vs", "body_fine_fs", RGBA, 4, 4, 1, 1, 0, 0, 0, 0, {v, m, k}});
+    S.p[P_FINE_FLOOR] = pipeline((Shape){"floor_vs", "floor_fine_fs", RGBA, 4, 0, 1, 1, 0, 0, 0, 0, {v, m}});
+    S.p[P_FINE_CAST] = pipeline((Shape){"cast_vs", NULL, 0, 1, 1, 0, 1, 1, 0, 0, 0, {v}, 1});
+    S.p[P_FINE_FRONT] = pipeline((Shape){"cast_vs", NULL, 0, 1, 1, 0, 1, 1, 2, 0, 0, {v}, 1});
+    S.p[P_FINE_CUT] = pipeline((Shape){"cut_vs", "cut_fs", 0, 1, 4, 0, 1, 1, 0, 0, 0, {v, S.l_none, k}, 1});
     for (int i = 0; i < P_COUNT; i++) if (!S.p[i]) return 0;
     WGPUSamplerDescriptor sd = WGPU_SAMPLER_DESCRIPTOR_INIT; sd.addressModeU = sd.addressModeV = WGPUAddressMode_ClampToEdge; sd.magFilter = sd.minFilter = WGPUFilterMode_Linear; sd.maxAnisotropy = 1;
     S.linear = wgpuDeviceCreateSampler(S.dev, &sd);
@@ -208,8 +219,9 @@ int32_t stage_mesh(const float *corners, size_t floats, const uint32_t *order, s
 // skin: 20 floats as Skin in stage.wgsl; maps: base, rough, bump, glow
 int32_t stage_part(uint32_t mesh, uint32_t first, uint32_t count, const float *skin, size_t ns, const uint32_t *maps, size_t nm) {
     if (mesh >= MESHES || !S.mesh[mesh] || ns != SKIN / 4 || nm != 4) return 0;
-    Mesh *m = S.mesh[mesh]; if (m->parts == PARTS || (uint64_t)first + count > m->count) return 0;
+    Mesh *m = S.mesh[mesh]; if ((uint64_t)first + count > m->count) return 0;
     for (int i = 0; i < 4; i++) if (maps[i] >= TEXTURES || !S.tv[maps[i]]) return 0;
+    if (m->parts == m->room) { uint32_t more = m->room ? m->room * 2 : 4; Part *q = realloc(m->part, more * sizeof *q); if (!q) return 0; m->part = q; m->room = more; }
     Part *p = &m->part[m->parts++]; // flags: 1 both sides, 2 holes, 4 see-through, 8 throws no shadow
     p->first = first; p->count = count; p->params = buffer(SKIN, WGPUBufferUsage_Uniform, skin);
     p->flags = (skin[11] > 0 ? 1u : 0u) | (skin[9] > 0 ? 2u : 0u) | (skin[9] < 0 ? 4u : 0u) | (skin[15] > 0 ? 0u : 8u);
@@ -219,7 +231,7 @@ int32_t stage_part(uint32_t mesh, uint32_t first, uint32_t count, const float *s
 void stage_drop_mesh(uint32_t id) {
     if (id >= MESHES || !S.mesh[id]) return; Mesh *m = S.mesh[id];
     for (uint32_t i = 0; i < m->parts; i++) { wgpuBindGroupRelease(m->part[i].skin); wgpuBufferRelease(m->part[i].params); }
-    wgpuBufferRelease(m->corners); wgpuBufferRelease(m->order); if (m->lines) wgpuBufferRelease(m->lines); free(m); S.mesh[id] = NULL;
+    wgpuBufferRelease(m->corners); wgpuBufferRelease(m->order); if (m->lines) wgpuBufferRelease(m->lines); free(m->part); free(m); S.mesh[id] = NULL;
 }
 static int target(uint32_t w, uint32_t h) {
     if (S.w == w && S.h == h) return 1;
@@ -236,10 +248,50 @@ static Mesh *hold(WGPURenderPassEncoder p, uint32_t id) {
     wgpuRenderPassEncoderSetVertexBuffer(p, 0, m->corners, 0, WGPU_WHOLE_SIZE); wgpuRenderPassEncoderSetIndexBuffer(p, m->order, WGPUIndexFormat_Uint32, 0, WGPU_WHOLE_SIZE); return m;
 }
 static void leave(WGPURenderPassEncoder p) { wgpuRenderPassEncoderEnd(p); wgpuRenderPassEncoderRelease(p); }
+static void cast(WGPURenderPassEncoder p, const uint32_t *which, size_t n, int whole, int shut, int cut_out) {
+    int now = -1; Mesh *m;
+    for (size_t i = 0, r; i < n; i += r) {
+        r = (size_t)runs(which, n, i); if (!(m = hold(p, which[i]))) continue;
+        for (uint32_t k = 0; k < m->parts; k++) {
+            Part *t = &m->part[k]; if (t->flags & 8) continue; int cut = t->flags & 2; use(p, &now, cut ? cut_out : t->flags & 1 ? whole : shut);
+            if (cut) { wgpuRenderPassEncoderSetBindGroup(p, 1, S.g_none, 0, NULL); wgpuRenderPassEncoderSetBindGroup(p, 2, t->skin, 0, NULL); }
+            wgpuRenderPassEncoderDrawIndexed(p, t->count, (uint32_t)r, t->first, 0, (uint32_t)i);
+        }
+    }
+}
+static WGPUTexture stack(uint32_t size, uint32_t layers) {
+    WGPUTextureDescriptor d = WGPU_TEXTURE_DESCRIPTOR_INIT; d.size = (WGPUExtent3D){size, size, layers}; d.format = WGPUTextureFormat_Depth16Unorm; d.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_RenderAttachment; d.mipLevelCount = 1; d.sampleCount = 1; d.dimension = WGPUTextureDimension_2D;
+    return wgpuDeviceCreateTexture(S.dev, &d);
+}
+static WGPUTextureView sheets(WGPUTexture t, uint32_t first, uint32_t n, int all) {
+    WGPUTextureViewDescriptor d = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT; d.dimension = all ? WGPUTextureViewDimension_2DArray : WGPUTextureViewDimension_2D; d.baseArrayLayer = first; d.arrayLayerCount = n;
+    return wgpuTextureCreateView(t, &d);
+}
+static void plain(void) { if (S.big_t) { wgpuTextureRelease(S.big_t); wgpuTextureRelease(S.small_t); S.big_t = S.small_t = NULL; S.suns = S.lamps = 0; } }
+// Every lamp's two shadows, a few at a time so that a slow card is never busy for long, and what the picture needs to read them.
+static WGPUBindGroup lamps(const float *view, const float *lamp, uint32_t n, uint32_t suns, const uint32_t *which, size_t items) {
+    if (S.suns != suns || S.lamps != n) { plain(); S.big_t = stack(BIG, suns); S.small_t = stack(SMALL, n * 2); S.suns = suns; S.lamps = n; }
+    enum { STEP = 512 }; uint8_t *all = calloc(n * 2, STEP); if (!all || !S.big_t || !S.small_t) { free(all); return NULL; }
+    for (uint32_t i = 0; i < n * 2; i++) { memcpy(all + i * STEP, view, VIEW); memcpy(all + i * STEP + 192, lamp + (i % n) * (LAMP / 4) + (i < n ? 0 : 16), 64); }
+    WGPUBuffer eyes = buffer((uint64_t)n * 2 * STEP, WGPUBufferUsage_Uniform, all), list = buffer((uint64_t)n * LAMP, WGPUBufferUsage_Storage, lamp); free(all);
+    WGPUCommandEncoder e = NULL;
+    for (uint32_t i = 0; i < n * 2; i++) {
+        if (!e) e = wgpuDeviceCreateCommandEncoder(S.dev, NULL);
+        WGPUTextureView to = i < suns ? sheets(S.big_t, i, 1, 0) : sheets(S.small_t, i, 1, 0);
+        WGPUBindGroup g = group(S.l_view, (Thing[]){{.b = eyes, .at = (uint64_t)i * STEP, .size = VIEW}, {.b = S.items}, {.t = S.room}, {.t = S.fres}, {.s = S.linear}}, 5, 0);
+        WGPURenderPassEncoder p = pass(e, NULL, NULL, to); wgpuRenderPassEncoderSetBindGroup(p, 0, g, 0, NULL); cast(p, which, items, P_FINE_CAST, P_FINE_FRONT, P_FINE_CUT); leave(p);
+        wgpuBindGroupRelease(g); wgpuTextureViewRelease(to);
+        if (i % 8 == 7 || i + 1 == n * 2) { submit(e); e = NULL; }
+    }
+    WGPUTextureView big = sheets(S.big_t, 0, suns, 1), little = sheets(S.small_t, 0, n * 2, 1);
+    WGPUBindGroup g = group(S.l_fine, (Thing[]){{.s = S.cmp}, {.t = big}, {.t = little}, {.b = list}}, 4, 2);
+    wgpuTextureViewRelease(big); wgpuTextureViewRelease(little); wgpuBufferRelease(eyes); wgpuBufferRelease(list); return g;
+}
+// lamp: nothing, or the lights of a fine picture, 44 floats each as Lamp in stage.wgsl, the suns first.
 // what: 1 shadows changed, 2 grid, 4 mesh lines, 8 no shadow on the ground, 16 crisp shadows.
 // The items come in three groups: the work, then outlines, then handles. Neighbours with the same mesh are drawn in one go.
-int32_t stage_draw(const float *view, size_t nv, const float *items, size_t ni, const uint32_t *which, size_t all, uint32_t picked, uint32_t over, uint32_t w, uint32_t h, uint32_t what) {
-    if (!S.dev || atomic_load(&S.broken) || nv * 4 != VIEW || ni != all * (ITEM / 4) || (uint64_t)picked + over > all || !w || !h || w > 8192 || h > 8192 || !target(w, h)) return 0;
+int32_t stage_draw(const float *view, size_t nv, const float *items, size_t ni, const uint32_t *which, size_t all, uint32_t picked, uint32_t over, uint32_t w, uint32_t h, uint32_t what, const float *lamp, size_t nl, uint32_t suns) {
+    if (!S.dev || atomic_load(&S.broken) || nv * 4 != VIEW || ni != all * (ITEM / 4) || (uint64_t)picked + over > all || !w || !h || w > 8192 || h > 8192 || nl % (LAMP / 4) || nl / (LAMP / 4) > 128 || (nl && (!suns || suns > nl / (LAMP / 4))) || !target(w, h)) return 0;
     Slot *s = &S.ring[S.next % RING]; if (atomic_load(&s->state) == 1) return -1; // the card is still busy
     size_t n = all - picked - over; const int crisp = (what & 16) != 0;
     if (all > S.item_cap || !S.g_view) {
@@ -253,19 +305,12 @@ int32_t stage_draw(const float *view, size_t nv, const float *items, size_t ni, 
         S.g_crisp = group(S.l_shadow, (Thing[]){{.t = S.soft}, {.t = S.crisp}, {.s = S.cmp}}, 3, 0);
     }
     wgpuQueueWriteBuffer(S.q, S.view, 0, view, VIEW); if (all) wgpuQueueWriteBuffer(S.q, S.items, 0, items, ni * 4);
+    const int fine = nl > 0; WGPUBindGroup lit = NULL; if (fine) { if (!(lit = lamps(view, lamp, (uint32_t)(nl / (LAMP / 4)), suns, which, n))) return 0; } else plain();
     WGPUCommandEncoder e = wgpuDeviceCreateCommandEncoder(S.dev, NULL); int now = -1; WGPURenderPassEncoder p; Mesh *m;
-    if (what & 1) {
+    if ((what & 1) && !fine) {
         p = pass(e, NULL, NULL, crisp ? S.crisp : S.depth); wgpuRenderPassEncoderSetBindGroup(p, 0, S.g_view, 0, NULL);
         if (!(what & 24)) { use(p, &now, P_CAST_FLOOR); wgpuRenderPassEncoderDraw(p, 6, 1, 0, 0); }
-        for (size_t i = 0, r; i < n; i += r) {
-            r = (size_t)runs(which, n, i); if (!(m = hold(p, which[i]))) continue;
-            for (uint32_t k = 0; k < m->parts; k++) {
-                Part *t = &m->part[k]; if (t->flags & 8) continue; int cut = t->flags & 2; use(p, &now, cut ? P_CUT : t->flags & 1 ? P_CAST : crisp ? P_CAST_FRONT : P_CAST_BACK);
-                if (cut) { wgpuRenderPassEncoderSetBindGroup(p, 1, S.g_none, 0, NULL); wgpuRenderPassEncoderSetBindGroup(p, 2, t->skin, 0, NULL); }
-                wgpuRenderPassEncoderDrawIndexed(p, t->count, (uint32_t)r, t->first, 0, (uint32_t)i);
-            }
-        }
-        leave(p);
+        cast(p, which, n, P_CAST, crisp ? P_CAST_FRONT : P_CAST_BACK, P_CUT); leave(p);
         for (int k = 0; k < 2 && !crisp; k++) {
             p = pass(e, k ? S.soft : S.pass, NULL, NULL); wgpuRenderPassEncoderSetPipeline(p, S.p[k ? P_ACROSS : P_DOWN]); wgpuRenderPassEncoderSetBindGroup(p, 0, S.g_view, 0, NULL); wgpuRenderPassEncoderSetBindGroup(p, 1, k ? S.g_across : S.g_down, 0, NULL);
             wgpuRenderPassEncoderDraw(p, 3, 1, 0, 0); leave(p);
@@ -273,7 +318,7 @@ int32_t stage_draw(const float *view, size_t nv, const float *items, size_t ni, 
     }
     p = pass(e, S.ms, S.color, S.z); wgpuRenderPassEncoderSetBindGroup(p, 0, S.g_view, 0, NULL); now = -1;
     use(p, &now, P_BACK); wgpuRenderPassEncoderDraw(p, 3, 1, 0, 0);
-    wgpuRenderPassEncoderSetBindGroup(p, 1, crisp ? S.g_crisp : S.g_shadow, 0, NULL);
+    wgpuRenderPassEncoderSetBindGroup(p, 1, fine ? lit : crisp ? S.g_crisp : S.g_shadow, 0, NULL);
     if (n > 8 && !(what & 4)) for (size_t i = 0, r; i < n; i += r) { // many things: how near everything is comes first, so what is covered is never lit
         r = (size_t)runs(which, n, i); if (!(m = hold(p, which[i]))) continue;
         for (uint32_t k = 0; k < m->parts; k++) { Part *t = &m->part[k]; if (t->flags & 6) continue; use(p, &now, t->flags & 1 ? P_FIRST_BOTH : P_FIRST); wgpuRenderPassEncoderDrawIndexed(p, t->count, (uint32_t)r, t->first, 0, (uint32_t)i); }
@@ -281,7 +326,7 @@ int32_t stage_draw(const float *view, size_t nv, const float *items, size_t ni, 
     for (int round = 0; round < 3; round++) { // solid, then the ground and mesh lines, then see-through
         if (round == 1) {
             if (what & 2) { use(p, &now, P_GRID); wgpuRenderPassEncoderDraw(p, 6, 1, 6, 0); }
-            if (!(what & 24)) { use(p, &now, P_FLOOR); wgpuRenderPassEncoderDraw(p, 6, 1, 0, 0); }
+            if (!(what & 8) && (fine || !crisp)) { use(p, &now, fine ? P_FINE_FLOOR : P_FLOOR); wgpuRenderPassEncoderDraw(p, 6, 1, 0, 0); }
             if (!(what & 4)) continue;
         }
         for (size_t i = 0, r; i < n; i += r) {
@@ -289,13 +334,13 @@ int32_t stage_draw(const float *view, size_t nv, const float *items, size_t ni, 
             if (round == 1) { use(p, &now, P_LINE); wgpuRenderPassEncoderSetIndexBuffer(p, m->lines, WGPUIndexFormat_Uint32, 0, WGPU_WHOLE_SIZE); wgpuRenderPassEncoderDrawIndexed(p, m->count * 2, (uint32_t)r, 0, 0, (uint32_t)i); continue; }
             for (uint32_t k = 0; k < m->parts; k++) {
                 Part *t = &m->part[k]; int clear = !(what & 4) && (t->flags & 4); if (clear != (round == 2)) continue;
-                use(p, &now, what & 4 ? P_FILL : clear ? P_CLEAR : t->flags & 1 ? P_BODY_BOTH : P_BODY);
+                use(p, &now, what & 4 ? P_FILL : clear ? (fine ? P_FINE_CLEAR : P_CLEAR) : t->flags & 1 ? (fine ? P_FINE_BOTH : P_BODY_BOTH) : fine ? P_FINE : P_BODY);
                 wgpuRenderPassEncoderSetBindGroup(p, 2, t->skin, 0, NULL); wgpuRenderPassEncoderDrawIndexed(p, t->count, (uint32_t)r, t->first, 0, (uint32_t)i);
             }
         }
     }
     for (size_t i = n + picked, r; i < all; i += r) { r = (size_t)runs(which, all, i); if (!(m = hold(p, which[i]))) continue; use(p, &now, P_OVER); wgpuRenderPassEncoderDrawIndexed(p, m->count, (uint32_t)r, 0, 0, (uint32_t)i); }
-    leave(p);
+    leave(p); if (lit) wgpuBindGroupRelease(lit);
     if (picked) {
         if (!S.mask) {
             S.mask_t = texture(w, h, WGPUTextureFormat_R8Unorm, WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding, 1, 1); S.mask_ms_t = texture(w, h, WGPUTextureFormat_R8Unorm, WGPUTextureUsage_RenderAttachment, 1, 4);

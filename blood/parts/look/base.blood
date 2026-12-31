@@ -169,6 +169,7 @@ pub struct Look {
     lets: bool = false               // the window says when a key is let go
     warm: u64 = 0                    // when the last tip went
     told: Option<Told> = .None
+    kept: Option<Told> = .None       // what stays until the person closes it
     want: Vec<Want> = []
     typed_x: f32 = -1.0              // where the mouse lay when the search last changed
     typed_y: f32 = -1.0
@@ -208,6 +209,18 @@ pub fn Look.tell(mut k: Look, text: str, word: str, id: u32) {
     k.told = .Some(Told { text: text.clone(), word: word.clone(), id, until: k.now+auto.look.time.TOLD*1000000 })
 }
 pub fn Look.hush(mut k: Look) { k.told = .None }
+/// Something went wrong: say so until the person presses the word. Other news stands before it for its few
+/// seconds, then it is back. A new one takes the old one's place. Give `id` if the word does something, like "Try again".
+pub fn Look.keep(mut k: Look, text: str, word: str = "OK", id: u32 = 0) { k.kept = .Some(Told { text: text.clone(), word: word.clone(), id, until: 0 }) }
+/// It is no longer so: take away what `keep` said.
+pub fn Look.settled(mut k: Look) { k.kept = .None }
+fn Look.news(k: Look) -> Option<Told> { if k.told is .Some(_) { k.told.clone() } else { k.kept.clone() } }
+// The word in the line was pressed: the line goes. Says which command the word runs, 0 for none.
+fn Look.heard(mut k: Look) -> u32 {
+    let id = if k.news() is .Some(l) { l.id } else { 0 }
+    if k.told is .Some(_) { k.told = .None } else { k.kept = .None }
+    id
+}
 /// Open a menu at a spot of the window, for the right button.
 pub fn Look.open_at(mut k: Look, menu: u32, x: f32, y: f32) { k.want.push(.At { menu, x, y }) }
 /// Put the keyboard on a thing. `auto.look.id("ask")` is the part whose key is "ask" and

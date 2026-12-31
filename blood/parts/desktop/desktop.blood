@@ -24,6 +24,10 @@ pub fn choose(save: bool, name: str) -> bool needs { Desktop } {
     let bytes = ui.engine.shell_bytes(name)
     Desktop.portal(if save { 1 } else { 0 },bytes.view_of())==1
 }
+/// Select one local directory. Read the answer with poll, as for choose.
+pub fn choose_folder() -> bool needs { Desktop } {
+    Desktop.portal(2,[])==1
+}
 pub fn poll(mut bytes: [u8]) -> Choice needs { Desktop } {
     let n = Desktop.result(mut bytes)
     if n==0 { return .Waiting }

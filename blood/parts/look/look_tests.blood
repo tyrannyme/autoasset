@@ -14,3 +14,10 @@ test "a box's own button reaches the tool, and no command at all does nothing" {
     let k = Look { w: 960.0, h: 600.0 }; assert !k.command(77).off && k.command(0).off
 }
 test "nobody knows where the mouse is before it moves" { let k = Look { w: 960.0, h: 600.0 }; assert k.x < 0.0 && k.y < 0.0 }
+test "what went wrong stays under other news until the person closes it" {
+    let k = Look { w: 960.0, h: 600.0 }; k.keep("The file can't be read."); k.tell("Moved.","Undo",9)
+    assert k.heard() == 9 && k.told is .None                     // the word belongs to what is in sight
+    let .Some(l) = k.news() else { assert false; return }
+    assert l.word == "OK"; k.hush(); assert k.news() is .Some(_)
+    assert k.heard() == 0 && k.news() is .None
+}

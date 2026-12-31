@@ -1,2 +1,212 @@
+// Autoasset's window. It draws, and it hears the person; the core's own code does all the rest.
 namespace autoasset.window
-pub fn main() -> u8 { let t=autoasset.terms("red tree"); if t.len()==2 { 0 } else { 1 } }
+
+const HANDS: u64 = 3
+
+pub fn main() -> u8 {
+    provide { autoasset.Heap } { autoasset.Heap.configure() }
+    provide { std.sys.Host, std.tasks.PoolTasks, autoasset.Digest, autoasset.Sqlite, auto.formats.Reader, ui.WindowHost, auto.desktop.Desktop, auto.look.Fonts, auto.stage.Card, auto.audio.Device, Wake } { go(std.os.args()) }
+}
+
+/// Where the catalog is. Until this window takes over, never where 0.1.1 keeps its own.
+fn home_of(given: str) -> str needs { std.sys.Env } {
+    if given != "" { return given.clone() }
+    let set = std.sys.Env.var("AUTOASSET_HOME") ?? ""; if set != "" { return set }
+    if std.os.windows() { return "${std.sys.Env.var("LOCALAPPDATA") ?? "."}/autoasset-blood" }
+    let data = std.sys.Env.var("XDG_DATA_HOME") ?? ""; if data == "" { data = "${std.sys.Env.var("HOME") ?? "."}/.local/share" }; "$data/autoasset-blood"
+}
+
+// autoasset-window [--home FOLDER] [--mute] [--script FILE]. A script plays without a window and without sound:
+// the steps are those of auto.look.open, and `pause MS`, which lets that much time go by for whoever works beside it.
+fn go(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks, autoasset.Digest, autoasset.Sqlite, auto.formats.Reader, ui.WindowHost, auto.desktop.Desktop, auto.look.Fonts, auto.stage.Card, auto.audio.Device, Wake } {
+    let given = ""; let file = ""; let mute = false; let i: u64 = 0
+    while i < args.len() { if args[i] == "--script" && i+1 < args.len() { file = args[i+1].clone(); i += 1 } else if args[i] == "--home" && i+1 < args.len() { given = args[i+1].clone(); i += 1 } else if args[i] == "--mute" { mute = true }; i += 1 }
+    let script: Vec<str> = if file == "" { [] } else { try { std.sys.Fs.read_text(file)?.lines() } catch { _ => return 3 } }
+    let home = home_of(given); let _ = try std.sys.Fs.make_dir_all(home)
+    let t = Auto { home: home.clone(), own: Own.read("$home/window.json"), now: std.sys.Clock.wall().ns/1000000000 }; t.wall.size = std.num.clamp(t.own.size.to_f32(),84.0,280.0); t.panel = t.own.panel
+    if Kept.read("$home/app.json") is .Some(x) { t.kept = x } else { t.keeps = false; t.trouble = "Your lists can’t be read: $home/app.json is damaged. It is left as it is." }
+    t.stage.pads = auto.stage.Pads { top: TOP, bottom: UNDER-26.0 }; t.asks.push(.Packs)
+    // Two of them at once on an empty folder would each make the catalog
+    try { let db = autoasset.catalog(home,false)?; db.close(); let store = autoasset.catalog(home,true)?; store.close() } catch { autoasset.Failed { message, .. } => t.trouble = "The catalog can’t be opened: $message." }
+    let card = auto.stage.Card.open(0); if card < 1 { card = auto.stage.Card.open(1) }
+    let .Some(w) = auto.look.open("Autoasset",1280.0,800.0,move t,script) else { return 2 }
+    w.app.look.focus_on(auto.wall.strip_words(auto.look.work().child("all").child("strip")))
+    let asks = std.sync.Channel.new<Ask>(4096); let jobs = std.sync.Channel.new<Job>(4096); let chores = std.sync.Channel.new<Chore>(64); let got = std.sync.Channel.new<Got>(64)
+    let host = if script.len() > 0 { 0 } else { w.sh.host_handle() }; let signal = autoasset.Progress {}; let closing = std.sync.Atomic.new(false)
+    scope {
+        let a = fork { desk(home,host,asks,got) }; let b = fork { reader(home,host,signal,closing,chores,got) }; let c = fork { hand(home,host,jobs,got) }; let d = fork { hand(home,host,jobs,got) }; let e = fork { hand(home,host,jobs,got) }
+        let live = Live { off: script.len() > 0, mute: mute || script.len() > 0, card: card > 0 }
+        while true {
+            if live.off { live.settle(mut w,asks,jobs,chores,got) }
+            if !w.next() { break }
+            live.round(mut w,asks,jobs,chores,got,signal)
+            w.show()
+        }
+        auto.audio.Device.stop(); closing.store(true,.SeqCst); signal.cancel(); live.leave(mut w,asks,jobs,chores,got)
+        std.sync.Channel.close(asks); std.sync.Channel.close(jobs); std.sync.Channel.close(chores); std.sync.Channel.close(got)
+        std.tasks.Task.join_ok(move a); std.tasks.Task.join_ok(move b); std.tasks.Task.join_ok(move c); std.tasks.Task.join_ok(move d); std.tasks.Task.join_ok(move e)
+    }
+    std.sync.Channel.release(move asks); std.sync.Channel.release(move jobs); std.sync.Channel.release(move chores); std.sync.Channel.release(move got)
+    0
+}
+
+/// What goes on between the window and the threads beside it.
+struct Live {
+    off: bool
+    mute: bool
+    card: bool = true
+    asked: u64 = 0                   // questions not yet answered
+    worked: u64 = 0                  // jobs not yet done
+    chored: u64 = 0
+    scans: u64 = 0
+    saved_at: u64 = 0
+    kept: str = ""
+    own: str = ""
+    mesh: Option<auto.stage.Mesh> = .None
+    big: ui.ImageId = ui.ImageId.none()
+    wall_painted: bool = false
+    began: u64 = 0                   // when a sound began, for a window that makes none
+    long: u64 = 0                    // how much of it plays now
+    dropped: Vec<u8> = []
+    choosing: u32 = 0                // the computer asks for a folder, and what for
+    out: str = ""                    // a file to drag out, once it is there
+}
+fn Live.send(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channel<Ask>, jobs: std.sync.Channel<Job>, chores: std.sync.Channel<Chore>) {
+    let q = std.mem.replace(mut w.app.tool.asks,[]); l.asked += q.len(); Vec.drain_with(move q) { move x => let _ = asks.send(move x) }
+    let j = std.mem.replace(mut w.app.tool.jobs,[]); for x in j { l.worked += match x { .Thumbs { all } => all.len(), .Save { path: _, text: _ } | .Reveal { path: _ } | .RevealPack { id: _ } => 0, _ => 1 } }; Vec.drain_with(move j) { move x => let _ = jobs.send(move x) }
+    let c = std.mem.replace(mut w.app.tool.chores,[]); l.chored += c.len(); for x in c { if x is .Scan { l.scans += 1 } }; if c.len() > 0 { w.app.tool.scanning = l.scans > 0; w.changed() }; Vec.drain_with(move c) { move x => let _ = chores.send(move x) }
+}
+fn less(mut n: u64) { if n > 0 { n -= 1 } }
+fn Live.hear(mut l: Live, mut w: auto.look.Opened<Auto>, move g: Got) needs { ui.WindowHost, auto.stage.Card, auto.look.Fonts } {
+    match g {
+        .Skipped | .Packs { all: _, sources: _, things: _ } | .Found { seq: _, packs: _, all: _, total: _ } | .Detail { id: _, value: _ } => less(mut l.asked)
+        .Added { why: _ } | .Removed { path: _, why: _ } => less(mut l.chored)
+        .Scanned { why: _ } => { less(mut l.chored); less(mut l.scans) }
+        .Trouble { why: _ } => { l.asked = 0 }
+        _ => less(mut l.worked)
+    }
+    match move g {
+        .Picture { key, px } => {
+            let id = w.sh.upload_image(px,SMALL,SMALL); let _ = w.app.tool.wanted.remove(key); if w.app.tool.pictures.remove(key) is .Some(old) { w.sh.release_image(old) }; w.app.tool.pictures.insert(key,id)
+            w.app.tool.turn += 1; l.wall_painted = true
+        }
+        .Model { seq, mesh } => { if seq == w.app.tool.look_seq { l.model(mut w,seq,move mesh) }; w.changed() }
+        .Image { seq, w: a, h: b, real_w, real_h, px } => { if seq == w.app.tool.look_seq { l.big = w.sh.replace_image(l.big,px,a,b); w.app.tool.show_as(seq,.Image { picture: l.big, w: a, h: b, real_w, real_h }) }; w.changed() }
+        .Sound { seq, pcm, peaks, seconds } => { if seq == w.app.tool.look_seq { let n = pcm.len(); w.app.tool.pcm = move pcm; w.app.tool.show_as(seq,.Sound { peaks, seconds, samples: n }); if n > 0 { w.app.tool.start = .Some(0) } }; w.changed() }
+        .Font { seq, bytes } => {
+            if seq == w.app.tool.look_seq {
+                let path = Vec.filled(512,0u8); let n = auto.look.Fonts.font_of(bytes,FACE.to_i32(),mut path)
+                let good = n > 0 && (try { w.sh.font(FACE,std.bytes.to_str(path[0..n.to_u64()])?,1) } catch { _ => false })
+                w.app.tool.show_as(seq,if good { .Font } else { .Shut { why: "This font can’t be shown. You can still copy it" } })
+            }
+            w.changed()
+        }
+        .Staged { id: _, path } => { l.out = path }
+        x => { w.app.tool.take(mut w.app.look,x); if !w.app.tool.scanning || l.scans == 0 { w.app.tool.scanning = l.scans > 0 }; w.changed() }
+    }
+}
+fn Live.model(mut l: Live, mut w: auto.look.Opened<Auto>, seq: u64, move s: Shape) needs { auto.stage.Card } {
+    l.clear(mut w.app.tool)
+    if !l.card { w.app.tool.show_as(seq,.Shut { why: "Models can’t be shown: this computer has no graphics card to draw them with" }); return }
+    let paints: Vec<u32> = []; for p in s.paints { let id = auto.stage.Card.texture(p.px,p.w.to_u32(),p.h.to_u32(),1); paints.push(if id < 0 { auto.stage.WHITE } else { id.to_u32() }) }
+    let parts = s.parts.clone(); let corners = std.mem.replace(mut s.corners,[]); let order = std.mem.replace(mut s.order,[])
+    let .Some(m) = auto.stage.load(move corners,move order,true) else { for x in paints { if x > 1 { auto.stage.Card.drop_texture(x) } }; w.app.tool.show_as(seq,.Shut { why: "This model is too big for the graphics card. You can still copy it" }); return }
+    for p in parts { let _ = m.part(p.first.to_u32(),p.count.to_u32(),auto.stage.Skin { r: p.r, g: p.g, b: p.b, rough: 0.85, cut: if p.cut { 0.5 } else { 0.0 }, both: true, paint: if p.paint is .Some(i) { paints[i] } else { auto.stage.WHITE } }) }
+    let t = w.app.tool; t.paints = move paints
+    t.stage.set.items = [auto.stage.Item { mesh: m.id, place: auto.stage.still() }]; let b = m.bounds; t.stage.meshes.push(move m); t.stage.aim_at(b,auto.stage.studio(b),false); t.show_as(seq,.Model); w.app.tool = move t
+}
+/// Take the last model off the card.
+fn Live.clear(mut l: Live, mut t: Auto) needs { auto.stage.Card } {
+    let _ = l; for m in t.stage.meshes { auto.stage.Card.drop_mesh(m.id) }; t.stage.meshes.clear(); t.stage.set.items.clear(); for x in t.paints { if x > 1 { auto.stage.Card.drop_texture(x) } }; t.paints.clear(); t.stage.changed()
+}
+/// Sound. The device takes ten seconds at a time and goes round: silence follows each piece, and the next one starts in time.
+fn Live.plays(mut l: Live, mut w: auto.look.Opened<Auto>) needs { auto.audio.Device } {
+    let k = w.app.look.now
+    if w.app.tool.hush { w.app.tool.hush = false; if !l.mute { auto.audio.Device.stop() }; w.changed() }
+    let n = w.app.tool.pcm.len()
+    if w.app.tool.start is .Some(s) { w.app.tool.start = .None; if n > 0 { l.piece(mut w.app.tool,std.num.min<u64>(s,n-1),k) }; w.changed() }
+    if w.app.tool.play is .Some(p) {
+        let done: u64 = if l.mute { (k-l.began)*48/1000000 } else { let c = auto.audio.Device.clock(); if c == std.u64.MAX { 0 } else { c } }
+        let at = p.chunk+done
+        if done >= l.long { if at >= n { if !l.mute { auto.audio.Device.stop() }; w.app.tool.play = .None } else { l.piece(mut w.app.tool,at,k) } } else { w.app.tool.play = .Some(Playing { chunk: p.chunk, at }) }
+        w.changed(); w.app.look.again(16)
+    }
+}
+fn Live.piece(mut l: Live, mut t: Auto, from: u64, now: u64) needs { auto.audio.Device } {
+    let quiet: u64 = 24000; let to = std.num.min<u64>(t.pcm.len(),from+PLAYS-quiet); l.long = to-from; l.began = now; t.play = .Some(Playing { chunk: from, at: from }); if l.mute { return }
+    let v: Vec<i16> = Vec.with_capacity(l.long+quiet); for i in from..to { v.push(t.pcm[i]) }; for _ in 0..quiet { v.push(0i16) }
+    if !auto.audio.play(v,0) { t.play = .None; t.trouble = "Sound can’t be played on this computer now." }
+}
+const SAY: [str; 9] = ["","Listing files","Looking in ZIP files","Finding packs","Reading files","Writing the list","Tidying","Making pictures",""]
+fn Live.scan(mut l: Live, mut w: auto.look.Opened<Auto>, signal: autoasset.Progress) {
+    if l.scans == 0 { return }
+    if w.app.tool.stop { w.app.tool.stop = false; signal.cancel() }
+    let p = signal.phase.load(.Acquire); let d = signal.files_done.load(.Relaxed); let n = signal.files_total.load(.Relaxed); let line = if p < 9 { SAY[p].clone() } else { "" }; let at: f32 = 0.0
+    if n > 0 && (p == 4 || p == 7) { at = d.to_f32()/n.to_f32(); if at > 1.0 { at = 1.0 }; line = "$line, ${thousands(d)} of ${thousands(n)}" } else if p == 1 && d > 0 { line = "$line, ${thousands(d)}" }
+    // the packs are there as soon as the pictures begin
+    if p == 7 && !w.app.tool.fresh_packs { w.app.tool.fresh_packs = true; w.app.tool.asks.push(.Packs) }; if p != 7 { w.app.tool.fresh_packs = false }
+    if line != w.app.tool.scan_line || at != w.app.tool.scan_done { w.app.tool.scan_line = line; w.app.tool.scan_done = at; w.changed() }
+    w.app.look.again(200)
+}
+fn Live.save(mut l: Live, mut t: Auto, now: u64) {
+    if !t.dirty { l.saved_at = 0; return }
+    if l.saved_at == 0 { l.saved_at = now+300000000; return }; if now < l.saved_at { return }
+    l.saved_at = 0; t.dirty = false; t.own.panel = t.panel
+    if t.keeps { let s = t.kept.text(); if s != l.kept { l.kept = s.clone(); t.jobs.push(.Save { path: "${t.home}/app.json", text: s }) } }
+    let o = std.json.encode(t.own); if o != l.own { l.own = o.clone(); t.jobs.push(.Save { path: "${t.home}/window.json", text: o }) }
+}
+fn Live.round(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channel<Ask>, jobs: std.sync.Channel<Job>, chores: std.sync.Channel<Chore>, got: std.sync.Channel<Got>, signal: autoasset.Progress) needs { auto.stage.Card, auto.audio.Device, auto.desktop.Desktop, ui.WindowHost, auto.look.Fonts } {
+    let n: u64 = 0; while n < 48 { let .Ok(g) = got.try_recv() else { break }; l.hear(mut w,move g); n += 1 }
+    if n == 48 { w.changed() }
+    if w.app.tool.wall.stands(w.place(wall_id())) { w.changed() }
+    let k = w.app.look.clone(); if w.app.tool.dress(k) || l.wall_painted { l.wall_painted = false; w.changed() }
+    for p in w.app.tool.too_many() { w.sh.release_image(p); w.changed() }
+    l.plays(mut w); l.scan(mut w,signal)
+    if w.app.tool.solid() { let r = w.place(auto.look.work().child("stage")); if w.app.tool.stage.draw(mut w.sh,k,r) { w.changed() } }
+    else if w.app.tool.stage.meshes.len() > 0 && !w.app.tool.is_open() { l.clear(mut w.app.tool) }
+    if w.app.tool.open is .Some(o) { if o.shown is .Waits { w.app.look.again(100); if k.now > o.since+300000000 { w.changed() } } }
+    if w.app.tool.trouble != "" { let s = std.mem.replace(mut w.app.tool.trouble,""); w.app.look.keep(s); w.changed() }
+    l.folder(mut w)
+    if !l.off {
+        if l.dropped.len() == 0 { l.dropped = Vec.filled(8192,0u8) }
+        if auto.desktop.receive(w.sh,mut l.dropped) is .Some(path) { let q = w.app.look.clone(); let _ = q; w.app.tool.given(mut w.app.look,path); w.changed() }
+        if l.out != "" { let p = std.mem.replace(mut l.out,""); let _ = auto.desktop.send(w.sh,p) }
+    }
+    l.save(mut w.app.tool,k.now); if w.app.tool.dirty { w.app.look.again(320) }
+    l.send(mut w,asks,jobs,chores)
+}
+/// A folder is asked for with the computer's own window, or with a box of ours where there is none.
+fn Live.folder(mut l: Live, mut w: auto.look.Opened<Auto>) needs { auto.desktop.Desktop } {
+    let what = w.app.tool.choose
+    if what != 0 {
+        w.app.tool.choose = 0; w.changed(); if l.choosing != 0 { return }
+        if !l.off && auto.desktop.choose_folder() { l.choosing = what } else { w.app.tool.asking = .Some(Where { what }); w.app.look.focus_on(path_id()) }
+    }
+    if l.choosing == 0 { return }
+    w.app.look.again(60); let bytes = Vec.filled(131072,0u8)
+    match auto.desktop.poll(mut bytes) {
+        .Waiting => return
+        .Path(p) => { w.app.tool.asking = .Some(Where { what: l.choosing, text: p.clone() }); w.app.tool.finish_path(mut w.app.look) }
+        .Failed => { w.app.tool.asking = .Some(Where { what: l.choosing }); w.app.look.focus_on(path_id()) }
+        .Cancelled => ()
+    }
+    l.choosing = 0; w.changed()
+}
+/// A script goes on when all that was asked for has come.
+fn Live.settle(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channel<Ask>, jobs: std.sync.Channel<Job>, chores: std.sync.Channel<Chore>, got: std.sync.Channel<Got>) needs { auto.stage.Card, auto.look.Fonts, ui.WindowHost, std.sys.Clock } {
+    let until = std.perf.now_ns()+60000000000; let pause: u64 = 0
+    if w.step < w.steps.len() { let s = w.steps[w.step]; if s.starts_with("pause ") { pause = std.perf.now_ns()+(std.num.parse_u64(s[6..].trim()) ?? 0)*1000000 } }
+    loop {
+        l.send(mut w,asks,jobs,chores); let idle = true
+        while got.try_recv() is .Ok(g) { l.hear(mut w,move g); idle = false }
+        let now = std.perf.now_ns(); if now > until { return }
+        if idle && l.asked == 0 && l.worked == 0 && (l.chored == 0 || pause > 0) && now >= pause { return }
+        if idle { std.sys.Clock.sleep(std.time.millis(2)) }
+    }
+}
+/// The window closes: what changed is still saved, and what is being copied gets there.
+fn Live.leave(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channel<Ask>, jobs: std.sync.Channel<Job>, chores: std.sync.Channel<Chore>, got: std.sync.Channel<Got>) needs { auto.stage.Card, auto.look.Fonts, ui.WindowHost, std.sys.Clock } {
+    w.app.tool.asks.clear(); w.app.tool.chores.clear(); if w.app.tool.dirty { l.saved_at = 1; l.save(mut w.app.tool,2) }
+    let keep: Vec<Job> = []; for j in w.app.tool.jobs { match j { .Save { path: _, text: _ } | .Copy { seq: _, what: _, ids: _, to: _ } | .Uncopy { files: _ } => keep.push(j.clone()), _ => () } }; w.app.tool.jobs = keep; l.send(mut w,asks,jobs,chores)
+    let until = std.perf.now_ns()+10000000000; while w.app.tool.copying && std.perf.now_ns() < until { while got.try_recv() is .Ok(g) { l.hear(mut w,move g) }; std.sys.Clock.sleep(std.time.millis(4)) }
+}

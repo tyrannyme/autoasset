@@ -20,6 +20,8 @@ let pixels = auto.stage.picture(lens,auto.stage.studio(m.bounds),set)   // RGBA
 - The pictures of a `Skin` are those of glTF: `roughness` holds occlusion in red, roughness in green, metal in blue. Red counts only when you set `occlusion`, glTF's strength (1 when the file gives none). A file with a picture of its own for occlusion needs its red copied in.
 - `studio` is the light for one model. `outdoors` is the light for a scene with many.
 - `picture` waits for its picture. In a window, call `draw`, then `Card.take`.
+- For a picture to keep, add `fine: true` to `picture`. Shadows then widen with distance and corners are darker, without noise. `disc` in the light is half the sun's width in degrees; `outdoors` sets it from its softness. A window can't use this. The fine picture's shadows hold about 400 MB on the card until the next ordinary picture is drawn.
+- A mesh can have any number of parts. There is room for 4096 meshes and 4096 textures at once.
 - For a cut-out picture, say `behind: .Nothing` in the light and `bare: true` in the look. What is not the model is clear.
 - In a scene of many things, what is covered is never lit: 258 copies at 1840 x 936 take 8 ms on a processor's built-in card.
 - `Mesh.hit` and `under` say what a pixel shows. They run in Blood and need no card.

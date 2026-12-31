@@ -3,10 +3,10 @@ namespace auto.look
 
 // ---- under the work: the one thing to do here, in plain words
 /// The line of words and the big answers, in the middle under the work. News told with
-/// `k.tell` takes the hint's place. `body` holds `answer` and `few`.
+/// `k.tell` or `k.keep` takes the hint's place. `body` holds `answer` and `few`.
 pub fn dock(mut v: ui.View<Do>, k: Look, hint: str, body: |mut ui.View<Do>| -> ()) {
-    v.col("dock",ui.Box { h: .Fill, align: .Center, justify: .End, gap: if k.told is .Some(_) || k.on_picture { auto.look.gap.LINE-1.0 } else { auto.look.gap.LINE }, pad: ui.Insets { bottom: auto.look.gap.DOCK } }) { mut v =>
-        if k.told is .Some(t) { line_box(mut v,k,t.text,t.word,true) } else if hint.len() > 0 { line_box(mut v,k,hint,"",false) }
+    v.col("dock",ui.Box { h: .Fill, align: .Center, justify: .End, gap: if k.news() is .Some(_) || k.on_picture { auto.look.gap.LINE-1.0 } else { auto.look.gap.LINE }, pad: ui.Insets { bottom: auto.look.gap.DOCK } }) { mut v =>
+        if k.news() is .Some(t) { line_box(mut v,k,t.text,t.word,true) } else if hint.len() > 0 { line_box(mut v,k,hint,"",false) }
         v.row("answers",ui.Box { w: .Hug, h: .Hug, gap: auto.look.gap.ANSWERS }) { mut v => body(mut v) }
     }
 }
@@ -220,14 +220,14 @@ pub fn many(mut v: ui.View<Do>, k: Look, at: ui.Id, above: f32, n: u64, tall: f3
     v.spacer("below",.Fixed(1.0),.Fixed((n-to).to_f32()*tall))
 }
 /// The thin bar at the right of a scroll whose key is "list".
-pub fn thumb(mut v: ui.View<Do>, k: Look) {
+pub fn thumb(mut v: ui.View<Do>, k: Look, ground: ui.Color = auto.look.color.ground()) {
     let me = v.scope_id().child("list")
     for s in k.scrolls {
         if s.id != me || s.most < 1.0 { continue }
         let h = s.tall; let tall = std.num.max<f32>(24.0,h*h/(h+s.most)); let y = (h-tall)*s.off/s.most
         v.row("bar",ui.Box { h: .Fill, justify: .End }) { mut v =>
-            v.col("way",ui.Box { w: .Fixed(8.0), h: .Fill, pad: ui.Insets { top: std.f32.round(y), left: 2.0, right: 2.0 } }) { mut v =>
-                let st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x7b7b80,0.4)), radius: 2.0 }); v.rect("it",ui.Box { w: .Fixed(4.0), h: .Fixed(tall), style: st })
+            v.col("way",ui.Box { w: .Fixed(auto.look.size.WAY), h: .Fill, pad: ui.Insets { top: std.f32.round(y), left: 2.0, right: 2.0 } }) { mut v =>
+                let st = v.style(ui.Style { bg: .Some(auto.look.color.thumb(ground)), radius: 3.0 }); v.rect("it",ui.Box { w: .Fixed(6.0), h: .Fixed(tall), style: st })
             }
             let held = k.held; let most = s.most
             v.on_input_masked(ui.InputMask.of(.Down).with(.Move),|move e| match e.kind {

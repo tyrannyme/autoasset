@@ -24,7 +24,8 @@ static void reply(GDBusConnection *c, const char *sender, const char *path,
   g_dbus_connection_signal_unsubscribe(bus, subscription);
   g_clear_pointer(&request, g_free);
 }
-int studio_portal(int save, const char *name, size_t n) {
+int studio_portal(int mode, const char *name, size_t n) {
+  int save = mode == 1, folder = mode == 2;
   if (request || status || n > 4096 || (n && memchr(name, 0, n)))
     return 0;
   if (!bus)
@@ -36,13 +37,15 @@ int studio_portal(int save, const char *name, size_t n) {
       "Response", NULL, NULL, G_DBUS_SIGNAL_FLAGS_NONE, reply, NULL, NULL);
   GVariantBuilder opts;
   g_variant_builder_init(&opts, G_VARIANT_TYPE_VARDICT);
+  if (folder)
+    g_variant_builder_add(&opts, "{sv}", "directory", g_variant_new_boolean(TRUE));
   if (save && n)
     g_variant_builder_add(&opts, "{sv}", "current_name",
                           g_variant_new_take_string(g_strndup(name, n)));
   GVariant *ans = g_dbus_connection_call_sync(
       bus, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
       "org.freedesktop.portal.FileChooser", save ? "SaveFile" : "OpenFile",
-      g_variant_new("(ssa{sv})", "", save ? "Save file" : "Open file", &opts),
+      g_variant_new("(ssa{sv})", "", save ? "Save file" : folder ? "Choose folder" : "Open file", &opts),
       G_VARIANT_TYPE("(o)"), G_DBUS_CALL_FLAGS_NONE, 4000, NULL, NULL);
   if (!ans) {
     g_dbus_connection_signal_unsubscribe(bus, subscription);
@@ -59,6 +62,7 @@ int studio_result(char *dst, size_t cap) {
   int r = status;
   if (chosen) {
     size_t n = strlen(chosen);
+    while (n > 1 && chosen[n-1] == '/') n--;
     if (n <= cap) {
       memcpy(dst, chosen, n);
       r = (int)n;

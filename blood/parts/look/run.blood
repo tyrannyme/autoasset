@@ -98,7 +98,7 @@ fn based<T: Tool>(mut a: Both<T>, move act: Act) {
         .Mark { n } => if a.look.typed_x != a.look.x || a.look.typed_y != a.look.y { a.look.at = n }       // a mouse that lies still picks nothing
         .Focus { id } => a.look.asked = .Some(id)
         .Take { n } => { a.look.at = n; take(mut a) }
-        .Word => { let t = a.look.told.clone(); a.look.told = .None; if t is .Some(l) { run(mut a,l.id) } }
+        .Word => { let id = a.look.heard(); if id != 0 { run(mut a,id) } }
         .Writing { id, on } => { if on { a.look.writing = id; a.look.blink = a.look.now } else if a.look.writing == id { a.look.writing = ui.NO_KEY } }
         .Nothing => ()
         .Cursor { id, to } => { a.look.cursor_of = id; a.look.cursor = to }
