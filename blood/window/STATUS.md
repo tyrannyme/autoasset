@@ -5,7 +5,7 @@ The program `autoasset`: without a command it opens the window, with one it does
 ## Build and try it
 
 ```sh
-window/build                                    # Linux: build/autoasset, with build/wgpu beside it
+window/build                                    # Linux from Ubuntu 22.04 on: build/autoasset, with build/wgpu beside it
 window/mac                                      # Apple silicon: build/autoasset and build/lib
 WINDOWS=host WINDOWS_DIR=C:/folder window/windows   # Windows: build/autoasset.exe and wgpu_native.dll
 build/autoasset [--home FOLDER] [--mute]        # the window
@@ -27,7 +27,7 @@ A second start with the same catalog brings the open window to the front and end
 
 ## Updates
 
-`auto.update` looks for a new version when the window opens and every hour, only in an installed program. The title bar says so, a dialog tells what is new, and nothing is fetched or replaced until the person says it. The new one comes back where the old one was. When it can't be put in place, the old one opens again and says that. All of that was tried on Linux and Windows with two made-up versions, also with a spoiled download. **One gap on Windows:** when the setup itself fails, the old version is still there and starts, but it doesn't come back by itself. The setup is part of Auto parts, where this is being mended. People with 0.1.1 have no updater and install this one by hand.
+`auto.update` looks for a new version when the window opens and every hour, only in an installed program. The title bar says so, a dialog tells what is new, and nothing is fetched or replaced until the person says it. The new one comes back where the old one was. When it can't be put in place, the old one opens again and says that. All of that was tried on Linux and Windows with two made-up versions, also with a spoiled download. On Windows also with a setup that failed because another program held a file: the old version came back at the same search and said so, and “Try again” brought the new one. People with 0.1.1 have no updater and install this one by hand.
 
 ## On Windows
 
@@ -96,6 +96,6 @@ The Windows table is from before parts 0.1.26. With parts 0.1.37 and one graphic
 
 **Installed on Windows** by the setup of a made-up version: `autoasset` prints, waits and returns its code in PowerShell and cmd, through pipes and into files. Without a command it returns after 21 ms and the window opens. MCP works through `.com` and `.exe`. `autoasset.exe`, typed in full in a terminal, prints nothing there. Removing it leaves no file, no registry key and nothing in the PATH, and the catalog stays.
 
-**On Apple silicon** (M4, macOS 27.3) all tests pass, and searching, a model, playing without sound, copying and taking back work, in a real window too. Commands and MCP work. Not tried there: Finder, sound aloud, the update and a catalog of 0.1.1.
+**On Apple silicon** (M4, macOS 27.3) all tests pass, and searching, a model, playing without sound, copying and taking back work, in a real window too. Commands and MCP work. So do a catalog of 0.1.1 and an update, also with a spoiled download and one that couldn't be put in place. Not tried there: Finder and sound aloud.
 
 Not tried anywhere: dragging out of the window on Windows, and playing sound aloud.

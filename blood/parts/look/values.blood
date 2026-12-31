@@ -14,6 +14,10 @@ pub fn field() -> ui.Color { hex(0x161617) }       // where you type or set a va
 pub fn bar() -> ui.Color { hex(0x333334) }         // the title bar
 pub fn tile() -> ui.Color { hex(0x232324) }        // a picture on the wall
 pub fn tile_on() -> ui.Color { hex(0x3f3f42) }     // the same, picked
+pub fn tape() -> ui.Color { hex(0x1f1f20) }        // where there is no time any more: before the start and after the end
+pub fn thing() -> ui.Color { hex(0x3b3b3e) }       // something in time, under the pointer, and picked in `picked`
+pub fn thing_over() -> ui.Color { hex(0x48484b) }
+pub fn wave() -> ui.Color { hex(0xc4c4c8) }        // how loud it is
 pub fn tip() -> ui.Color { hex(0x0d0d0e) }
 // Lines between grounds
 pub fn line() -> ui.Color { hex(0x0b0b0c) }        // the dark one, 1 px

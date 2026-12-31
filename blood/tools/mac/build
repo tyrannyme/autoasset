@@ -1,8 +1,8 @@
 #!/bin/bash
-# Run from a kit workspace on Apple silicon. Build each host in a private tree.
+# tools/mac/build NAME ENTRY: what tools/build does on Apple silicon, in a folder of its own.
 set -euo pipefail
 name=${1:?program name}
-entry=${2:-look.$name.main}
+entry=${2:-$name.main}
 here=$(cd "$(dirname "$0")" && pwd)
 mkdir -p build/lib
 work=$(mktemp -d "$PWD"/build/host.XXXXXXXX)

@@ -1,6 +1,7 @@
 namespace auto.update
 
 pub extern service Transfer {
+    fn failed() -> i32 = "au_failed"
     fn open(mut config: [u8]) -> i32 = "au_open"
     fn start(url: [u8], size: u64, hash: [u8]) -> i32 = "au_start"
     fn poll() -> i32 = "au_poll"
@@ -74,13 +75,13 @@ fn offer(mut u: Updates, text: str, windows: bool, mac: bool) {
         u.status = .None; u.version = ""; u.notes = ""
         return
     }
+    if !(u.status is .Failed) || (u.version!="" && u.version!=r.version) { u.status = .Available }
     u.url = "${u.base}/download/v${r.version}/${f.url}"
     u.hash = f.sha512.clone()
     u.size = f.size
     u.notes = r.releaseNotes
     u.version = r.version
     u.progress = 0
-    u.status = .Available
 }
 
 fn bytes(s: str) -> Vec<u8> { [s.byte(i) for i in 0..s.len()] }
@@ -94,6 +95,7 @@ pub fn open() -> Updates needs { Transfer } {
     if number(config.version)==0 || !(config.base.starts_with("https://github.com/") ||
         (config.id.starts_with("test.") && config.base.starts_with("http://127.0.0.1:"))) { return Updates {} }
     let u = Updates { installed: config.version, id: config.id, base: config.base }
+    if Transfer.failed()==1 { u.status = .Failed }
     u.tick(std.perf.now_ns())
     u
 }
@@ -134,7 +136,7 @@ pub fn Updates.tick(mut u: Updates, ns: u64) needs { Transfer } {
 }
 
 pub fn Updates.download(mut u: Updates) -> bool needs { Transfer } {
-    if u.checking { return false }
+    if u.checking || u.url=="" { return false }
     match u.status { .Available => {}, .Failed => {}, _ => return false }
     u.progress = 0
     if Transfer.start(bytes(u.url),u.size,bytes(u.hash))==0 { u.status = .Failed; return false }

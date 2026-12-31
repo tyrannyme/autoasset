@@ -1,0 +1,11 @@
+#!/bin/bash
+# Run from the Blood workspace. Pass the entry and an empty output directory.
+set -euo pipefail
+entry=${1:?entry}
+out=${2:?output}
+export BLOOD_JOBS=${BLOOD_JOBS:-6}
+blood build "$entry" --release --target macos-arm64 --emit ir -o "$out"
+cd "$out"
+mkdir objects
+export flags="$(sed -n 's/^cflags: //p' MANIFEST.txt)"
+printf '%s\n' *.ll | xargs -P "$BLOOD_JOBS" -n1 sh -ec 'clang -c $flags "$1" -o "objects/$1.o"' _

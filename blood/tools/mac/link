@@ -1,0 +1,22 @@
+#!/bin/bash
+# Finish an objects build on Apple silicon with Xcode Command Line Tools.
+# Pass directory, destination, then any additional native link arguments.
+set -euo pipefail
+src=$1
+out=$2
+shift 2
+(
+    cd "$src"
+    i=0
+    while IFS= read -r line; do
+        case "$line" in
+            "native-cflags: "*) read -ra flags <<<"${line#native-cflags: }" ;;
+            "native-src: "*)
+                read -r _ file _ <<<"$line"
+                i=$((i+1))
+                clang "${flags[@]}" -ffp-contract=off -c "$file" -o "objects/$i.o"
+                ;;
+        esac
+    done <MANIFEST.txt
+)
+clang -arch arm64 -mmacosx-version-min=15.0 -o "$out" "$src"/objects/*.o "$@"

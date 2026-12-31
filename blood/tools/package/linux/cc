@@ -1,0 +1,19 @@
+#!/bin/bash
+set -euo pipefail
+s=${AUTO_SYSROOT:?Set AUTO_SYSROOT to the Ubuntu x86-64 sysroot}
+s=$(realpath "$s")
+arch=x86_64-linux-gnu
+if [[ ! -f $s/usr/lib/gcc/$arch/11/crtbeginS.o ]]; then
+    echo "Missing x86-64 Jammy sysroot at $s" >&2
+    exit 1
+fi
+flags=()
+for arg in "$@"; do
+    case "$arg" in
+        -I/usr/*|-L/usr/*) flags+=("${arg:0:2}$s${arg:2}");;
+        *) flags+=("$arg");;
+    esac
+done
+exec clang --target="$arch" --sysroot="$s" --gcc-install-dir="$s/usr/lib/gcc/$arch/11" \
+    -fuse-ld=lld -Wno-unused-command-line-argument -I"$s/usr/include/glib-2.0" \
+    -I"$s/usr/lib/$arch/glib-2.0/include" -I"$s/usr/include/$arch" "${flags[@]}"

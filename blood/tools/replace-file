@@ -1,0 +1,13 @@
+#!/bin/bash
+# Usage: tools/publish DEST COMMAND [ARGS...]
+# Append a fresh output path to COMMAND. Rename only after a successful write.
+# Existing mappings keep their original inode, even if the producer truncates its output.
+set -eu
+dest=$1
+shift
+dir=$(mktemp -d -- "$(dirname -- "$dest")/.publish.XXXXXXXX")
+trap 'rm -rf -- "$dir"' EXIT
+file=$dir/${dest##*/}
+"$@" "$file"
+test -f "$file" && test ! -L "$file" || exit 1
+mv -fT -- "$file" "$dest"

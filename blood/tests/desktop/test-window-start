@@ -1,8 +1,8 @@
 #!/usr/bin/python3
 """Watch only our own processes, in a tools/hidden KWin session.
 
-Example: tools/hidden tools/test-window-start --out build/logs --count 48
-         --jobs 6 --close-ms 340 --ok 0,7 -- build/fontlinux card
+Example: tools/hidden tests/desktop/test-window-start --out build/logs --count 48
+         --jobs 6 --close-ms 340 --ok 0,7 -- build/footprint card
 
 {work} in arguments names the job's disposable working directory. --home
 copies a synthetic home into each job. Never use a real catalog here.
@@ -62,7 +62,7 @@ def main():
     exe = Path(args.cmd[1]).resolve(strict=True)
     args.out.mkdir(parents=True, exist_ok=False)
     if args.self_test:
-        rejected = sp.run(['tools/picture', root/'invalid.png', '0', '0', '0', '1'],
+        rejected = sp.run(['tests/desktop/picture', root/'invalid.png', '0', '0', '0', '1'],
                           timeout=3, capture_output=True)
         if rejected.returncode != 1 or b'InvalidArea' not in rejected.stderr:
             raise RuntimeError('expected a clean InvalidArea failure', rejected.stderr)

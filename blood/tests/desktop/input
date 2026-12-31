@@ -5,4 +5,4 @@ if [[ ! -f build/fake.xml ]]; then
 fi
 wayland-scanner client-header build/fake.xml build/fake.h
 wayland-scanner private-code build/fake.xml build/fake.c
-tools/publish build/inject clang -Ibuild tools/inject.c build/fake.c -lwayland-client -lm -o
+tools/replace-file build/inject clang -Ibuild tests/desktop/inject.c build/fake.c -lwayland-client -lm -o

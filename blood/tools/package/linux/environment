@@ -1,0 +1,11 @@
+# Source this from a Linux release build before compiling any native objects.
+auto_linux=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# A package at the repository root cannot contain the sysroot's symlinks.
+if [[ -z ${AUTO_SYSROOT:-} ]]; then
+    auto_lock=$(sha256sum "$auto_linux/jammy.lock") || return 1
+    AUTO_SYSROOT=${XDG_CACHE_HOME:-$HOME/.cache}/auto-parts/sysroots/jammy-${auto_lock:0:16}
+fi
+export AUTO_SYSROOT
+"$auto_linux/sysroot" "$AUTO_SYSROOT" || return 1
+AUTO_SYSROOT=$(realpath "$AUTO_SYSROOT") || return 1
+export AUTO_CC="$auto_linux/cc"

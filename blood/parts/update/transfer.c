@@ -25,6 +25,7 @@ extern int au_bundle_open(char *, size_t, char *, size_t);
 extern int au_bundle_hash(const unsigned char *, const char *);
 extern int au_bundle_install(const char *, const char *, const char *, const char *, int, int (*)(void));
 #else
+#include <dlfcn.h>
 #include <openssl/evp.h>
 #endif
 #include <sys/stat.h>
@@ -71,6 +72,17 @@ static int current(void) {
 #endif
 }
 #endif
+
+int32_t au_failed(void) {
+#ifdef _WIN32
+    wchar_t flag[2];
+    if (GetEnvironmentVariableW(L"AUTO_UPDATE_FAILED",flag,2)==1 && flag[0]==L'1') {
+        SetEnvironmentVariableW(L"AUTO_UPDATE_FAILED",NULL);
+        return 1;
+    }
+#endif
+    return 0;
+}
 
 int32_t au_open(uint8_t *buf, size_t cap) {
     if (opened || cap < 2) return 0;
@@ -221,13 +233,32 @@ static int progress(void *p,curl_off_t a,curl_off_t b,curl_off_t c,curl_off_t d)
     return atomic_load(&stopped);
 }
 static int get(void) {
+#ifdef __linux__
+    // Ubuntu versions these symbols as CURL_OPENSSL_4. Fedora exports the
+    // same API unversioned. Resolve it once the update worker needs it so
+    // even commands using stderr never get a loader warning at startup.
+    static void *lib;
+    if (!lib) lib=dlopen("libcurl.so.4",RTLD_NOW|RTLD_LOCAL);
+    if (!lib) return 0;
+#define LOAD(name) __typeof__(&name) name=dlsym(lib,#name); if (!name) return 0
+    LOAD(curl_easy_init);
+    LOAD(curl_easy_setopt);
+    LOAD(curl_easy_perform);
+    LOAD(curl_easy_getinfo);
+    LOAD(curl_easy_cleanup);
+#undef LOAD
+#endif
     CURL *c=curl_easy_init();
     if (!c) return 0;
     curl_easy_setopt(c,CURLOPT_URL,url);
     curl_easy_setopt(c,CURLOPT_USERAGENT,"AutoParts/1");
     curl_easy_setopt(c,CURLOPT_FOLLOWLOCATION,1L);
     curl_easy_setopt(c,CURLOPT_MAXREDIRS,6L);
+#if LIBCURL_VERSION_NUM >= 0x075500
     curl_easy_setopt(c,CURLOPT_REDIR_PROTOCOLS_STR,"https");
+#else
+    curl_easy_setopt(c,CURLOPT_REDIR_PROTOCOLS,(long)CURLPROTO_HTTPS);
+#endif
     curl_easy_setopt(c,CURLOPT_NOSIGNAL,1L);
     curl_easy_setopt(c,CURLOPT_CONNECTTIMEOUT,5L);
     curl_easy_setopt(c,CURLOPT_TIMEOUT,size ? 900L : 20L);

@@ -54,7 +54,7 @@ fn Renewal.step(mut r: Renewal, mut w: auto.look.Opened<Auto>) -> bool needs { a
         match r.u.status { .Downloading => r.u.cancel(), .Ready => { r.goes = true; r.spot = w.app.tool.spot(); return true }, _ => { let _ = r.u.download() } }
     }
     let n = Newer { state: r.u.status.clone(), version: r.u.version.clone(), notes: r.u.notes.clone(), progress: r.u.progress, open: w.app.tool.newer.open, later: w.app.tool.newer.later.clone() }
-    if n.says() != w.app.tool.newer.says() { w.app.tool.newer = n; w.changed() }
+    if n.says() != w.app.tool.newer.says() || n.version != w.app.tool.newer.version { w.app.tool.newer = n; w.changed() }
     w.app.look.again(if r.u.status is .Downloading { 200 } else if now < r.since+25000000000 { 500 } else { (r.since+HOUR-now)/1000000+20 })
     false
 }

@@ -57,7 +57,7 @@ for source, target in files.items():
     elif target != "windows/window.exe": subprocess.run(["llvm-strip", "--strip-all", p], check=True)
 if not mac: (root/"linux/window").chmod(0o755)
 blood = Path(os.environ.get("BLOOD_TOOLCHAIN_DIR", Path.home()/".blood/toolchains/v0.0.28")) if mac else Path.home()/".blood/toolchains/v0.0.28"
-for source, name in [("../LICENSE", "Autoasset.txt"), ("parts/NOTICE.md", "Auto-parts.md"), ("parts/stage/THIRD_PARTY.md", "Stage.md"), ("parts/look/fonts/OFL.txt", "Instrument-Sans.txt"), ("parts/formats/vendor/LICENSE", "formats/ufbx.txt"),
+for source, name in [("../LICENSE", "Autoasset.txt"), ("parts/NOTICE.md", "Auto-parts.md"), ("parts/LICENSE", "Auto-parts.txt"), ("parts/stage/THIRD_PARTY.md", "Stage.md"), ("parts/look/fonts/OFL.txt", "Instrument-Sans.txt"), ("parts/formats/vendor/LICENSE", "formats/ufbx.txt"),
                      ("c/blake3/LICENSE_A2", "blake3/LICENSE_A2"), ("c/blake3/NOTICE.md", "blake3/NOTICE.md"), (device/"LICENSE.APACHE", "wgpu/LICENSE.APACHE"), (device/"LICENSE.MIT", "wgpu/LICENSE.MIT"),
                      *[(blood/n, f"blood/{n}") for n in ("LICENSE", "THIRD-PARTY-NOTICES.md", "UNICODE-LICENSE.txt")]]: put(source, Path("licenses", name))
 rest("cgltf.h", "/* cgltf is distributed under MIT license"); rest("dr_mp3.h", "ALTERNATIVE 1 - Public Domain"); rest("stb_vorbis.c", "ALTERNATIVE A - MIT License")
@@ -68,4 +68,4 @@ put("../site/public/apple-touch-icon.png", "icon.png")
 (root/"product.json").write_text(json.dumps(
     dict(id="test.auto.trialasset", name="TrialAsset", command="trialasset", repository="test/trialasset", version=a.trial, extensions=[], notes=f"This is trial {a.trial}.\nNobody else gets it.") if a.trial else
     dict(id="me.tyranny.autoasset", name="Autoasset", command="autoasset", repository="tyrannyme/autoasset", version=version, extensions=[], notes=a.notes.read_text().strip()), indent=2))
-print(f"{root}: {'trial '+a.trial if a.trial else 'release '+version}, ready for " + ("tools/mac/distribute" if mac else "tools/distribute"))
+print(f"{root}: {'trial '+a.trial if a.trial else 'release '+version}, ready for " + ("tools/package/mac.py" if mac else "tools/package/linux-windows.py"))

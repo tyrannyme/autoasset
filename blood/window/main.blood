@@ -11,8 +11,13 @@ pub fn main() -> u8 {
         if calls(args) { return autoasset.command() }
         let r = Renewal {}; let code = go(args,mut r,std.sys.Env.var("AUTO_REOPEN") ?? "","")
         // once all is saved and shut, the new one takes this one's place
-        if !r.goes || r.u.apply(r.spot,true) { return code }
-        let spot = r.spot.clone(); let none = Renewal {}; go(args,mut none,spot,"The new version couldn’t be put in place. This is still the old one.")
+        while r.goes {
+            if r.u.apply(r.spot,true) { return code }
+            // A failed swap leaves the original updater ready to retry. Only one can open per process.
+            let spot = r.spot.clone(); r.goes = false
+            code = go(args,mut r,spot,"The new version couldn’t be put in place. This is still the old one.")
+        }
+        code
     }
 }
 shareable extern service Terminal { fn join() = "window_terminal" }
@@ -44,7 +49,7 @@ fn go(args: Vec<str>, mut renewal: Renewal, spot: str, note: str) -> u8 needs { 
     let gate = std.sync.Atomic.new(0u64); let seen = autoasset.Progress {}
     if script.len() > 0 { let g = made(home,seen); gate.store(if g is .Brought { why: "", .. } { 1 } else { 2 },.SeqCst); if g is .Brought { why, .. } { if why != "" { t.shut = true; t.trouble = "The catalog can’t be opened: $why." } } }
     let .Some(w) = auto.look.open("Autoasset",1280.0,800.0,move t,script) else { std.sys.Stdio.eprintln("No window can be opened here. `autoasset help` lists what you can do without one."); return 2 }
-    if script.len() == 0 { renewal.u = auto.update.open() }
+    if script.len() == 0 && note == "" { renewal.u = auto.update.open() }
     w.app.look.focus_on(auto.wall.strip_words(auto.look.work().child("all").child("strip")))
     let asks = std.sync.Channel.new<Ask>(4096); let jobs = std.sync.Channel.new<Job>(4096); let chores = std.sync.Channel.new<Chore>(64); let got = std.sync.Channel.new<Got>(64)
     let host = if script.len() > 0 { 0 } else { w.sh.host_handle() }; let signal = autoasset.Progress {}; let copy = autoasset.Progress {}; let closing = std.sync.Atomic.new(false); let frame = autoasset.Progress {}; let hold = std.sync.Atomic.new(true)

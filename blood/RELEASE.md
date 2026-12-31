@@ -9,8 +9,8 @@
    WINDOWS=host WINDOWS_DIR=C:/folder AUTO_DEVICE_DIR=/path/to/device window/release /path/to/stage --notes /path/to/notes
    ```
 
-5. **Package** with `tools/distribute STAGE OUT` of Auto parts (its version is in [parts/NOTICE.md](parts/NOTICE.md)). It makes the AppImage, the setup and the two files that installed programs look at.
-6. **Try the update** before anyone gets it: `window/release STAGE --trial 0.2.0 --built`, the same with a higher version, and both through `tools/distribute --test-feed http://127.0.0.1:39721/asset`. The trial has a name and a place of its own.
+5. **Package** with `tools/package/linux-windows.py STAGE OUT` of Auto parts (its version is in [parts/NOTICE.md](parts/NOTICE.md)). It refuses a Linux program that needs more than glibc 2.35, and `window/build` keeps to that. It makes the AppImage, the setup and the two files that installed programs look at.
+6. **Try the update** before anyone gets it: `window/release STAGE --trial 0.2.0 --built`, the same with a higher version, and both through `tools/package/linux-windows.py --test-feed http://127.0.0.1:39721/asset`. The trial has a name and a place of its own.
 7. **Publish** all four files under one tag `vVERSION`. The workflow `release.yml` still builds the Rust version for each `v*` tag, so replace it before the first tag from here.
 
 People with 0.1.1 have no updater. They install this one by hand once, and the release notes say so.
@@ -30,8 +30,8 @@ matching LICENSE.MIT and LICENSE.APACHE and run
 supply the directory containing the compiler's three license and notice
 files. The usual catalog and version checks still apply to releases.
 
-The Apple silicon packager of Auto parts (0.1.37 or newer) takes that stage as
-input. For a trial use `tools/mac/distribute STAGE OUT --test-feed http://127.0.0.1:39721/asset`.
+The Apple silicon packager of Auto parts (0.2.0 or newer) takes that stage as
+input. For a trial use `tools/package/mac.py STAGE OUT --test-feed http://127.0.0.1:39721/asset`.
 It builds an ad hoc signed app in a disk image, the update ZIP and
 latest-mac.yml. Use the same installed executable inside Contents/MacOS/window
 for the window, command line and MCP. The Mac default catalog is in

@@ -1,0 +1,34 @@
+#!/bin/bash
+# Build an x86-64 Jammy sysroot from the signed Ubuntu 22.04 main index.
+# The files stay under DESTINATION. No package scripts run.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+out=${1:?Usage: sysroot DESTINATION}
+cache=${AUTO_DEB_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/auto-parts/jammy}
+if [[ -e $out ]]; then
+    if cmp -s "$here/jammy.lock" "$out/jammy.lock"; then exit 0; fi
+    echo "Choose a fresh sysroot directory. $out does not match jammy.lock." >&2
+    exit 1
+fi
+mkdir -p "$cache" "$(dirname "$out")"
+tmp=$(mktemp -d "$out.tmp.XXXXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+while read -r digest path; do
+    file="$cache/${path##*/}"
+    if [[ ! -f $file ]]; then
+        curl -fsSL --max-time 45 --retry 2 "https://archive.ubuntu.com/ubuntu/$path" -o "$tmp/download"
+        echo "$digest  $tmp/download" | sha256sum -c --quiet
+        mv "$tmp/download" "$file"
+    fi
+    echo "$digest  $file" | sha256sum -c --quiet
+    data=$(ar t "$file" |grep -E '^data.tar.(xz|zst|gz)$')
+    ar p "$file" "$data" >"$tmp/$data"
+    tar xf "$tmp/$data" -C "$tmp" --no-same-owner --exclude=./usr/share --exclude=./etc --exclude=./usr/bin --exclude=./usr/sbin
+    rm "$tmp/$data"
+done <"$here/jammy.lock"
+# Absolute .so links must resolve inside the sysroot on every build host.
+find "$tmp" -type l -lname '/*' -print0 | while IFS= read -r -d '' path; do
+    ln -sfn "$(realpath -ms --relative-to="$(dirname "$path")" "$tmp$(readlink "$path")")" "$path"
+done
+cp "$here/jammy.lock" "$tmp/"
+mv -T "$tmp" "$out" || cmp -s "$here/jammy.lock" "$out/jammy.lock"

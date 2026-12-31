@@ -1,0 +1,51 @@
+#!/bin/sh
+set -eu
+# Register a stable file, never a temporary AppImage mount. A previous
+# registration lets us move our symlinks without replacing someone else's.
+here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
+cmd=@COMMAND@
+integrate() (
+    set -e
+    bin=$HOME/.local/bin
+    data=${XDG_DATA_HOME:-$HOME/.local/share}
+    marker=$data/$cmd/appimage
+    cli=$data/$cmd/cli
+    previous=$(readlink "$marker" || :)
+    desktop=$data/applications/$cmd.desktop
+    if [ "${1:-}" != --integrate ] && [ "$previous" = "$APPIMAGE" ] &&
+        [ -x "$cli" ] && cmp -s "$here/cli" "$cli" &&
+        [ -f "$desktop" ] && cmp -s "$here/$cmd.xml" "$data/mime/packages/$cmd.xml"; then return; fi
+    mkdir -p "$bin" "$data/$cmd" "$data/applications" "$data/icons/hicolor/256x256/apps" "$data/mime/packages"
+    install -m755 "$here/cli" "$cli.$$"
+    mv -fT "$cli.$$" "$cli"
+    for name in @ALIASES@; do
+        dst=$bin/$name
+        if { [ ! -e "$dst" ] && [ ! -L "$dst" ]; } ||
+           { [ -L "$dst" ] && [ "$(readlink "$dst")" = "$previous" ]; }; then
+            ln -sfnT "$cli" "$dst"
+        fi
+    done
+    install -m644 "$here/$cmd.png" "$data/icons/hicolor/256x256/apps/$cmd.png"
+    # Desktop launchers need not inherit the user's shell PATH.
+    path=$(printf '%s' "$marker" | sed 's/\\/\\\\\\\\/g; s/["$`]/\\\\&/g; s/%/%%/g')
+    while IFS= read -r line; do
+        case "$line" in
+            Exec=*) printf 'Exec="%s" %%F\n' "$path" ;;
+            *) printf '%s\n' "$line" ;;
+        esac
+    done < "$here/$cmd.desktop" > "$desktop"
+    install -m644 "$here/$cmd.xml" "$data/mime/packages/$cmd.xml"
+    ln -sfnT "$APPIMAGE" "$marker"
+    if command -v update-mime-database >/dev/null; then update-mime-database "$data/mime" >/dev/null 2>&1 || :; fi
+    if command -v update-desktop-database >/dev/null; then update-desktop-database "$data/applications" || :; fi
+)
+if [ -n "${APPIMAGE:-}" ] && [ "${APPDIR:-}" = "$here" ]; then
+    if [ "${1:-}" = --integrate ]; then integrate "$@"; exit 0; fi
+    # Registration is optional on a read-only home. Do not prevent launch.
+    set +e
+    integrate "$@"
+    set -e
+    if [ "${APPIMAGE_EXIT_AFTER_INSTALL:-}" = true ]; then exit 0; fi
+fi
+export LD_LIBRARY_PATH="$here/usr/bin:$here/usr/bin/lib:$here/usr/bin/wgpu/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+exec "$here/usr/bin/window" "$@"

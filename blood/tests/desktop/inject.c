@@ -19,7 +19,7 @@ int main(int argc,char **argv) {
     wl_registry_add_listener(reg,&listener,NULL);
     wl_display_roundtrip(d);
     if (!input) return 3;
-    org_kde_kwin_fake_input_authenticate(input,"Studio","isolated window test");
+    org_kde_kwin_fake_input_authenticate(input,"Tests","isolated window test");
     // On an otherwise mouse-less virtual desktop KWin adds the pointer
     // for this device. A round trip here only waits for KWin, not for the
     // other client's get_pointer request. Let it bind before the first click.

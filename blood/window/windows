@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 dir=build/ir-windows; rm -rf "$dir"
 nice -n 19 blood build autoasset.window.main --release --target x86_64-pc-windows-msvc --emit ir -o "$dir"
 shell=$(echo "$dir"/native/p*/win/shell_win.c); root=$(dirname "$(dirname "$shell")")
-for p in windows windows-atlas windows-fonts client-chrome-windows; do patch -s -p3 -d "$root" < patches/$p.patch; done
+for p in files-and-frame glyph-memory fonts-from-memory own-title-bar; do patch -s -p3 -d "$root" < patches/blood/windows/$p.patch; done
 hash=$(sed -nE '/target: "windows-x64"/s/.*sha256: "([0-9a-f]{64})".*/\1/p' parts/stage/package.blood)
 lib="${XDG_CACHE_HOME:-$HOME/.cache}/blood/v1/pkgs/native/$hash/lib"
 cp "$lib"/wgpu_native.dll{,.lib} "$dir/"

@@ -1,0 +1,12 @@
+#!/bin/bash
+set -eu
+fetch() {
+    curl -fsSL --max-time 30 "https://raw.githubusercontent.com/$1/$2/$3" -o "pkg/formats/vendor/$4"
+}
+ufbx=29903ab594e6c569e41ec1bf683aff23a5356116
+for f in ufbx.h ufbx.c LICENSE; do fetch ufbx/ufbx $ufbx "$f" "$f"; done
+fetch jkuhlmann/cgltf 85cd62382dfea638278962690cf515023f33ed00 cgltf.h cgltf.h
+fetch mackron/dr_libs 113db5ac2a9c63eaef3da104b42356fba636ff66 dr_mp3.h dr_mp3.h
+fetch nothings/stb 21866938dc8288aec83f31bb02e655a0d3847cd7 stb_vorbis.c stb_vorbis.c
+patch -s -p1 < patches/stb_vorbis/threads.patch
+patch -s -p1 < patches/cgltf/scene-roots.patch

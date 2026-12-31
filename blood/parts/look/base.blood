@@ -108,7 +108,7 @@ pub fn line() -> Item { Item { line: true } }
 pub struct Found { pub id: u32, pub n: u64, pub name: str, pub detail: str = "", pub picture: ui.ImageId = ui.ImageId.none() }
 
 pub struct Level { menu: u32, at: Option<u64>, x: f32, y: f32, right: bool = false, up: bool = false, least: f32 = 0.0 }
-pub struct Told { text: str, word: str, id: u32, until: u64 }
+pub struct Told { pub text: str, pub word: str, pub id: u32, until: u64 }
 @derive(Copy, Eq) pub struct Scrolled { id: ui.Id, off: f32, most: f32, tall: f32 }
 
 /// What stands in the bar.
@@ -242,7 +242,7 @@ pub fn Look.hush(mut k: Look) { k.told = .None }
 pub fn Look.keep(mut k: Look, text: str, word: str = "OK", id: u32 = 0) { k.kept = .Some(Told { text: text.clone(), word: word.clone(), id, until: 0 }) }
 /// It is no longer so: take away what `keep` said.
 pub fn Look.settled(mut k: Look) { k.kept = .None }
-fn Look.news(k: Look) -> Option<Told> { if k.told is .Some(_) { k.told.clone() } else { k.kept.clone() } }
+pub fn Look.news(k: Look) -> Option<Told> { if k.told is .Some(_) { k.told.clone() } else { k.kept.clone() } }
 // The word in the line was pressed: the line goes. Says which command the word runs, 0 for none.
 fn Look.heard(mut k: Look) -> u32 {
     let id = if k.news() is .Some(l) { l.id } else { 0 }

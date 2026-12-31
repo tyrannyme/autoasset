@@ -1,0 +1,10 @@
+#!/bin/sh
+# AppImage-based terminals may export their own extraction settings.
+set -eu
+here=$(dirname -- "$(readlink -f -- "$0")")
+unset APPIMAGE APPDIR
+if [ -r /dev/fuse ] && [ -w /dev/fuse ] &&
+    { command -v fusermount3 >/dev/null || command -v fusermount >/dev/null; }; then
+    unset APPIMAGE_EXTRACT_AND_RUN
+fi
+exec "$here/appimage" "$@"
