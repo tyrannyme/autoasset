@@ -121,6 +121,7 @@ pub const TILE_MIN: f32 = 84.0
 pub const TILE_MAX: f32 = 280.0
 pub const TICK: f32 = 20.0
 pub const DOT: f32 = 8.0
+pub const NEAR: f32 = 12.0         // so near counts as on it, for the news
 pub const GHOST: f32 = 64.0
 
 /// Corners grow with size. An inner corner is the outer one minus the gap between them.
@@ -194,4 +195,5 @@ pub const TIP: u64 = 500           // before the first tip
 pub const TIP_NEXT: u64 = 0       // before the next one
 pub const TIP_WARM: u64 = 250      // how long "the next one" lasts
 pub const TOLD: u64 = 7000         // how long a line of news stays
+pub const STAYS: u64 = 2000        // and how long after the mouse has left it
 pub const WINK: u64 = 1600         // the agent's light, in two steps

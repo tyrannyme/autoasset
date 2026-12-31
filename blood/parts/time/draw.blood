@@ -30,7 +30,7 @@ pub fn answered_hint(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, 
         let news = k.news(); let text = if news is .Some(n) { n.text.clone() } else { hint.clone() }
         let link = if news is .Some(n) { n.word.clone() } else { word.clone() }
         let width = if link.len() > 0 { 8.0+wide_of(mut v,link,auto.look.type.STRONG) } else { 0.0 }
-        if text.len() > 0 || link.len() > 0 { pane(mut v,"said",14.0,top+18.0,room,18.0) { mut v => v.row("r",ui.Box { w: .Hug, h: .Fixed(t.line), gap: 8.0 }) { mut v =>
+        if text.len() > 0 || link.len() > 0 { pane(mut v,"said",14.0,top+18.0,room,18.0) { mut v => v.row(if news is .Some(_) { "told" } else { "r" },ui.Box { w: .Hug, h: .Fixed(t.line), gap: 8.0 }) { mut v =>
             let label = auto.look.cut(mut v,text,t,room-width)
             if label.len() > 0 { auto.look.words(mut v,"t",label,t,if news is .Some(_) { auto.look.color.text() } else { auto.look.color.soft() }) }
             if link.len() > 0 { auto.look.link(mut v,k,"w",link,auto.look.type.STRONG,if news is .Some(_) { auto.look.Does { what: .Base { act: .Word } } } else { d.clone() }) }

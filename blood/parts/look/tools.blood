@@ -89,7 +89,8 @@ pub fn tools(mut v: ui.View<Do>, k: Look, key: str, t: Tools, over: |mut ui.View
     let above = wide_as(mut v,k,t.left,how) > room       // over the answers, with the room to be read again
     if above { how = .Roomy; for q in [Tiled.Tight,Tiled.Bare] { if wide_as(mut v,k,t.left,how) > W-2.0*away-gap-own { how = q } } }
     let all = wide_as(mut v,k,t.left,how)
-    v.stack(key,ui.Box { h: .Fill }) { mut v =>
+    under(mut v,k,key); let there = floating(mut v,k)
+    v.stack(key,ui.Box { h: .Fill, style: there }) { mut v =>
         if all > 0.0 {
             let up = lifted(mut v,k,"left up",if above { OVER } else { 0.0 })
             v.col("left",ui.Box { h: .Fill, justify: .End, pad: ui.Insets { left: away, bottom: auto.look.gap.DOCK+up } }) { mut v => tiles_as(mut v,k,"box",t.left,how) }
@@ -135,7 +136,8 @@ pub fn tools(mut v: ui.View<Do>, k: Look, key: str, t: Tools, over: |mut ui.View
 // How far a box stands over the row of the answers. The line over them keeps its place, with words or without: a box that goes up and down with the news is never where one aims.
 const NEWS: f32 = 36.0
 const OVER: f32 = auto.look.size.ANSWER+auto.look.gap.LINE+NEWS+auto.look.gap.EDGE
-fn lifted(mut v: ui.View<Do>, k: Look, key: str, to: f32) -> f32 { if k.cuts { to } else { std.f32.round(glide(mut v,k,key,to)) } }
+// In a place that is only coming it is there at once: how wide the answers are is known one picture late.
+fn lifted(mut v: ui.View<Do>, k: Look, key: str, to: f32) -> f32 { if k.cuts { to } else { std.f32.round(glide(mut v,k,key,to,if k.page() < 1.0 { auto.look.time.NOW } else { auto.look.time.COME })) } }
 // What the wider side of these tools needs beside the answers, away from the edge.
 fn sides(mut v: ui.View<Do>, k: Look, t: Tools, how: Tiled) -> f32 {
     let some = false; for g in t.rest { if g.len() > 0 { some = true } }

@@ -3,6 +3,9 @@ namespace auto.audio
 /// While the needle is pulled, one short moment after the other is heard from where it is.
 pub struct Player {
     pub mute: bool = false       // nothing is heard, and a clock moves the needle: for scripts and tests
+    /// This sound is only the beginning of a longer one that is still being made. At its end the needle stays there and `playing` stays
+    /// true, and the whole one goes on from there once you give it and set this to false. A pause meanwhile stays a pause.
+    pub opening: bool = false
     sounding: bool = false
     moment: bool = false
     rounds: bool = false
@@ -48,7 +51,8 @@ fn Player.round(mut p: Player, path: [u8], stamp: [u8], pcm: [i16], frames: u64,
         return if p.moment || now != p.last { .Goes } else { .Still }
     }
     if p.moment { if !p.over() { return .Goes }; p.moment = false; Device.stop() }
-    if p.sounding && (!playing || moved || (!file && loops != p.rounds)) { p.hush() }
+    let repeat = loops && !file && !p.opening
+    if p.sounding && (!playing || moved || repeat != p.rounds) { p.hush() }
     if p.sounding {
         let at = p.along(clock)
         if !p.mute {
@@ -57,12 +61,14 @@ fn Player.round(mut p: Player, path: [u8], stamp: [u8], pcm: [i16], frames: u64,
                 let gone = reason() is .Gone; now = std.f64.min(long,(Device.position()%frames).to_f64()/rate.to_f64()); p.hush(); p.last = now; playing = false; return .Lost { gone }
             } else { at = c.to_f64()/rate.to_f64() }
         }
-        if at >= long && !p.rounds { p.hush(); now = 0.0; playing = loops } else { now = at%long }
+        if at >= long && p.opening { p.hush(); now = long } else if at >= long && !p.rounds { p.hush(); now = 0.0; playing = loops } else { now = at%long }
         p.last = now
+    } else if playing && p.opening && now >= long {
+        p.last = now         // it waits for the rest
     } else if playing {
         let from = std.num.min<u64>(frames-1,sample_at(now,rate))
-        p.rounds = loops && !file; p.began = clock; p.from = now; p.last = now
-        p.sounding = p.mute || (if file { Device.stream(path,stamp,frames,from,0) } else { Device.faded(pcm,channels,from,rate,if loops { 0 } else { 1 }) }) == 1
+        p.rounds = repeat; p.began = clock; p.from = now; p.last = now
+        p.sounding = p.mute || (if file { Device.stream(path,stamp,frames,from,0) } else { Device.faded(pcm,channels,from,rate,if p.rounds { 0 } else { 1 }) }) == 1
         if !p.sounding { playing = false; return .Refused }
     }
     if was || p.sounding { .Goes } else { .Still }

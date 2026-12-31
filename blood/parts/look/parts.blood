@@ -14,7 +14,8 @@ pub fn room_under(above: bool = false) -> f32 { auto.look.gap.DOCK+auto.look.siz
 /// `ground`: the line lies over pictures, so it stands on a ground of its own, as with `k.on_picture`.
 pub fn hinted(mut v: ui.View<Do>, k: Look, hint: str, word: str, d: Does, body: |mut ui.View<Do>| -> (), news: bool = true, ground: bool = false) {
     let ground = ground || k.on_picture
-    v.col("dock",ui.Box { h: .Fill, align: .Center, justify: .End, gap: if k.news() is .Some(_) || ground { auto.look.gap.LINE-1.0 } else { auto.look.gap.LINE }, pad: ui.Insets { bottom: auto.look.gap.DOCK } }) { mut v =>
+    under(mut v,k,"dock"); let there = floating(mut v,k)
+    v.col("dock",ui.Box { h: .Fill, style: there, align: .Center, justify: .End, gap: if k.news() is .Some(_) || ground { auto.look.gap.LINE-1.0 } else { auto.look.gap.LINE }, pad: ui.Insets { bottom: auto.look.gap.DOCK } }) { mut v =>
         if news && k.news() is .Some(t) { line_box(mut v,k,t.text,t.word,true) } else if hint.len() > 0 { line_box(mut v,k,hint,word,false,d,ground) }
         let st = v.style(ui.Style { animate: k.moves.answers && k.slides() && !k.panel_moves() })
         v.row("answers",ui.Box { w: .Hug, h: .Hug, style: st, gap: auto.look.gap.ANSWERS }) { mut v => body(mut v) }
@@ -40,12 +41,19 @@ pub fn line_box(mut v: ui.View<Do>, k: Look, text: str, word: str, told: bool, d
     let grey = auto.look.color.ground(); let f = auto.look.shade.FLOAT
     let m = opening(mut v,"told in"); c.a *= within(m)
     let look = style_of(Face { ground: .Some(auto.look.color.rim()), radii: round(9.0), shade: .Some(f) },true); look.fade_exit = true; look.scale = 0.96+0.04*m; look.anchor_y = 1.0; let outer = v.style(look); let inner = v.style(ui.Style { bg: .Some(grey), radius: 8.0 })
-    v.row("told",ui.Box { w: .Hug, h: .Fixed(36.0), style: outer, pad: ui.Insets.all(1.0) }) { mut v =>
+    // The cross sits on the corner: a line that grew for it would move its Undo away from under the hand.
+    let cross: f32 = 0.0; if told && k.told is .Some(q) { if q.text == text { cross = k.noted } }
+    v.stack("told",ui.Box { w: if cross > 0.0 { .Fixed(cross) } else { .Hug }, h: .Fixed(36.0), style: outer, pad: ui.Insets.all(1.0) }) { mut v =>
         v.row("in",ui.Box { w: .Hug, h: .Fixed(34.0), align: .Center, style: inner, pad: ui.Insets.xy(14.0,0.0) }) { mut v =>
             rich(mut v,text,t,c)
             if word.len() > 0 { v.spacer("g",.Fixed(10.0),.Fixed(1.0)); link(mut v,k,"word",word,auto.look.type.TOOL,d,auto.look.color.text(),34.0) }
         }
+        if cross > 0.0 { at(mut v,"away at",cross-13.0,-9.0,{ mut v =>
+            press(mut v,k,"away",ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), justify: .Center },Face { ground: .Some(grey), over: .Some(auto.look.color.over(grey)), radii: round(10.0), shade: .Some(f), line: .Some(auto.look.color.rim()) },Does { what: .Base { act: .Hush }, tip: "Put it away||Esc" }) { mut v => icon(mut v,"i",auto.look.icon.CLOSE,auto.look.size.ICON_TINY,c) }
+        },20.0,20.0) }
     }
+    // what lies under it must not feel the mouse, or a click beside Undo opens it. The wheel still turns it
+    v.on_input_masked(ui.InputMask.of(.Down).with(.Move),|move e| { let _ = e; .Take })
 }
 /// Words with **some of them** strong.
 pub fn rich(mut v: ui.View<Do>, text: str, t: auto.look.type.Type, c: ui.Color) {
@@ -208,11 +216,9 @@ pub fn beside(mut v: ui.View<Do>, k: Look, open: bool, fold: u32, work: |mut ui.
     let shows = k.panel_shows(open)
     v.stack("beside",ui.Box { h: .Fill }) { mut v =>
         if k.page() < 1.0 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,0.0,k.w-shows,k.h), fill: auto.look.color.work() }) }
-        if k.page() < 1.0 && k.moves.behind is .Some(b) { if b.at is .Some(r) { at(mut v,"behind",r.x,r.y-auto.look.size.BAR) { mut v =>
-            v.stack("all",ui.Box.fixed(r.w,r.h)) { mut v => for i in 0..b.all.len() { let (p,much) = b.all[i]; let st = v.style(ui.Style { opacity: much }); v.image_styled("p$i",ui.Size { w: r.w, h: r.h },p,st) } }
-        } } }
+        if k.page() < 1.0 && !k.passes_under() { left_behind(mut v,k) }
         v.row("row",ui.Box { h: .Fill }) { mut v =>
-            let there = v.style(ui.Style { opacity: seen(k.page()) })
+            let there = v.style(ui.Style { opacity: if k.passes_under() { 1.0 } else { seen(k.page()) } })
             v.stack("work",ui.Box { w: if shows > 0.0 { .Fixed(k.w-shows) } else { .Fill }, h: .Fill, style: there }) { mut v => if shows < k.w { work(mut v) } }
             if shows > 0.0 {
                 let st = v.style(ui.Style { bg: .Some(auto.look.color.ground()) })

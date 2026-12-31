@@ -28,6 +28,7 @@ pub struct Opened<T> {
     word: str = ""                   // letters that ran as keys just now, one soon after the other
     word_at: u64 = 0
     word_in: bool = false            // the last of them opened the field that words go into
+    escaped: Option<(u64,str)> = .None   // Escape was pressed while there was news: how the window was, and the news
     menu_drag: bool = false
     meant: Option<(u64,u64,u32,str)> = .None    // the row of a menu under the hand: which menu, which row, and what stood there
     coast_stopped: bool = false
@@ -110,7 +111,7 @@ pub fn overlays<T: Tool>(a: Both<T>, mut v: ui.View<Do>, w: f32 = 0.0) {
     let k = a.look
     a.tool.ask(k,mut v)
     if w > 0.0 { at(mut v,"done",0.0,43.0) { mut v => let st = v.style(ui.Style { bg: .Some(auto.look.color.answer()) }); v.rect("it",ui.Box { w: .Fixed(w), h: .Fixed(2.0), style: st }) } }
-    for f in k.moves.flights { flying(mut v,f) }
+    if !k.passes_under() { for f in k.moves.flights { flying(mut v,f) } }
     let m = k.moves; if k.finding || m.find.is > 0.0 { find(mut v,k,a.tool,k.w) }
     for i in 0..m.left.len() { menu(mut v,k,"left$i",m.left[i].l,m.left[i].items,m.left[i].g.is,true) }
     for i in 0..k.menus.len() { let l = k.menus[i]; menu(mut v,k,"at$i",l,a.tool.menu(k,l.menu),if i < m.menus.len() { m.menus[i].g.is } else { 0.0 },false) }
@@ -198,6 +199,7 @@ fn based<T: Tool>(mut a: Both<T>, move act: Act) {
         .Empty { id, words } => { a.look.asked = .Some(words); a.tool.on(mut a.look,.Write { id, text: "" }) }
         .Take { hit } => { a.look.finds.lit = .Some(hit); take(mut a) }
         .Word => { let id = a.look.heard(); if id != 0 { run(mut a,id) } }
+        .Hush => a.look.hush()
         .Writing { id, on } => { if on { a.look.writing = id; a.look.wrote = id; a.look.blink = a.look.now } else if a.look.writing == id { a.look.writing = ui.NO_KEY } }
         .Nothing | .Off { .. } => ()
         .Cursor { id, to } => { a.look.cursor_of = id; a.look.cursor = to }
@@ -569,7 +571,9 @@ fn Opened.key<T: Tool>(mut o: Opened<T>, key: ui.KeyIn, mods: ui.Mods) -> bool n
         let left = o.app.look.draft.clone(); if left is .Some(d) { o.app.look.draft = .None; if d.text != d.was { o.app.tool.on(mut o.app.look,.Write { id: d.id, text: d.was }) } }       // the number is as it was
         if field && !writing { o.app.look.asked = .Some(ui.NO_KEY); return true }
         if o.app.look.painting is .Some(_) { o.app.look.painting = .None; return true }
-        o.app.look.told = .None; o.app.tool.on(mut o.app.look,.Back); o.app.look.commands = commands(o.app.tool); return true
+        // where this changes nothing, it was for the news: see `news_goes`
+        if o.app.look.told is .Some(t) { o.escaped = .Some((o.looks(),t.text.clone())) }
+        o.app.tool.on(mut o.app.look,.Back); o.app.look.commands = commands(o.app.tool); return true
     }
     let chord = mods.cmd || mods.ctrl; let bare = key is .Char { ch: _ } && !chord && !mods.opt
     // "slower" where S opens the box: too soon after it to be anything but the same word.
@@ -788,6 +792,7 @@ fn Opened.clock<T: Tool>(mut o: Opened<T>) -> u64 {
         let wait = (if o.app.look.warm > 0 && o.app.look.since-o.app.look.warm < auto.look.time.TIP_WARM*1000000 { auto.look.time.TIP_NEXT } else { auto.look.time.TIP })*1000000
         if o.app.look.now >= o.app.look.since+wait { o.app.look.shown = true; o.fresh = true } else { next = std.num.min<u64>(next,(o.app.look.since+wait-o.app.look.now)/1000000+1) }
     }
+    o.near_news()
     if o.app.look.told is .Some(t) { if o.app.look.now >= t.until { o.app.look.told = .None; o.fresh = true } else { next = std.num.min<u64>(next,(t.until-o.app.look.now)/1000000+1) } }
     if o.app.look.is_writing() {
         let elapsed = o.app.look.now-o.app.look.blink
@@ -873,7 +878,27 @@ pub fn Opened.show<T: Tool>(mut o: Opened<T>) needs { ui.WindowHost, auto.deskto
     let end = o.app.look.at_end; if !end.is_none() && o.app.look.asked is .None && (o.app.look.given != end || o.is_box(end)) { if o.scene.focused() == end { o.route(ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 1, a: 63275, b: 0, t_ns: 0 }) }; o.app.look.at_end = ui.NO_KEY; o.fresh = true }
     // A removed editor cannot send Blur. Its key may later belong to a different control.
     if !o.app.look.writing.is_none() && o.scene.rect_of(o.app.look.writing) is .None { o.app.look.writing = ui.NO_KEY }
-    o.learns(); o.look_at_scrolls(); o.focus_at()
+    o.learns(); o.news_goes(); o.look_at_scrolls(); o.focus_at()
+}
+// Where the line of news stands. It is in whatever box the tool put the answers.
+fn Opened.news_at<T: Tool>(o: Opened<T>) -> Option<ui.Rect> {
+    let d = o.scene.slab.v.decl; for i in 1..d.id.len() { if d.id[i] == d.id[d.parent[i].to_u64()].child("told") { return o.scene.rect_of(d.id[i]) } }; .None
+}
+// While the mouse is on the news it stays, so that nobody loses its Undo on the way there. It also stays a moment after.
+fn Opened.near_news<T: Tool>(mut o: Opened<T>) {
+    let near: f32 = 0.0; let k = o.app.look.now
+    if o.app.look.told is .Some(t) { if o.x >= 0.0 && o.app.look.menus.len() == 0 && !o.app.look.finding { if o.news_at() is .Some(r) {
+        let far = auto.look.size.NEAR; if o.x >= r.x-far && o.x < r.x+r.w+far && o.y >= r.y-far && o.y < r.y+r.h+far { near = r.w }
+        if near > 0.0 { let q = t.clone(); q.until = std.num.max<u64>(q.until,k+auto.look.time.STAYS*1000000); o.app.look.told = .Some(q) }
+    } } }
+    if near != o.app.look.noted { o.app.look.noted = near; o.fresh = true }
+}
+// What stands in the window, as a number.
+fn Opened.looks<T: Tool>(o: Opened<T>) -> u64 { let n: u64 = 7; for id in o.scene.slab.v.decl.id { n = (n^id.bits).wrapping_mul(1099511628211) }; n }
+// Escape closes what is open. Where nothing was, it puts the news away.
+fn Opened.news_goes<T: Tool>(mut o: Opened<T>) {
+    let .Some((was,text)) = std.mem.replace(mut o.escaped,.None) else { return }; let .Some(t) = o.app.look.told else { return }
+    if t.text == text && o.looks() == was { o.app.look.hush(); o.fresh = true; o.app.look.again(0) }
 }
 // Lists that were not drawn yet when something in them was asked for.
 fn Opened.look_again<T: Tool>(mut o: Opened<T>) {

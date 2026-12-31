@@ -54,3 +54,17 @@ test "resume and scrub return to the same device frame" {
         }
     }
 }
+
+test "a looping preview waits for the full recording and resumes without another play command" {
+    provide { Device } {
+        let p = Player { mute: true, opening: true }
+        let pcm: Vec<i16> = Vec.filled(1000,0i16)
+        let now = 0.75f64; let on = true
+        assert p.follow(pcm,1,1000,mut now,mut on,true,false,0) is .Goes
+        assert p.follow(pcm,1,1000,mut now,mut on,true,false,300000000) is .Goes && now == 1.0 && on
+        assert p.follow(pcm,1,1000,mut now,mut on,true,false,5000000000) is .Still && now == 1.0 && on
+        p.opening = false
+        assert p.follow_file([1u8],[],96000,mut now,mut on,true,false,5000000000) is .Goes && now == 1.0
+        assert p.follow_file([1u8],[],96000,mut now,mut on,true,false,5250000000) is .Goes && now == 1.25 && on
+    }
+}

@@ -1069,7 +1069,7 @@ fn Auto.run(mut t: Auto, mut k: auto.look.Look, id: u32) {
         OPEN => { let l = t.chosen(); if l.len() > 0 { t.open_one(mut k,l[0]) } }
         ALL => t.pick_all(), NONE => t.wall.choose_none()
         TAKE_FIRST => { let l = t.chosen(); if l.len() == 0 { l = t.wall.order() }; k.let_go(); if l.len() > 0 && t.answered == t.seq { t.open_one(mut k,l[0]) } }
-        LEFT => t.wall.step(mut k,wall_id(),-1,0), RIGHT => t.wall.step(mut k,wall_id(),1,0), UP => t.wall.step(mut k,wall_id(),0,-1), DOWN => { k.let_go(); t.wall.step(mut k,wall_id(),0,1) }
+        LEFT => t.wall.step(mut k,wall_id(),-1,0), RIGHT => t.wall.step(mut k,wall_id(),1,0), UP => t.wall.step(mut k,wall_id(),0,-1), DOWN => if k.has_focus(strip_id()) { t.wall.focus_first(mut k,wall_id()) } else { t.wall.step(mut k,wall_id(),0,1) }
         CLEAR => { t.words = ""; t.kind = .None; t.license = ""; t.unseen = false; t.only_list = .None; t.things.clear(); t.matching.clear(); t.again(mut k) }
         COPY => { let l = t.meant(); let to = t.own.project.clone(); t.copy_these(mut k,l,to) }
         CHANGE => if !t.busy(mut k) { t.choose = CHANGE }, BROWSE => t.choose = BROWSE

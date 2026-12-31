@@ -110,8 +110,8 @@ pub fn Projects.commands(p: Projects, first: u32, chosen: u64) -> Vec<auto.look.
         auto.look.Command { id: first+WAITING, name: p.name(.Waits), icon: auto.look.icon.RING, group: g.clone(), on: p.at == .Waits, off: p.waits == 0, first: "Nothing waits for you." }
         auto.look.Command { id: first+LOOSE, name: p.name(.Loose), icon: auto.look.icon.PICTURE, group: g.clone(), on: p.at == .Loose }
         auto.look.Command { id: first+MOVE, name: "Move to project", tip: "Or carry them onto its name", icon: i, group: g.clone(), off: chosen == 0, first: "Pick something first." }
-        auto.look.Command { id: first+NEW_PROJECT, name: if chosen > 0 { "New project from these" } else { "New project" }, icon: auto.look.icon.ADD, group: g.clone() }
-        auto.look.Command { id: first+RENAME, name: "Rename project", icon: auto.look.icon.WRITE, group: g.clone(), off: !here, first: none.clone() }
+        auto.look.Command { id: first+NEW_PROJECT, name: if chosen == 1 { "New project from this" } else if chosen > 1 { "New project from these" } else { "New project" }, icon: auto.look.icon.ADD, group: g.clone() }
+        auto.look.Command { id: first+RENAME, name: "Rename project", icon: auto.look.icon.DRAW, group: g.clone(), off: !here, first: none.clone() }
         auto.look.Command { id: first+MERGE, name: "Merge project into another", icon: auto.look.icon.GROUP, group: g.clone(), off: !here || p.all.len() < 2, first: if here { "There is no other project yet." } else { none.clone() } }
         auto.look.Command { id: first+APART, name: "Take project apart", icon: auto.look.icon.SPLIT, group: g.clone(), off: !here, first: none.clone() }
         auto.look.Command { id: first+RECENT, name: "Projects by last change", group: g.clone(), on: !p.by_name }
@@ -133,7 +133,7 @@ pub fn Projects.menu(p: Projects, k: auto.look.Look, first: u32, which: u32) -> 
         ALL_OF_IT => l = [k.item(first+LIST),auto.look.line(),k.item(first+HOME),k.item(first+WAITING),k.item(first+LOOSE),auto.look.line(),k.item(first+MOVE),k.item(first+NEW_PROJECT),auto.look.line(),k.item(first+RENAME),k.item(first+MERGE),k.item(first+APART),auto.look.line(),k.item(first+RECENT),k.item(first+BY_NAME)]
         M_ONE | M_HERE => {
             let n = if which == first+M_ONE { p.of } else if p.at is .In { n } { n } else { 0 }
-            l.push(auto.look.Item { id: first+RENAME, name: "Rename", n: .Some(n), icon: auto.look.icon.WRITE })
+            l.push(auto.look.Item { id: first+RENAME, name: "Rename", n: .Some(n), icon: auto.look.icon.DRAW })
             l.push(auto.look.Item { id: first+MERGE, name: "Merge into…", n: .Some(n), icon: auto.look.icon.GROUP, off: p.all.len() < 2 })
             l.push(auto.look.Item { id: first+APART, name: "Take apart", n: .Some(n), icon: auto.look.icon.SPLIT })
         }

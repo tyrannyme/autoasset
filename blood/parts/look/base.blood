@@ -98,6 +98,7 @@ pub enum Act {
     Mark { hit: Hit }
     Take { hit: Hit }
     Word
+    Hush
     Writing { id: ui.Id, on: bool }
     Nothing
     Slide { id: ui.Id, y: f32 }
@@ -242,6 +243,7 @@ pub struct Look {
     quiet: ui.Id = ui.NO_KEY         // no new tip until leaving the pressed control
     warm: u64 = 0                    // when the last tip went
     told: Option<Told> = .None
+    noted: f32 = 0.0                 // how wide that line is while the mouse is on it or near it: then it stays, and can be put away
     kept: Vec<Told> = []             // what stays until the person closes it, the oldest first
     draft: Option<Draft> = .None     // the number someone is typing
     want: Vec<Want> = []
@@ -292,6 +294,7 @@ pub fn Look.tell(mut k: Look, text: str, word: str, id: u32) {
     if k.reader { k.announcement = text.clone() }
     k.told = .Some(Told { text: text.clone(), word: word.clone(), id, until: k.now+auto.look.time.TOLD*1000000 })
 }
+/// The news goes at once, as when someone puts it away.
 pub fn Look.hush(mut k: Look) { k.told = .None }
 /// Something went wrong: say so until the person presses the word. Other news stands before it for its few
 /// seconds, then it is back. A second one waits behind the first. It takes the place of one with the same words, the same `about`

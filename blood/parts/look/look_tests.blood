@@ -273,3 +273,13 @@ test "all drafts can be kept somewhere else, two about one thing too" {
     let d = Drafts<str> {}; d.keep("Boat, remark","Shorter"); d.keep("Boat, answer 3","Yes"); let all = d.all(); assert all.len() == 2
     let e = Drafts<str> {}; for q in all { e.keep(q.0,q.1.clone()) }; assert e.take("Boat, remark") == .Some("Shorter") && e.has("Boat, answer 3")
 }
+test "a picture on its way home is as small as its place before it is there, and takes the same way back" {
+    let big = ui.Rect.new(100.0,50.0,1000.0,600.0); let small = ui.Rect.new(20.0,300.0,140.0,84.0)
+    let r = on_way(big,small,0.9,true); assert r.w < 175.0 && on_way(big,small,0.9).w > 220.0
+    for i in 0..11u64 { let q = i.to_f32()*0.1; let a = on_way(big,small,q,true); let b = on_way(small,big,1.0-q,true); assert std.f32.abs(a.x-b.x) < 0.01 && std.f32.abs(a.w-b.w) < 0.01 && std.f32.abs(a.h-b.h) < 0.01 }
+    assert on_way(big,small,0.0,true).w == 1000.0 && std.f32.abs(on_way(big,small,1.0,true).w-140.0) < 0.01
+}
+test "what a picture lands on is whole before the picture goes" {
+    let f = Flight { picture: ui.ImageId { raw: 1 }, start: ui.key("a"), end: ui.key("b") }; let k = Look { w: 960.0, h: 600.0 }
+    for i in 0..11u64 { f.l = goes(i.to_f32()*0.1); let (over,below) = f.gives(); assert over >= 0.999 || below >= 0.999; k.moves.flights = [f.clone()]; assert k.landed(ui.key("b")) == (below >= 1.0) }
+}

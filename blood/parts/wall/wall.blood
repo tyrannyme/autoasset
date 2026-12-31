@@ -206,6 +206,15 @@ pub fn Wall.show(s: Wall, mut k: auto.look.Look, me: ui.Id, n: u64) {
     let list = me.child("list"); let off = s.off(k,me); let z = s.lay().z
     if y-HEAD < off { k.scroll_to(list,y-HEAD) } else if y+z > off+s.h { k.scroll_to(list,y+z-s.h) }
 }
+/// From a search field, move the keyboard to the first result. With no results, keep typing.
+pub fn Wall.focus_first(mut s: Wall, mut k: auto.look.Look, me: ui.Id) {
+    for g in s.groups {
+        if g.tiles.len() == 0 { continue }
+        let n = g.tiles[0].n
+        s.picking = false; s.chosen = [n]; s.from = .Some(n)
+        s.show(mut k,me,n); k.focus_on(me); return
+    }
+}
 // Where the keyboard is on it: on what was picked last, else on what was open last.
 fn Wall.stood(s: Wall) -> Option<u64> { let all = s.order(); for q in [s.from,s.last] { if q is .Some(n) { if all.contains(n) { return .Some(n) } } }; if all.len() > 0 { .Some(all[0]) } else { .None } }
 /// The arrow keys: one picture along, or one row up or down.
