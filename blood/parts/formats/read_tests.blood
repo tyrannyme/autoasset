@@ -21,6 +21,7 @@ test "resolve OBJ materials from bytes and triangulate every object" {
         assert s.info.meshes==2 && s.info.materials==2 && s.info.triangles==3
         assert s.xyz.len()==27 && s.material_ids[0]==s.material_ids[1] && s.material_ids[2]!=s.material_ids[0]
         assert s.palette[s.material_ids[0].to_u64()].name=="Apple"
+        assert s.palette[s.material_ids[0].to_u64()].sharp is .None
         assert s.palette[s.material_ids[0].to_u64()].rgba[1]==0.0
         assert s.textures.len()==1 && s.textures[0]=="apple.png"
         let refused=try { let _=scene(.Obj,obj,files,2)?; false } catch { e => e is .Limit }
@@ -104,6 +105,7 @@ test "FBX palette preserves names and texture hints without geometry" {
         let src=b"; FBX 7.4.0 project file\nFBXHeaderExtension: {\n    FBXVersion: 7400\n}\nObjects: {\n    Material: 10, \"Material::Sky\", \"\" {\n        ShadingModel: \"phong\"\n        Properties70: {\n            P: \"DiffuseColor\", \"Color\", \"\", \"A\",0.25,0.5,1\n        }\n    }\n    Material: 11, \"Material::Plain\", \"\" {\n        ShadingModel: \"phong\"\n    }\n    Texture: 12, \"Texture::Cloud\", \"\" {\n        Type: \"TextureVideoClip\"\n        FileName: \"C:/src/sky.png\"\n        RelativeFilename: \"paint/sky.png\"\n    }\n}\nConnections: {\n    C: \"OP\",12,10,\"DiffuseColor\"\n}\n"
         let materials=fbx_materials(src)?
         assert materials.len()==2 && materials[0].name=="Sky" && materials[1].name=="Plain"
+        assert materials[0].sharp is .None && materials[1].sharp is .None
         assert materials[0].texture=="paint/sky.png" && materials[0].rgba[1]==0.5
         assert materials[0].embedded.is_empty() && materials[1].texture==""
         let bad=try { let _=fbx_materials(b"?")?; false } catch { e => e is .Invalid }
@@ -143,10 +145,14 @@ test "embedded glTF base color comes from the image view" {
         assert s.palette.len()==1 && s.attributes.len()==27
         assert std.text.from_utf8_lossy(s.palette[0].embedded)=="data"
         assert s.palette[0].sharp is .None
-        let text=std.text.from_utf8_lossy(src)
+        let text=std.text.from_utf8_lossy(src).replace("{\"source\":0}","{\"source\":0,\"sampler\":0}")
+        let min_only=text.replace("\"materials\"","\"samplers\":[{\"minFilter\":9728}],\"materials\"")
+        assert scene(.Gltf,std.bytes.of_str(min_only),[],1)?.palette[0].sharp is .None
         for (dots,sharp) in [("9728",true),("9729",false)] {
-            let said=text.replace("{\"source\":0}","{\"source\":0,\"sampler\":0}").replace("\"materials\"","\"samplers\":[{\"magFilter\":$dots}],\"materials\"")
-            assert (render_scene(.Gltf,std.bytes.of_str(said),[],1)?.palette[0].sharp ?? !sharp)==sharp
+            let said=text.replace("\"materials\"","\"samplers\":[{\"magFilter\":$dots}],\"materials\"")
+            let material=render_scene(.Gltf,std.bytes.of_str(said),[],1)?.palette[0]
+            assert material.sharp == .Some(sharp)
+            assert material.pixels(128,128)==sharp && material.pixels(512,512)==sharp
         }
     }
 }
@@ -157,4 +163,10 @@ test "a mirror on X preserves a Z normal" {
         let s=render_scene(.Gltf,src,[],1)?
         assert s.attributes[2]==1.0 && s.xyz[3]== -1.0
     }
+}
+
+test "only small base colour images default to sharp pixels" {
+    let m=Material { name:"",texture:"",rgba:[1.0,1.0,1.0,1.0] }
+    assert m.sharp is .None && m.pixels(256,256)
+    assert !m.pixels(257,128) && !m.pixels(128,257)
 }

@@ -214,7 +214,7 @@ fn Auto.fact_panel(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: 
             tell(mut v,"license","License",{ let l = if x.license != "" { x.license.clone() } else { text_of(o.detail,"license") }; if l == "" { "Not known" } else { l } },w); tell(mut v,"pack","Pack",x.of,w)
         }
         auto.look.section(mut v,"where","Where it is",true) { mut v =>
-            let n: u64 = 0; for f in files { if n < 6 { v.col("f$n",ui.Box { h: .Hug, pad: ui.Insets { left: 10.0, right: 10.0, top: 2.0, bottom: 4.0 } }) { mut v => let _ = auto.look.lines(mut v,"t",text_of(f,"location"),auto.look.type.PLAIN,auto.look.color.text(),w-20.0,4) } }; n += 1 }
+            let n: u64 = 0; for f in files { if n < 6 { v.col("f$n",ui.Box { h: .Hug, pad: ui.Insets { left: 10.0, right: 10.0, top: 2.0, bottom: 4.0 } }) { mut v => let _ = auto.look.lines(mut v,"t",shown(text_of(f,"location")),auto.look.type.PLAIN,auto.look.color.text(),w-20.0,4) } }; n += 1 }
             auto.look.row(mut v,k,"show",auto.look.icon.FOLDER,"Show in folder","",false,w,a(k,IN_FOLDER)); auto.look.row(mut v,k,"pack",auto.look.icon.MODELS,"Open its pack","",false,w,a(k,TO_PACK))
         }
     }

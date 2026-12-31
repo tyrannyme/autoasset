@@ -1,4 +1,4 @@
-"""How a window does on Windows, on a desktop nobody sees: pythonw windows.py PROGRAM CATALOG RESULT [WORDS_X,Y] [enter] [open]
+"""How a window does on Windows, on a desktop nobody sees: pythonw windows.py PROGRAM CATALOG RESULT [WORDS_X,Y] [enter] [open] [word=chest]
 It must run where a person is signed in (a scheduled task with an interactive logon), and switches to no other desktop:
 the program opens on one of its own, hears posted mouse and key messages, and is measured by its processor time and memory.
 enter: the program searches only when Enter is pressed. open: also open the first pack that was found, and two things in it.
@@ -58,7 +58,8 @@ try:
         g.GetDIBits(m, b, 0, r.bottom, bits, c.create_string_buffer(head + bytes(8)), 0)
         open(f"{out}-{name}.bmp", "wb").write(b"BM" + struct.pack("<IHHI", 54 + len(bits), 0, 0, 54) + head + bits.raw[:r.right * r.bottom * 4]); say("picture", name, ok)
     words = [int(x) for x in (sys.argv[4:] or ["130,66"])[0].split(",")]; picture("start"); did("click the field", lambda: click(*words))
-    for ch in "CHEST": did(f"type {ch}", lambda: key(ord(ch)))
+    word = next((x[5:] for x in sys.argv if x.startswith("word=")), "chest").upper()
+    for ch in word: did(f"type {ch}", lambda: key(ord(ch)))
     if enter: did("press Enter", lambda: key(13))
     picture("found"); post(0x200, 0, at(500, 500)); did("scroll what was found, 40 clicks", lambda: wheel(40)); did("scroll on, 60 clicks", lambda: wheel(60))
     if "open" in sys.argv[4:]:

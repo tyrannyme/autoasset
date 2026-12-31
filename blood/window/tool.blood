@@ -206,7 +206,7 @@ fn Auto.ask(mut t: Auto) {
 fn Auto.tally(mut t: Auto) { t.asks.push(.Count { seq: t.seq, query: Query { license: t.license.clone() } }) }
 /// What is asked of the wall changed: hang what is known, ask for the rest.
 fn Auto.again(mut t: Auto, mut k: auto.look.Look) {
-    k.scroll_to(list_id(),0.0); t.wall.choose_none(); t.wall.last = .None; k.hush()
+    k.scroll_to(list_id(),0.0); t.wall.choose_none(); t.wall.last = .None; t.wall.from = .None; k.hush()
     if t.place == LIBRARY && t.at_rest() { t.things.clear() }
     if t.place == LISTS || t.at_rest() { t.seq += 1; t.answered = t.seq; t.hang() }
     if t.place == LIBRARY { if !t.at_rest() || t.few() { t.ask() } else { t.tally() } }
@@ -355,16 +355,17 @@ fn Auto.hang_lists(mut t: Auto) -> Vec<auto.wall.Group> {
 
 /// Other things hang now, as after a scan: what is picked and what is open are still the same ones.
 fn Auto.moved(mut t: Auto, was: [Asset]) {
-    if t.open is .None && t.wall.chosen.len() == 0 && t.wall.last is .None { return }
+    if t.open is .None && t.wall.chosen.len() == 0 && t.wall.last is .None { t.wall.from = .None; return }
     let at = Map.new<str,u64>(); for i in 0..t.things.len() { at.insert(t.things[i].id.clone(),i) }
     let l: Vec<u64> = []; for n in t.wall.chosen { if now_at(at,was,n) is .Some(i) { l.push(i) } }; t.wall.chosen = l
-    if t.wall.last is .Some(n) { t.wall.last = now_at(at,was,n) }
+    if t.wall.last is .Some(n) { t.wall.last = now_at(at,was,n) }; if t.wall.from is .Some(n) { t.wall.from = now_at(at,was,n) }
     if t.open is .Some(o) { let order: Vec<u64> = []; let me = 0u64; for i in 0..o.order.len() { if now_at(at,was,o.order[i]) is .Some(n) { if i == o.at { me = order.len() }; order.push(n) } }; if o.at >= o.order.len() || now_at(at,was,o.order[o.at]) is .None { order = [] }; t.open = .Some(Opened { order, at: me, ..o.clone() }) }
 }
 fn now_at(at: Map<str,u64>, was: [Asset], n: u64) -> Option<u64> { if n >= PACK { .Some(n) } else if n < was.len() { at.get_cloned(was[n].id) } else { .None } }
 fn Auto.packs_moved(mut t: Auto, was: [str]) {
     let l: Vec<u64> = []; for n in t.wall.chosen { if n < PACK { l.push(n) } else if t.pack_at(was[n-PACK]) is .Some(i) { l.push(PACK+i) } }; t.wall.chosen = l
     if t.wall.last is .Some(n) { if n >= PACK { t.wall.last = if t.pack_at(was[n-PACK]) is .Some(i) { .Some(PACK+i) } else { .None } } }
+    if t.wall.from is .Some(n) { if n >= PACK { t.wall.from = if t.pack_at(was[n-PACK]) is .Some(i) { .Some(PACK+i) } else { .None } } }
 }
 
 // ---- small pictures, only for what is in sight

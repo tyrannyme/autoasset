@@ -41,6 +41,8 @@ fn weight(b: u64) -> str {
 }
 fn length(s: f64) -> str { if s < 10.0 { let t = (s*10.0+0.5).to_u64(); return "${t/10}.${t%10} s" }; let n = (s+0.5).to_u64(); let r = n%60; "${n/60}:${if r < 10 { "0" } else { "" }}$r" }
 /// The last part of a path, the way people name a folder.
+/// A path as its computer writes it: on Windows without the core's prefix, and with its own strokes.
+fn shown(path: str) -> str { if std.os.target() is .Windows { autoasset.native(path).replace("/","\\") } else { path.clone() } }
 fn leaf(path: str) -> str { let l = path.replace("\\","/").split("/"); let i = l.len(); while i > 0 { i -= 1; if l[i] != "" { return l[i].clone() } }; path.clone() }
 /// The last two parts: enough to know one project's "assets" from another's.
 fn short(path: str) -> str { let l: Vec<str> = []; for p in path.replace("\\","/").split("/") { if p != "" { l.push(p.clone()) } }; let n = l.len(); if n < 2 { path.clone() } else { "${l[n-2]}/${l[n-1]}" } }

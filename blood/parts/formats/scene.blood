@@ -20,6 +20,11 @@ pub struct Material {
     /// Whether the dots of its picture stay sharp squares. Nothing when the file doesn't say.
     pub sharp: Option<bool> = .None
 }
+/// Pass this to Skin.pixels with the original base colour image dimensions.
+/// An explicit sampler wins. Otherwise keep small textures sharp.
+pub fn Material.pixels(m: Material, w: u32, h: u32) -> bool {
+    m.sharp ?? (w <= 256 && h <= 256)
+}
 pub struct Scene {
     pub info: SceneInfo
     pub attributes: Vec<f32> = []

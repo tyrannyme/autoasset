@@ -40,6 +40,12 @@ test "the way back says where it leads, and goes there" {
     t.words = "crate"; t.wall.chosen = [0]; t.out(mut k); assert t.pack == "" && t.words == "tree"
     t.words = ""; t.open_pack(mut k,"b"); assert t.leads() == "Library"; t.out(mut k); assert t.at_rest() && t.leads() == ""
 }
+test "the arrow keys begin at the first result of a new search" {
+    let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; t.hang()
+    for _ in 0..2 { t.wall.step(mut k,wall_id(),0,1) }; let first = t.wall.order()[0]; assert t.wall.chosen != [first]
+    t.words = "crate"; t.again(mut k); assert t.wall.chosen.is_empty()
+    t.hang(); t.wall.step(mut k,wall_id(),0,1); assert t.wall.chosen == [t.wall.order()[0]]
+}
 test "a pack is called so by its first letters, not by what it holds" {
     assert named_so("Low-Poly Trees","tree") && named_so("Tree pack","trees") && named_so("sea_boats","boat")
     assert !named_so("Street props","tree") && !named_so("Harbor Props","boat") && !named_so("Anything","")
@@ -77,9 +83,4 @@ test "the strokes of an OTF letter come back to where they began" {
     assert p.out == [[10.0f32,20.0,110.0,20.0],[110.0,20.0,110.0,120.0],[110.0,120.0,10.0,120.0],[10.0,120.0,10.0,20.0]]
     // numbers that lead nowhere end it, without a picture
     let bad: Vec<u8> = [139,10,29,14]; let q = Pen { x: 0.0, y: 0.0 }; assert !q.run(bad,0,bad.len(),0) && q.out.is_empty()
-}
-
-test "a model's picture keeps its dots when the file says so, or when it is small and the file says nothing" {
-    assert sharp(.Some(true),512,512) && !sharp(.Some(false),16,16)
-    assert sharp(.None,64,256) && !sharp(.None,64,512) && !sharp(.None,2048,2048)
 }

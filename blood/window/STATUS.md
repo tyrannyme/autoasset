@@ -45,7 +45,7 @@ A made-up library of 40,189 things in about 400 packs, 31 December 2026. **Bold*
 | Private memory after the first model | 533 to 547 MB | not measured |
 | Results | **46 to 62 ms after each letter** | 92 ms after Enter |
 | Processor time for 100 clicks of the wheel | 360 to 750 ms | **200 to 280 ms** |
-| First model of a run | 0.4 to 0.6 s with parts 0.1.26 and later (measured by the parts, not in this window) | not measured |
+| First model of a run | 0.4 to 0.5 s (small library, newest build) | not measured |
 
 What it loses:
 
@@ -71,6 +71,6 @@ On a real library of 210,468 things in 1,615 packs, the window stands after 250 
 - **Windows, on a hidden desktop or by a script without a window:** starting, searching, scrolling, adding and reading a folder, drawing a model, copying, undo and redo.
 - **Someone who had never seen it** was given the program without a word of explanation. They found and copied a barrel and a wood sound, and took the barrel back. What they stumbled over is fixed.
 
-The Windows numbers are from before parts 0.1.26, the way back and the new counts.
+The Windows table is from before parts 0.1.26, the way back and the new counts. The build with all of it was tried on the same computer with a small library of 195 things: the window stands after 227 to 260 ms with 243 MB of its own, the first model takes 0.4 to 0.5 s, and after it the window holds 583 MB. Its counts agree there too.
 
 Not tried: dragging out of the window on Windows, playing sound aloud, and macOS.
