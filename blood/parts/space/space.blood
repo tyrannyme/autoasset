@@ -44,6 +44,8 @@ pub struct Space {
     pub step: f32 = 0.25
     pub fov: f32 = auto.stage.FOV
     pub tall: f32 = 0.0                  // how many metres high a view without perspective is
+    pub shot: f32 = 0.0                  // looking through a shot of this shape, width over height: `fov` and `tall` are then the shot's, and all it covers is in `framed`. 0: no shot
+    pub alive: bool = false              // something moves by itself, so a picture isn't made cleaner until the next one
     pub far: f32 = 0.0                   // where the camera stops seeing, in metres. 0: behind all of the work
     grip: Grip = Grip {}
     beneath: Option<u64> = .None
@@ -77,14 +79,29 @@ pub struct Space {
     cube_over: Option<auto.stage.Side> = .None
 }
 fn without(l: Vec<u64>, n: u64) -> Vec<u64> { let out: Vec<u64> = []; for x in l { if x != n { out.push(x) } }; out }
-// A picture that takes long follows the hand in jerks. So it gets fewer dots while the hand moves: this many a side.
+// A picture that takes longer than a round of the screen follows the hand in jerks. So it gets fewer dots while the hand moves: this many a side.
 // One that took long only once was held up by something else.
-fn share(took: [f32; 2]) -> f32 { let ms = std.num.min<f32>(took[0],took[1]); if ms <= 22.0 { 1.0 } else if ms <= 33.0 { 0.7 } else { 0.5 } }
+fn share(took: [f32; 2]) -> f32 { let ms = std.num.min<f32>(took[0],took[1]); if ms <= 14.0 { 1.0 } else if ms <= 20.0 { 0.85 } else if ms <= 33.0 { 0.7 } else { 0.5 } }
 const HELD: u64 = 150000000 // ns after the last move of the hand, the picture is sharp again
 fn away(a: (f32,f32), b: (f32,f32)) -> f32 { std.f32.hypot(a.0-b.0,a.1-b.1) }
 
 /// The lens in points, as the mouse and everything drawn over the picture count.
-pub fn Space.lens(s: Space) -> auto.stage.Lens { auto.stage.Lens { cam: s.cam, w: s.w, h: s.h, pads: s.pads, radius: s.light.radius, fov: s.fov, tall: s.tall, far: s.far } }
+pub fn Space.lens(s: Space) -> auto.stage.Lens {
+    let l = auto.stage.Lens { cam: s.cam, w: s.w, h: s.h, pads: s.pads, radius: s.light.radius, fov: s.fov, tall: s.tall, far: s.far }
+    if s.shot > 0.0 && s.h > 0.0 { // wider than the shot, by as much as stands round its frame
+        let more = s.h/s.framed().h; let t = std.f32.tan(s.fov*std.f32.PI/360.0)/std.num.min<f32>(1.0,s.shot)*more*std.num.min<f32>(1.0,s.w/s.h)
+        l.fov = std.f32.atan(t)*360.0/std.f32.PI; l.tall = s.tall*more
+    }
+    l
+}
+/// What the shot covers of the stage, in points: as big as fits between the pads.
+pub fn Space.framed(s: Space) -> ui.Rect {
+    let w = std.num.max<f32>(8.0,s.w-2.0*SIDES); let h = std.num.max<f32>(8.0,s.h-s.pads.top-s.pads.bottom)
+    if s.shot <= 0.0 { return ui.Rect.new(0.0,0.0,s.w,s.h) }
+    if w/h > s.shot { w = h*s.shot } else { h = w/s.shot }
+    ui.Rect.new((s.w-w)*0.5,(s.h+s.pads.top-s.pads.bottom-h)*0.5,w,h)
+}
+const SIDES: f32 = 18.0
 /// The work changed: show it from the same side (`keep`), or from the corner, as big as fits.
 pub fn Space.aim_at(mut s: Space, b: auto.stage.Bounds, light: auto.stage.Light, keep: bool) {
     s.bounds = b; s.light = light; s.stale = true; s.shade = true; s.turn = .None
@@ -276,7 +293,7 @@ pub fn Space.draw(mut s: Space, mut sh: ui.Window, k: auto.look.Look, at: Option
     let held = s.by_hand > 0 && k.now < s.by_hand+HELD
     if s.few < 1.0 && !held { s.stale = true } // the hand rests: sharp again
     if !s.stale && s.few < 1.0 { return true }
-    if !s.stale && (s.settled >= auto.stage.SETTLES || !s.alone || s.light.crisp <= 0.0) { return cube }
+    if !s.stale && (s.settled >= auto.stage.SETTLES || s.alive || !s.alone || s.light.crisp <= 0.0) { return cube }
     let few = if held { share(s.took) } else { 1.0f32 }; let to = s.scale*few
     let pw = std.f32.round(s.w*to); let ph = std.f32.round(s.h*to)
     let l = auto.stage.Lens { w: pw, h: ph, dots: to, pads: auto.stage.Pads { top: s.pads.top*to, bottom: s.pads.bottom*to }, ..s.lens() }
@@ -299,8 +316,8 @@ fn same(a: auto.stage.V3, b: auto.stage.V3) -> bool { a.x == b.x && a.y == b.y &
 /// Look at its own set the way `to` looks at another: the same camera, light and kind of picture.
 pub fn Space.follow(mut s: Space, to: Space) {
     s.follows = true
-    if same(s.cam.eye,to.cam.eye) && same(s.cam.at,to.cam.at) && s.far == to.far && s.look.lines == to.look.lines && s.look.grid == to.look.grid && same(s.light.middle,to.light.middle) && s.light.radius == to.light.radius { return }
-    s.cam = to.cam; s.far = to.far; s.look = to.look; s.light = to.light; s.bounds = to.bounds; s.stale = true
+    if same(s.cam.eye,to.cam.eye) && same(s.cam.at,to.cam.at) && s.far == to.far && s.fov == to.fov && s.tall == to.tall && s.shot == to.shot && s.look.lines == to.look.lines && s.look.grid == to.look.grid && same(s.light.middle,to.light.middle) && s.light.radius == to.light.radius { return }
+    s.cam = to.cam; s.far = to.far; s.fov = to.fov; s.tall = to.tall; s.shot = to.shot; s.look = to.look; s.light = to.light; s.bounds = to.bounds; s.stale = true
 }
 /// The picture as it stands now: how wide, how high, and its dots as RGBA.
 pub fn Space.shown(s: Space) -> (u64,u64,[u8]) { (s.dots[0],s.dots[1],s.bytes.view_of()) }
@@ -312,6 +329,15 @@ pub fn stage(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, id: u32,
     let st = v.style(ui.Style { bg: .Some(auto.look.color.work()) })
     v.stack(key,ui.Box { h: .Fill, style: st }) { mut v => if !s.picture.is_none() { v.image("picture",ui.Size { w: s.w, h: s.h },s.picture) } }
     auto.look.touched(mut v,k,id)
+}
+/// The frame of the shot looked through: what lies outside it is a little darker. It comes right after the stage.
+pub fn frame(mut v: ui.View<auto.look.Do>, key: str, s: Space) {
+    if s.shot <= 0.0 { return }
+    v.stack(key,ui.Box { h: .Fill }) { mut v =>
+        let r = s.framed(); let x = std.f32.round(r.x); let y = std.f32.round(r.y); let w = std.f32.round(r.w); let h = std.f32.round(r.h); let dark = ui.Color.clear().with_alpha(auto.look.dark(0.4))
+        for q in [ui.Rect.new(0.0,0.0,s.w,y),ui.Rect.new(0.0,y+h,s.w,s.h-y-h),ui.Rect.new(0.0,y,x,h),ui.Rect.new(x+w,y,s.w-x-w,h)] { let _ = v.paint_rect(ui.PaintRect { at: q, fill: dark }) }
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x-1.0,y-1.0,w+2.0,h+2.0), fill: ui.Color.clear(), border_w: 1.0, border_color: auto.look.color.answer() })
+    }
 }
 /// The ring under the pointer, with `tag` beside it until someone knows what a click does.
 pub fn ring(mut v: ui.View<auto.look.Do>, key: str, s: Space, tag: str) {

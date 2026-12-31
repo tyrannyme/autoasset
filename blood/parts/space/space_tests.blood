@@ -15,6 +15,15 @@ test "a spot looks at its mark, and a spot that is turned takes the mark along" 
     let q = col(s.set.items[1].place,3); assert q.minus(at.plus(auto.stage.v3(0.0,0.0,far))).len() < 0.001
 }
 test "a slow card draws fewer dots while the hand moves, and one slow picture alone changes nothing" {
-    assert share([0.0,0.0]) == 1.0 && share([900.0,8.0]) == 1.0 && share([0.0,73.0]) == 1.0 && share([18.0,18.0]) == 1.0
-    assert share([28.0,30.0]) == 0.7 && share([73.0,73.0]) == 0.5
+    assert share([0.0,0.0]) == 1.0 && share([900.0,8.0]) == 1.0 && share([0.0,73.0]) == 1.0 && share([13.0,13.0]) == 1.0
+    assert share([17.0,16.5]) == 0.85 && share([28.0,30.0]) == 0.7 && share([73.0,73.0]) == 0.5
+}
+test "a point lies at the same spot in a shot and in its frame on the stage" {
+    let cam = auto.stage.Camera { eye: auto.stage.v3(4.0,3.0,6.0), at: auto.stage.v3(0.0,1.0,0.0) }; let p = auto.stage.v3(0.7,1.6,-0.4)
+    for (w,h) in [(1500.0f32,800.0f32),(500.0,900.0)] { for shape in [1.7778f32,1.0,0.5625] { for tall in [0.0f32,5.0] {
+        let s = Space { cam, w, h, fov: 40.0, tall, shot: shape }; s.light.radius = 4.0; let r = s.framed(); let on = s.lens().pixel(p)
+        assert r.x >= 0.0 && r.y >= s.pads.top-0.01 && r.x+r.w <= w && r.y+r.h <= h-s.pads.bottom+0.01 && std.f32.abs(r.w/r.h-shape) < 0.001
+        let q = auto.stage.Lens { cam, w: 900.0*shape, h: 900.0, pads: auto.stage.Pads { top: 0.0, bottom: 0.0 }, radius: 4.0, fov: 40.0, tall }.pixel(p); let k = r.h/900.0
+        assert std.f32.abs(r.x+q.x*k-on.x) < 0.05 && std.f32.abs(r.y+q.y*k-on.y) < 0.05
+    } } }
 }

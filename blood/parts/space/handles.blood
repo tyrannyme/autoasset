@@ -141,7 +141,7 @@ fn Space.shown_parts(s: Space) -> Vec<(Part,[f32; 16])> {
     let out: Vec<(Part,[f32; 16])> = []; let .Some(p) = s.pivot() else { return out }
     let o = col(p,3); let eye = s.toward(o); let own = s.tool != .Move || s.own
     let t = if own { moved(p,auto.stage.V3 {}) } else { auto.stage.still() }
-    let big = (if s.tall > 0.0 { s.tall } else { s.cam.eye.minus(o).len()*std.num.min<f32>(1.9*std.f32.tan(s.fov*std.f32.PI/360.0),7.0) })*NEAR/4.0
+    let big = (if s.tall > 0.0 { s.lens().tall } else { s.cam.eye.minus(o).len()*std.num.min<f32>(1.9*std.f32.tan(s.lens().fov*std.f32.PI/360.0),7.0) })*NEAR/4.0
     for q in parts(s.tool) {
         let w = q.which; let m = auto.stage.mul(t,spun(w))
         if s.tool == .Turn {

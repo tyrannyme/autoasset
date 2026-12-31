@@ -1,0 +1,188 @@
+#!/usr/bin/python3
+"""Watch only our own processes, in a tools/hidden KWin session.
+
+Example: tools/hidden tools/test-window-start --out build/logs --count 48
+         --jobs 6 --close-ms 340 --ok 0,7 -- build/fontlinux card
+
+{work} in arguments names the job's disposable working directory. --home
+copies a synthetic home into each job. Never use a real catalog here.
+"""
+import argparse
+import csv
+import os
+from pathlib import Path
+import shutil
+import subprocess as sp
+import time
+import signal
+from concurrent.futures import ThreadPoolExecutor
+
+from gi.repository import Gio, GLib
+
+
+def stacks(p, path):
+    """Capture before terminating. Do not resume or signal any other test."""
+    with path.open('w') as log:
+        for trace in (['gdb', '-nx', '-q', '-batch', '-iex', 'set debuginfod enabled off',
+                       '-iex', 'set auto-load off', '-p', str(p.pid), '-ex', 'info threads', '-ex', 'thread apply all bt', '-ex', 'detach'],
+                      ['eu-stack', '-p', str(p.pid)]):
+            if p.poll() is not None:
+                return
+            try:
+                result = sp.run(trace, stdout=log, stderr=sp.STDOUT, timeout=12,
+                                env=dict(os.environ, DEBUGINFOD_URLS=''))
+                if result.returncode == 0:
+                    return
+            except (OSError, sp.TimeoutExpired) as error:
+                print(error, file=log, flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--out', required=True, type=Path)
+    parser.add_argument('--home', type=Path)
+    parser.add_argument('--count', type=int, default=6)
+    parser.add_argument('--jobs', type=int, default=3)
+    parser.add_argument('--timeout', type=float, default=6)
+    parser.add_argument('--close-ms', type=int, default=150)
+    parser.add_argument('--ok', default='0')
+    parser.add_argument('--self-test', action='store_true', help='test a refused screenshot and freeze one child to check stacks')
+    parser.add_argument('cmd', nargs=argparse.REMAINDER)
+    args = parser.parse_args()
+    root = Path(os.environ.get('XDG_RUNTIME_DIR', ''))
+    if args.timeout <= 0 or args.close_ms < 0:
+        parser.error('expected a positive timeout and a non-negative close delay')
+    if not (shutil.which('gdb') or shutil.which('eu-stack')):
+        parser.error('install gdb or eu-stack to capture thread stacks')
+    if (not str(root).startswith('/tmp/ab.') or str(root) != os.environ['HOME']
+            or not (root/'session').is_file() or not os.environ.get('WAYLAND_DISPLAY')):
+        parser.error('requires tools/hidden')
+    if args.cmd[:1] != ['--'] or len(args.cmd) < 2 or min(args.jobs, args.count) < 1:
+        parser.error('expected a positive count, jobs and -- executable [arguments]')
+    exe = Path(args.cmd[1]).resolve(strict=True)
+    args.out.mkdir(parents=True, exist_ok=False)
+    if args.self_test:
+        rejected = sp.run(['tools/picture', root/'invalid.png', '0', '0', '0', '1'],
+                          timeout=3, capture_output=True)
+        if rejected.returncode != 1 or b'InvalidArea' not in rejected.stderr:
+            raise RuntimeError('expected a clean InvalidArea failure', rejected.stderr)
+    allowed = {int(n) for n in args.ok.split(',')}
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    loop = GLib.MainLoop()
+    running = {}
+    made = failed = 0
+    pool = ThreadPoolExecutor(max_workers=min(4, args.jobs))
+
+    # KWin emits windowAdded for a managed toplevel after its first buffer.
+    # Its script asks us before closing. A PID outside this run always gets no.
+    xml = '''<node><interface name="local.WindowProbe">
+      <method name="Mapped"><arg direction="in" type="s"/>
+      <arg direction="out" type="b"/></method></interface></node>'''
+
+    def mapped(conn, sender, path, iface, method, params, call):
+        pid = params.unpack()[0]
+        job = running.get(int(pid)) if pid.isdecimal() else None
+        if not job or job.get('mapped') or job['p'].poll() is not None:
+            call.return_value(GLib.Variant('(b)', (False,)))
+            return
+        job['mapped'] = time.monotonic()
+
+        def close():
+            active = job['p'].poll() is None
+            call.return_value(GLib.Variant('(b)', (active,)))
+            return False
+        GLib.timeout_add(args.close_ms, close)
+
+    bus.register_object('/probe', Gio.DBusNodeInfo.new_for_xml(xml).interfaces[0], mapped)
+    script = root/'watch.js'
+    script.write_text('''workspace.windowAdded.connect(function (w) {
+        if (!w.normalWindow) return;
+        callDBus("%s", "/probe", "local.WindowProbe", "Mapped", String(w.pid), function (close) {
+            if (close && w) w.closeWindow();
+        });
+    });''' % bus.get_unique_name())
+    def kwin(path, *cmd):
+        return sp.check_output(['qdbus-qt6', 'org.kde.KWin', path, *cmd], text=True, timeout=4).strip()
+    script_id = kwin('/Scripting', 'org.kde.kwin.Scripting.loadScript', str(script), 'window-probe')
+    if not script_id.isdecimal():
+        raise RuntimeError('KWin refused the observer')
+    kwin('/Scripting/Script'+script_id, 'org.kde.kwin.Script.run')
+    report = (args.out/'starts.csv').open('w', buffering=1)
+    rows = csv.writer(report, lineterminator='\n')
+    rows.writerow(['run', 'pid', 'first_ms', 'exit_ms', 'code', 'result', 'load1'])
+
+    # PyGObject reports an exception in a timer and removes the timer.
+    # Without an explicit quit, a bad launch would strand the desktop.
+    def tick():
+        try:
+            return advance()
+        except BaseException:
+            loop.quit()
+            raise
+
+    def advance():
+        nonlocal made, failed
+        for pid, job in list(running.items()):
+            p, begin, tag = job['p'], job['begin'], job['tag']
+            now = time.monotonic()
+            elapsed = now - begin
+            code = p.poll()
+            if code is None:
+                if 'capture' in job:
+                    if job['capture'].done():
+                        job['capture'].result()
+                        p.kill()
+                elif now > job.get('mapped', begin) + args.timeout + (args.close_ms/1000 if 'mapped' in job else 0):
+                    job['error'] = 'close-stall' if 'mapped' in job else 'start-stall'
+                    job['capture'] = pool.submit(stacks, p, args.out/(tag+'.stacks'))
+                continue
+            first = round(1000*(job['mapped']-begin), 2) if 'mapped' in job else ''
+            state = job.get('error', 'ok' if code in allowed and first != '' else 'early-exit')
+            rows.writerow([tag, pid, first, round(elapsed*1000, 2), code, state, os.getloadavg()[0]])
+            if state == 'ok':
+                (args.out/(tag+'.log')).unlink()
+            else:
+                print(tag, pid, state, code, flush=True)
+                failed += 1
+            del running[pid]
+            shutil.rmtree(job['work'])
+        while len(running) < args.jobs and made < args.count and not failed:
+            made += 1
+            tag = f'{made:04}'
+            work = root/('worker-'+tag)
+            work.mkdir()
+            if args.home:
+                shutil.copytree(args.home, work/'home')
+            command = [exe, *(s.replace('{work}', str(work)) for s in args.cmd[2:])]
+            with (args.out/(tag+'.log')).open('wb') as log:
+                begin = time.monotonic()
+                p = sp.Popen(command, cwd=work, stdout=log, stderr=log, stdin=sp.DEVNULL)
+            running[p.pid] = dict(p=p, begin=begin, work=work, tag=tag)
+            if args.self_test and made == 1:
+                p.send_signal(signal.SIGSTOP)
+        if not running:
+            loop.quit()
+            return False
+        return True
+
+    GLib.timeout_add(10, tick)
+    try:
+        loop.run()
+    finally:
+        pool.shutdown()
+        for job in running.values():
+            p = job['p']
+            if p.poll() is None:
+                p.kill()
+            p.wait()
+        report.close()
+        kwin('/Scripting', 'org.kde.kwin.Scripting.unloadScript', 'window-probe')
+    print(exe.name, made, 'starts,', failed, 'failures', flush=True)
+    if args.self_test:
+        capture = args.out/'0001.stacks'
+        return int(failed != 1 or not capture.exists() or '#0' not in capture.read_text(errors='replace'))
+    return int(failed != 0 or made != args.count or bool(running))
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

@@ -191,9 +191,13 @@ during a command. See [the gallery](../../look/gallery.blood) for the complete h
 
 After you change what stands there, call `space.changed()`. When something moves by itself and throws no
 shadow, such as snow or sparks, call `space.again()`: the shadows stay as they are, which is quicker.
-When `k.still` is true the person wants less motion: hold such things still. `space.far` is where the camera
-stops seeing. On a slow card the picture has fewer dots while the hand moves, and is sharp again
-once it rests.
+While such things move, set `space.alive`. Otherwise the picture is made cleaner in between, and each time
+costs as much as a new one. When `k.still` is true the person wants less motion: hold such things still.
+
+`space.far` is where the camera stops seeing. To look through a shot, give `space.shot` its shape, width
+over height, and put `frame` right after the stage: all of the shot is in the frame, and the rest is darker.
+
+On a slow card the picture has fewer dots while the hand moves, and is sharp again once it rests.
 
 ## A part of your own
 
