@@ -29,6 +29,11 @@ fn human(cmd: str,s: str) -> str fails { std.json.Bad } {
     } else if cmd=="thumb" { return field(v,"written") }
     else if cmd=="revert" { return s.clone() }
     else if cmd=="materialize" {
+        if field(v,"redirected_to")!="" {
+            let conflicts: Vec<str> = std.json.decode(raw(v,"conflicts"))?
+            for path in conflicts { lines.push("  ! different contents at $path") }
+            lines.push("  Kept files together in ${field(v,"redirected_to")}")
+        }
         let copied=v.field("copied")?
         while copied.next_elem()? is .Some(f) {
             let symbol=if f.bool_or("dependency",false)? { "+" } else { "●" }

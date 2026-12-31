@@ -16,7 +16,7 @@ Commands:
   search       Search assets
   show         Show one asset or pack
   thumb        Write an asset's or pack's thumbnail to a PNG file
-  materialize  Copy an asset and its dependencies into a folder
+  materialize  Copy an asset with its dependencies or a whole pack into a folder
   annotate     Write a description, tags or license call for an asset or pack
   revert       Revert a note or every AI note on an asset or pack
   notes        Show the annotation history of an asset or pack
