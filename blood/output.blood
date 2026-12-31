@@ -22,6 +22,8 @@ fn human(cmd: str,s: str) -> str fails { std.json.Bad } {
     let lines: Vec<str> = []
     if cmd=="sources" {
         while v.next_elem()? is .Some(r) { lines.push("${count(r,"id")}  ${field(r,"path")}") }
+    } else if cmd=="remove" {
+        return "Removed source ${count(v,"removed")} from the catalog."
     } else if cmd=="add" {
         return "Added ${field(v,"path")} (source ${count(v,"source")}). Run `autoasset scan` to index it."
     } else if cmd=="thumb" { return field(v,"written") }

@@ -97,7 +97,21 @@ fn contents(root: str,e: Entry) -> Vec<u8> needs { std.sys.Fs } fails { BadZip, 
     let fd = std.sys.Fs.open(disk_path(root,path),.ReadNonBlockNoFollow)?
     defer { let _ = try std.sys.Fs.close(fd) }
     if e.size > 536870912 { fail BadZip {} }
-    if path == e.path { return std.sys.Fs.read_exact_at(fd,0,e.size)? }
+    if path == e.path {
+        // On Windows, avoid growing and copying the initial 64 KiB buffer
+        // for loose files whose size the directory walk already measured.
+        if std.os.target() is .Windows && e.size>65536 && e.size<=8388608 {
+            let bytes=std.bytes.Bytes.with_capacity(e.size)
+            while bytes.len()<e.size {
+                let pos=bytes.len()
+                if std.sys.Fs.read_at(fd,pos,e.size-pos,mut bytes)?==0 {
+                    fail std.sys.io(.UnexpectedEof,path)
+                }
+            }
+            return std.bytes.Bytes.into_vec(move bytes)
+        }
+        return std.sys.Fs.read_exact_at(fd,0,e.size)?
+    }
     let z = e.zip
     let size = std.sys.Fs.stat_fd(fd)?.len
     if z.offset > size || size-z.offset < 30 || z.compressed > 536870912 { fail BadZip {} }

@@ -24,8 +24,9 @@ fn metadata(mut db: Db, e: Entry, facts: Facts) needs { Sqlite } fails { Failed 
     q.run()?
 }
 
-fn read_file(root: str,e: Entry,paths: PackPaths) -> Facts needs { Digest,auto.formats.Reader,std.sys.Fs,std.sys.Clock } {
+fn read_file(root: str,e: Entry,paths: PackPaths,progress: Progress) -> Facts needs { Digest,auto.formats.Reader,std.sys.Fs,std.sys.Clock } {
     let facts = Facts {}
+    if progress.cancelled() { return facts }
     let start = std.sys.Clock.now()
     let hash = std.hash.Blake3.new()
     let bytes: Vec<u8> = []
@@ -35,6 +36,7 @@ fn read_file(root: str,e: Entry,paths: PackPaths) -> Facts needs { Digest,auto.f
             defer { let _ = try std.sys.Fs.close(fd) }
             let pos = 0u64
             while pos < e.size {
+                if progress.cancelled() { return facts }
                 let n = std.num.min(e.size-pos,1048576)
                 hash.update(std.sys.Fs.read_exact_at(fd,pos,n)?)
                 pos += n
@@ -69,7 +71,7 @@ needs { Digest,Sqlite, auto.formats.Reader,std.sys.Fs,std.sys.Clock,std.tasks.Ta
     let start = std.sys.Clock.now()
     let rep = Report { source: root.clone() }
     progress.set("listing")
-    let files = walk(root,exclude,mut rep)?
+    let files = walk(root,exclude,mut rep,progress)?
     let walked = std.sys.Clock.now()
     let source = [Val.Int(src)]
     // The sorted disk list and (source_id,path) index walk in lockstep.
@@ -110,10 +112,11 @@ needs { Digest,Sqlite, auto.formats.Reader,std.sys.Fs,std.sys.Clock,std.tasks.Ta
             hash: q.get_blob(4), pack: q.get_text(5), role: q.get_text(6) })
     }
     progress.set("listing archives")
-    archives(mut db,src,root,mut files,mut rep,previous)?
+    archives(mut db,src,root,mut files,mut rep,previous,progress)?
     let dirty = Set.new<str>()
     progress.set("finding packs")
     let packs = discover(mut files,classify.name_of(root.replace("\\","/")).to_owned())
+    progress.check()?
     if repairing { repair_history(mut db,files,previous)? }
     rep.packs = packs.len()
     let lookup = Map.new<str,u64>()
@@ -134,6 +137,7 @@ needs { Digest,Sqlite, auto.formats.Reader,std.sys.Fs,std.sys.Clock,std.tasks.Ta
     let changes: Vec<u64> = []
     let pos = 0u64
     for e in mut files {
+        progress.check()?
         pos += 1
         if previous.remove(e.path) is .Some(old) {
             e.id = old.id
@@ -167,19 +171,23 @@ needs { Digest,Sqlite, auto.formats.Reader,std.sys.Fs,std.sys.Clock,std.tasks.Ta
         let f = jobs[i]
         let pack = lookup.get(files[f].pack) ?? 0
         let facts=if files[f].size>50331648 {
-            large.with { mut _guard => read_file(root,files[f],paths[pack]) }
-        } else { read_file(root,files[f],paths[pack]) }
-        progress.files_done.fetch_add(1,.Relaxed)
-        progress.bytes_done.fetch_add(files[f].size,.Relaxed)
-        if facts.hash.is_empty() { progress.errors.fetch_add(1,.Relaxed) }
+            large.with { mut _guard => read_file(root,files[f],paths[pack],progress) }
+        } else { read_file(root,files[f],paths[pack],progress) }
+        if !progress.cancelled() {
+            progress.files_done.fetch_add(1,.Relaxed)
+            progress.bytes_done.fetch_add(files[f].size,.Relaxed)
+            if facts.hash.is_empty() { progress.errors.fetch_add(1,.Relaxed) }
+        }
         facts
     }
+    progress.check()?
     progress.set("writing file list")
     let indexed = std.sys.Clock.now()
     let reads = 0u64
     let hashes = 0u64
     let parses = 0u64
     for i in 0..jobs.len() {
+        progress.check()?
         let f = jobs[i]
         rep.bytes_read += files[f].size
         if results[i].hash.is_empty() { rep.read_errors += 1; continue }
@@ -191,10 +199,12 @@ needs { Digest,Sqlite, auto.formats.Reader,std.sys.Fs,std.sys.Clock,std.tasks.Ta
         metadata(mut db,files[f],results[i])?
     }
     for f in changes {
+        progress.check()?
         save_file(save,src,mut files[f])?
     }
     rep.deleted_files = previous.len()
     for stale in previous.values_view() {
+        progress.check()?
         dirty.insert(stale.pack.clone())
         db.run("DELETE FROM asset_files WHERE file_id=?",[Val.Int(stale.id)])?
         db.run("DELETE FROM files WHERE id=?",[Val.Int(stale.id)])?
@@ -231,7 +241,7 @@ needs { Sqlite, std.sys.Fs } fails { Failed } {
             for f in p.files { date = std.num.max(date,files[f].mtime/1000000000) }
         }
         if date<=0 || date>now { date = now }
-        db.run("INSERT OR IGNORE INTO packs(id,name,state,added_at,updated_at) VALUES(?,?,'pending',?,?)",[txt(p.id),txt(p.name),Val.Int(date),Val.Int(now)])?
+        db.run("INSERT OR IGNORE INTO packs(id,name,state,added_at,updated_at,license_note) VALUES(?1,?2,'pending',?3,?4,(SELECT value FROM notes WHERE target='p:'||?1 AND field='license' AND reverted_at IS NULL ORDER BY id DESC LIMIT 1))",[txt(p.id),txt(p.name),Val.Int(date),Val.Int(now)])?
         if old.lookup(p.root) is .Some(before) && before != p.id { move_notes(mut db,"p:$before","p:${p.id}")? }
         if locations.lookup(p.id) is .Some(i) {
             for f in p.files { todo[i].files.push(f) }
@@ -243,13 +253,19 @@ needs { Sqlite, std.sys.Fs } fails { Failed } {
     todo.sort_by { a,b => if a.files.len()==b.files.len() { a.root.cmp(b.root) } else { a.files.len().cmp(b.files.len()) } }
     progress.packs_total.store(todo.len(),.Relaxed)
     for p in todo {
+        progress.check()?
         if dirty.contains(p.id) || db.first("SELECT name FROM packs WHERE id=? AND state='ready'",[txt(p.id)])? != p.name {
-            finalize(mut db,src,root,files,p,now)?
+            finalize(mut db,src,root,files,p,now,progress)?
             rep.packs_indexed += 1
         }
         progress.packs_done.fetch_add(1,.Relaxed)
     }
+    progress.check()?
     progress.set("tidying")
+    tidy(mut db)?
+}
+
+fn tidy(mut db: Db) needs { Sqlite } fails { Failed } {
     db.exec(r#"DELETE FROM assets_fts WHERE rowid IN (SELECT n FROM assets WHERE NOT EXISTS (SELECT 1 FROM asset_files WHERE asset_id=assets.id));
         DELETE FROM assets WHERE NOT EXISTS (SELECT 1 FROM asset_files WHERE asset_id=assets.id);
         DELETE FROM packs_fts WHERE pack_id NOT IN (SELECT pack_id FROM pack_roots);

@@ -53,7 +53,7 @@ fn texture_key(pack: u64,path: str) -> str { "$pack/$path" }
 
 // Decode repeated external images once per batch. Large single-use images
 // stay local to the renderer. Never share files across packs or sources.
-fn shared_images(jobs: Vec<Job>,paths: Vec<PackPaths>,base: u64,scenes: Vec<Prepared>) -> Images needs { std.sys.Process,std.sys.Fs } {
+fn shared_images(jobs: Vec<Job>,paths: Vec<PackPaths>,base: u64,scenes: Vec<Prepared>,progress: Progress) -> Images needs { std.sys.Process,std.sys.Fs } {
     let counts=Map.new<str,u64>()
     let repeated: Vec<Texture> = []
     for i in 0..scenes.len() {
@@ -75,6 +75,7 @@ fn shared_images(jobs: Vec<Job>,paths: Vec<PackPaths>,base: u64,scenes: Vec<Prep
     let result=Images {}
     let budget=33554432u64
     for file in repeated {
+        if progress.cancelled() { break }
         let remaining=budget-result.pixels
         if remaining==0 { break }
         let .Ok(data)=try load(file.root,file.path) else { continue }

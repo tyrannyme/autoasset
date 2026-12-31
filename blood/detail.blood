@@ -54,7 +54,9 @@ fn overview(mut db: Db, compact: bool) -> str needs { Sqlite } fails { Failed } 
         ) GROUP BY l ORDER BY na DESC)"#,[])?
     let described = db.first(r#"SELECT json_object('packs',count(DISTINCT CASE WHEN target LIKE 'p:%' THEN target END),
         'assets',count(DISTINCT CASE WHEN target LIKE 'a:%' THEN target END)) FROM notes
-        WHERE field='description' AND reverted_at IS NULL"#,[])?
+        WHERE field='description' AND reverted_at IS NULL AND
+        ((target LIKE 'a:%' AND EXISTS (SELECT 1 FROM assets WHERE id=substr(target,3))) OR
+         (target LIKE 'p:%' AND EXISTS (SELECT 1 FROM packs WHERE id=substr(target,3))))"#,[])?
     let assets = db.number("SELECT count(*) FROM assets")?
     let packs = db.number("SELECT count(*) FROM packs")?
     if compact { return "{\"assets\":$assets,\"packs\":$packs,\"by_kind\":$kinds,\"by_license\":$licenses,\"described\":$described}" }

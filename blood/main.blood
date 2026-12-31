@@ -58,17 +58,26 @@ fn dispatch(mut db: Db, home: str, r: Request,progress: Progress) -> str needs {
         db.run("INSERT INTO sources(path,exclude,added_at) VALUES(?,?,unixepoch()) ON CONFLICT(path) DO UPDATE SET exclude=excluded.exclude",[txt(path),txt(std.json.encode(r.exclude))])?
         return db.first("SELECT json_object('source',id,'path',path,'exclude',json(exclude)) FROM sources WHERE path=?",[txt(path)])?
     }
+    if r.cmd=="remove" {
+        let id=std.num.parse_i64(r.arg(0)) ?? 0i64
+        if id<=0 { fail bad("give a source ID from `autoasset sources`") }
+        remove_source(mut db,id)?
+        return "{\"removed\":$id}"
+    }
     if r.cmd=="sources" { return array(db.list("SELECT json_object('id',id,'path',path,'exclude',json(exclude)) FROM sources ORDER BY id",[])?) }
     if r.cmd=="scan" {
+        progress.check()?
         let scans: Vec<Report> = []
         let sources = db.query("SELECT id,path,exclude FROM sources ORDER BY id",[])?
         db.exec("BEGIN IMMEDIATE")?
         errdefer { sources.done(); let _ = try db.exec("ROLLBACK") }
         while sources.step()? {
+            progress.check()?
             let exclude: Vec<str> = std.json.decode(sources.get_text(2)) ?? []
             scans.push(scan(mut db,sources.get_int(0),sources.get_text(1),exclude,r.workers(),progress)?)
         }
         if scans.is_empty() { fail bad("no library folders yet; add one with `autoasset add <folder>`") }
+        progress.check()?
         db.exec("COMMIT")?
         let out="{\"scans\":${std.json.encode(scans)}}"
         if !r.opt.contains("no_thumbs") { append_field(mut out,"thumbnails",thumbs(mut db,home,r,progress)?) }
