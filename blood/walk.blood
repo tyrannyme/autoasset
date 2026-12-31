@@ -34,16 +34,18 @@ fn exclusion(s: str) -> str {
     path[i..j].clone()
 }
 
-fn walk(root: str, exclude: Vec<str>, mut report: Report) -> Vec<Entry> needs { std.sys.Fs } fails { Failed } {
+fn walk(root: str, exclude: Vec<str>, mut report: Report,progress: Progress) -> Vec<Entry> needs { std.sys.Fs } fails { Failed } {
     let ignored=[exclusion(s) for s in exclude]
     let dirs: Vec<str> = [""]
     let files: Vec<Entry> = []
     while !dirs.is_empty() {
+        progress.check()?
         let dir = dirs.pop() ?? ""
         let listing = try { std.sys.Fs.list(disk_path(root,dir))? } catch {
             _ => { fail Failed { code: 1, message: "cannot list $root/$dir" } }
         }
         for item in listing {
+            progress.check()?
             let name = item.name.clone()
             let path = if dir == "" { name.clone() } else { "$dir/$name" }
             if ignored.contains(path) { continue }
@@ -75,10 +77,11 @@ fn walk(root: str, exclude: Vec<str>, mut report: Report) -> Vec<Entry> needs { 
 }
 
 
-fn archives(mut db: Db,src: i64,root: str, mut files: Vec<Entry>, mut report: Report, previous: Map<str,Known>)
+fn archives(mut db: Db,src: i64,root: str, mut files: Vec<Entry>, mut report: Report, previous: Map<str,Known>,progress: Progress)
 needs { Sqlite,std.sys.Fs } fails { Failed } {
     let disk = files.len()
     for i in 0..disk {
+        progress.check()?
         if !(files[i].role is .Archive) { continue }
         let path = files[i].path.clone()
         if previous.get_view(path) is .Some(old) && old.time==files[i].mtime && old.size==files[i].size {

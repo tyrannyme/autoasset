@@ -19,3 +19,39 @@ test "asset_file keeps the source separate from the archive member" {
         assert (try asset_file(mut db,"missing")) is .Err(_)
     }
 }
+
+// Cancel deterministically after the first source has been indexed, while
+// the second source is being listed. Both sources must roll back together.
+layer CancelListing(progress: Progress): std.sys.Fs needs { std.sys.Fs } {
+    fn list(dir: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } {
+        if dir.starts_with("second") { progress.cancel() }
+        std.sys.Fs.list(dir)?
+    }
+    ..
+}
+
+fn run_cancelled(mut db: Db,request: Request,token: Progress) -> bool
+needs { Sqlite,std.sys.Fs,std.sys.Clock,std.sys.Process,Digest,auto.formats.Reader,std.tasks.Tasks } {
+    provide { CancelListing(token) } { (try dispatch(mut db,"",request,token)) is .Err(Failed { code:9,.. }) }
+}
+
+test "cancelling a later source rolls back the whole scan and allows a retry" {
+    provide { Sqlite, std.sys.MemFs(),std.sys.Clock.Live,std.sys.SystemProcess,Digest,auto.formats.Reader,std.tasks.PoolTasks } {
+        let db=Db.open(":memory:")?
+        defer { db.close() }
+        db.exec(SCHEMA)?
+        db.exec("INSERT INTO sources(id,path,added_at) VALUES(1,'first',1),(2,'second',1)")?
+        for dir in ["first","second"] { std.sys.Fs.make_dir_all(dir)? }
+        std.sys.Fs.write("first/song.wav",[1,2,3])?
+        let token=Progress {}
+        let request=Request { cmd:"scan" }
+        request.opt.insert("no_thumbs","true")
+        assert run_cancelled(mut db,request,token)
+        assert token.cancelled()
+        assert db.number("SELECT count(*) FROM files")?==0
+        assert db.number("SELECT count(scanned_at) FROM sources")?==0
+        assert (try thumbs(mut db,"",request,token)) is .Err(Failed { code:9,.. })
+        let _=dispatch(mut db,"",request,Progress {})?
+        assert db.number("SELECT count(*) FROM files")?==1
+    }
+}

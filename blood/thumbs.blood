@@ -78,9 +78,9 @@ struct ThumbReport {
     made: u64=0, failed: u64=0, by_kind: Map<str,(u64,f64)> = Map.new(), bytes_written: u64=0, seconds: f64=0.0
 }
 
-fn make_batch(jobs: Vec<Job>,paths: Vec<PackPaths>,base: u64,workers: u64) -> Vec<Thumbnail>
+fn make_batch(jobs: Vec<Job>,paths: Vec<PackPaths>,base: u64,workers: u64,progress: Progress) -> Vec<Thumbnail>
 needs { std.sys.Process,std.tasks.Tasks,std.sys.Fs,std.sys.Clock,auto.formats.Reader } {
-    if base>=jobs.len() { return [] }
+    if base>=jobs.len() || progress.cancelled() { return [] }
     let model=jobs[base].kind=="model"
     let lanes=if jobs[base].heavy { std.num.min(workers,if model { 2u64 } else { 3u64 }) } else { workers }
     // Bound expanded triangles and embedded data as well as the job count.
@@ -98,24 +98,28 @@ needs { std.sys.Process,std.tasks.Tasks,std.sys.Fs,std.sys.Clock,auto.formats.Re
     }
     if !model {
         return std.tasks.for_n_bounded(n,lanes) { i =>
-            make(jobs[base+i],paths[0],Images {},Prepared { mesh:.None,elapsed:0 })
+            if progress.cancelled() { Thumbnail {} }
+            else { make(jobs[base+i],paths[0],Images {},Prepared { mesh:.None,elapsed:0 }) }
         }
     }
     let scenes=std.tasks.for_n_bounded(n,lanes) { i =>
         let begin=std.sys.Clock.now()
-        let scene: Option<auto.formats.Scene> = try geometry(jobs[base+i],paths[jobs[base+i].pack])
+        let scene: Option<auto.formats.Scene> = if progress.cancelled() { .None } else { try geometry(jobs[base+i],paths[jobs[base+i].pack]) }
         Prepared { mesh:scene,elapsed:std.sys.Clock.now()-begin }
     }
-    let images=shared_images(jobs,paths,base,scenes)
+    if progress.cancelled() { return [] }
+    let images=shared_images(jobs,paths,base,scenes,progress)
     // Large atlases can coexist with several full-size private textures.
     if images.pixels>=16777216 { lanes=std.num.min(lanes,4u64) }
     std.tasks.for_n_bounded(n,lanes) { i =>
-        make(jobs[base+i],paths[jobs[base+i].pack],images,scenes[i])
+        if progress.cancelled() { Thumbnail {} }
+        else { make(jobs[base+i],paths[jobs[base+i].pack],images,scenes[i]) }
     }
 }
 
 fn thumbs(mut db: Db, home: str, r: Request,progress: Progress) -> str
 needs { std.sys.Process,Sqlite,std.tasks.Tasks,std.sys.Fs,std.sys.Clock,auto.formats.Reader } fails { Failed } {
+    progress.check()?
     let start=std.sys.Clock.now()
     let q=db.prepare(r#"WITH wanted(hash,pri) AS (
         SELECT preview_hash,0 FROM packs WHERE preview_hash IS NOT NULL UNION ALL
@@ -133,7 +137,9 @@ needs { std.sys.Process,Sqlite,std.tasks.Tasks,std.sys.Fs,std.sys.Clock,auto.for
         if classify.Kind.parse(k) is .Some(kind) { kinds.push(kind.name()) }
         else { fail bad("unknown kind $k") }
     }
+    errdefer { q.done() }
     while q.step()? {
+        progress.check()?
         let kind=q.get_text(1)
         if !kinds.is_empty() && !kinds.contains(kind) { continue }
         let pack=0u64
@@ -179,20 +185,22 @@ needs { std.sys.Process,Sqlite,std.tasks.Tasks,std.sys.Fs,std.sys.Clock,auto.for
     let batch: Vec<Thumbnail> = []
     let opened=scope {
         let launch=fork { try catalog(home,true) }
-        batch=make_batch(jobs,paths,0,r.workers())
+        batch=make_batch(jobs,paths,0,r.workers(),progress)
         std.tasks.Task.join_ok(move launch)
     }
     let store=opened?
     defer { store.close() }
     let base=0u64
     while base<jobs.len() {
+        // Never mark skipped work as a failed thumbnail.
+        progress.check()?
         let n=batch.len()
         let next=base+n
         let count=r.workers()
         // Compute the following batch while the one writer commits this
         // batch. The task cannot access either SQLite connection.
         batch=scope {
-            let work=fork { make_batch(jobs,paths,next,count) }
+            let work=fork { make_batch(jobs,paths,next,count,progress) }
             let saved=try write_batch(mut db,mut store,jobs,base,batch,mut report)
             let done=std.tasks.Task.join_ok(move work)
             saved?
@@ -201,6 +209,7 @@ needs { std.sys.Process,Sqlite,std.tasks.Tasks,std.sys.Fs,std.sys.Clock,auto.for
         base+=n
         progress.files_done.store(base,.Relaxed)
     }
+    progress.check()?
     report.seconds=(std.sys.Clock.now()-start).to_f64()/1e9
     let summary: Vec<str> = []
     for k in ["audio","image","model"] {

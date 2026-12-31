@@ -27,6 +27,10 @@ Windows was built with `blood build --release --emit ir --target x86_64-pc-windo
 
 `asset_file(mut db, id)?` returns the primary file, preferring the displayed pack when there are multiple copies. `AssetFile` contains the source ID, root, relative path, extension, size in bytes and pack ID in `source`, `root`, `path`, `ext`, `size` and `pack`. Pass the root and relative path separately to `load` so ZIP paths keep their `!/` separator.
 
+Use a fresh `Progress {}` per scan and share it with the worker by reference. Call `progress.cancel()` to stop and check `progress.cancelled()` when handling `Failed { code:9,message:"cancelled" }`. Cancellation is cooperative. A running decoder, a filesystem call or a SQLite operation can finish before the next check. During indexing, cancellation rolls back the entire scan. During thumbnail generation, the catalog and completed batches remain available. A later scan resumes outstanding thumbnails.
+
+Show progress during indexing. The first results become visible when the catalog transaction commits, before thumbnail generation. Pack ownership, note reassignment and full-text indexes change together, including when two sources contain the same asset. Note writes from another connection can still hit the ten-second busy timeout during indexing. Keep edits pending until the scan commits or rolls back.
+
 ## Reproduce the comparison
 
 Build the reference from the repository root with `CARGO_PROFILE_RELEASE_DEBUG=0 nice -n 19 cargo build --release -j 6 -p autoasset`. Point `R` at that executable and `B` at the Blood build, using absolute paths. Run these from this directory with Python 3.11 or newer. The pixel checks use Pillow with WebP support. All scripts create disposable sources and catalogs unless source directories are explicitly supplied to the catalog comparison.

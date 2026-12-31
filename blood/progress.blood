@@ -2,7 +2,8 @@ namespace autoasset
 
 // Shared by the listener and the indexer. No database handles or paths cross
 // the boundary. A counter is sampled independently, just as in the Rust API.
-struct Progress {
+pub struct Progress {
+    stop: std.sync.Atomic<bool> = std.sync.Atomic.new(false),
     state: std.sync.Atomic<u64> = std.sync.Atomic.new(0),
     phase: std.sync.Atomic<u64> = std.sync.Atomic.new(0),
     files_total: std.sync.Atomic<u64> = std.sync.Atomic.new(0),
@@ -12,6 +13,14 @@ struct Progress {
     packs_total: std.sync.Atomic<u64> = std.sync.Atomic.new(0),
     packs_done: std.sync.Atomic<u64> = std.sync.Atomic.new(0),
     errors: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+}
+
+// One token per scan. Cancellation is sticky, including between indexing
+// and thumbnails, so a close request cannot get lost at a phase boundary.
+pub fn Progress.cancel(p: Progress) { p.stop.store(true,.Release) }
+pub fn Progress.cancelled(p: Progress) -> bool { p.stop.load(.Acquire) }
+fn Progress.check(p: Progress) fails { Failed } {
+    if p.cancelled() { fail Failed { code:9,message:"cancelled" } }
 }
 
 const PHASES: [str;9] = ["","listing","listing archives","finding packs","reading files","writing file list","tidying","thumbnails","idle"]

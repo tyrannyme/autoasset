@@ -138,7 +138,7 @@ fn samples(ids: Vec<str>, counts: [u64]) -> str {
     std.json.encode(picks)
 }
 
-fn finalize(mut db: Db, src: i64, root: str, files: [Entry], p: Pack, now: i64)
+fn finalize(mut db: Db, src: i64, root: str, files: [Entry], p: Pack, now: i64,progress: Progress=Progress {})
 needs { Sqlite, std.sys.Fs } fails { Failed } {
     let params = [Val.Int(src),txt(p.id)]
     let before = db.list("SELECT DISTINCT asset_id FROM asset_files JOIN files ON files.id=file_id WHERE source_id=? AND pack_id=?",params)?
@@ -148,6 +148,7 @@ needs { Sqlite, std.sys.Fs } fails { Failed } {
     let new_ids: Vec<str> = []
     let names = Map.new<str,str>()
     for g in groups(files,p.files) {
+        progress.check()?
         let first = g.members[0]
         let id = ids.of_asset(files[first].hash)
         asset_row(mut db,files,p,g,id,added)?
@@ -178,6 +179,7 @@ needs { Sqlite, std.sys.Fs } fails { Failed } {
     // Many groups may point to the same hash. Count and index each asset once.
     let refreshed=Set.new<str>()
     for id in new_ids {
+        progress.check()?
         if refreshed.contains(id) { continue }
         refreshed.insert(id.clone())
         db.run("UPDATE assets SET copies=max(1,(SELECT count(*) FROM asset_files af JOIN files f ON f.id=af.file_id WHERE af.asset_id=?1 AND f.hash=assets.primary_hash)) WHERE id=?1",[txt(id)])?
