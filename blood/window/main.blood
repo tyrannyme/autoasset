@@ -29,14 +29,13 @@ fn go(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks, autoasset.Dig
     // Two of them at once on an empty folder would each make the catalog
     try { let db = autoasset.catalog(home,false)?; db.close(); let store = autoasset.catalog(home,true)?; store.close() } catch { autoasset.Failed { message, .. } => t.trouble = "The catalog can’t be opened: $message." }
     empty_out("$home/drag")
-    let card = auto.stage.Card.open(0); if card < 1 { card = auto.stage.Card.open(1) }
     let .Some(w) = auto.look.open("Autoasset",1280.0,800.0,move t,script) else { return 2 }
     w.app.look.focus_on(auto.wall.strip_words(auto.look.work().child("all").child("strip")))
     let asks = std.sync.Channel.new<Ask>(4096); let jobs = std.sync.Channel.new<Job>(4096); let chores = std.sync.Channel.new<Chore>(64); let got = std.sync.Channel.new<Got>(64)
     let host = if script.len() > 0 { 0 } else { w.sh.host_handle() }; let signal = autoasset.Progress {}; let copy = autoasset.Progress {}; let closing = std.sync.Atomic.new(false)
     scope {
         let a = fork { desk(home,host,asks,got) }; let b = fork { reader(home,host,signal,closing,chores,got) }; let c = fork { hand(home,host,copy,jobs,got) }; let d = fork { hand(home,host,copy,jobs,got) }; let e = fork { hand(home,host,copy,jobs,got) }
-        let live = Live { off: script.len() > 0, mute: mute || script.len() > 0, card: card > 0 }
+        let live = Live { off: script.len() > 0, mute: mute || script.len() > 0 }
         while true {
             if live.off { live.settle(mut w,asks,jobs,chores,got) }
             if !w.next() { break }
@@ -61,9 +60,9 @@ fn empty_out(path: str) needs { std.sys.Fs } {
 struct Live {
     off: bool
     mute: bool
-    card: bool = true
     asked: u64 = 0                   // questions not yet answered
     worked: u64 = 0                  // jobs not yet done
+    card: Option<bool> = .None       // whether models can be drawn: known once one was asked for
     chored: u64 = 0
     scans: u64 = 0
     saved_at: u64 = 0
@@ -77,9 +76,9 @@ struct Live {
     copy_from: u64 = 0
     choosing: u32 = 0                // the computer asks for a folder, and what for
 }
-fn Live.send(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channel<Ask>, jobs: std.sync.Channel<Job>, chores: std.sync.Channel<Chore>) {
+fn Live.send(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channel<Ask>, jobs: std.sync.Channel<Job>, chores: std.sync.Channel<Chore>) needs { auto.stage.Card } {
     let q = std.mem.replace(mut w.app.tool.asks,[]); l.asked += q.len(); Vec.drain_with(move q) { move x => let _ = asks.send(move x) }
-    let j = std.mem.replace(mut w.app.tool.jobs,[]); for x in j { l.worked += match x { .Thumbs { all } => all.len(), .Save { path: _, text: _ } | .Reveal { path: _ } | .RevealPack { id: _ } => 0, _ => 1 } }; Vec.drain_with(move j) { move x => let _ = jobs.send(move x) }
+    let j = std.mem.replace(mut w.app.tool.jobs,[]); for x in j { l.worked += match x { .Thumbs { all } => all.len(), .Save { path: _, text: _ } | .Reveal { path: _ } | .RevealPack { id: _ } => 0, _ => 1 } }; let model = false; for x in j { if x is .Open { seq: _, id: _, kind } { if kind == .Model { model = true } } }; Vec.drain_with(move j) { move x => let _ = jobs.send(move x) }; if model { let _ = l.carded() }
     let c = std.mem.replace(mut w.app.tool.chores,[]); l.chored += c.len(); for x in c { if x is .Scan { l.scans += 1 } }; if c.len() > 0 { w.app.tool.scanning = l.scans > 0; w.changed() }; Vec.drain_with(move c) { move x => let _ = chores.send(move x) }
 }
 fn less(mut n: u64) { if n > 0 { n -= 1 } }
@@ -111,9 +110,14 @@ fn Live.hear(mut l: Live, mut w: auto.look.Opened<Auto>, move g: Got) needs { ui
         x => { w.app.tool.take(mut w.app.look,x); if !w.app.tool.scanning || l.scans == 0 { w.app.tool.scanning = l.scans > 0 }; w.changed() }
     }
 }
+/// Open the graphics card for models the first time one is shown: it takes long on some computers, and much memory.
+fn Live.carded(mut l: Live) -> bool needs { auto.stage.Card } {
+    if l.card is .None { l.card = .Some(auto.stage.Card.open(0) > 0 || auto.stage.Card.open(1) > 0) }
+    l.card ?? false
+}
 fn Live.model(mut l: Live, mut w: auto.look.Opened<Auto>, seq: u64, move s: Shape) needs { auto.stage.Card } {
     l.clear(mut w.app.tool)
-    if !l.card { w.app.tool.show_as(seq,.Shut { why: "Models can’t be shown: this computer has no graphics card to draw them with" }); return }
+    if !l.carded() { w.app.tool.show_as(seq,.Shut { why: "Models can’t be shown: this computer has no graphics card to draw them with" }); return }
     let paints: Vec<u32> = []; for p in s.paints { let id = auto.stage.Card.texture(p.px,p.w.to_u32(),p.h.to_u32(),1); paints.push(if id < 0 { auto.stage.WHITE } else { id.to_u32() }) }
     let parts = s.parts.clone(); let corners = std.mem.replace(mut s.corners,[]); let order = std.mem.replace(mut s.order,[])
     let .Some(m) = auto.stage.load(move corners,move order,true) else { for x in paints { if x > 1 { auto.stage.Card.drop_texture(x) } }; w.app.tool.show_as(seq,.Shut { why: "This model is too big for the graphics card. You can still copy it" }); return }

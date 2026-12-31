@@ -395,7 +395,8 @@ fn copied(mut db: autoasset.Db, copy: autoasset.Progress, seq: u64, what: str, i
         if done is .Ok(s) {
             let v = parsed(s); there += rows_of(v,"skipped_existing").len(); missing += rows_of(v,"missing_references").len(); let l = rows_of(v,"copied"); if l.len() > 0 && text_of(v,"redirected_to") != "" { aside = text_of(v,"redirected_to") }
             for f in l { let path = text_of(f,"to"); files.push((path.clone(),try { std.sys.Fs.lstat(path)?.len } catch { _ => 0u64 })) }
-        } else if done is .Err(e) { if e.code == 9 { stopped = true; break }; failed += 1; why = e.message.clone() }
+            if (v.get("stopped") ?? .Null) is .Bool(_) { stopped = true; break }
+        } else if done is .Err(e) { failed += 1; why = e.message.clone() }
         copy.packs_done.fetch_add(1,.Relaxed)
     }
     .Copied { seq, what: what.clone(), ids: ids.clone(), to: to.clone(), files, there, missing, failed, why, aside, stopped }
