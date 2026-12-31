@@ -22,9 +22,11 @@ use std::sync::Arc;
 
 fn main() -> anyhow::Result<()> {
     let home = autoasset_core::db::default_home();
-    let lib: Arc<dyn library::Library> = Arc::new(library::LocalLibrary::open(home.clone())?);
+    let local = library::LocalLibrary::open(home.clone())?;
     drag::clear_cache();
-    let state = state::AppState::load(home.join("app.json"));
+    let mut state = state::AppState::load(home.join("app.json"));
+    local.repair_shortlists(&mut state)?;
+    let lib: Arc<dyn library::Library> = Arc::new(local);
 
     gpui_kit::application()
         .with_assets(ui::Assets)
