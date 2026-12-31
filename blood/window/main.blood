@@ -108,7 +108,6 @@ struct Live {
     began_at: f64 = 0.0
     rounds: bool = false             // it goes round and round
     moment: bool = false             // a moment sounds, under a needle that is pulled
-    moment_at: u64 = 0
     dropped: Vec<u8> = []
     copy_from: u64 = 0
     busy: u64 = 0                    // someone does something, until this time
@@ -201,12 +200,12 @@ fn Live.plays(mut l: Live, mut t: Auto, mut look: auto.look.Look) -> bool needs 
     let was = l.sounding; let rate = t.rate.to_f64()
     if t.pulls() {
         if l.sounding { l.sounding = false; if !l.mute { auto.audio.Device.stop() } }
-        // so many moments a second and no more: each one opens the sound card
-        if t.moved && look.now >= l.moment_at+70000000 { t.moved = false; l.moment_at = look.now; let (a,b) = moment_of(t.pcm.len(),t.sides.to_u64(),t.rate,t.time.now); l.moment = !l.mute && b > a && auto.audio.preview(t.pcm[a..b],t.sides,0,t.rate) }
+        // one moment after the other: a next one that cuts it off before it has faded clicks
+        if t.moved && (!l.moment || auto.audio.ended()) { t.moved = false; let (a,b) = moment_of(t.pcm.len(),t.sides.to_u64(),t.rate,t.time.now); l.moment = !l.mute && b > a && auto.audio.preview(t.pcm[a..b],t.sides,0,t.rate) }
         else if l.moment && auto.audio.ended() { auto.audio.Device.stop(); l.moment = false }
         if t.moved || l.moment { look.again(16) }; return true
     }
-    if l.moment { l.moment = false; auto.audio.Device.stop() }
+    if l.moment { if !auto.audio.ended() { look.again(16); return true }; l.moment = false; auto.audio.Device.stop() }
     let wants = t.time.playing; let moved = std.mem.replace(mut t.moved,false)
     if l.sounding && (!wants || moved) { l.sounding = false; if !l.mute { auto.audio.Device.stop() } }
     if l.sounding {

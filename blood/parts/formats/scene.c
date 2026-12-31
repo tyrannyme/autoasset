@@ -13,6 +13,7 @@ typedef struct {
   ufbx_scene *u;
   size_t triangles, vertices;
   int inspection;
+  int still; // as the meshes were before they hung on their bones
   float *attributes; // normal xyz, uv, rgba per triangle corner during expansion
 } preview;
 static int external(const char *s) { return s && *s && strncmp(s, "data:", 5); }
@@ -91,6 +92,8 @@ uint64_t studio_open_scene(int kind, const uint8_t *data, size_t n,
     }
     o.temp_allocator.memory_limit = 256u << 20;
     o.result_allocator.memory_limit = 512u << 20;
+    // Meshes hang on their bones as the file stands, like the rigid parts do.
+    o.evaluate_skinning = kind == 2;
     if (kind == 1 && m) {
       o.obj_mtl_data.data = mtl;
       o.obj_mtl_data.size = m;
@@ -315,8 +318,43 @@ size_t studio_image(uint64_t key, size_t i, uint8_t *out, size_t cap) {
   return size;
 }
 
-static int draw_mesh(preview *p, cgltf_node *node, float *xyz, uint32_t *ids,
-                     size_t *at) {
+// Where a skin's joints put one corner: the weighted sum of their matrices.
+// 0 when the corner hangs on nothing, and then its mesh's own place counts.
+static int hung(const cgltf_skin *s, const float *bones, const cgltf_accessor *joints,
+                const cgltf_accessor *weights, size_t v, float *w) {
+  cgltf_uint j[4];
+  float share[4], sum = 0;
+  if (v >= joints->count || v >= weights->count ||
+      !cgltf_accessor_read_uint(joints, v, j, 4) ||
+      !cgltf_accessor_read_float(weights, v, share, 4))
+    return 0;
+  for (int i = 0; i < 4; i++)
+    if (share[i] > 0 && j[i] < s->joints_count) sum += share[i];
+  if (!(sum > 0)) return 0;
+  memset(w, 0, 16 * sizeof(*w));
+  for (int i = 0; i < 4; i++)
+    if (share[i] > 0 && j[i] < s->joints_count)
+      for (int k = 0; k < 16; k++) w[k] += bones[16 * j[i] + k] * share[i] / sum;
+  return 1;
+}
+// Each joint's place now, from where the mesh was when it was bound to it.
+static float *bones_of(const cgltf_skin *s) {
+  float *out = s->joints_count ? malloc(s->joints_count * 16 * sizeof(*out)) : NULL;
+  for (size_t i = 0; out && i < s->joints_count; i++) {
+    float a[16], b[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    cgltf_node_transform_world(s->joints[i], a);
+    if (s->inverse_bind_matrices && i < s->inverse_bind_matrices->count)
+      cgltf_accessor_read_float(s->inverse_bind_matrices, i, b, 16);
+    for (int c = 0; c < 4; c++)
+      for (int r = 0; r < 4; r++)
+        out[16 * i + 4 * c + r] = a[r] * b[4 * c] + a[4 + r] * b[4 * c + 1] +
+                                  a[8 + r] * b[4 * c + 2] + a[12 + r] * b[4 * c + 3];
+  }
+  return out;
+}
+
+static int draw_parts(preview *p, cgltf_node *node, const float *bones, float *xyz,
+                      uint32_t *ids, size_t *at) {
   if (node->has_mesh_gpu_instancing &&
       !node->mesh_gpu_instancing.attributes_count)
     return 0;
@@ -351,13 +389,16 @@ static int draw_mesh(preview *p, cgltf_node *node, float *xyz, uint32_t *ids,
     int set = prim->material ? prim->material->pbr_metallic_roughness.base_color_texture.texcoord : 0;
     const cgltf_accessor *uv = cgltf_find_accessor(prim, cgltf_attribute_type_texcoord, set);
     const cgltf_accessor *color = cgltf_find_accessor(prim, cgltf_attribute_type_color, 0);
+    const cgltf_accessor *joints = bones ? cgltf_find_accessor(prim, cgltf_attribute_type_joints, 0) : NULL;
+    const cgltf_accessor *weights = bones ? cgltf_find_accessor(prim, cgltf_attribute_type_weights, 0) : NULL;
+    int hangs = joints && weights && joints->type == cgltf_type_vec4 && weights->type == cgltf_type_vec4;
     for (size_t j = 0; j < copies; j++) {
-      float w[16];
+      float place[16], held[16];
       if (node->has_mesh_gpu_instancing) {
-        if (!instance_transform(node, j, w))
+        if (!instance_transform(node, j, place))
           return 0;
       } else
-        cgltf_node_transform_world(node, w);
+        cgltf_node_transform_world(node, place);
       for (size_t f = 0; f < faces; f++) {
         ids[*at] = prim->material ? (uint32_t)(prim->material - p->g->materials)
                                   : UINT32_MAX;
@@ -372,6 +413,7 @@ static int draw_mesh(preview *p, cgltf_node *node, float *xyz, uint32_t *ids,
           float a3[3];
           if (v >= a->count || !cgltf_accessor_read_float(a, v, a3, 3))
             return 0;
+          const float *w = hangs && hung(node->skin, bones, joints, weights, v, held) ? held : place;
           if (p->attributes) {
             float *dst = p->attributes + 27*(*at) + 9*k;
             float n3[3];
@@ -393,6 +435,13 @@ static int draw_mesh(preview *p, cgltf_node *node, float *xyz, uint32_t *ids,
     }
   }
   return 1;
+}
+static int draw_mesh(preview *p, cgltf_node *node, float *xyz, uint32_t *ids,
+                     size_t *at) {
+  float *bones = xyz && node->skin && !p->still ? bones_of(node->skin) : NULL;
+  int ok = draw_parts(p, node, bones, xyz, ids, at);
+  free(bones);
+  return ok;
 }
 // Walk each declared root independently. Some exporters put descendants
 // in the root list as well, which creates an extra instance for each path.
@@ -554,6 +603,11 @@ static int draw_ufbx(preview *p, float *xyz, uint32_t *ids) {
     ufbx_mesh *m = node->mesh;
     if (!m || !m->num_triangles)
       continue;
+    // Skinned corners are in the world already.
+    int hangs = !p->still && m->skinned_position.exists;
+    int local = !hangs || m->skinned_is_local;
+    const ufbx_vertex_vec3 *corner = hangs ? &m->skinned_position : &m->vertex_position;
+    const ufbx_vertex_vec3 *up = hangs && m->skinned_normal.exists ? &m->skinned_normal : &m->vertex_normal;
     ufbx_matrix nm = ufbx_matrix_for_normals(&node->geometry_to_world);
     size_t size = m->max_face_triangles * 3;
     uint32_t *indices = malloc(size * sizeof(*indices));
@@ -577,12 +631,13 @@ static int draw_ufbx(preview *p, float *xyz, uint32_t *ids) {
         ids[at] = mat ? mat->typed_id : UINT32_MAX;
         for (size_t v = 0; v < 3; v++) {
           ufbx_vec3 pos =
-              ufbx_get_vertex_vec3(&m->vertex_position, indices[3 * k + v]);
+              ufbx_get_vertex_vec3(corner, indices[3 * k + v]);
           if (p->attributes) {
             size_t ix = indices[3*k+v];
             float *dst = p->attributes + 27*at + 9*v;
-            if (m->vertex_normal.exists && ix < m->vertex_normal.indices.count) {
-              ufbx_vec3 a = ufbx_transform_direction(&nm, ufbx_get_vertex_vec3(&m->vertex_normal, ix));
+            if (up->exists && ix < up->indices.count) {
+              ufbx_vec3 a = ufbx_get_vertex_vec3(up, ix);
+              if (local) a = ufbx_transform_direction(&nm, a);
               dst[0] = a.x; dst[1] = a.y; dst[2] = a.z;
             }
             if (m->vertex_uv.exists && ix < m->vertex_uv.indices.count) {
@@ -595,7 +650,7 @@ static int draw_ufbx(preview *p, float *xyz, uint32_t *ids) {
               dst[5] = a.x; dst[6] = a.y; dst[7] = a.z; dst[8] = a.w;
             }
           }
-          pos = ufbx_transform_position(&node->geometry_to_world, pos);
+          if (local) pos = ufbx_transform_position(&node->geometry_to_world, pos);
           xyz[9 * at + 3 * v] = pos.x;
           xyz[9 * at + 3 * v + 1] = pos.y;
           xyz[9 * at + 3 * v + 2] = pos.z;
@@ -608,12 +663,53 @@ static int draw_ufbx(preview *p, float *xyz, uint32_t *ids) {
   return at == p->triangles;
 }
 
+static int draw(preview *p, float *xyz, uint32_t *ids) {
+  return p->g ? draw_gltf(p, xyz, ids) : draw_ufbx(p, xyz, ids);
+}
+// How far everything reaches, measured in its own triangles, so that the scale doesn't count.
+static double spread(const float *xyz, size_t n) {
+  double lo[3] = {1e30, 1e30, 1e30}, hi[3] = {-1e30, -1e30, -1e30}, sides = 0, all = 0;
+  for (size_t t = 0; t < n; t++) {
+    const float *q = xyz + 9 * t;
+    for (int k = 0; k < 3; k++) {
+      double a = 0;
+      for (int r = 0; r < 3; r++) {
+        double v = q[3 * k + r], d = q[3 * ((k + 1) % 3) + r] - v;
+        if (v < lo[r]) lo[r] = v;
+        if (v > hi[r]) hi[r] = v;
+        a += d * d;
+      }
+      sides += sqrt(a);
+    }
+  }
+  for (int r = 0; r < 3; r++) all += (hi[r] - lo[r]) * (hi[r] - lo[r]);
+  return sides > 0 ? sqrt(all) * n / sides : 0;
+}
+static int hangs(const preview *p) {
+  if (p->g) return p->g->skins_count > 0;
+  return p->u->skin_deformers.count > 0;
+}
+
 int studio_expand(uint64_t key, float *xyz, size_t floats, uint32_t *ids,
                   size_t n) {
   preview *p = (preview *)(uintptr_t)key;
   if (n != p->triangles || floats / 9 != n || !n)
     return 0;
-  if (!(p->g ? draw_gltf(p, xyz, ids) : draw_ufbx(p, xyz, ids)))
+  if (hangs(p)) {
+    // Some files put away what isn't needed, such as spare bullets, by moving it
+    // far off. Such a pose would show a dot, so the shape stays as it was made.
+    p->still = 1;
+    int ok = draw(p, xyz, ids);
+    double made = ok ? spread(xyz, n) : 0;
+    p->still = 0;
+    if (!ok || !draw(p, xyz, ids)) return 0;
+    if (!(spread(xyz, n) <= 4 * made)) {
+      p->still = 1;
+      ok = draw(p, xyz, ids);
+      p->still = 0;
+      if (!ok) return 0;
+    }
+  } else if (!draw(p, xyz, ids))
     return 0;
   for (size_t i = 0; i < floats; i++)
     if (!isfinite(xyz[i]))

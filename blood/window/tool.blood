@@ -477,22 +477,32 @@ fn Auto.turned_to(mut t: Auto, mut k: auto.look.Look, at: Option<ui.Rect>) -> bo
 // ---- Ctrl K
 /// The packs that are called so, those that begin with it first.
 fn Auto.packs_for(t: Auto, q: str) -> Vec<u64> {
-    let first: Vec<u64> = []; let rest: Vec<u64> = []
-    for i in 0..t.packs.len() { let name = autoasset.ids.lower(t.packs[i].name); if name.starts_with(q) { first.push(i) } else if name.contains(q) { rest.push(i) }; if first.len() == 14 { break } }
-    for i in rest { if first.len() < 14 { first.push(i) } }; first
+    let first: Vec<u64> = []; let begin: Vec<u64> = []; let rest: Vec<u64> = []
+    for i in 0..t.packs.len() { let name = autoasset.ids.lower(t.packs[i].name); if name == q { first.push(i) } else if name.starts_with(q) { begin.push(i) } else if name.contains(q) { rest.push(i) } }
+    for l in [begin,rest] { for i in l { if first.len() < 14 { first.push(i) } } }; first
 }
-/// Nine of the things that came, as long as they are right for these words: someone may have typed on. Three of each
-/// kind before more of one, what can be seen before what can't, and models first.
+/// How well a name fits the words: 0 it is just that, 1 it begins so, 2 every word is in it, 3 only its pack or its folder says so.
+fn fit(name: str, words: str) -> u64 {
+    let n = autoasset.words(name).trim(); let q = autoasset.words(words).trim()
+    if q == "" { 3 } else if n == q { 0 } else if n.starts_with(q) { 1 } else { let t = " $n "; for ways in needles(words) { let found = false; for w in ways { if t.contains(w) { found = true } }; if !found { return 3 } }; 2 }
+}
+/// Nine of the things that came, as long as they are right for these words: someone may have typed on. The better a
+/// name fits, the higher. Among equals three of each kind before more of one, what can be seen before what can't, and
+/// models first.
 fn Auto.looked(t: Auto, words: str) -> Vec<u64> {
-    let same = words.trim() == t.look_words && t.look_turn == 0; let ws = needles(words); let seen: Vec<u64> = []; let blind: Vec<u64> = []; let names = Set.new<str>()
+    let same = words.trim() == t.look_words && t.look_turn == 0; let ws = needles(words); let seen: Vec<u64> = []; let blind: Vec<u64> = []; let names = Set.new<str>(); let fits: Vec<u64> = []
     for i in 0..t.look_got.len() {
-        let a = t.look_got[i]; if (a.kind == .Other && a.id == a.pack) || (!same && !has(a,ws)) { continue }
+        let a = t.look_got[i]; fits.push(fit(a.name,words)); if (a.kind == .Other && a.id == a.pack) || (!same && !has(a,ws)) { continue }
         if names.insert("${a.pack}/${name_of(a.kind)}/${autoasset.ids.lower(a.name)}") { if small_of(a) == "" { blind.push(i) } else { seen.push(i) } }
     }
-    for i in blind { seen.push(i) }; let l: Vec<u64> = []; let more: Vec<u64> = []; let of: [u64; 6] = [0,0,0,0,0,0]
-    for i in seen { let q = kind_at(t.look_got[i].kind); if of[q] < 3 && q < 5 { of[q] += 1; l.push(i) } else { more.push(i) } }
-    for i in more { if l.len() >= 9 { break }; l.push(i) }; if l.len() > 9 { l = l.slice(0,9) }
-    l.sort_by { a, b => kind_at(t.look_got[a].kind).cmp(kind_at(t.look_got[b].kind)) }; l
+    for i in blind { seen.push(i) }; let l: Vec<u64> = []
+    for level in 0..4u64 {
+        let more: Vec<u64> = []; let of: [u64; 6] = [0,0,0,0,0,0]
+        for i in seen { if fits[i] != level { continue }; let q = kind_at(t.look_got[i].kind); if of[q] < 3 && q < 5 { of[q] += 1; l.push(i) } else { more.push(i) } }
+        for i in more { l.push(i) }; if l.len() >= 9 { break }
+    }
+    if l.len() > 9 { l = l.slice(0,9) }
+    l.sort_by { a, b => (fits[a]*10+kind_at(t.look_got[a].kind)).cmp(fits[b]*10+kind_at(t.look_got[b].kind)) }; l
 }
 fn kind_at(k: Kind) -> u64 { match k { .Model => 0, .Picture => 1, .Sound => 2, .Music => 3, .Font => 4, .Other => 5 } }
 fn small_of(a: Asset) -> str { if a.thumb == "" && a.kind == .Font { "font ${a.id}" } else { a.thumb.clone() } }
@@ -765,11 +775,15 @@ impl auto.look.Tool for Auto {
     }
     fn menu(t: Auto, k: auto.look.Look, which: u32) -> Vec<auto.look.Item> { menus(t,k,which) }
     fn find(t: Auto, words: str) -> Vec<auto.look.Found> {
-        let q = autoasset.ids.lower(words.trim()); if q == "" { return [] }; let out: Vec<auto.look.Found> = []; let things = t.looked(words)
+        let q = autoasset.ids.lower(words.trim()); if q == "" { return [] }; let packs_: Vec<auto.look.Found> = []; let lists: Vec<auto.look.Found> = []; let ours: Vec<auto.look.Found> = []; let things = t.looked(words)
         let packs = t.packs_for(q); let most: u64 = if things.len() == 0 { 14 } else { 5 }
-        for i in packs { if out.len() < most { let p = t.packs[i]; out.push(auto.look.Found { group: "Packs", id: FOUND_PACK, n: i, name: p.name.clone(), detail: many(p.things,"thing","things"), picture: t.pictures.get("pack ${p.id}") ?? ui.ImageId.none() }) } }
-        for i in 0..t.kept.shortlists.len() { let l = t.kept.shortlists[i]; if autoasset.ids.lower(l.name).contains(q) { out.push(auto.look.Found { group: "Lists", id: FOUND_LIST, n: i, name: l.name.clone(), detail: many(l.items.len(),"thing","things") }) } }
-        for i in things { let a = t.look_got[i]; out.push(auto.look.Found { group: "Things", id: FOUND_THING, n: i, name: a.name.clone(), detail: "${one_of(a.kind)}, ${clipped(a.of,std.num.max<u64>(12,std.num.min<u64>(28,48-std.num.min<u64>(48,a.name.char_count()))))}", picture: t.pictures.get(small_of(a)) ?? ui.ImageId.none() }) }
+        for i in packs { if packs_.len() < most { let p = t.packs[i]; packs_.push(auto.look.Found { group: "Packs", id: FOUND_PACK, n: i, name: p.name.clone(), detail: many(p.things,"thing","things"), picture: t.pictures.get("pack ${p.id}") ?? ui.ImageId.none() }) } }
+        for i in 0..t.kept.shortlists.len() { let l = t.kept.shortlists[i]; if autoasset.ids.lower(l.name).contains(q) { lists.push(auto.look.Found { group: "Lists", id: FOUND_LIST, n: i, name: l.name.clone(), detail: many(l.items.len(),"thing","things") }) } }
+        for i in things { let a = t.look_got[i]; ours.push(auto.look.Found { group: "Things", id: FOUND_THING, n: i, name: a.name.clone(), detail: "${one_of(a.kind)}, ${clipped(a.of,std.num.max<u64>(12,std.num.min<u64>(28,48-std.num.min<u64>(48,a.name.char_count()))))}", picture: t.pictures.get(small_of(a)) ?? ui.ImageId.none() }) }
+        // packs, lists, things; but what is called just that is the first row, because Enter opens it
+        let out: Vec<auto.look.Found> = []
+        let groups = [move packs_,move lists,move ours]
+        for exact in [true,false] { for g in groups { if (g.len() > 0 && fit(g[0].name,words) == 0) == exact { for f in g { out.push(f.clone()) } } } }
         out
     }
 }
@@ -888,7 +902,7 @@ fn Auto.run(mut t: Auto, mut k: auto.look.Look, id: u32) {
         STOP_SCAN => t.stop = true
         PATHED => t.finish_path(mut k)
         READ => t.reading = .None
-        LIST => if t.kept.shortlists.len() == 0 { t.run(mut k,NEW_LIST) } else { k.open_at(M_LISTS,k.w*0.5-60.0,k.h-150.0-24.0*std.num.min<u64>(12,t.kept.shortlists.len()).to_f32()) }
+        LIST => if t.kept.shortlists.len() == 0 { t.run(mut k,NEW_LIST) } else { k.open_at(M_LISTS,k.w*0.5-60.0,k.h-150.0-31.0*std.num.min<u64>(12,t.kept.shortlists.len()).to_f32()) }
         SCAN => if !t.scanning { t.chores.push(.Scan) }
         TAKE_BACK => if t.its_copy() is .Some(i) { t.unstep(mut k,true,.Some(i)) }
         UPDATES | UPDATE | LATER => t.run_newer(mut k,id)

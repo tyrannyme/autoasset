@@ -81,9 +81,24 @@ test "Ctrl K finds packs, lists and things, and a thing opens among what was fou
     t.take(mut k,.Looked { seq: asked, all: l }); let got = t.looked("crate"); assert got.len() == 9 && t.look_got[got[0]].id == "m" && t.look_got[got[1]].id == "p0" && t.look_got[got[8]].id == "s1"
     // someone types on: what no longer fits is gone at once
     assert t.looked("crate sou").len() == 1 && t.looked("cratex").is_empty()
-    t.kept.shortlists = [List { name: "Crates and more", items: [] }]; let f = t.find("crate"); assert f[0].id == FOUND_LIST && f[1].id == FOUND_THING
+    t.kept.shortlists = [List { name: "Crates and more", items: [] }]; let f = t.find("crate"); assert f[0].id == FOUND_THING && f[0].name == "Crate" && f[f.len()-1].id == FOUND_LIST
+    f = t.find("crat"); assert f[0].id == FOUND_LIST && f[1].id == FOUND_THING
     t.nth(mut k,FOUND_THING,got[1]); assert t.is_open() && t.words == "crate" && t.place == LIBRARY; if t.open is .Some(o) { assert o.thing.id == "p0" && o.order.len() > 9 }
     k.finding = false; let _ = t.looks(k); assert t.look_got.is_empty()
+}
+test "in Ctrl K the name that fits best is first, and its kind counts only among equals" {
+    let t = sample(); t.wall.w = 700.0; t.wall.h = 500.0; let k = auto.look.Look { w: 960.0, h: 600.0, finding: true, text: "robot babbling" }; let _ = t.looks(k)
+    let l: Vec<Asset> = [Asset { id: "far", name: "Robot", kind: .Model, thumb: "a", of: "Babbling" }, Asset { id: "in", name: "Old robot babbling", kind: .Picture, thumb: "b" }, Asset { id: "on", name: "Robot babbling 2", kind: .Sound, thumb: "c" }, Asset { id: "it", name: "Robot_Babbling", kind: .Sound }, Asset { id: "on m", name: "Robot babbling toy", kind: .Model, thumb: "d" }]
+    t.take(mut k,.Looked { seq: t.look_asked, all: l }); let got = t.looked("robot babbling"); assert [t.look_got[n].id.clone() for n in got] == ["it","on m","on","in","far"]
+    // a pack that is only called something like it comes after the thing that is called just that
+    t.packs[0].name = "Robot babbling sounds"; let f = t.find("robot babbling"); assert f[0].id == FOUND_THING && f[0].name == "Robot_Babbling" && f[f.len()-1].id == FOUND_PACK
+    t.packs[1].name = "Robot Babbling"; f = t.find("robot babbling"); assert f[0].id == FOUND_PACK && f[0].name == "Robot Babbling"
+}
+test "every row of every menu has a picture before it, and the smallest window has room for all of them" {
+    let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; k.commands = all_commands(t); t.kept.shortlists = [List { name: "One", items: [] }]; t.own.recent = ["/a"]
+    let seen: u64 = 0; let bare: Vec<str> = []
+    for m in [1u32,M_FILE,M_EDIT,M_MOVE,M_VIEW,M_THING,M_ORDER,M_MINE,M_LISTS,M_ONES,M_WALL,M_STAGE,M_FOLDERS,M_TO,M_CHANGE,M_FOLDER] { let l = menus(t,k,m); let tall: f32 = 8.0; for i in l { tall += if i.line { 9.0 } else { 31.0 } }; if tall > 472.0 { bare.push("$m is $tall tall") }; for i in l { if !i.line { seen += 1; if i.icon.ink == 0 { bare.push("$m ${i.name}") } } } }
+    let none: Vec<str> = []; assert bare == none && seen > 60
 }
 test "a long path keeps the file's own name" {
     assert narrow("/home/me/assets/barrel.png",84) == "/home/me/assets/barrel.png"
@@ -159,7 +174,7 @@ test "a click on a sound plays from there, and a pulled needle goes back to what
     t.moved = false; t.on_wave(mut k,touching(.Drag,735.0)); assert !t.moved; t.on_wave(mut k,touching(.Drag,2000.0)); assert t.time.now <= t.time.long; t.on_wave(mut k,touching(.Up,2000.0)); assert !t.pulls() && !t.time.playing
 }
 test "a moment of a sound stays inside it" {
-    assert moment_of(2000,2,1000,0.5) == (1000,1240) && moment_of(2000,2,1000,0.95) == (1900,2000) && moment_of(2000,2,1000,7.0) == (2000,2000) && both([1i16,2]) == [1i16,1,2,2]
+    assert moment_of(2000,2,1000,0.5) == (1000,1160) && moment_of(2000,2,1000,0.95) == (1900,2000) && moment_of(2000,2,1000,7.0) == (2000,2000) && both([1i16,2]) == [1i16,1,2,2]
 }
 test "black lines on nothing get a light ground, and nothing else does" {
     let px: Vec<u8> = Vec.filled(20*20*4,0u8); for i in 0..20u64 { for (x,y) in [(i,0u64),(i,19),(0,i),(19,i)] { px[(y*20+x)*4+3] = 255 } }

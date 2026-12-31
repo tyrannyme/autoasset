@@ -90,7 +90,7 @@ fn Auto.on_wave(mut t: Auto, mut k: auto.look.Look, touch: auto.look.Touch) {
 }
 /// What is heard while the needle is pulled: a moment from where it is. From which sample to which.
 fn moment_of(len: u64, sides: u64, rate: u32, at: f64) -> (u64,u64) {
-    let long = len/sides; let a = std.num.min<u64>(long,(at*rate.to_f64()).to_u64()); (a*sides,std.num.min<u64>(long,a+rate.to_u64()*12/100)*sides)
+    let long = len/sides; let a = std.num.min<u64>(long,(at*rate.to_f64()).to_u64()); (a*sides,std.num.min<u64>(long,a+rate.to_u64()*8/100)*sides)
 }
 /// One side for both ears: only two sides can go round and round at any rate.
 fn both(pcm: [i16]) -> Vec<i16> { let out: Vec<i16> = Vec.with_capacity(pcm.len()*2); for s in pcm { out.push(s); out.push(s) }; out }
