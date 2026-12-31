@@ -82,12 +82,12 @@ fn prepare_copy(mut db: Db,root: str,folder: str,mut queue: Vec<Transfer>,overwr
         let out=output_path(mut db,disk_path(folder,item.relative))?
         let resolved=relative(native(out))
         if std.os.target() is .Windows { resolved=ids.lower(resolved) }
-        if !resolved.starts_with(parent) { fail bad("refusing to copy outside $folder") }
+        if !resolved.starts_with(parent) { fail bad("refusing to copy outside ${written(folder)}") }
         item.output=out.clone()
         item.skip=false
         if overwrite || !(std.sys.Fs.exists(out) ?? true) { continue }
         if same_contents(root,item.input,out,progress)? { item.skip=true }
-        else { conflicts.push(canonical(out)) }
+        else { conflicts.push(written(out)) }
     }
     conflicts
 }
@@ -121,7 +121,7 @@ fn copy_group(mut db: Db,root: str,base: str,paths: [str],own: u64,dest: str,pac
     if !conflicts.is_empty() {
         folder=disk_path(dest,"$name (${report.asset})")
         let more=prepare_copy(mut db,root,folder,mut queue,false,progress)?
-        if !more.is_empty() { fail bad("different files already exist in $folder") }
+        if !more.is_empty() { fail bad("different files already exist in ${written(folder)}") }
     }
     // Record a finished write before observing cancellation. Undo needs
     // every new destination, including the one being written at Stop.
@@ -134,10 +134,10 @@ fn copy_group(mut db: Db,root: str,base: str,paths: [str],own: u64,dest: str,pac
         if progress.cancelled() { break }
         let item=queue[i]
         let out=item.output.clone()
-        if item.skip { report.skipped_existing.push(canonical(out)) }
+        if item.skip { report.skipped_existing.push(written(out)) }
         else if dry {
             report.bytes+=item.input.size
-            report.copied.push(Copied { from:"$root/${item.input.path}",to:canonical(out),dependency:i>=own })
+            report.copied.push(Copied { from:written("$root/${item.input.path}"),to:written(out),dependency:i>=own })
         }
         else {
             // Files are there by now, so from here on an error is part of the answer.
@@ -145,21 +145,21 @@ fn copy_group(mut db: Db,root: str,base: str,paths: [str],own: u64,dest: str,pac
             let was=std.sys.Fs.exists(out) ?? true
             let data=try { contents(root,item.input)? } catch { _ => { why="cannot read ${item.input.path}"; [] } }
             if progress.cancelled() { break }
-            if why=="" && (output_path(mut db,out) ?? "")!=out { why="output path changed: $out" }
+            if why=="" && (output_path(mut db,out) ?? "")!=out { why="output path changed: ${written(out)}" }
             if why=="" {
                 try {
                     std.sys.Fs.make_dir_all(std.path.parent_in(std.path.host_flavor(),out) ?? folder.clone())?
                     if overwrite && was { std.sys.Fs.write_atomic(out,data)? } else { write_new(out,data)? }
-                } catch { _ => { why="cannot write $out" } }
+                } catch { _ => { why="cannot write ${written(out)}" } }
             }
             if why!="" {
-                failed.push(Broken { from:"$root/${item.input.path}",to:canonical(out),why })
-                for x in queue[i+1..] { if !x.skip { left.push(canonical(x.output)) } else { report.skipped_existing.push(canonical(x.output)) } }
+                failed.push(Broken { from:written("$root/${item.input.path}"),to:written(out),why })
+                for x in queue[i+1..] { if !x.skip { left.push(written(x.output)) } else { report.skipped_existing.push(written(x.output)) } }
                 break
             }
-            if was { replaced.push(canonical(out)) } else { new.push(canonical(out)) }
+            if was { replaced.push(written(out)) } else { new.push(written(out)) }
             report.bytes+=data.len()
-            report.copied.push(Copied { from:"$root/${item.input.path}",to:canonical(out),dependency:i>=own })
+            report.copied.push(Copied { from:written("$root/${item.input.path}"),to:written(out),dependency:i>=own })
         }
         progress.files_done.fetch_add(1,.Relaxed)
         progress.bytes_done.fetch_add(item.input.size,.Relaxed)
@@ -177,7 +177,7 @@ fn copy_group(mut db: Db,root: str,base: str,paths: [str],own: u64,dest: str,pac
     if dry { append_field(mut json,"dry_run","true") }
     if !conflicts.is_empty() {
         append_field(mut json,"conflicts",std.json.encode(conflicts))
-        append_field(mut json,"redirected_to",std.json.encode(canonical(folder)))
+        append_field(mut json,"redirected_to",std.json.encode(written(folder)))
     }
     json
 }

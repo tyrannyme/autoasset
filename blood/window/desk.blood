@@ -566,7 +566,7 @@ fn copied(mut db: autoasset.Db, copy: autoasset.Progress, seq: u64, what: str, i
         let done = try autoasset.materialize(mut db,r,copy)
         if done is .Ok(s) {
             let v = parsed(s); there += rows_of(v,"skipped_existing").len(); missing += rows_of(v,"missing_references").len(); let l = rows_of(v,"copied"); if l.len() > 0 && text_of(v,"redirected_to") != "" { aside = text_of(v,"redirected_to") }
-            for f in l { let path = text_of(f,"to"); files.push((path.clone(),stamp(path))) }
+            for f in l { let path = autoasset.canonical(text_of(f,"to")); files.push((path.clone(),stamp(path))) }
             // it broke off: what is there can be taken back, and the rest is counted
             let broke = rows_of(v,"failed"); if broke.len() > 0 { failed += 1; left += rows_of(v,"left_out").len()+1; why = text_of(broke[0],"why") }
             if (v.get("stopped") ?? .Null) is .Bool(_) { stopped = true; break }
@@ -588,7 +588,7 @@ fn uncopied(files: Vec<(str,u64)>, to: str) -> (u64,u64) needs { std.sys.Fs } {
     let taken: u64 = 0; let kept: u64 = 0
     for (path,was) in files { let same = was != 0 && stamp(path) == was; if same && (try std.sys.Fs.remove(path)) is .Ok(_) { taken += 1 } else { kept += 1 } }
     // a folder goes only when it is empty
-    let below = "${to.replace("\\","/")}/"
-    for (path,_) in files { let up = path.replace("\\","/"); loop { let cut = up.rfind("/") ?? 0; up = up[0..cut].clone(); if up.len() <= below.len() || !up.starts_with(below) || (try std.sys.Fs.remove(up)) is .Err(_) { break } } }
+    let below = "${autoasset.native(to).replace("\\","/")}/"
+    for (path,_) in files { let up = autoasset.native(path).replace("\\","/"); loop { let cut = up.rfind("/") ?? 0; up = up[0..cut].clone(); if up.len() <= below.len() || !up.starts_with(below) || (try std.sys.Fs.remove(up)) is .Err(_) { break } } }
     (taken,kept)
 }

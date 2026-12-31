@@ -54,6 +54,7 @@ with tempfile.TemporaryDirectory() as temp:
     assert run("show", ship["id"], "--brief")["file"].startswith(str(second))
     for id, to in [(ship["id"], "one"), (pack, "whole")]:
         done = run("materialize", id, base/to)
+        assert not any("\\\\?\\" in f[k] or sys.platform == "win32" and "/" in f[k] for f in done["copied"] for k in ("from", "to")), done["copied"]
         assert done["copied"] and all(Path(f["from"]).is_relative_to(second) for f in done["copied"]), done
     assert (base/"whole/Ship Kit/Textures/sail.png").read_bytes() == png(4)
 
