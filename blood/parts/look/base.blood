@@ -106,6 +106,7 @@ pub struct Item {
     pub sub: u32 = 0                 // the menu this row opens
     pub note: str = ""               // a second line, with a picture
     pub picture: ui.ImageId = ui.ImageId.none()
+    pub icon: auto.look.icon.Icon = auto.look.icon.NONE      // before the name, where the tick goes. A menu with icons has taller rows
     pub line: bool = false
 }
 pub fn line() -> Item { Item { line: true } }
@@ -123,7 +124,7 @@ pub struct Bar {
     pub color: ui.Color              // auto.look.color.tool("automodel")
     pub home: u32 = 0                // the way back out of what is open, before the places: "All packs". Not shown while its command is on
     pub places: Vec<u32> = []        // commands; the one that is on is where you are
-    pub undo: u32 = 0                // shown once there is something to undo or redo
+    pub undo: u32 = 0                // always there, and grey while there is nothing to undo
     pub redo: u32 = 0
     pub before: u32 = 0              // the arrows round the name
     pub after: u32 = 0

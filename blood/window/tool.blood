@@ -691,8 +691,7 @@ fn Auto.also_called(t: Auto, move l: Vec<str>) -> Vec<str> {
 impl auto.look.Tool for Auto {
     fn commands(t: Auto) -> Vec<auto.look.Command> { all_commands(t) }
     fn bar(t: Auto, k: auto.look.Look) -> auto.look.Bar {
-        let any = !k.command(UNDO).off || !k.command(REDO).off
-        let b = auto.look.Bar { things: "Things", mark: auto.look.icon.MARK_AUTOASSET, color: auto.look.color.tool("autoasset"), places: [LIBRARY,LISTS], home: HOME, undo: if any { UNDO } else { 0 }, redo: REDO, news: t.newer.calls(), show: UPDATES, asks: if t.newer.open && !(t.newer.state is .None) { LATER } else if t.naming is .Some(_) || t.asking is .Some(_) || t.sure is .Some(_) { CANCEL } else { 0 } }
+        let b = auto.look.Bar { things: "Things", mark: auto.look.icon.MARK_AUTOASSET, color: auto.look.color.tool("autoasset"), places: [LIBRARY,LISTS], home: HOME, undo: UNDO, redo: REDO, news: t.newer.calls(), show: UPDATES, asks: if t.newer.open && !(t.newer.state is .None) { LATER } else if t.naming is .Some(_) || t.asking is .Some(_) || t.sure is .Some(_) { CANCEL } else { 0 } }
         if t.open is .Some(o) {
             b.name = o.thing.name.clone(); b.detail = short_name(o.thing.of); b.opens = TO_PACK; b.before = BEFORE; b.after = AFTER
             if o.shown is .Waits && k.now > o.since+300000000 { b.done = 0.4 }

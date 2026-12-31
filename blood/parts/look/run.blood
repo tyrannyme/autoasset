@@ -705,8 +705,15 @@ fn Opened.stroke<T: Tool>(mut o: Opened<T>, s: str, up: bool) needs { ui.WindowH
     o.host(if plain { ui.engine.EV_TEXT } else { ui.engine.EV_KEY },mods,if plain { 0 } else { code },if plain { code } else { 0 })
 }
 
+// Someone types a remark and no field was open. Then each letter is a key, and none of them may say yes, send, delete or export.
+// X deletes on the stage, as in Blender, and only what is picked there.
+fn by_accident(name: str, key: str) -> bool {
+    let bare = key == "↵" || key == "Enter" || key == "Space" || key.len() == 1
+    bare && match name.replace(",","").split(" ")[0] { "Approve" | "Send" | "Publish" | "Export" | "Remove" => true, "Delete" => key != "X", _ => false }
+}
 /// What is wrong with a tool's commands and menus, in words. A tool's test says there is nothing:
-/// a row of a menu without its command, a command in no menu, one key for two things.
+/// a row of a menu without its command, a command in no menu, one key for two things,
+/// a Menu that starts in another order than in every other tool, and a letter alone that says yes, sends, deletes or exports.
 pub fn faults<T: Tool>(tool: T) -> Vec<str> {
     let k = Look { w: 960.0, h: 600.0 }; k.commands = commands(tool)
     let out: Vec<str> = []; let menus: Vec<u32> = [MENU]; let there: Vec<u32> = []; let i: u64 = 0
@@ -718,8 +725,16 @@ pub fn faults<T: Tool>(tool: T) -> Vec<str> {
             if x.name.len() == 0 { out.push("Menu $m has a row for ${x.id}, which isn't in `commands`.") }
         }
     }
+    let top = tool.menu(k,MENU); let last: u64 = 0; let own = false
+    if top.len() == 0 || top[0].id != SEARCH { out.push("The Menu doesn't start with Search.") }
+    for i in 1..top.len() {
+        if top[i].line { continue }
+        let at: u64 = if top[i].sub == 0 { 0 } else { match top[i].name { "File" => 1, "Edit" => 2, "View" => 3, _ => 0 } }
+        if at == 0 { own = true } else { if own || at <= last { out.push("${top[i].name} isn't in its place in the Menu: Search, File, Edit, View, then the tool's own.") }; last = at }
+    }
     for a in 0..k.commands.len() {
         let c = k.commands[a]
+        for key in [c.key.clone(),c.also.clone()] { if by_accident(c.name,key) { out.push("${c.name} can happen by accident: $key alone is too little for it.") } }
         for key in [c.key.clone(),c.also.clone()] { if key.len() > 0 && key_of(key) is .None { out.push("${c.name} has an unknown key: $key.") } }
         if c.id >= 10 && !there.contains(c.id) { out.push("${c.name} is in no menu.") }
         for b in a+1..k.commands.len() { let d = k.commands[b]; if c.key.len() > 0 && c.key == d.key && c.away.len() == 0 && d.away.len() == 0 { out.push("${c.key} is the key of ${c.name} and of ${d.name}.") } }

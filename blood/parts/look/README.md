@@ -46,7 +46,7 @@ Dep { name: "auto.look", allow_ffi: true }
 
 - **A tool says what it can do once,** in `commands`. The buttons, menus, tips, keys and the search with Ctrl K all come from there.
 - **Only `on` changes something.** `draw` reads what the tool remembers and draws it, from scratch each time.
-- `faults` finds a command that is in no menu, a menu row without a command and a key used twice. Make it a test, as [the starter](../../examples/start/main.blood) does.
+- `faults` finds a command that is in no menu, a menu row without a command, a key used twice, a letter alone that approves, sends, deletes or exports, and a Menu in another order. Make it a test, as [the starter](../../examples/start/main.blood) does.
 - With a list of steps in place of `[]`, no window opens: the steps are played and pictures are made. That is how the pictures in these pages were taken.
 - After you changed the tool outside `on`, call `w.changed()`.
 - The fonts and icons are inside the program. Nothing has to be installed.

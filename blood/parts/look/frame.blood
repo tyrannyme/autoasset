@@ -129,7 +129,7 @@ fn window_button(mut v: ui.View<Do>, k: Look, key: str, i: auto.look.icon.Icon, 
 // How wide a place in the bar is, with its word or without.
 fn place_wide(mut v: ui.View<Do>, k: Look, id: u32, bare: bool) -> f32 { if bare { 34.0 } else { 28.0+auto.look.size.ICON+v.measure_text(k.command(id).name,font(auto.look.type.BAR)) } }
 // When the bar gets tight, the places lose their words first, all but the one you are in. Then the name loses what stands behind it.
-// The name has at least 230 of its own, and undo has its room before it's there, so that little changes with each thing that is opened.
+// The name has at least 230 of its own, so that little changes with each thing that is opened.
 fn bar_tight(mut v: ui.View<Do>, k: Look, b: Bar) -> (bool,bool) {
     let f = font(auto.look.type.BAR); let w = 110.0+v.measure_text("Menu",f)+(if std.os.macos() { 80.0 } else { 3.0*auto.look.size.WINDOW_BUTTON }); let long: f32 = 0.0; let short: f32 = 0.0
     if b.home != 0 && !k.command(b.home).on { w += 35.0+v.measure_text(k.command(b.home).name,f) }
@@ -180,7 +180,7 @@ fn bar(mut v: ui.View<Do>, k: Look, b: Bar) {
             }
             v.spacer("g1",.Fixed(8.0),.Fixed(1.0))
         }
-        if b.undo != 0 && (!k.command(b.undo).off || !k.command(b.redo).off) {
+        if b.undo != 0 {
             for id in [b.undo,b.redo] { let c = k.command(id); icon_button(mut v,k,"u$id",c.icon,does(k,id),28.0,26.0,auto.look.size.ICON,ground) }
         }
         v.row("name",ui.Box { w: .Fill, h: .Fixed(43.0), align: .Center, justify: .Center, gap: 8.0, pad: ui.Insets.xy(12.0,0.0) }) { mut v =>
@@ -211,30 +211,32 @@ fn bar(mut v: ui.View<Do>, k: Look, b: Bar) {
 }
 
 // ---- menus
+// A menu with icons is read by them too: its rows are taller and its words a little larger.
+fn menu_row(items: Vec<Item>) -> (f32,auto.look.type.Type,f32) { for i in items { if i.icon.ink != 0 { return (auto.look.size.ICON_LINE,auto.look.type.NOTE,11.0) } }; (auto.look.size.ROW,auto.look.type.BODY,0.0) }
 fn menu_id(level: u64) -> ui.Id { ui.key("window").child("menu$level") }
 // `m` runs from 0 to 1 while it opens, out of the button, the row or the pointer it belongs to. `gone`: it is on its way out, and hears nothing.
 fn menu(mut v: ui.View<Do>, k: Look, key: str, l: Level, items: Vec<Item>, m: f32, gone: bool) {
-    let (w,h) = menu_size(mut v,items,l.least)
+    let (w,h) = menu_size(mut v,items,l.least); let (tall,_,_) = menu_row(items)
     let x = std.f32.round(std.num.max<f32>(4.0,std.num.min<f32>(if l.right { l.x-w } else { l.x },k.w-w-4.0)))
     let y = std.f32.round(std.num.max<f32>(4.0,std.num.min<f32>(if l.up { l.y-h } else { l.y },k.h-h-4.0)))
     let s = if gone || k.still || m >= 1.0 { h } else { std.f32.round(h*(0.7+0.3*m)) }       // it unfolds
-    at_seen(mut v,key,x-1.0,if l.up { y-1.0+h-s } else { y-1.0 },m,if k.still { 1.0 } else { 0.96 },(l.x,if l.sub { l.y+4.0+auto.look.size.ROW*0.5 } else { l.y }),(w+2.0,h+2.0),gone) { mut v => menu_box_of(mut v,"menu",w,s,items,l.at,gone,if gone { 1.0 } else { within(m) }) }
+    at_seen(mut v,key,x-1.0,if l.up { y-1.0+h-s } else { y-1.0 },m,if k.still { 1.0 } else { 0.96 },(l.x,if l.sub { l.y+4.0+tall*0.5 } else { l.y }),(w+2.0,h+2.0),gone) { mut v => menu_box_of(mut v,"menu",w,s,items,l.at,gone,if gone { 1.0 } else { within(m) }) }
 }
 /// A menu that stands still, for a gallery. `at` is the lit row.
 pub fn menu_shown(mut v: ui.View<Do>, key: str, items: Vec<Item>, at: Option<u64>) { let (w,h) = menu_size(mut v,items,0.0); menu_box_of(mut v,key,w,h,items,at,false,1.0) }
 fn menu_size(mut v: ui.View<Do>, items: Vec<Item>, least: f32) -> (f32,f32) {
-    let body = auto.look.type.BODY; let key = auto.look.type.KEY; let W: f32 = least; let H: f32 = 8.0
+    let (tall,body,more) = menu_row(items); let key = auto.look.type.KEY; let W: f32 = least; let H: f32 = 8.0
     for i in items {
         if i.line { H += 9.0; continue }
-        let pic = i.note.len() > 0 || !i.picture.is_none(); H += if pic { auto.look.size.SCENE_ROW } else { auto.look.size.ROW }
+        let pic = i.note.len() > 0 || !i.picture.is_none(); H += if pic { auto.look.size.SCENE_ROW } else { tall }
         let t = v.measure_text(i.name,font(body)); if pic { t = std.num.max<f32>(t,std.num.min<f32>(260.0,v.measure_text(i.note,font(auto.look.type.SMALL)))) }
-        let w = 8.0+4.0+22.0+t+28.0+12.0+(if pic { 82.0 } else { 0.0 })+(if i.sub != 0 { 5.0 } else { v.measure_text(i.key,font(key)) })
+        let w = 8.0+4.0+22.0+more+t+28.0+12.0+(if pic { 82.0 } else { 0.0 })+(if i.sub != 0 { 5.0 } else { v.measure_text(i.key,font(key)) })
         if w > W { W = w }
     }
     (std.f32.ceil(W),H)
 }
 fn menu_box_of(mut v: ui.View<Do>, key: str, W: f32, H: f32, items: Vec<Item>, lit: Option<u64>, gone: bool, much: f32) {
-    let body = auto.look.type.BODY; let small = auto.look.type.KEY; let ground = auto.look.color.ground()
+    let (tall,body,more) = menu_row(items); let small = auto.look.type.KEY; let ground = auto.look.color.ground()
     {
         floats_on(mut v,key,.Fixed(W),.Fixed(H),auto.look.corner.FLOAT,auto.look.color.rim(),ground,auto.look.shade.FLOAT,ui.NO_KEY,gone,false,1.0) { mut v =>
             v.spacer("top",.Fill,.Fixed(4.0)); let row: u64 = 0
@@ -249,9 +251,10 @@ fn menu_box_of(mut v: ui.View<Do>, key: str, W: f32, H: f32, items: Vec<Item>, l
                 let faint = if i.off { c } else if on { auto.look.color.part(auto.look.color.answer(),c,0.7) } else { auto.look.color.soft() }
                 let st = v.style(ui.Style { bg: if on { .Some(auto.look.color.answer()) } else { .None }, radius: 4.0 })
                 let pale = v.style(ui.Style { opacity: much })
-                v.row("lane$row",ui.Box { h: .Fixed(if pic { auto.look.size.SCENE_ROW } else { auto.look.size.ROW }), style: pale, pad: ui.Insets.xy(4.0,0.0) }) { mut v =>
+                v.row("lane$row",ui.Box { h: .Fixed(if pic { auto.look.size.SCENE_ROW } else { tall }), style: pale, pad: ui.Insets.xy(4.0,0.0) }) { mut v =>
                     v.row("row",ui.Box { h: .Fill, align: .Center, style: st, pad: ui.Insets { left: 4.0, right: if i.sub != 0 { 6.0 } else { 12.0 } } }) { mut v =>
-                        v.row("mk",ui.Box { w: .Fixed(22.0), h: .Fill, align: .Center, justify: .Center }) { mut v => if i.on { icon(mut v,"i",auto.look.icon.CHECK,auto.look.size.ICON_CHECK,c) } }
+                        v.row("mk",ui.Box { w: .Fixed(22.0), h: .Fill, align: .Center, justify: .Center }) { mut v => if i.on { icon(mut v,"i",auto.look.icon.CHECK,auto.look.size.ICON_CHECK,c) } else if i.icon.ink != 0 { icon(mut v,"i",i.icon,auto.look.size.ICON,c) } }
+                        if more > 0.0 { v.spacer("mg",.Fixed(more),.Fixed(1.0)) }
                         if pic {
                             picture(mut v,"pic",i.picture,72.0,46.0,auto.look.corner.KEY); v.spacer("pg",.Fixed(10.0),.Fixed(1.0))
                             v.col("two",ui.Box { w: .Hug, h: .Hug }) { mut v =>

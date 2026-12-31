@@ -75,12 +75,15 @@ pub const PLACE: f32 = 26.0
 // What you press
 pub const ANSWER: f32 = 48.0
 pub const ANSWER_ICON: f32 = 46.0  // the square before its words
+pub const ANSWER_SMALL: f32 = 42.0       // the same where the window is small
+pub const ANSWER_SMALL_ICON: f32 = 37.0
 pub const BUTTON: f32 = 24.0
 pub const SMALL: f32 = 26.0        // an icon alone: 28 wide, this high
 pub const TILES: f32 = 46.0        // the tools beside the answers: with their rim as high as those
 pub const TOOL_WIDE: f32 = 38.0    // the icon of a tool in a strip
 // Rows
 pub const ROW: f32 = 24.0          // menus, lists, objects
+pub const ICON_LINE: f32 = 31.0    // a menu row with an icon
 pub const PICTURE_ROW: f32 = 34.0  // found things, with a picture
 pub const SCENE_ROW: f32 = 54.0    // a menu row with a picture
 pub const FACT: f32 = 26.0
@@ -153,6 +156,7 @@ pub const NOTE: Type = Type { face: 16, size: 13.0, line: 18.0 }      // words y
 pub const SAID: Type = Type { face: 16, size: 13.0, line: 17.0 }
 pub const TOLD: Type = Type { face: 16, size: 13.0, line: 20.0 }      // what just happened
 pub const HINT: Type = Type { face: 16, size: 14.0, line: 20.0 }      // what to do here
+pub const PAPER: Type = Type { face: 16, size: 12.0, line: 17.0 }     // several lines you write in a panel
 pub const STRONG: Type = Type { face: 17, size: 12.0, line: 16.0 }
 pub const HEAD: Type = Type { face: 17, size: 11.0, line: 16.0 }      // over a part of a list
 pub const NAME: Type = Type { face: 16, size: 12.5, line: 16.0 }      // beside the name in the bar

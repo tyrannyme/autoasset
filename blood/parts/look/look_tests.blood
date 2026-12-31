@@ -109,3 +109,7 @@ test "a picture says how near it is, whichever way it travels" {
     assert k.near(b) is .Some((q,w)) && q == 0.25 && w == 250.0
     assert k.near(a) is .Some((q,w)) && q == 0.75 && w == 250.0
 }
+test "a letter alone never says yes, sends or takes away" {
+    assert by_accident("Approve","A") && by_accident("Approve, then next","↵") && by_accident("Export","E") && by_accident("Delete","D")
+    assert !by_accident("Approve","Ctrl Enter") && !by_accident("Delete","Del") && !by_accident("Delete","X") && !by_accident("Wireframe","W") && !by_accident("Approve","")
+}

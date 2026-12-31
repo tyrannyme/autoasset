@@ -67,8 +67,9 @@ pub fn link(mut v: ui.View<Do>, k: Look, key: str, name: str, t: auto.look.type.
 
 /// How a big answer looks: the first one asks for a mark, the last was already given.
 @derive(Copy, Eq) pub enum Kind { Plain, Mark, Given }
-/// One of the big answers under the work. Two at most, and what comes after them.
-pub fn answer(mut v: ui.View<Do>, k: Look, key: str, i: auto.look.icon.Icon, name: str, kind: Kind, d: Does) {
+/// One of the big answers under the work. Two at most, and what comes after them. `small` is for a small window, and then for all of them.
+pub fn answer(mut v: ui.View<Do>, k: Look, key: str, i: auto.look.icon.Icon, name: str, kind: Kind, d: Does, small: bool = false) {
+    let (tall,side,t,gap,right) = answer_size(small)
     let given = kind is .Given
     let ink = if given { auto.look.color.text() } else { auto.look.color.on_answer() }
     let f = Face {
@@ -77,14 +78,15 @@ pub fn answer(mut v: ui.View<Do>, k: Look, key: str, i: auto.look.icon.Icon, nam
         down: .Some(if given { auto.look.color.button_over() } else { auto.look.color.answer_down() })
         radii: round(auto.look.corner.BIG), shade: .Some(auto.look.shade.ANSWER), ring: 2.0, slides: true, fades: true
     }
-    press(mut v,k,key,ui.Box { w: .Hug, h: .Fixed(auto.look.size.ANSWER), gap: 14.0, pad: ui.Insets { right: 22.0 } },f,d) { mut v =>
+    press(mut v,k,key,ui.Box { w: .Hug, h: .Fixed(tall), gap, pad: ui.Insets { right } },f,d) { mut v =>
         let square = v.style(ui.Style { bg: .Some(if kind is .Mark { auto.look.color.mark() } else { ui.Color.clear().with_alpha(dark(0.059)) }), radii: .Some(ui.CornerRadii.new(auto.look.corner.BIG,0.0,0.0,auto.look.corner.BIG)) })
-        v.row("i",ui.Box { w: .Fixed(auto.look.size.ANSWER_ICON), h: .Fixed(auto.look.size.ANSWER), align: .Center, justify: .Center, style: square }) { mut v => icon(mut v,"i",i,auto.look.size.ICON_ANSWER,if given { auto.look.color.mark() } else { ink }) }
-        words(mut v,"t",name,auto.look.type.ANSWER,ink)
+        v.row("i",ui.Box { w: .Fixed(side), h: .Fixed(tall), align: .Center, justify: .Center, style: square }) { mut v => icon(mut v,"i",i,auto.look.size.ICON_ANSWER,if given { auto.look.color.mark() } else { ink }) }
+        words(mut v,"t",name,t,ink)
     }
 }
 /// How wide an answer with this name is. They stand 6 apart: where they don't fit, give them shorter names.
-pub fn answer_wide<M>(mut v: ui.View<M>, name: str) -> f32 { std.f32.ceil(auto.look.size.ANSWER_ICON+36.0+v.measure_text(name,font(auto.look.type.ANSWER))) }
+pub fn answer_wide<M>(mut v: ui.View<M>, name: str, small: bool = false) -> f32 { let (_,side,t,gap,right) = answer_size(small); std.f32.ceil(side+gap+right+v.measure_text(name,font(t))) }
+fn answer_size(small: bool) -> (f32,f32,auto.look.type.Type,f32,f32) { if small { (auto.look.size.ANSWER_SMALL,auto.look.size.ANSWER_SMALL_ICON,auto.look.type.TOOL,10.0,13.0) } else { (auto.look.size.ANSWER,auto.look.size.ANSWER_ICON,auto.look.type.ANSWER,14.0,22.0) } }
 pub struct Few { pub name: str, pub does: Does }
 /// Smaller answers joined in one box, for what is picked.
 pub fn few(mut v: ui.View<Do>, k: Look, key: str, all: Vec<Few>) {
@@ -336,16 +338,16 @@ pub fn choice(mut v: ui.View<Do>, k: Look, key: str, value: str, menu: u32, w: f
         let s = cut(mut v,value,auto.look.type.BODY,w-28.0); words(mut v,"t",s,auto.look.type.BODY,auto.look.color.text()); v.space(); icon(mut v,"i",auto.look.icon.BOTH,auto.look.size.ICON_TINY,auto.look.color.text())
     }
 }
-/// A box for several lines, in a panel `w` wide.
-pub fn paper(mut v: ui.View<Do>, k: Look, key: str, id: u32, t: Text, hint: str, w: f32, rows: u64) {
-    let me = v.scope_id().child(key).child("box").child("in").child("words"); let body = auto.look.type.Type { face: 16, size: 12.0, line: 17.0 }
-    let h = if t.tall > 0.0 { t.tall } else { rows.to_f32()*17.0+15.0 }
-    v.row(key,ui.Box { h: .Hug, pad: ui.Insets { left: 10.0, right: 10.0, bottom: 6.0 } }) { mut v =>
+/// A box for several lines, in a panel `w` wide. `body` is its type, for words that are the work itself, and `side` the room beside it.
+pub fn paper(mut v: ui.View<Do>, k: Look, key: str, id: u32, t: Text, hint: str, w: f32, rows: u64, body: auto.look.type.Type = auto.look.type.PAPER, side: f32 = 10.0) {
+    let me = v.scope_id().child(key).child("box").child("in").child("words"); let line = body.line; let inner = w-2.0*side-16.0
+    let h = if t.tall > 0.0 { t.tall } else { rows.to_f32()*line+15.0 }
+    v.row(key,ui.Box { h: .Hug, pad: ui.Insets { left: side, right: side, bottom: 6.0 } }) { mut v =>
         let st = field_box(k,me,auto.look.corner.TOOL); st.clip_children = true; let st = v.style(st)
-        v.stack("box",ui.Box { w: .Fixed(w-20.0), h: .Fixed(h), style: st }) { mut v =>
-            let most = std.num.max<f32>(1.0,(h-14.0)/17.0).to_u64()
-            v.row("in",ui.Box { pad: ui.Insets.xy(8.0,7.0) }) { mut v => area(mut v,k,"words",id,t,hint,body,w-36.0,1,most,false,true) }
-            area_bar(mut v,k,me,id,t,body,w-36.0,most,h-12.0,auto.look.color.field())
+        v.stack("box",ui.Box { w: .Fixed(w-2.0*side), h: .Fixed(h), style: st }) { mut v =>
+            let most = std.num.max<f32>(1.0,(h-14.0)/line).to_u64()
+            v.row("in",ui.Box { pad: ui.Insets.xy(8.0,7.0) }) { mut v => area(mut v,k,"words",id,t,hint,body,inner,1,most,false,true) }
+            area_bar(mut v,k,me,id,t,body,inner,most,h-12.0,auto.look.color.field())
             // the corner you pull to make it higher
             v.col("pull at",ui.Box { h: .Fill, align: .End, justify: .End }) { mut v =>
                 v.stack("pull",ui.Box.fixed(12.0,12.0)) { mut v =>
