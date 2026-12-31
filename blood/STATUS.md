@@ -91,6 +91,19 @@ The archive-heavy sample also had an earlier pair of full scans, before the fina
 - OBJ counts use original positions and split groups at resolved material changes. The FBX material-name fallback looks inside the pack. The license reader collapses nonbreaking spaces. ZIP membership honors CRC-checked Unicode path fields. Thumbnail jobs reuse the central directory offsets, and integer PCM waveforms keep the stronger channel at each peak.
 - The Linux process can retain free pages from multiple worker heaps. Large images use at most three workers and large models use at most two. The scanner serializes reads over 48 MiB. On glibc the program sets a fixed 4 MiB threshold for separate allocations and requests trimming at 2 MiB of free space at the top of an arena. This reduces retention after large decodes. It does not bound total memory. A 308 MiB ZIP member still needs its compressed input alongside its full decoded bytes. This is a remaining memory cost.
 
+## Windows scan follow-up
+
+Blood 0.0.28 starts a positioned read with at most 64 KiB of capacity. A one-MiB input can require several reads and buffer growths. On Windows, loose files over 64 KiB and up to 8 MiB now start with the size already recorded by the walk. This keeps the reservation bounded and leaves archive offsets and large-file behavior alone. The listing supplies names and kinds, so the separate size and modification time lookup remains.
+
+The table shows median elapsed milliseconds and peak working set in MiB on the generated fixture below. Run `python -X utf8 tests/measure.py R B 12 --scan-only --profile` to compare two executables. For this check, each worker count had one warm-up followed by all six orders of the three executables twice. Each run warmed the input, used a fresh catalog with thumbnails disabled and checked file paths, sizes, timestamps, hashes and asset IDs. The reference was the published Windows command.
+
+| Workers | Rust 0.1.1 | Blood before | Blood after |
+|---|---:|---:|---:|
+| 1 | 142.32 / 12.35 | 166.43 / 9.01 | 143.08 / 8.49 |
+| 8 | 98.86 / 20.35 | 91.97 / 16.87 | 84.96 / 17.28 |
+
+One worker spent 47.29 ms reading files, down from 73.06 ms. The walk still took 12.08 ms against Rust's 9.31 ms. Blood improved in 11 of 12 serial comparisons with the previous build and beat Rust in five. At eight workers it improved in nine of 12 and beat Rust in ten. The serial median still trails Rust by 0.76 ms. Checks at one byte below, at and one byte above both thresholds matched Rust, as did loose and archived image metadata, thumbnail status and unchanged rescans.
+
 ## Earlier measurements on generated inputs
 
 These numbers predate the library optimizations above. They describe the initial headless comparison against Rust 0.1.1.
@@ -116,6 +129,6 @@ Scans exclude thumbnails. Warm tests read the generated files first. Linux also 
 | Unchanged scan | 5.53 | 3.12 | 37.04 | 27.70 |
 | Build thumbnails | 90.35 | 85.10 | 81.29 | 64.68 |
 
-**Windows serial scans are slower in Blood.** A second batch also lost, 161.69 ms versus 141.83 ms. The five-run profile puts 108.21 ms in reading and indexing versus 100.37 ms in Rust. Of that Blood time, 76.33 ms went to file reads, 26.93 to hashing and 4.57 to inspection. Directory walking took 12.35 ms versus 9.52 ms. The listing supplies names and kinds, so the scanner requests metadata per file. Full-buffer reads and metadata calls are the first places to investigate. The stage medians do not account for the whole difference. Parallel reads bring the indexing phase down to 27.87 ms versus 50.22 ms.
+**Before the Windows read change, serial scans were slower in Blood.** A second batch also lost, 161.69 ms versus 141.83 ms. The five-run profile puts 108.21 ms in reading and indexing versus 100.37 ms in Rust. Of that Blood time, 76.33 ms went to file reads, 26.93 to hashing and 4.57 to inspection. Directory walking took 12.35 ms versus 9.52 ms. The listing supplies names and kinds, so the scanner requests metadata per file. Full-buffer reads and metadata calls are the first places to investigate. The stage medians do not account for the whole difference. Parallel reads bring the indexing phase down to 27.87 ms versus 50.22 ms.
 
 **Small leads changed sign across runs.** Linux serial scans after eviction were effectively tied in this batch. In an earlier five-run batch, parallel Linux thumbnails took 55.61 ms in Blood versus 51.94 in Rust, and the scan after eviction peaked at 16.01 MiB versus 15.83. Eight workers can each hold a full file buffer. Timing the thumbnail path showed 22–24 ms opening and initializing the cache and 4–12 ms committing status, compared with about 4 ms of parallel image work. The first batch now overlaps cache opening. Windows unchanged scans also lost narrowly in an earlier four-run batch, 27.57 ms versus 27.10. Keep the transaction boundaries and measure larger libraries before drawing a release conclusion.
