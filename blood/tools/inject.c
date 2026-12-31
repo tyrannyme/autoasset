@@ -20,8 +20,16 @@ int main(int argc,char **argv) {
     wl_display_roundtrip(d);
     if (!input) return 3;
     org_kde_kwin_fake_input_authenticate(input,"Studio","isolated window test");
+    // On an otherwise mouse-less virtual desktop KWin adds the pointer
+    // for this device. A round trip here only waits for KWin, not for the
+    // other client's get_pointer request. Let it bind before the first click.
+    org_kde_kwin_fake_input_pointer_motion(input,0,0);
+    if (wl_display_roundtrip(d)<0) return 5;
+    usleep(260000);
     int ox=0,oy=0;
+    int batch=0;
     for (int i=1;i<argc;i++) {
+        if (!strcmp(argv[i],"--batch")) { batch=1; continue; }
         int x,y,ms;
         // wheelN/MS sends N vertical notches over MS milliseconds. Negative goes up.
         if (sscanf(argv[i],"wheel%d/%d",&y,&ms)==2) {
@@ -42,7 +50,9 @@ int main(int argc,char **argv) {
             }
             ox=x; oy=y; continue;
         }
-        if (sscanf(argv[i],"%d,%d",&x,&y)==2)
+        if (sscanf(argv[i],"axis%d",&y)==1)
+            org_kde_kwin_fake_input_axis(input,WL_POINTER_AXIS_VERTICAL_SCROLL,wl_fixed_from_int(y));
+        else if (sscanf(argv[i],"%d,%d",&x,&y)==2)
             org_kde_kwin_fake_input_pointer_motion_absolute(input,wl_fixed_from_int(ox=x),wl_fixed_from_int(oy=y));
         else if (sscanf(argv[i],"ctrl%d",&x)==1) org_kde_kwin_fake_input_keyboard_key(input,29,x);
         else if (sscanf(argv[i],"shift%d",&x)==1) org_kde_kwin_fake_input_keyboard_key(input,42,x);
@@ -53,8 +63,11 @@ int main(int argc,char **argv) {
         else if (sscanf(argv[i],"let%d",&x)==1) org_kde_kwin_fake_input_keyboard_key(input,x,0);
         else if (sscanf(argv[i],"w%d",&x)==1) usleep(1000*x);
         else org_kde_kwin_fake_input_button(input,argv[i][0]=='r'?273:272,strstr(argv[i],"down")!=NULL);
-        wl_display_roundtrip(d);
-        usleep(55000);
+        if (!batch) {
+            wl_display_roundtrip(d);
+            usleep(55000);
+        }
     }
+    if (batch && wl_display_roundtrip(d)<0) return 5;
     wl_display_disconnect(d);
 }

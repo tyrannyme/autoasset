@@ -22,6 +22,7 @@ struct Grip {
     many: u64 = 0                        // how many things stood there when it was taken
     tool: Tool = .Pick
 }
+const HEAD: f32 = 0.455           // here an arrow's head begins, for the mouse
 const NEAR: f32 = 0.95           // how big the handles are on the stage
 
 // ---- small matrices
@@ -177,11 +178,13 @@ fn Space.lay(mut s: Space) needs { auto.stage.Card } {
 fn Space.part_at(mut s: Space, x: f32, y: f32) -> u32 {
     if s.tool == .Pick || s.chosen.len() == 0 { return 0 }
     if s.grip.reach.len() == 0 { for i in 0..7u64 { s.grip.reach.push(feel(i)) } }
-    let r = s.lens().ray(x,y); let far = std.f32.MAX; let best: u32 = 0
+    let r = s.lens().ray(x,y); let far = std.f32.MAX; let best: u32 = 0; let shaft = false
     for (q,m) in s.shown_parts() {
         let feels = if q.reach == FEEL_BALL { cols(col(m,2),col(m,1),col(m,0),col(m,3)) } else { m }
-        if s.grip.reach[q.reach].hit(feels,r) is .Some(h) { let d = h.at.minus(r.from).len(); if d < far { far = d; best = q.which } }
+        if s.grip.reach[q.reach].hit(feels,r) is .Some(h) { let d = h.at.minus(r.from).len(); if d < far { far = d; best = q.which; shaft = q.reach == FEEL_ARROW && std.f32.abs(h.at.minus(col(m,3)).dot(col(m,0))) < HEAD*col(m,0).dot(col(m,0)) } }
     }
+    // Over the picked thing itself only the heads answer: pulling a thing by its own body always slides it.
+    if shaft { if s.thing(x,y,false) is .Some((i,_)) { if s.chosen.contains(i) && !s.fixed.contains(i) { return 0 } } }
     best
 }
 fn meets(r: auto.stage.Ray, o: auto.stage.V3, n: auto.stage.V3) -> Option<auto.stage.V3> { let d = r.dir.dot(n); if std.f32.abs(d) < 0.000001 { return .None }; let k = o.minus(r.from).dot(n)/d; if k <= 0.0 { .None } else { .Some(r.from.plus(r.dir.times(k))) } }

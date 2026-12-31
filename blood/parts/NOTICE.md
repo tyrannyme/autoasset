@@ -7,7 +7,7 @@ The format readers include ufbx (see [LICENSE](formats/vendor/LICENSE)),
 cgltf, dr_mp3 and stb_vorbis (notices in the respective source files).
 
 The look, wall, space, stage, audio, desktop and update directories, `../tools` and `../patches`
-are copies from Auto parts 0.1.36, archive SHA-256
-`0e54ff64a927fe5dc809fb6b1412c0fe3f3b49291cedbaa2436308e33f182457`.
+are copies from Auto parts 0.1.37, archive SHA-256
+`76180cd331faf7aa130b379b1010cc8f3bc458b06bf561e4783b469eb5e92219`.
 Three differences: the pictures of `look/guide` are left out, `tools/test` calls
 `window/build`, and patches for the parts that aren’t here are left out.

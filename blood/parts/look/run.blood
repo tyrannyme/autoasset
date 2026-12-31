@@ -17,12 +17,15 @@ pub struct Opened<T> {
     beat: u64 = 0
     waited: u64 = 0
     drawn: u64 = 0
+    queue: Vec<ui.engine.HostEvent> = []     // came in, and waits for the picture before it
+    rests: bool = false                      // once round without them: the tool sees where things stand now
     later: Vec<(Want,u32)> = []              // lists to scroll once they are drawn
     pub quit: bool = false
 }
 /// Open a window. With `script`, no window appears: the steps in it are played instead.
 /// `move X Y`, `press`, `release`, `click X Y`, `right X Y`, `wheel N`, `key Ctrl K`, `let B` (the key goes up),
-/// `type words`, `wait MS`, `size W H`, `shot FILE.png`. One on a line.
+/// `type words`, `wait MS`, `size W H`, `shot FILE.png`. One on a line. With `;` between them, all of them arrive before the next picture,
+/// as they do when a computer is busy.
 pub fn open<T: Tool>(title: str, w: f32, h: f32, move tool: T, script: Vec<str>) -> Option<Opened<T>> needs { ui.WindowHost, auto.desktop.Desktop, Fonts } {
     let off = script.len() > 0
     let sh = ui.Window.open(w,h,title,.Dark,if off { .Headless { scale: .Scale1x } } else { .Standard })
@@ -41,8 +44,15 @@ fn commands<T: Tool>(t: T) -> Vec<Command> {
     let all = t.commands()
     if !has(all,SEARCH) { all.push(Command { id: SEARCH, name: "Search", key: "Ctrl K", also: "Ctrl F", tip: "Every command", icon: auto.look.icon.SEARCH, group: "Help" }) }     // a tool may bring its own, with better words
     all.push(Command { id: FULL, name: "Full screen", key: "F11", group: "View" })
+    if std.os.macos() {
+        for i in 0..all.len() {
+            all[i].key = shortcut(all[i].key)
+            all[i].also = shortcut(all[i].also)
+        }
+    }
     all
 }
+fn shortcut(s: str) -> str { if s.starts_with("Ctrl ") { "⌘ ${s[5..]}" } else { s.clone() } }
 fn has(all: Vec<Command>, id: u32) -> bool { for c in all { if c.id == id { return true } }; false }
 fn draw<T: Tool>(a: Both<T>, mut v: ui.View<Do>) {
     let k = a.look
@@ -59,20 +69,23 @@ fn draw<T: Tool>(a: Both<T>, mut v: ui.View<Do>) {
         if k.load is .Some(l) { ghost(mut v,k,l) }
     }
 }
+// A part heard the mouse move from a window drawn before: whether a button is down is said now.
+fn held_now(k: Look, t: Touch) -> Touch { let q = t; if q.hand is .Move || q.hand is .Drag { q.hand = if k.held || k.held_other { .Drag } else { .Move } }; q }
 fn on<T: Tool>(mut a: Both<T>, move d: Do) {
+    a.look.stirred = true
     match move d {
         .Base { act } => based(mut a,move act)
         .Run { id } => run(mut a,id)
-        .Row { id, n, touch } => if a.look.pull(touch) is .Some(t) { a.tool.on(mut a.look,.Row { id, n, touch: t }) }
+        .Row { id, n, touch } => if a.look.pull(held_now(a.look,touch)) is .Some(t) { a.tool.on(mut a.look,.Row { id, n, touch: t }) }
         // a part heard this from a window drawn before: how the fingers stand is said now
-        .Touch { id, touch } => { let t = touch; if t.hand is .Wheel { t.ends = a.look.fingers is .Ended || a.look.fingers is .Cancelled; t.rolls = !(a.look.rolling is .None) }; a.tool.on(mut a.look,.Touch { id, touch: t }) }
+        .Touch { id, touch } => { let t = held_now(a.look,touch); if t.hand is .Wheel { t.ends = a.look.fingers is .Ended || a.look.fingers is .Cancelled; t.rolls = !(a.look.rolling is .None) }; a.tool.on(mut a.look,.Touch { id, touch: t }) }
         d => a.tool.on(mut a.look,move d)
     }
     a.look.commands = commands(a.tool)
 }
 fn on_with<T: Tool>(mut a: Both<T>, move d: Do, move c: ui.Cmds<Do>) -> ui.Cmds<Do> {
     on(mut a,move d); dialogs(mut a)
-    if a.look.asked is .Some(id) { a.look.asked = .None; c.focus(id) }
+    if a.look.asked is .Some(id) { a.look.asked = .None; a.look.given = id; c.focus(id) }
     c
 }
 // A dialog that opens takes the keyboard, and gives it back when it closes, unless the tool said where it goes.
@@ -116,7 +129,7 @@ fn based<T: Tool>(mut a: Both<T>, move act: Act) {
         .Nothing => ()
         .Cursor { id, to } => { a.look.cursor_of = id; a.look.cursor = to }
         .Grip { hand, x, fold } => {
-            let edge = a.look.w-a.look.panel
+            let edge = a.look.w-a.look.panel; let hand = held_now(a.look,Touch { hand }).hand
             match hand {
                 .Down => a.look.grip = x-edge+100.0
                 .Drag => if a.look.grip > 0.0 {
@@ -128,6 +141,7 @@ fn based<T: Tool>(mut a: Both<T>, move act: Act) {
         }
         .Slide { id, y } => { a.look.want.push(.Top { id, y }); if a.look.finding { a.look.asked = .Some(find_field()) } }     // the words you search with keep the keyboard
         .Into { id, words, touch } => {      // pulling a number changes it; a click goes into its field
+            let touch = held_now(a.look,touch)
             if touch.hand is .Down { a.look.began_x = if touch.right || touch.middle { .None } else { .Some(touch.x) } }
             if a.look.began_x is .Some(x) {
                 if touch.hand is .Drag { if std.f32.abs(touch.x-x) < 3.0 { return }; a.look.began_x = .None }
@@ -136,7 +150,7 @@ fn based<T: Tool>(mut a: Both<T>, move act: Act) {
             a.tool.on(mut a.look,.Touch { id, touch })
         }
         .Paint { me, at } => { let open = if a.look.painting is .Some(p) { p.me == me } else { false }; a.look.painting = if open { .None } else { .Some(Painting { me, at }) } }
-        .Mix { id, me, to, touch, key } => mixing(mut a,id,me,to,touch,key)
+        .Mix { id, me, to, touch, key } => mixing(mut a,id,me,to,held_now(a.look,touch),key)
         .Hex { id, me, text } => { a.look.typing = .Some((me,text.clone())); if rgb(text) is .Some(c) { a.tool.on(mut a.look,.Write { id, text: hexed(c) }) } }
         .Nudge { id, touch } => { for hand in [Hand.Down,Hand.Drag,Hand.Up] { let t = touch; t.hand = hand; a.tool.on(mut a.look,.Touch { id, touch: t }) } }
     }
@@ -380,6 +394,9 @@ fn Opened.settle<T: Tool>(mut o: Opened<T>) needs { ui.WindowHost, auto.desktop.
     dialogs(mut o.app)
     if o.app.look.asked is .Some(_) { o.fresh = true; ui.dispatch_with(mut o.scene,mut o.app,Do.Base { act: .Nothing },|a, mut v| draw(a,mut v),|mut a, move d, move c| on_with(mut a,move d,move c)) }
     let f = o.scene.focused(); let r = o.scene.focus_visible()
+    // a field that is given the keyboard starts with all its words picked: what you type takes their place
+    let given = o.app.look.given; o.app.look.given = ui.NO_KEY
+    if f == given && f != o.app.look.focus && o.scene.field_route(f) is .Some(_) { o.route(ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 1, a: 97, b: 0, t_ns: o.app.look.now }) }
     if f != o.app.look.focus || r != o.app.look.ring { o.app.look.focus = f; o.app.look.ring = r; o.fresh = true }
     o.focus_at()
 }
@@ -397,7 +414,7 @@ fn Opened.window<T: Tool>(mut o: Opened<T>, what: u32) needs { ui.WindowHost, au
 }
 // Which edge or corner of the window a spot is on: a number for `window`, or 0.
 fn Opened.rim<T: Tool>(o: Opened<T>, x: f32, y: f32) -> u32 {
-    if o.off || o.app.look.big { return 0 }
+    if std.os.macos() || o.off || o.app.look.big { return 0 }
     let l = x < RIM; let r = x >= o.app.look.w-RIM; let t = y < RIM; let b = y >= o.app.look.h-RIM
     if t && l { 14 } else if t && r { 15 } else if b && l { 16 } else if b && r { 17 } else if l { 10 } else if r { 11 } else if t { 12 } else if b { 13 } else { 0 }
 }
@@ -419,16 +436,33 @@ fn Opened.clock<T: Tool>(mut o: Opened<T>) -> u64 {
     if o.app.look.wake != 0 { if o.app.look.now >= o.app.look.wake { o.app.look.wake = 0; o.fresh = true; next = 0 } else { next = std.num.min<u64>(next,(o.app.look.wake-o.app.look.now)/1000000+1) } }
     next
 }
+// Everything lands on what was there when it happened. After a busy moment several things arrive together: what comes
+// after a click, a key or a wheel that changed something waits until that is drawn and the tool went round once more, for
+// a new page may only then know how big it is.
+fn Opened.drain<T: Tool>(mut o: Opened<T>) needs { ui.WindowHost, auto.desktop.Desktop } {
+    if o.rests { o.rests = false; return }
+    let i: u64 = 0; let n = o.queue.len()
+    while i < n && !o.quit {
+        let ev = o.queue[i]; i += 1; let was = o.fresh; o.fresh = false; o.app.look.stirred = false; o.send(ev)
+        let news = o.fresh || o.app.look.stirred || o.app.look.want.len() > 0; o.fresh = o.fresh || was
+        if !news || i == n || ev.kind == ui.engine.EV_MOVE || ev.kind == ui.engine.EV_TICK { continue }
+        // one long wheel, one word, one stretch of the window
+        if o.queue[i].kind == ev.kind && (ev.kind == ui.engine.EV_SCROLL || ev.kind == ui.engine.EV_TEXT || ev.kind == ui.engine.EV_RESIZE) { continue }
+        o.rests = true; break
+    }
+    o.queue = o.queue.slice(i,n)
+}
 /// Take in what the person did. False once the window closes.
 pub fn Opened.next<T: Tool>(mut o: Opened<T>) -> bool needs { ui.WindowHost, auto.desktop.Desktop } {
     if o.off { return o.play() }
     if o.quit || o.scene.quit { return false }
-    let wait = o.clock(); if o.fresh || o.scene.wants_frame() { wait = 0 }
+    let wait = o.clock(); if o.fresh || o.queue.len() > 0 || o.scene.wants_frame() { wait = 0 }
     let none = ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }
     let events = Vec.filled(32,none)
     let n = o.sh.poll_window(wait,mut events,mut o.scene,ui.OutlineText {})
     o.app.look.now = std.perf.now_ns()
-    for i in 0..n { o.send(events[i]); if o.quit { return false } }
+    for i in 0..n { o.queue.push(events[i]) }
+    o.drain(); if o.quit { return false }
     o.sized(o.scene.slab.v.vw,o.scene.slab.v.vh)
     let _ = o.clock()
     dialogs(mut o.app)
@@ -486,14 +520,23 @@ fn Opened.look_at_scrolls<T: Tool>(mut o: Opened<T>) needs { ui.WindowHost, auto
 fn Opened.play<T: Tool>(mut o: Opened<T>) -> bool needs { ui.WindowHost, auto.desktop.Desktop } {
     if o.step == 0 && o.app.look.now == 0 { o.app.look.now = 1000000000 }
     o.pass(0)
+    if o.queue.len() > 0 { o.drain(); let _ = o.clock(); return !o.quit }
     let first = o.step == 0 && o.steps.len() > 0 && o.steps[0].starts_with("size ")      // how big it opens
     if o.drawn < 3 && !first { o.drawn += 1; o.fresh = true; return true }       // the first step finds a drawn window
     if o.quit || o.step >= o.steps.len() { return false }
-    let s = o.steps[o.step].trim(); let word = s.split(" ")[0]; let rest = if s.len() > word.len() { s[word.len()+1..].clone() } else { "" }
+    if o.steps[o.step].contains(";") { for one in o.steps[o.step].clone().split(";") { o.act(one.trim()) }; o.step += 1; o.drain(); let _ = o.clock(); return true }
+    o.act(o.steps[o.step].trim().clone())
+    let _ = o.clock()
+    true
+}
+fn Opened.act<T: Tool>(mut o: Opened<T>, s: str) needs { ui.WindowHost, auto.desktop.Desktop } {
+    let many = o.steps[o.step].contains(";"); let step = o.step
+    let word = s.split(" ")[0]; let rest = if s.len() > word.len() { s[word.len()+1..].clone() } else { "" }
     let v: Vec<f32> = []
     for x in rest.split(" ") { v.push(try { std.num.parse_f64(x)?.to_f32() } catch { _ => 0.0 }) }
     let x = (v[0]*16.0).to_i32(); let y = if v.len() > 1 { (v[1]*16.0).to_i32() } else { 0 }
     let hx = (o.x*16.0).to_i32(); let hy = (o.y*16.0).to_i32()
+    for e in o.queue { if e.kind == ui.engine.EV_MOVE || e.kind == ui.engine.EV_DOWN { hx = e.a; hy = e.b } }
     match word {
         "move" => { o.host(ui.engine.EV_MOVE,0,x,y); o.step += 1 }
         "press" => { o.host(ui.engine.EV_DOWN,0,hx,hy); o.step += 1 }
@@ -514,12 +557,12 @@ fn Opened.play<T: Tool>(mut o: Opened<T>) -> bool needs { ui.WindowHost, auto.de
         "shot" => { if o.waited < 3 { o.waited += 1; o.fresh = true } else { o.waited = 0; o.step += 1; if !o.sh.screenshot(rest) { o.quit = true } } }
         _ => o.step += 1
     }
-    let _ = o.clock()
-    true
+    if many { o.step = step }
 }
 fn Opened.pass<T: Tool>(mut o: Opened<T>, ms: u64) needs { ui.WindowHost, auto.desktop.Desktop } { o.app.look.now += ms*1000000; o.host(ui.engine.EV_TICK,0,0,0) }
 fn Opened.host<T: Tool>(mut o: Opened<T>, kind: u32, mods: u32, a: i32, b: i32) needs { ui.WindowHost, auto.desktop.Desktop } {
-    o.app.look.now += 1000; o.send(ui.engine.HostEvent { kind, mods, a, b, t_ns: o.app.look.now })
+    o.app.look.now += 1000; let ev = ui.engine.HostEvent { kind, mods, a, b, t_ns: o.app.look.now }
+    if o.off && kind != ui.engine.EV_TICK && o.step < o.steps.len() && o.steps[o.step].contains(";") { o.queue.push(ev) } else { o.send(ev) }
 }
 fn Opened.stroke<T: Tool>(mut o: Opened<T>, s: str, up: bool) needs { ui.WindowHost, auto.desktop.Desktop } {
     let .Some((k,m)) = key_of(s) else { return }

@@ -1,0 +1,60 @@
+// The queue owns its buffers. Dispose synchronously before releasing the PCM.
+#include <AudioToolbox/AudioToolbox.h>
+#include <stdatomic.h>
+static AudioQueueRef queue;
+static uint64_t submitted;
+static atomic_int failed;
+static void refill(void *unused, AudioQueueRef q, AudioQueueBufferRef buf) {
+  if (once && submitted == length)
+    return;
+  size_t at = submitted % length;
+  size_t frames = buf->mAudioDataBytesCapacity / (channels * sizeof(short));
+  if (frames > length - at)
+    frames = length - at;
+  buf->mAudioDataByteSize = frames * channels * sizeof(short);
+  memcpy(buf->mAudioData, pcm + at * channels, buf->mAudioDataByteSize);
+  submitted += frames;
+  if (AudioQueueEnqueueBuffer(q, buf, 0, NULL))
+    atomic_store(&failed, 1);
+}
+void studio_stop(void) {
+  if (queue) {
+    AudioQueueStop(queue, true);
+    AudioQueueDispose(queue, true);
+    queue = NULL;
+  }
+  free(pcm);
+  pcm = NULL;
+}
+static int start(uint32_t rate) {
+  AudioStreamBasicDescription fmt = {
+      .mSampleRate = rate, .mFormatID = kAudioFormatLinearPCM,
+      .mFormatFlags = kLinearPCMFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked,
+      .mBytesPerPacket = 2 * channels, .mBytesPerFrame = 2 * channels,
+      .mFramesPerPacket = 1, .mChannelsPerFrame = channels, .mBitsPerChannel = 16};
+  submitted = 0;
+  atomic_store(&failed, 0);
+  if (AudioQueueNewOutput(&fmt, refill, NULL, NULL, NULL, 0, &queue))
+    return 0;
+  for (int i = 0; i < 3 && (!once || submitted < length); i++) {
+    AudioQueueBufferRef buf;
+    if (AudioQueueAllocateBuffer(queue, 512 * channels * sizeof(short), &buf))
+      return 0;
+    refill(NULL, queue, buf);
+  }
+  return !atomic_load(&failed) && !AudioQueueStart(queue, NULL);
+}
+uint64_t studio_clock(void) {
+  if (!queue || atomic_load(&failed))
+    return UINT64_MAX;
+  AudioTimeStamp stamp;
+  if (!AudioQueueGetCurrentTime(queue, NULL, &stamp, NULL) &&
+      (stamp.mFlags & kAudioTimeStampSampleTimeValid) && stamp.mSampleTime >= 0) {
+    uint64_t position = stamp.mSampleTime;
+    if (once && position >= length)
+      position = length;
+    if (base + position > latest)
+      latest = base + position;
+  }
+  return latest;
+}

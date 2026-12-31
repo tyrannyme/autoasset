@@ -209,7 +209,7 @@ static int build(void) {
 }
 // low: 0 the strongest card, 1 the one that saves power, 2 the processor. 1 a card draws, 2 the processor draws, 0 nothing can.
 static void card_name(void) {
-    WGPUAdapterInfo in = WGPU_ADAPTER_INFO_INIT; wgpuAdapterGetInfo(S.adapter, &in); snprintf(S.name, sizeof S.name, "%.*s, %s", (int)in.device.length, in.device.data, in.backendType == WGPUBackendType_Vulkan ? "Vulkan" : in.backendType == WGPUBackendType_D3D12 ? "D3D12" : "OpenGL"); S.slow = in.adapterType == WGPUAdapterType_CPU; wgpuAdapterInfoFreeMembers(in);
+    WGPUAdapterInfo in = WGPU_ADAPTER_INFO_INIT; wgpuAdapterGetInfo(S.adapter, &in); snprintf(S.name, sizeof S.name, "%.*s, %s", (int)in.device.length, in.device.data, in.backendType == WGPUBackendType_Vulkan ? "Vulkan" : in.backendType == WGPUBackendType_D3D12 ? "D3D12" : in.backendType == WGPUBackendType_Metal ? "Metal" : "OpenGL"); S.slow = in.adapterType == WGPUAdapterType_CPU; wgpuAdapterInfoFreeMembers(in);
 }
 
 #ifdef __linux__

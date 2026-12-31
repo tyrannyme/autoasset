@@ -19,7 +19,14 @@ static wchar_t root[PATH_CHARS], part[PATH_CHARS], channel[PATH_CHARS], active[P
 #define open_part() _wfopen(part,L"rb")
 #else
 #include <curl/curl.h>
+#ifdef __APPLE__
+#include <CommonCrypto/CommonDigest.h>
+extern int au_bundle_open(char *, size_t, char *, size_t);
+extern int au_bundle_hash(const unsigned char *, const char *);
+extern int au_bundle_install(const char *, const char *, const char *, const char *, int, int (*)(void));
+#else
 #include <openssl/evp.h>
+#endif
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -55,8 +62,13 @@ static int current(void) {
 #else
 static int current(void) {
     struct stat now;
+#ifdef __APPLE__
+    return !lstat(image,&now) && S_ISDIR(now.st_mode) &&
+        now.st_dev == original.st_dev && now.st_ino == original.st_ino;
+#else
     return !lstat(image,&now) && S_ISREG(now.st_mode) &&
         now.st_dev == original.st_dev && now.st_ino == original.st_ino;
+#endif
 }
 #endif
 
@@ -76,6 +88,14 @@ int32_t au_open(uint8_t *buf, size_t cap) {
     if (!current()) return 0;
     swprintf(part,PATH_CHARS,L"%ls\\update-%lu.exe",root,GetCurrentProcessId());
     FILE *fp = _wfopen(channel,L"rb");
+#elif defined(__APPLE__)
+    char channel[PATH_MAX];
+    if (!au_bundle_open(image,sizeof image,channel,sizeof channel) ||
+        strlen(image)>PATH_MAX-50 || lstat(image,&original) || !current()) return 0;
+    strcpy(folder,image);
+    *strrchr(folder,'/')=0;
+    if (access(folder,W_OK)) return 0;
+    FILE *fp=fopen(channel,"rb");
 #else
     const char *app = getenv("APPIMAGE"), *mount = getenv("APPDIR");
     char expected[PATH_MAX], actual[PATH_MAX];
@@ -117,13 +137,18 @@ static int verified(void) {
     FILE *fp=open_part();
     if (!fp) return 0;
     unsigned char block[32768], sum[64];
+#ifndef __APPLE__
     char encoded[92];
+#endif
     uint64_t total=0;
 #ifdef _WIN32
     BCRYPT_ALG_HANDLE alg=NULL;
     BCRYPT_HASH_HANDLE ctx=NULL;
     int ok=BCryptOpenAlgorithmProvider(&alg,BCRYPT_SHA512_ALGORITHM,NULL,0)==0 &&
         BCryptCreateHash(alg,&ctx,NULL,0,NULL,0,0)==0;
+#elif defined(__APPLE__)
+    CC_SHA512_CTX ctx;
+    int ok=CC_SHA512_Init(&ctx);
 #else
     EVP_MD_CTX *ctx=EVP_MD_CTX_new();
     int ok=ctx && EVP_DigestInit_ex(ctx,EVP_sha512(),NULL)==1;
@@ -134,6 +159,8 @@ static int verified(void) {
         total+=n;
 #ifdef _WIN32
         ok=BCryptHashData(ctx,block,(ULONG)n,0)==0;
+#elif defined(__APPLE__)
+        ok=CC_SHA512_Update(&ctx,block,(CC_LONG)n);
 #else
         ok=EVP_DigestUpdate(ctx,block,n)==1;
 #endif
@@ -146,11 +173,15 @@ static int verified(void) {
         CryptBinaryToStringA(sum,64,CRYPT_STRING_BASE64|CRYPT_STRING_NOCRLF,encoded,&count);
     if (ctx) BCryptDestroyHash(ctx);
     if (alg) BCryptCloseAlgorithmProvider(alg,0);
+#elif defined(__APPLE__)
+    return ok && CC_SHA512_Final(sum,&ctx) && au_bundle_hash(sum,digest);
 #else
     ok=ok && EVP_DigestFinal_ex(ctx,sum,NULL)==1 && EVP_EncodeBlock((unsigned char *)encoded,sum,64)==88;
     EVP_MD_CTX_free(ctx);
 #endif
+#ifndef __APPLE__
     return ok && !memcmp(encoded,digest,88);
+#endif
 }
 
 #ifdef _WIN32
@@ -225,6 +256,8 @@ static int download(void) {
     int ok=get() && fflush(output)==0;
 #ifdef _WIN32
     ok=ok && _commit(_fileno(output))==0;
+#elif defined(__APPLE__)
+    ok=ok && fsync(fileno(output))==0;
 #else
     ok=ok && fchmod(fileno(output),0755)==0 && fsync(fileno(output))==0;
 #endif
@@ -286,6 +319,9 @@ int32_t au_apply(const uint8_t *resume,size_t n,int32_t restart) {
     PROCESS_INFORMATION pi;
     if (!CreateProcessW(part,cmd,NULL,NULL,FALSE,0,NULL,NULL,&si,&pi)) goto fail;
     CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+#elif defined(__APPLE__)
+    if (!au_bundle_install(image,part,url,token,restart,current)) goto fail;
+    discard();
 #else
     if (restart && setenv("AUTO_REOPEN",token,1)) goto fail;
     if (rename(part,image)) goto fail;

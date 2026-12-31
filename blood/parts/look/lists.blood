@@ -33,7 +33,7 @@ pub fn thing(mut v: ui.View<Do>, k: Look, key: str, ids: Things, n: u64, t: Thin
         v.row("name",ui.Box { w: .Fixed(room), h: .Fixed(auto.look.size.ROW), align: .Center, gap: 6.0, pad: ui.Insets { left: pad } }) { mut v =>
             if (k.ring && k.focus == me.child("name")) || k.pose == .Focus { rings(mut v,k,Face {}) }
             let face = if group { auto.look.type.STRONG } else { auto.look.type.BODY }; let small = auto.look.type.KEY
-            let s = cut(mut v,t.name,face,room-pad); words(mut v,"t",s,face,if t.hidden { auto.look.color.dim() } else { auto.look.color.text() })
+            let s = cut(mut v,t.name,face,room-pad); words(mut v,"t",s,face,if t.hidden { if t.on { auto.look.color.soft() } else { auto.look.color.dim() } } else { auto.look.color.text() })
             // a name that was cut leaves no room for its number
             if t.detail.len() > 0 && v.measure_text(t.name,font(face))+6.0+v.measure_text(t.detail,font(small)) <= room-pad { words(mut v,"d",t.detail,small,if t.on { auto.look.color.soft() } else { auto.look.color.dim() }) }
         }

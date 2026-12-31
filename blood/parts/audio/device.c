@@ -126,6 +126,8 @@ uint64_t studio_clock(void) {
     latest = base + pos;
   return latest;
 }
+#elif defined(__APPLE__)
+#include "mac.h"
 #else
 #include <alsa/asoundlib.h>
 #include <pthread.h>

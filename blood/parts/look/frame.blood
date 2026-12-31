@@ -49,6 +49,10 @@ pub fn press(mut v: ui.View<Do>, k: Look, key: str, b: ui.Box, f: Face, d: Does,
         if ring { rings(mut v,k,f) }
         body(mut v)
     }
+    if std.os.macos() {
+        if d.tip.len() > 0 { v.describe_label(d.tip.split("|")[0]) }
+        else if key == "menu" { v.describe_label("Menu") }
+    }
     if !d.off {
         let what = if d.menu && d.what is .Base { act: .Open { menu, from: _, side } } { Do.Base { act: .Open { menu, from: id, side } } } else { d.what.clone() }
         if d.menu { v.on_input_masked(ui.InputMask.of(.Down).with(.Move).with(.Leave),|move e| match e.kind {
@@ -119,6 +123,7 @@ fn bar(mut v: ui.View<Do>, k: Look, b: Bar) {
     v.row("bar",ui.Box { h: .Fixed(auto.look.size.BAR), style: st, align: .Center }) { mut v =>
         let w = k.w; lit(mut v,ground,w)
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,43.0,w,1.0), fill: auto.look.color.line() })
+        if std.os.macos() { v.spacer("traffic",.Fixed(80.0),.Fixed(1.0)) }
         v.col("m",ui.Box { w: .Hug, h: .Fixed(44.0) }) { mut v =>
             press(mut v,k,"menu",ui.Box { w: .Hug, h: .Fixed(43.0), pad: ui.Insets { left: 12.0, right: 12.0 }, gap: 10.0 },Face { over: .Some(auto.look.color.over(ground)), down: .Some(auto.look.color.down(ground)) },opens(MENU,.Below,"")) { mut v =>
                 mark(mut v,"mark",b.mark,b.color,auto.look.size.LOGO)
@@ -158,11 +163,11 @@ fn bar(mut v: ui.View<Do>, k: Look, b: Bar) {
             }
             v.spacer("g2",.Fixed(6.0),.Fixed(1.0))
         }
-        v.row("win",ui.Box { w: .Hug, h: .Fixed(44.0) }) { mut v =>
+        if !std.os.macos() { v.row("win",ui.Box { w: .Hug, h: .Fixed(44.0) }) { mut v =>
             window_button(mut v,k,"min",auto.look.icon.MIN,3,false)
             window_button(mut v,k,"max",if k.big { auto.look.icon.UNMAX } else { auto.look.icon.MAX },4,false)
             window_button(mut v,k,"close",auto.look.icon.CLOSE,5,true)
-        }
+        } }
     }
     v.on_input_masked(ui.InputMask.of(.Down),|move e| match e.kind {
         .Down { button: .Left, clicks } => .Send(Do.Base { act: .Window { what: if clicks == 2 { 4 } else { 1 } } })

@@ -55,20 +55,20 @@ fn number(s: str) -> u64 {
     }
     v+1
 }
-fn accepts(name: str, windows: bool) -> bool {
+fn accepts(name: str, windows: bool, mac: bool) -> bool {
     if name.len()>220 || name.len()<5 || name.byte(0)=='.' || name.contains("..") { return false }
     for i in 0..name.len() {
         let c = name.byte(i)
         if !std.text.is_ascii_alnum(c) && c!='.' && c!='-' && c!='_' { return false }
     }
-    if windows { name.ends_with(".exe") } else { name.ends_with(".AppImage") }
+    if mac { name.ends_with(".zip") } else if windows { name.ends_with(".exe") } else { name.ends_with(".AppImage") }
 }
 
-fn offer(mut u: Updates, text: str, windows: bool) {
+fn offer(mut u: Updates, text: str, windows: bool, mac: bool) {
     let r = try { std.json.decode<Release>(text)? } catch { _ => return }
     if r.id!=u.id || r.files.len()!=1 || number(r.version)==0 { return }
     let f = r.files[0]
-    if !accepts(f.url,windows) || f.url!=r.path || f.sha512!=r.sha512 || f.sha512.len()!=88 ||
+    if !accepts(f.url,windows,mac) || f.url!=r.path || f.sha512!=r.sha512 || f.sha512.len()!=88 ||
         f.size==0 || f.size>2147483648 { return }
     if number(r.version)<=number(u.installed) {
         u.status = .None; u.version = ""; u.notes = ""
@@ -123,12 +123,12 @@ pub fn Updates.tick(mut u: Updates, ns: u64) needs { Transfer } {
             let n = Transfer.info(mut data)
             if n>0 {
                 let text = try { std.bytes.to_str(data[0..n.to_u64()])? } catch { _ => return }
-                offer(mut u,text,std.os.windows())
+                offer(mut u,text,std.os.windows(),std.os.macos())
             }
         }
     } else if ns>=u.next {
         u.next = ns+3600000000000
-        let file = if std.os.windows() { "latest.yml" } else { "latest-linux.yml" }
+        let file = if std.os.macos() { "latest-mac.yml" } else if std.os.windows() { "latest.yml" } else { "latest-linux.yml" }
         u.checking = Transfer.start(bytes("${u.base}/latest/download/${file}"),0,[])==1
     }
 }

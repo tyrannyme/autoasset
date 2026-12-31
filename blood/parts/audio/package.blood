@@ -4,6 +4,7 @@ Package {
     deps: []
     ffi: .Some { value: Ffi { symbols: ["studio_*"]
         common: Link { c_sources: ["device.c"] }
+        macos: Link { frameworks: ["AudioToolbox"] }
         linux: Link { libs: ["asound","pthread"] }
         windows: Link { libs: ["winmm"] }
     } }

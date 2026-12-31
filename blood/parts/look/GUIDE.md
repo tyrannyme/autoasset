@@ -94,6 +94,10 @@ in More tools. If a person has more than three places to be in, it's two tools.
 
 **Places** are for different work, like Models, Review and Scene. With one place, leave `places` empty.
 
+**What comes in together is taken one after the other.** After a busy moment a click, a key and the next click may arrive at
+once. Each lands on the window as the one before it left it, so nothing a tool draws needs to wait or to guess. A script does
+the same with `;` between its steps: `click 45 21; click 60 70`.
+
 **See it without a screen:** `build/mytool script.txt` plays a script and makes pictures. The steps
 are in `auto.look.open`. Look at your window at 960 x 600 and at 1600 x 1000: at rest, with everything open,
 and with a long name.

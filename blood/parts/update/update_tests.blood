@@ -6,10 +6,10 @@ test "stable release versions compare numerically and reject partial or oversize
     for bad in ["v1.0.0","1.0","1..1","1.2.3-rc1","01.2.3","1.2.1000000","1.2.3.4"] { assert number(bad)==0 }
 }
 test "the feed cannot choose a path, query or URL" {
-    assert accepts("Trial-x86_64.AppImage",false)
-    assert accepts("Trial-1.0.1-Setup.exe",true)
+    assert accepts("Trial-x86_64.AppImage",false,false)
+    assert accepts("Trial-1.0.1-Setup.exe",true,false)
     for s in [".secret.exe","../other.exe","bad\\x.exe","https://other/x.exe","bad?arg.exe","bad%2fapp.exe","x.AppImage"] {
-        assert !accepts(s,true)
+        assert !accepts(s,true,false)
     }
 }
 fn manifest(id: str, version: str, file: str) -> str {
@@ -20,13 +20,23 @@ fn manifest(id: str, version: str, file: str) -> str {
 test "only a matching newer artifact is offered and withdrawal clears it" {
     let u = Updates { installed: "1.2.3", id: "test.app", base: "https://github.com/test/app/releases" }
     for s in ["", "{}", manifest("test.other","2.0.0","test.exe"),manifest("test.app","2.0.0","test.AppImage")] {
-        offer(mut u,s,true)
+        offer(mut u,s,true,false)
         assert u.version==""
     }
-    offer(mut u,manifest("test.app","1.3.0","test.exe"),true)
+    offer(mut u,manifest("test.app","1.3.0","test.exe"),true,false)
     assert u.notes=="hello" && u.url=="https://github.com/test/app/releases/download/v1.3.0/test.exe"
-    offer(mut u,"server error",true)
+    offer(mut u,"server error",true,false)
     assert u.version=="1.3.0"
-    offer(mut u,manifest("test.app","1.2.3","test.exe"),true)
+    offer(mut u,manifest("test.app","1.2.3","test.exe"),true,false)
     assert u.version==""
+}
+
+test "macOS takes a single update archive and never a disk image" {
+    let u = Updates { installed: "1.2.3", id: "test.app", base: "https://github.com/test/app/releases" }
+    for name in ["App.dmg","App.exe","App.AppImage","../App.zip","App.zip?next"] {
+        offer(mut u,manifest("test.app","1.3.0",name),false,true)
+        assert u.version==""
+    }
+    offer(mut u,manifest("test.app","1.3.0","App-arm64.zip"),false,true)
+    assert u.url=="https://github.com/test/app/releases/download/v1.3.0/App-arm64.zip"
 }

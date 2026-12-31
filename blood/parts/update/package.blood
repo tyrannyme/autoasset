@@ -3,6 +3,7 @@ Package {
     caps: []
     ffi: .Some { value: Ffi { symbols: ["au_*"]
         common: Link { c_sources: ["transfer.c"] }
+        macos: Link { c_sources: ["bundle.m"], c_flags: ["-fobjc-arc"], frameworks: ["Foundation","Security"], libs: ["curl"] }
         linux: Link { libs: ["curl","crypto","pthread"] }
         windows: Link { libs: ["winhttp","bcrypt","crypt32"] }
     } }

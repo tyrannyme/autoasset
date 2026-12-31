@@ -165,6 +165,8 @@ pub struct Look {
     pub space: bool = false          // the space bar is down, and nobody is writing
     pub held: bool = false           // the left mouse button is down
     held_other: bool = false
+    given: ui.Id = ui.NO_KEY         // the program just gave this the keyboard
+    stirred: bool = false            // the last event reached the tool
     focus: ui.Id = ui.NO_KEY
     focus_rect: ui.Rect = ui.Rect.new(0.0,0.0,0.0,0.0)
     pub ring: bool = false           // the keyboard moved it there: show it
@@ -257,6 +259,15 @@ pub fn Look.has_focus(k: Look, id: ui.Id) -> bool { k.focus == id }
 /// Someone is writing in a field or a box.
 pub fn Look.is_writing(k: Look) -> bool { !k.writing.is_none() && k.writing == k.focus }
 pub fn Look.menu_open(k: Look) -> bool { k.menus.len() > 0 }
+/// The mouse is on something a part draws by itself: its tip, and where it is in the window. Without words the last tip goes.
+pub fn Look.tip(mut k: Look, id: ui.Id, tip: str, side: Side, at: ui.Rect) {
+    if tip.len() == 0 { if k.shown { k.warm = k.now }; k.over = ui.NO_KEY; k.shown = false; return }
+    if k.menus.len() > 0 { return }
+    if k.over != id { k.over = id; k.shown = false; k.since = k.now }
+    k.tip = tip.clone(); k.side = side; k.over_rect = at
+}
+/// The mouse's own hand while it is on `id`.
+pub fn Look.hand(mut k: Look, id: ui.Id, to: ui.PointerCursor) { k.cursor_of = if to is .Default { ui.NO_KEY } else { id }; k.cursor = to }
 /// Draw again after so many milliseconds, for something that moves by itself.
 pub fn Look.again(mut k: Look, ms: u64) { let t = k.now+ms*1000000; if k.wake == 0 || t < k.wake { k.wake = t } }
 /// Something is dragged from here to one of `places`: a small copy follows the mouse, and the
@@ -304,6 +315,7 @@ fn key_of(s: str) -> Option<(ui.KeyIn,ui.Mods)> {
     let m = ui.Mods {}; let rest = s.clone()
     loop {
         if rest.starts_with("Ctrl ") { m.cmd = true; rest = rest[5..].clone() }
+        else if rest.starts_with("⌘ ") { m.cmd = true; rest = rest[4..].clone() }
         else if rest.starts_with("Shift ") { m.shift = true; rest = rest[6..].clone() }
         else { break }
     }

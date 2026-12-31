@@ -18,7 +18,7 @@ static const unsigned char icons[] = {
 };
 static const struct { const unsigned char *at; size_t size; } fonts[] = {
     {body, sizeof body}, {strong, sizeof strong}, {heavy, sizeof heavy}, {icons, sizeof icons}};
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
 static int keep(const unsigned char *at, size_t size, int32_t n, char *out, size_t cap) {
   (void)n;
   if (size > INT32_MAX) return -1;
