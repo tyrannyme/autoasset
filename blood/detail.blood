@@ -1,0 +1,74 @@
+namespace autoasset
+
+fn target_for(mut db: Db,id: str) -> str needs { Sqlite } fails { Failed } {
+    let key = db.first("SELECT 'a:'||id FROM assets WHERE id=?1 UNION ALL SELECT 'p:'||id FROM packs WHERE id=?1",[txt(id)])?
+    if key=="" { fail bad("no asset or pack with id $id") }
+    key
+}
+
+fn detail(mut db: Db, id: str) -> str needs { Sqlite } fails { Failed } {
+    let target = target_for(mut db,id)?
+    let args = [txt(id)]
+    let row = ""
+    if target.starts_with("a:") {
+        let q = db.query("SELECT $ASSET,$FACTS FROM assets a JOIN packs p ON p.id=a.pack_id WHERE a.id=?",args)?
+        if !q.step()? { fail bad("no asset or pack with id $id") }
+        row = asset_json(q,false)
+        q.done()
+        let files = db.list(r#"SELECT json_object('file',f.id,'location',s.path||'/'||f.path,'format',f.ext,
+         'bytes',f.size,'hash',lower(hex(f.hash)),'pack',json_object('id',pk.id,'name',pk.name),
+         'width',b.width,'height',b.height,'duration',b.duration,'triangles',b.triangles,'materials',b.materials,
+         'references',json(b.info),'primary',json(iif(f.hash=a.primary_hash,'true','false')))
+         FROM asset_files af JOIN files f ON f.id=af.file_id JOIN sources s ON s.id=f.source_id
+         JOIN assets a ON a.id=af.asset_id LEFT JOIN packs pk ON pk.id=f.pack_id LEFT JOIN blobs b ON b.hash=f.hash
+         WHERE af.asset_id=? ORDER BY f.hash=a.primary_hash DESC,f.ext,f.path"#,args)?
+        append_field(mut row,"files_detail",array(files))
+    } else {
+        row = db.first("SELECT $PACK FROM packs p WHERE p.id=?",args)?
+        let samples = db.list(r#"SELECT json_object('id',a.id,'name',a.name,'kind',a.kind,
+            'thumb',CASE WHEN a.thumb_hash NOT NULL THEN lower(hex(a.thumb_hash)) END)
+            FROM packs p,json_each(p.sample_assets) s JOIN assets a ON a.id=s.value WHERE p.id=? ORDER BY s.key"#,args)?
+        let info = db.first(r#"SELECT json_object('detected',license,'file',license_file,'excerpt',license_excerpt,
+            'inherited_from_collection',json(iif(license_inherited,'true','false')),'annotated',license_note)
+            FROM packs WHERE id=?"#,args)?
+        let locations = db.list(r#"SELECT json_object('location',s.path||'/'||r.root,'folder',r.root,
+            'loose_files_only',json(iif(r.loose,'true','false'))) FROM pack_roots r JOIN sources s ON s.id=r.source_id WHERE pack_id=?"#,args)?
+        let docs = db.list("SELECT json_object('path',path,'role',role) FROM files WHERE pack_id=? AND role IN ('license','doc','origin') ORDER BY role,path LIMIT 40",args)?
+        row = db.first(r#"SELECT json_set(?,'$.sample_assets',json(?))"#,[txt(row),txt(array(samples))])?
+        append_field(mut row,"license_detail",info)
+        append_field(mut row,"locations",array(locations))
+        append_field(mut row,"documents",array(docs))
+        append_field(mut row,"readme",db.first("SELECT json_quote(readme_file) FROM packs WHERE id=?",args)?)
+    }
+    notes_for(mut db,target,mut row,true,false)?
+    row
+}
+
+fn overview(mut db: Db, compact: bool) -> str needs { Sqlite } fails { Failed } {
+    let kinds = db.first(r#"SELECT json_group_object(kind,json_object('assets',n,'bytes',size))
+        FROM (SELECT kind,count(*) n,sum(bytes) size FROM assets GROUP BY kind ORDER BY n DESC)"#,[])?
+    let licenses = db.first(r#"SELECT json_group_object(l,json_object('packs',np,'assets',na)) FROM (
+        SELECT l,sum(x) np,sum(y) na FROM (
+          SELECT coalesce(license_note,license,'Unknown') l,1 x,0 y FROM packs WHERE asset_count>0
+          UNION ALL SELECT coalesce(p.license_note,p.license,'Unknown'),0,1 FROM assets a JOIN packs p ON p.id=a.pack_id
+        ) GROUP BY l ORDER BY na DESC)"#,[])?
+    let described = db.first(r#"SELECT json_object('packs',count(DISTINCT CASE WHEN target LIKE 'p:%' THEN target END),
+        'assets',count(DISTINCT CASE WHEN target LIKE 'a:%' THEN target END)) FROM notes
+        WHERE field='description' AND reverted_at IS NULL"#,[])?
+    let assets = db.number("SELECT count(*) FROM assets")?
+    let packs = db.number("SELECT count(*) FROM packs")?
+    if compact { return "{\"assets\":$assets,\"packs\":$packs,\"by_kind\":$kinds,\"by_license\":$licenses,\"described\":$described}" }
+    let sources = db.list("SELECT json_object('id',id,'path',path,'scanned_at',scanned_at) FROM sources ORDER BY id",[])?
+    let row = db.first(r#"SELECT json_object('sources',json(?),'packs',count(*),'packs_indexing',coalesce(sum(state!='ready'),0),
+        'assets',?,'assets_with_copies',(SELECT count(*) FROM assets WHERE copies>1),'files',coalesce(sum(file_count),0),
+        'bytes',coalesce(sum(bytes),0),'by_kind',json(?),'by_license',json(?),'described',json(?),
+        'thumbnails',json((SELECT json_object('done',coalesce(sum(thumb=1),0),'to_do',coalesce(sum(thumb=0),0))
+          FROM blobs WHERE hash IN (SELECT thumb_hash FROM assets)))) FROM packs"#,
+        [txt(array(sources)),Val.Int(assets),txt(kinds),txt(licenses),txt(described)])?
+    let summary = r#"SELECT json_object('id',id,'name',name,'assets',asset_count,'counts',
+        json_object('model',models,'image',images,'audio',audio,'font',fonts),'license',coalesce(license_note,license))
+        FROM packs WHERE asset_count>0"#
+    append_field(mut row,"largest_packs",array(db.list("$summary ORDER BY asset_count DESC LIMIT 10",[])?))
+    append_field(mut row,"recent_packs",array(db.list("$summary ORDER BY added_at DESC,lower(name) LIMIT 10",[])?))
+    row
+}

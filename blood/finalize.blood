@@ -1,0 +1,183 @@
+namespace autoasset
+
+fn depth(path: str) -> u64 {
+    let d = 0u64
+    for i in 0..path.len() { if path.byte(i) == '/' { d += 1 } }
+    d
+}
+
+fn evidence(q: Stmt, root: str, files: [Entry], p: Pack) needs { Sqlite, std.sys.Fs } {
+    for i in 11..18i32 { q.null(i) }
+    q.int(14,0)
+    let docs: Vec<u64> = []
+    let preview = -1i64
+    let level = std.u64.MAX
+    for f in p.files {
+        if files[f].role is .License | .Doc | .Origin { docs.push(f) }
+        if files[f].role is .Preview && can_thumb(files[f].ext) && !files[f].hash.is_empty() {
+            let score = classify.preview_score(classify.name_of(files[f].path).to_owned())
+            let d = depth(files[f].path)
+            if score > preview || (score == preview && d < level) {
+                preview = score
+                level = d
+                q.blob(17,files[f].hash)
+            }
+        }
+    }
+    docs.sort_by { a,b =>
+        let la = files[a].role is .License
+        let lb = files[b].role is .License
+        let da = depth(files[a].path)
+        let db = depth(files[b].path)
+        if la != lb { bit(lb).cmp(bit(la)) }
+        else if da != db { da.cmp(db) }
+        else { files[a].path.len().cmp(files[b].path.len()) }
+    }
+    let own = docs.len()
+    for f in p.docs { docs.push(f) }
+    let found = false
+    let readme = false
+    let origin = false
+    for i in 0..docs.len() {
+        let e = files[docs[i]].clone()
+        if e.size>262144 { continue }
+        let name = classify.name_of(e.path).to_owned()
+        if !readme && e.role is .Doc && classify.is_readme(name) && i < own {
+            q.text(15,e.path)
+            readme = true
+        }
+        if e.ext=="pdf" || (found && !(e.role is .Origin)) { continue }
+        let raw: Option<Vec<u8>> = try contents(root,e)
+        let .Some(bytes) = raw else { continue }
+        if e.role is .Origin {
+            if origin { continue }
+            let doc = std.text.from_utf8_lossy(bytes)
+            for line in doc.lines() {
+                let l = line.trim()
+                if l.starts_with("URL=") { q.text(16,l[4..].trim()); origin = true; break }
+            }
+            if !origin && doc.contains("<string>") {
+                q.text(16,doc.split("<string>")[1].split("</string>")[0].trim())
+                origin = true
+            }
+            continue
+        }
+        let text = license.plain(bytes,e.ext)
+        if license.identify(text) is .Some(id) && (id != "Custom" || classify.is_license(name)) {
+            q.text(11,id)
+            q.text(12,e.path)
+            q.text(13,license.excerpt(text,400))
+            q.int(14,bit(i>=own))
+            found = true
+        }
+    }
+}
+
+fn asset_row(mut db: Db, files: [Entry], p: Pack, g: Group, id: str, added: i64)
+needs { Sqlite } fails { Failed } {
+    let primary = g.members[0]
+    let kind = files[primary].kind
+    let q = db.prepare(UPSERT)?
+    q.text(1,id)
+    q.text(2,g.name)
+    q.text(3,kind.name())
+    q.text(4,p.id)
+    q.blob(5,files[primary].hash)
+    q.null(6)
+    let thumb = false
+    let facts = false
+    for i in 11..16i32 { q.null(i) }
+    let formats: Vec<str> = []
+    let size = 0u64
+    let variants = 0i64
+    let blob = db.prepare("SELECT width,height,duration,triangles,materials FROM blobs WHERE hash=?")?
+    let link = db.prepare("INSERT OR IGNORE INTO asset_files VALUES(?,?)")?
+    for f in g.members {
+        if formats.is_empty() || formats[formats.len()-1] != files[f].ext { formats.push(files[f].ext.clone()) }
+        size += files[f].size
+        if files[f].ext == files[primary].ext { variants += 1 }
+        if !thumb && can_thumb(files[f].ext) { q.blob(6,files[f].hash); thumb = true }
+        if !facts {
+            blob.blob(1,files[f].hash)
+            if blob.step()? {
+                for i in 0..5i32 {
+                    if blob.is_null(i) { continue }
+                    if i == 2 { q.real(11+i,blob.get_real(i)) } else { q.int(11+i,blob.get_int(i)) }
+                    facts = true
+                }
+            }
+            blob.done()
+        }
+        link.text(1,id)
+        link.int(2,files[f].id)
+        link.run()?
+    }
+    q.text(7,std.text.join(formats,","))
+    q.int(8,variants)
+    q.int(9,g.members.len().to_i64())
+    q.int(10,size.to_i64())
+    q.text(16,files[primary].rel)
+    q.int(17,added)
+    q.text(18,"${ids.lower(p.name)}\x01${ids.lower(g.name)}")
+    q.run()?
+}
+
+fn samples(ids: Vec<str>, counts: [u64]) -> str {
+    let kinds = [n for n in counts if n>0]
+    let picks: Vec<str> = []
+    let base = 0u64
+    for n in kinds {
+        let step = std.num.max(1.0,n.to_f64()/(8u64/kinds.len()).to_f64())
+        let x = 0.0
+        while x.to_u64()<n && picks.len()<8 {
+            picks.push(ids[base+x.to_u64()].clone())
+            x += step
+        }
+        base += n
+    }
+    std.json.encode(picks)
+}
+
+fn finalize(mut db: Db, src: i64, root: str, files: [Entry], p: Pack, now: i64)
+needs { Sqlite, std.sys.Fs } fails { Failed } {
+    let params = [Val.Int(src),txt(p.id)]
+    let before = db.list("SELECT DISTINCT asset_id FROM asset_files JOIN files ON files.id=file_id WHERE source_id=? AND pack_id=?",params)?
+    db.run("DELETE FROM asset_files WHERE file_id IN (SELECT id FROM files WHERE source_id=? AND pack_id=?)",params)?
+    let added = db.number("SELECT CASE WHEN state='ready' THEN $now ELSE added_at END FROM packs WHERE id='${p.id}'")?
+    let counts = [0u64,0,0,0,0]
+    let new_ids: Vec<str> = []
+    let names = Map.new<str,str>()
+    for g in groups(files,p.files) {
+        let first = g.members[0]
+        let id = ids.of_asset(files[first].hash)
+        asset_row(mut db,files,p,g,id,added)?
+        counts[files[first].kind.at()] += 1
+        let key = "${files[first].kind.name()}/${g.name}"
+        if !names.contains(key) { names.insert(key,id.clone()) }
+        new_ids.push(id)
+    }
+    for old in before {
+        let key = db.first("SELECT kind||'/'||name FROM assets WHERE id=?1 AND NOT EXISTS (SELECT 1 FROM asset_files WHERE asset_id=?1)",[txt(old)])?
+        if names.lookup(key) is .Some(id) && !before.contains(id) { move_notes(mut db,"a:$old","a:$id")? }
+    }
+    let size = 0u64
+    for f in p.files { size += files[f].size }
+    let q = db.prepare(r#"UPDATE packs SET name=?2,state='ready',file_count=?3,bytes=?4,asset_count=?5,models=?6,images=?7,audio=?8,
+        fonts=?9,videos=?10,license=?11,license_file=?12,license_excerpt=?13,license_inherited=?14,readme_file=?15,origin_url=?16,
+        preview_hash=?17,sample_assets=?18,updated_at=?19 WHERE id=?1"#)?
+    q.text(1,p.id)
+    q.text(2,p.name)
+    q.int(3,p.files.len().to_i64())
+    q.int(4,size.to_i64())
+    q.int(5,new_ids.len().to_i64())
+    for i in 0..5u64 { q.int(6+i.to_i32(),counts[i].to_i64()) }
+    evidence(q,root,files,p)
+    q.text(18,samples(new_ids,counts))
+    q.int(19,now)
+    q.run()?
+    for id in new_ids {
+        db.run("UPDATE assets SET copies=max(1,(SELECT count(*) FROM asset_files af JOIN files f ON f.id=af.file_id WHERE af.asset_id=?1 AND f.hash=assets.primary_hash)) WHERE id=?1",[txt(id)])?
+        asset_fts(mut db,id,p.id)?
+    }
+    pack_fts(mut db,p.id)?
+}

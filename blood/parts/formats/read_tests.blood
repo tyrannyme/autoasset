@@ -1,0 +1,67 @@
+namespace auto.formats
+test "reader rejects missing data and short destinations" {
+    provide { Reader } {
+        let dst = Vec.filled(8,0.0f32)
+        let audio = Vec.filled(128,0i16)
+        assert triangles(.Obj,b"v 0 0 0",mut dst)==0
+        assert decode(.Flac,b"empty",mut audio)==0
+        assert decode(.Vorbis,b"empty",mut audio)==0
+        assert decode(.Mp3,b"",mut audio)==0
+    }
+}
+
+test "resolve OBJ materials from bytes and triangulate every object" {
+    provide { Reader } {
+        let obj=b"mtllib paint.mtl\nv 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\no first\nusemtl Apple\nf 1 2 3 4\no second\nusemtl Sky\nf 3 2 1\n"
+        let files=external(.Obj,obj)?
+        assert files.len()==1 && files[0].name=="paint.mtl"
+        let mtl=b"newmtl Apple\nKd 1 0 0\nmap_Kd apple.png\nnewmtl Sky\nKd 0 0 1\n"
+        files[0].bytes=[b for b in mtl]
+        let s=scene(.Obj,obj,files,3)?
+        assert s.info.meshes==2 && s.info.materials==2 && s.info.triangles==3
+        assert s.xyz.len()==27 && s.material_ids[0]==s.material_ids[1] && s.material_ids[2]!=s.material_ids[0]
+        assert s.palette[s.material_ids[0].to_u64()].name=="Apple"
+        assert s.palette[s.material_ids[0].to_u64()].rgba[1]==0.0
+        assert s.textures.len()==1 && s.textures[0]=="apple.png"
+        let refused=try { let _=scene(.Obj,obj,files,2)?; false } catch { e => e is .Limit }
+        assert refused
+    }
+}
+test "reject missing external buffers and invalid audio" {
+    provide { Reader } {
+        let src=b"{\"asset\":{\"version\":\"2.0\"},\"buffers\":[{\"uri\":\"mesh.bin\",\"byteLength\":36}]}"
+        let missing=try { let _=scene_info(.Gltf,src,[])?; false } catch { e => e is .Missing }
+        assert missing
+        for codec in [Audio.Wav,Audio.Mp3,Audio.Vorbis,Audio.Flac] {
+            let refused = try { let _=waveform(codec,b"?",32)?; false } catch { _ => true }
+            assert refused
+        }
+    }
+}
+
+test "inspection accepts declarations without validating or loading short buffers" {
+    provide { Reader } {
+        let src=b"{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0,1]}],\"nodes\":[{\"mesh\":0},{\"mesh\":0}],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0}}]}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"type\":\"VEC3\",\"count\":3}],\"bufferViews\":[{\"buffer\":0,\"byteLength\":4}],\"buffers\":[{\"byteLength\":4,\"uri\":\"lost.bin\"}]}"
+        let info=inspect_gltf(src)?
+        assert info.meshes==1 && info.triangles==2 && info.vertices==6
+        let files=external(.Gltf,src)?
+        let missing=try { let _=scene_info(.Gltf,src,files)?; false } catch { e => e is .Missing }
+        assert missing
+        files[0].bytes=[0u8,0u8,0u8,0u8]
+        let invalid=try { let _=scene(.Gltf,src,files,2)?; false } catch { e => e is .Invalid }
+        assert invalid
+    }
+}
+
+test "inspection follows each root path and stops cycles, strict parsing still refuses overlap" {
+    provide { Reader } {
+        let src=b"{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0,1]}],\"nodes\":[{\"children\":[1]},{\"mesh\":0}],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0}}]}],\"accessors\":[{\"componentType\":5126,\"type\":\"VEC3\",\"count\":3}]}"
+        let info=inspect_gltf(src)?
+        assert info.meshes==1 && info.triangles==2 && info.vertices==6
+        let strict=try { let _=scene_info(.Gltf,src,[])?; false } catch { e => e is .Invalid }
+        assert strict
+        let cycle=b"{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"children\":[1]},{\"children\":[0],\"mesh\":0}],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0}}]}],\"accessors\":[{\"componentType\":5126,\"type\":\"VEC3\",\"count\":3}]}"
+        let stopped=try { let _=inspect_gltf(cycle)?; false } catch { _ => true }
+        assert stopped
+    }
+}

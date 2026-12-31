@@ -1,0 +1,179 @@
+namespace autoasset
+
+const STOPWORDS: str = " a an and are as at be but by can do does for from game get got have how i if in into is it its like looking me my need of on or please show some something that the their there these this to under want what which who with you your any all find assets asset stuff things "
+
+fn terms(text: str) -> Vec<str> {
+    let result: Vec<str> = []
+    let word = ""
+    let padded = "$text "
+    for c in padded.chars() {
+        if std.text.is_alphanumeric(c) { std.text.push_char(mut word,c); continue }
+        if word=="" { continue }
+        let w = ids.lower(word)
+        word = ""
+        if STOPWORDS.contains(" $w ") { continue }
+        let term = if w.len()>=3 { "\"$w\"*" } else { "\"$w\"" }
+        if !result.contains(term) { result.push(term) }
+    }
+    result
+}
+
+const ASSET: str = r#"json_object('id',a.id,'name',a.name,'kind',a.kind,'pack',json_object('id',a.pack_id,'name',p.name),
+ 'formats',json('["'||replace(a.formats,',','","')||'"]'),'variants',a.variants,'files',a.file_count,'copies',a.copies,
+ 'bytes',a.bytes,'license',coalesce(p.license_note,p.license),'path',a.rel_path,'added_at',a.added_at,
+ 'thumb',CASE WHEN a.thumb_hash NOT NULL THEN lower(hex(a.thumb_hash)) END)"#
+
+const PACK: str = r#"json_object('id',p.id,'name',p.name,'state',p.state,'files',p.file_count,'bytes',p.bytes,'assets',p.asset_count,
+ 'counts',json_object('model',p.models,'image',p.images,'audio',p.audio,'font',p.fonts,'video',p.videos),
+ 'license',coalesce(p.license_note,p.license),'preview',CASE WHEN p.preview_hash NOT NULL THEN lower(hex(p.preview_hash)) END,
+ 'sample_assets',json(coalesce(p.sample_assets,'[]')),'added_at',p.added_at,'origin_url',p.origin_url)"#
+
+fn append_field(mut row: str, key: str, value: str) {
+    let prefix = row[..row.len()-1].clone()
+    row = "$prefix,\"${key}\":$value}"
+}
+
+fn asset_json(q: Stmt, compact: bool) -> str needs { Sqlite } {
+    let row = q.get_text(0)
+    if compact {
+        let i = row.find(",\"added_at\":") ?? row.len()-1
+        row = "${row[..i]}}"
+    }
+    if !q.is_null(1) {
+        append_field(mut row,"width",q.get_text(1))
+        append_field(mut row,"height",q.get_text(2))
+    }
+    if !q.is_null(3) { append_field(mut row,"duration",q.get_text(3)) }
+    if !q.is_null(4) {
+        append_field(mut row,"triangles",q.get_text(4))
+        append_field(mut row,"materials",if q.is_null(5) { "null" } else { q.get_text(5) })
+    }
+    row
+}
+const FACTS: str = "a.width,a.height,round(a.duration,2),a.triangles,a.materials"
+fn notes_for(mut db: Db, target: str, mut row: str, detail: bool, compact: bool) needs { Sqlite } fails { Failed } {
+    let q = db.query(r#"SELECT field,json_object('value',json(CASE WHEN field='tags' THEN value ELSE json_quote(value) END),
+        'origin',origin,'author',author,'note',id),CASE WHEN field='tags' THEN value ELSE json_quote(value) END
+        FROM notes WHERE id IN (SELECT max(id) FROM notes WHERE target=? AND reverted_at IS NULL GROUP BY field)"#,[txt(target)])?
+    let desc = "null"
+    let tags = "null"
+    while q.step()? {
+        let v = q.get_text(if compact { 2 } else { 1 })
+        if q.get_text(0)=="description" { desc=v } else if q.get_text(0)=="tags" { tags=v }
+    }
+    if detail || desc!="null" { append_field(mut row,"description",desc) }
+    if detail || tags!="null" { append_field(mut row,"tags",tags) }
+}
+
+fn filters(r: Request, packs: bool, mut clauses: Vec<str>, mut args: Vec<Val>) fails { Failed } {
+    let k = r.get("kind")
+    if k!="" {
+        let name = if classify.Kind.parse(k) is .Some(kind) { kind.name() } else { k.clone() }
+        if packs {
+            if !(name is "image" | "model" | "video" | "font" | "audio") { fail bad("unknown kind $k") }
+            clauses.push(if name=="audio" { "p.audio>0" } else { "p.${name}s>0" })
+        } else { clauses.push("a.kind=?"); args.push(txt(name)) }
+    }
+    if !packs && r.opt.contains("pack") { clauses.push("a.pack_id=?"); args.push(txt(r.get("pack"))) }
+    if r.opt.contains("license") {
+        let lic = r.get("license")
+        let op = match std.text.ascii_lower_str(lic) {
+            "free" | "cc0" => "IN ('CC0-1.0','Public domain')",
+            "unknown" => "IS NULL",
+            _ => { args.push(txt("%$lic%")); "LIKE ?" }
+        }
+        let clause = "coalesce(license_note,license) $op"
+        clauses.push(if packs { clause.clone() } else { "a.pack_id IN (SELECT id FROM packs WHERE $clause)" })
+    }
+    if !packs {
+        if r.opt.contains("format") {
+            clauses.push("(','||a.formats||',') LIKE ?")
+            args.push(txt("%${ids.lower(r.get("format"))}%"))
+        }
+        for col in ["triangles","width","duration"] {
+            for side in ["min","max"] {
+                let option = "${side}_$col"
+                if r.opt.contains(option) {
+                    let op = if side=="min" { ">=" } else { "<=" }
+                    let num = try { std.num.parse_f64(r.get(option))? } catch { _ => { fail bad("invalid $option") } }
+                    clauses.push("a.$col $op ?")
+                    args.push(Val.Real(num))
+                }
+            }
+        }
+    }
+    if r.opt.contains("missing") {
+        let prefix = if packs { "p" } else { "a" }
+        clauses.push("NOT EXISTS (SELECT 1 FROM notes n WHERE n.target='${prefix}:'||$prefix.id AND n.field=? AND n.reverted_at IS NULL)")
+        args.push(txt(r.get("missing")))
+    }
+}
+
+fn ordering(packs: bool, sort: str, ranked: bool) -> str {
+    if sort=="random" { return "random()" }
+    if packs {
+        return match sort {
+            "relevance" if ranked => "bm25(packs_fts,0.0,10.0,2.0,6.0,5.0)",
+            "added" => "p.added_at DESC", "size" => "p.bytes DESC", "assets" => "p.asset_count DESC", _ => "lower(p.name)"
+        }
+    }
+    match sort {
+        "relevance" if ranked => "bm25(assets_fts,10.0,2.0,6.0,4.0)",
+        "added" => "a.added_at DESC,a.n DESC", "size" => "a.bytes DESC",
+        "triangles" => "a.triangles DESC", "duration" => "a.duration DESC", _ => "a.sort"
+    }
+}
+fn search(mut db: Db, r: Request, compact: bool) -> str needs { Sqlite } fails { Failed } {
+    let packs = r.cmd=="packs"
+    let tokens = terms(r.get("q"))
+    let limit = std.num.clamp(std.num.parse_i64(r.get("limit")) ?? 50i64,1,5000)
+    let offset = std.num.max(0i64,std.num.parse_i64(r.get("offset")) ?? 0i64)
+    let ranked = !tokens.is_empty()
+    let sort = r.opt.get("sort") ?? (if ranked { "relevance" } else { "name" })
+    let order = ordering(packs,sort,ranked)
+    let clauses: Vec<str> = []
+    let args: Vec<Val> = []
+    if packs { clauses.push("(p.asset_count>0 OR p.state!='ready')") }
+    if ranked {
+        clauses.push(if packs { "packs_fts MATCH ?" } else { "assets_fts MATCH ?" })
+        args.push(txt(std.text.join(tokens," OR ")))
+    }
+    filters(r,packs,mut clauses,mut args)?
+    let direct = !packs && ranked && clauses.len()==1 && !order.starts_with("a.")
+    let from = if packs {
+        if ranked { "packs_fts JOIN packs p ON p.id=packs_fts.pack_id" } else { "packs p" }
+    } else if direct { "assets_fts" } else if ranked { "assets_fts JOIN assets a ON a.n=assets_fts.rowid" } else { "assets a" }
+    let wh = if clauses.is_empty() { "" } else { "WHERE ${std.text.join(clauses," AND ")}" }
+    let cols = if packs { if compact { COMPACT } else { "$PACK,p.id" } } else if direct { "assets_fts.rowid" } else { "a.n" }
+    let sql = "SELECT $cols FROM $from $wh ORDER BY $order LIMIT ? OFFSET ?"
+    let rows: Vec<str> = []
+    for and_first in [true,false] {
+        if and_first && (packs || tokens.len()<2) { continue }
+        if ranked { args[0] = txt(std.text.join(tokens,if and_first { " AND " } else { " OR " })) }
+        let stmt = db.query(sql,args)?
+        stmt.int(args.len().to_i32()+1,limit)
+        stmt.int(args.len().to_i32()+2,offset)
+        rows.clear()
+        let one = db.prepare("SELECT $ASSET,$FACTS FROM assets a JOIN packs p ON p.id=a.pack_id WHERE a.n=?")?
+        while stmt.step()? {
+            if packs {
+                let row = stmt.get_text(0)
+                if compact && !stmt.is_null(2) { append_field(mut row,"origin",std.json.encode(stmt.get_text(2))) }
+                notes_for(mut db,"p:${stmt.get_text(1)}",mut row,false,compact)?
+                rows.push(row)
+            } else {
+                one.int(1,stmt.get_int(0))
+                if one.step()? { rows.push(asset_json(one,compact)) }
+                one.done()
+            }
+        }
+        if rows.len()==limit.to_u64() { break }
+    }
+    let total = if packs || offset==0 { db.first("SELECT count(*) FROM $from $wh",args)? } else { "null" }
+    let key = if compact && packs { "packs" } else { "items" }
+    "{\"total\":$total,\"offset\":$offset,\"${key}\":${array(rows)}}"
+}
+
+const COMPACT: str = r#"json_object('id',p.id,'name',p.name,'assets',p.asset_count,
+ 'counts',json_object('model',p.models,'image',p.images,'audio',p.audio,'font',p.fonts,'video',p.videos),
+ 'license',coalesce(p.license_note,p.license),'bytes',p.bytes),p.id,p.origin_url"#

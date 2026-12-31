@@ -1,0 +1,110 @@
+namespace autoasset
+
+const STYLES: [str; 31] = ["regular","bold","italic","oblique","light","medium","thin","black","heavy","semibold","extrabold","extralight","ultralight","ultrabold","demibold","book","condensed","expanded","narrow","wide","bolditalic","lightitalic","mediumitalic","semibolditalic","blackitalic","thinitalic","extrabolditalic","extralightitalic","mono","outline","shadow"]
+
+fn style(s: str) -> bool { for t in STYLES { if t == s { return true } }; false }
+fn sep(b: u8) -> bool { b == ' ' || b == '-' || b == '_' || b == '.' }
+fn key(kind: classify.Kind, stem: str) -> str {
+    let s = ids.lower(stem)
+    if kind is .Image | .Audio | .Video {
+        let paren = s.ends_with(")")
+        let end = if paren { s.len()-1 } else { s.len() }
+        let i = end
+        while i>0 && classify.is_digit(s.byte(i-1)) { i -= 1 }
+        if i == end || i == 0 { return s }
+        if paren {
+            if s.byte(i-1) != '(' { return s }
+            i -= 1
+        }
+        while i>0 && (sep(s.byte(i-1)) || (!paren && s.byte(i-1) == '#')) { i -= 1 }
+        if i>0 { return s[..i].clone() }
+    }
+    if kind is .Font {
+        let parts = s.replace("_","-").replace(" ","-").split("-")
+        while parts.len()>1 && style(parts[parts.len()-1]) { let _ = try parts.pop() }
+        let font = std.text.join(parts,"-")
+        for t in STYLES {
+            if font.ends_with(t) && font.len()>t.len()+2 {
+                let n = font.len()-t.len()
+                while n > 0 && font.byte(n-1) == '-' { n -= 1 }
+                return font[..n].clone()
+            }
+        }
+        return font
+    }
+    s
+}
+
+fn group_name(base: str, dir: str) -> str {
+    let name = pretty(base)
+    let folder = classify.name_of(dir).to_owned()
+    if folder == "" { return name }
+    let n = base.len()
+    while n>0 && (sep(base.byte(n-1)) || classify.is_digit(base.byte(n-1))) { n -= 1 }
+    if ids.lower(base[..n]) is "model" | "mesh" | "scene" | "untitled" | "object" | "export" | "exported" | "asset" | "main" | "file" | "output" | "result" | "final" | "image" | "img" | "sprite" | "sound" | "audio" | "track" | "texture" | "tex" | "default" | "new" {
+        let i = 0u64
+        while i<folder.len() && (sep(folder.byte(i)) || classify.is_digit(folder.byte(i))) { i += 1 }
+        if i<folder.len() { return pretty(folder[i..]) }
+    } else {
+        let letters = 0u64
+        for c in name.chars() { if std.text.is_alphabetic(c) { letters += 1 } }
+        if letters<3 { return "${pretty(folder)} $name".trim() }
+    }
+    name
+}
+
+fn natural(s: str) -> str {
+    let out = ""
+    let i = 0u64
+    while i<s.len() {
+        let j = i
+        let number = classify.is_digit(s.byte(i))
+        while i<s.len() && classify.is_digit(s.byte(i)) == number { i += 1 }
+        let n = if number { std.num.parse_u64(s[j..i]) ?? std.u64.MAX } else { 0u64 }
+        std.text.push_u64_pad_start(mut out,n,20,std.text.Char(48))
+        if !number { out.push(s[j..i]) }
+        out.push("\0")
+    }
+    out
+}
+
+struct Item { file: u64, group: str, dir: str, stem: str, rank: u64, order: str }
+struct Group { name: str, members: Vec<u64> }
+
+fn groups(files: [Entry], indices: [u64]) -> Vec<Group> {
+    let items: Vec<Item> = []
+    for f in indices {
+        if !(files[f].role is .Asset) || files[f].hash.is_empty() { continue }
+        let kind = files[f].kind
+        let name = classify.name_of(files[f].rel).to_owned()
+        let stem = key(kind,classify.stem_of(name).to_owned())
+        let dirs: Vec<str> = []
+        for part in classify.parent_of(files[f].rel).to_owned().split("/") {
+            let n = part.len()
+            while n>0 && part.byte(n-1) == '!' { n -= 1 }
+            if part != "" && !classify.is_role_dir(part[..n]) { dirs.push(ids.lower(part)) }
+        }
+        let dir = std.text.join(dirs,"/")
+        let group = "${kind.at()}\0$dir\0$stem"
+        items.push(Item { file: f, group, dir, stem, rank: classify.format_rank(files[f].ext), order: natural(ids.lower(name)) })
+    }
+    items.sort_by { a,b =>
+        if a.group != b.group { a.group.cmp(b.group) }
+        else if a.rank != b.rank { a.rank.cmp(b.rank) }
+        else if a.order != b.order { a.order.cmp(b.order) }
+        else { std.bytes.cmp(files[a.file].hash,files[b.file].hash) }
+    }
+    let result: Vec<Group> = []
+    let i = 0u64
+    while i < items.len() {
+        let f = items[i].file
+        let members: Vec<u64> = [f]
+        let j = i+1
+        while j<items.len() && items[j].group == items[i].group { members.push(items[j].file); j += 1 }
+        let base = if members.len()>1 && !(files[f].kind is .Model) { items[i].stem.clone() }
+                   else { classify.stem_of(classify.name_of(files[f].rel).to_owned()).to_owned() }
+        result.push(Group { name: group_name(base,items[i].dir), members })
+        i = j
+    }
+    result
+}

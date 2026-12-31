@@ -1,2 +1,88 @@
 namespace autoasset
-pub fn main() {}
+
+struct Request {
+    cmd: str, args: Vec<str> = [], opt: Map<str,str> = Map.new(), exclude: Vec<str> = [], kinds: Vec<str> = [], formats: Vec<str> = []
+}
+fn Request.get(r: Request, k: str) -> str { r.opt.get(k) ?? "" }
+fn Request.arg(r: Request, i: u64) -> str { r.args.get(i) ?? "" }
+fn parse(args: Vec<str>) -> Request fails { Failed } {
+    let r = Request { cmd: "" }
+    let i = 0u64
+    while i<args.len() {
+        let a = args[i].clone()
+        i += 1
+        if a.starts_with("--") || a=="-j" {
+            let k = if a=="-j" { "threads" } else { a[2..].clone().replace("-","_") }
+            let v = "true"
+            if !(k is "json" | "text" | "no_thumbs" | "no_index" | "overwrite" | "all" | "ai" | "help" | "version") && !(k=="license" && r.cmd=="materialize") {
+                if i>=args.len() { fail bad("expected value for $a") }
+                v = args[i].clone()
+                i += 1
+            }
+            if k=="exclude" { r.exclude.push(v.clone()) }
+            if k=="kind" { r.kinds.push(v.clone()) }
+            if k=="format" { r.formats.push(v.clone()) }
+            r.opt.insert(k,v)
+        } else if r.cmd=="" { r.cmd = a } else { r.args.push(a) }
+    }
+    if r.cmd is "search" | "packs" {
+        r.opt.insert("q",std.text.join(r.args," "))
+        if !r.opt.contains("limit") { r.opt.insert("limit","30") }
+    }
+    r
+}
+fn array(items: Vec<str>) -> str { "[${std.text.join(items,",")}]" }
+fn dispatch(mut db: Db, home: str, r: Request) -> str needs { Digest,Sqlite,auto.formats.Reader,std.tasks.Tasks,std.sys.Clock,std.sys.Fs } fails { Failed } {
+    if r.cmd=="materialize" { return materialize(mut db,r)? }
+    if r.cmd=="overview" { return overview(mut db,false)? }
+    if r.cmd=="show" { return detail(mut db,r.arg(0))? }
+    if r.cmd is "annotate" | "notes" | "revert" { return notes(mut db,r)? }
+    if r.cmd is "search" | "packs" { return search(mut db,r,false)? }
+    if r.cmd=="add" {
+        let path = try {
+            let dir = std.sys.Fs.resolve(r.arg(0))?
+            if !(std.sys.Fs.stat(dir)?.kind is .Dir) { "" } else { dir }
+        } catch { _ => "" }
+        if path=="" { fail bad("no such folder: ${r.arg(0)}") }
+        db.run("INSERT INTO sources(path,exclude,added_at) VALUES(?,?,unixepoch()) ON CONFLICT(path) DO UPDATE SET exclude=excluded.exclude",[txt(path),txt(std.json.encode(r.exclude))])?
+        return db.first("SELECT json_object('source',id,'path',path,'exclude',json(exclude)) FROM sources WHERE path=?",[txt(path)])?
+    }
+    if r.cmd=="sources" { return array(db.list("SELECT json_object('id',id,'path',path,'exclude',json(exclude)) FROM sources ORDER BY id",[])?) }
+    if r.cmd=="scan" {
+        let scans: Vec<Report> = []
+        let sources = db.query("SELECT id,path,exclude FROM sources ORDER BY id",[])?
+        db.exec("BEGIN IMMEDIATE")?
+        errdefer { sources.done(); let _ = try db.exec("ROLLBACK") }
+        while sources.step()? {
+            let exclude: Vec<str> = std.json.decode(sources.get_text(2)) ?? []
+            scans.push(scan(mut db,sources.get_int(0),sources.get_text(1),exclude,r.workers())?)
+        }
+        if scans.is_empty() { fail bad("no library folders yet; add one with `autoasset add <folder>`") }
+        db.exec("COMMIT")?
+        return "{\"scans\":${std.json.encode(scans)}}"
+    }
+    fail bad("unknown command ${r.cmd}")
+}
+fn run() -> str needs { Digest,Sqlite,auto.formats.Reader,std.tasks.Tasks,std.sys.Clock,std.sys.Fs,std.sys.Env } fails { Failed } {
+    let r = parse(std.os.args())?
+    let home = r.opt.get("home") ?? (std.sys.Env.var("AUTOASSET_HOME") ?? "")
+    let db = catalog(home,false)?
+    defer { db.close() }
+    dispatch(mut db,home,r)?
+}
+pub fn main() -> u8 {
+    provide { std.sys.Host, Digest, auto.formats.Reader, std.tasks.PoolTasks, Sqlite } {
+        let result = try run()
+        if result is .Ok(out) {
+            let pretty = std.json.format_pretty(out) ?? out.clone()
+            let _ = try std.sys.Stdio.write_out("$pretty\n")
+            return 0
+        }
+        if result is .Err(e) {
+            let _ = try std.sys.Stdio.write_out("{\"error\":${std.json.encode(e.message)}}\n")
+        }
+        1
+    }
+}
+
+fn Request.workers(r: Request) -> u64 { std.num.clamp(std.num.parse_u64(r.get("threads")) ?? 8u64,1,8) }

@@ -1,0 +1,110 @@
+namespace autoasset
+
+fn title(s: str) -> str {
+    if s.is_empty() { return "" }
+    let n = std.text.decode_char(s,0).len
+    "${std.text.upper(s[..n])}${s[n..]}"
+}
+
+fn pretty(s: str) -> str {
+    let text = ""
+    let lower = false
+    for c in s.chars() {
+        if c == 95 || c == 45 || c == 46 { text.push(" ") }
+        else {
+            if lower && std.text.lower_char(c) != c { text.push(" ") }
+            std.text.push_char(mut text,c)
+        }
+        lower = std.text.upper_char(c) != c
+    }
+    title(std.text.join(std.text.split_whitespace(text)," "))
+}
+
+fn words(s: str) -> str {
+    let out = ""
+    for c in s.chars() {
+        if c is 47 | 33 | 40 | 41 | 91 | 93 | 44 | 43 { out.push(" ") }
+        else { std.text.push_char(mut out,c) }
+    }
+    ids.lower(pretty(out))
+}
+
+fn version(s: str) -> bool {
+    for i in 0..s.len() {
+        if !classify.is_digit(s.byte(i)) && s.byte(i) != '.' { return false }
+    }
+    true
+}
+
+fn score(name: str) -> i64 {
+    let l = std.text.ascii_lower_str(name)
+    let i = 0u64
+    while i < l.len() && l.byte(i) == 'v' { i += 1 }
+    let result = 0i64
+    if classify.is_role_dir(l) || l.starts_with("resource") || version(l[i..]) ||
+       l is "package" | "release" | "final" | "unitypackage" | "main" | "new folder" { result -= 10 }
+    if name.contains(" ") { result += 2 }
+    if name != std.text.lower(name) { result += 1 }
+    if !name.contains("_") { result += 1 }
+    result
+}
+
+fn slug_hash(t: str) -> bool {
+    if t.len() < 10 { return false }
+    let digit = false
+    let alpha = false
+    for i in 0..t.len() {
+        if !std.text.is_ascii_hexdigit(t.byte(i)) { return false }
+        if classify.is_digit(t.byte(i)) { digit = true } else { alpha = true }
+    }
+    digit && alpha
+}
+
+fn readable(name: str) -> str {
+    if name.contains(" ") || (!name.contains("-") && !name.contains("_")) { return name.clone() }
+    let parts = [p.clone() for p in name.replace("_","-").split("-") if p != ""]
+    if parts.len() > 1 && slug_hash(parts[parts.len()-1]) { let _ = try parts.pop() }
+    let skip = parts.len() > 2 && std.text.eq_ignore_ascii_case(parts[0],parts[1])
+    let keep = name != std.text.lower(name)
+    let out: Vec<str> = []
+    for i in 0..parts.len() {
+        if skip && i == 0 { continue }
+        let l = ids.lower(parts[i])
+        if l == "amp" { out.push("&") }
+        else if keep { out.push(parts[i].clone()) }
+        else if l is "ui" | "gui" | "rpg" | "mmo" | "mmorpg" | "sfx" | "fx" | "vfx" | "hd" | "2d" | "3d" | "fps" | "npc" | "pbr" | "ost" | "bgm" { out.push(std.text.upper(l)) }
+        else if (!out.is_empty() && l is "and" | "of" | "the" | "in" | "a" | "an" | "for" | "with" | "to" | "on") ||
+                (l.starts_with("v") && l.len()>1 && version(l[1..])) { out.push(l) }
+        else { out.push(title(l)) }
+    }
+    if out.is_empty() { name.clone() } else { std.text.join(out," ") }
+}
+
+fn hint(name: str) -> bool {
+    let l = std.text.ascii_lower_str(name)
+    if l.ends_with(".zip!") || classify.has_any(l,["pack","kit","bundle","collection","vol","assets"]) { return true }
+    let digits = 0u64
+    let start = 0u64
+    for i in 0..=l.len() {
+        if i < l.len() {
+            if classify.is_digit(l.byte(i)) { digits += 1; continue }
+            if std.text.is_ascii_alpha(l.byte(i)) { continue }
+        }
+        if i > start {
+            let w = l[start..i]
+            if (w.len() == 4 && (w.starts_with("19") || w.starts_with("20")) && classify.all_digits(w)) ||
+                (w.starts_with("v") && w.len() > 1 && classify.all_digits(w[1..])) { return true }
+        }
+        start = i+1
+    }
+    digits >= 4 && l.contains("[")
+}
+
+fn display(path: str, root: str) -> str {
+    if path == "" && root != "" { return root.clone() }
+    let name = classify.name_of(path).to_owned()
+    for suffix in ["!",".zip",".ZIP",".Zip"] {
+        if name.ends_with(suffix) { name = name[..name.len()-suffix.len()].clone() }
+    }
+    if name.is_empty() { "Library root" } else { name.clone() }
+}

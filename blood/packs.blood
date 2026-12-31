@@ -1,0 +1,162 @@
+namespace autoasset
+
+struct Dir {
+    path: str, parent: u64 = 0, children: Vec<u64> = [], files: Vec<u64> = [],
+    direct: u64 = 0, assets: u64 = 0, licenses: u64 = 0, license_here: bool = false,
+    marker: bool = false, preview: bool = false, docs: Vec<u64> = []
+}
+
+struct Pack {
+    id: str, root: str, name: str, loose: bool, files: Vec<u64>, docs: Vec<u64>
+}
+
+fn tree(files: [Entry]) -> Vec<Dir> {
+    let dirs: Vec<Dir> = [Dir { path: "" }]
+    let index = Map.new<str,u64>()
+    index.insert("",0)
+    for i in 0..files.len() {
+        let path = classify.parent_of(files[i].path).to_owned()
+        let missing: Vec<str> = []
+        while !index.contains(path) {
+            missing.push(path.clone())
+            path = classify.parent_of(path).to_owned()
+        }
+        let d = index.get(path) ?? 0
+        while !missing.is_empty() {
+            let part = missing.pop() ?? ""
+            let child = dirs.len()
+            index.insert(part.clone(),child)
+            dirs[d].children.push(child)
+            dirs.push(Dir { path: part, parent: d })
+            d = child
+        }
+        dirs[d].files.push(i)
+        let name = classify.name_of(files[i].path).to_owned()
+        if files[i].kind.is_asset() {
+            dirs[d].direct += 1
+            dirs[d].assets += 1
+            if files[i].kind is .Image && classify.preview_score(name)>0 {
+                dirs[d].preview = true
+                dirs[d].marker = true
+            }
+        } else if files[i].kind is .Doc && (classify.is_license(name) || classify.is_readme(name)) {
+            dirs[d].marker = true
+            dirs[d].docs.push(i)
+            if classify.is_license(name) && !dirs[d].license_here {
+                dirs[d].license_here = true
+                dirs[d].licenses += 1
+            }
+        }
+    }
+    let i = dirs.len()
+    while i > 1 {
+        i -= 1
+        let p = dirs[i].parent
+        let assets = dirs[i].assets
+        let licenses = dirs[i].licenses
+        if dirs[i].marker { dirs[p].marker = true }
+        dirs[p].assets += assets
+        dirs[p].licenses += licenses
+    }
+    dirs
+}
+
+fn is_pack(dirs: [Dir], d: u64, kids: [u64]) -> bool {
+    if kids.is_empty() { return true }
+    if d == 0 && !dirs[d].license_here && !dirs[d].preview { return false }
+    if dirs[d].license_here && dirs[d].licenses < 3 { return true }
+    let strong = 0u64
+    for k in kids {
+        let name = classify.name_of(dirs[k].path).to_owned()
+        if classify.is_role_dir(name) {
+            let bundles = 0u64
+            for c in dirs[k].children { if dirs[c].licenses>0 { bundles += 1 } }
+            if bundles < 8 { return true }
+        }
+        if name.ends_with(".zip!") || dirs[k].marker || (!dirs[k].path.contains("!/") && hint(name)) { strong += 1 }
+    }
+    if kids.len() == 1 && dirs[d].direct == 0 { return strong == 0 }
+    strong < 2 || (dirs[d].direct == 0 && strong*2 < kids.len())
+}
+
+fn role(e: Entry, rel: str, models: bool) -> classify.Role {
+    let name = classify.name_of(e.path).to_owned()
+    if e.kind is .Doc {
+        if classify.is_origin(name) { return .Origin }
+        if classify.is_license(name) { return .License }
+        return .Doc
+    }
+    if e.kind is .Image {
+        let dirs = classify.parent_of(rel).to_owned()
+        if !dirs.contains("/") && classify.preview_score(name)>0 { return .Preview }
+        let texture = false
+        for d in dirs.split("/") {
+            if std.text.ascii_lower_str(d) is "preview" | "previews" | "screenshots" | "screenshot" | "renders" | "promo" { return .Preview }
+            if classify.is_texture_dir(d) { texture = true }
+        }
+        if models && texture { return .Dependency }
+    }
+    if e.kind.is_asset() { .Asset } else { e.role }
+}
+
+fn discover(mut files: Vec<Entry>, root: str) -> Vec<Pack> {
+    let dirs = tree(files)
+    let packs: Vec<Pack> = []
+    let stack: Vec<u64> = [0]
+    let outer = Vec.filled(dirs.len(),"")
+    let inherited = Vec.filled(dirs.len(),Vec.new<u64>())
+    while !stack.is_empty() {
+        let d = stack.pop() ?? 0
+        let kids = [k for k in dirs[d].children if dirs[k].assets > 0]
+        let loose = !is_pack(dirs,d,kids)
+        if loose {
+            for k in kids {
+                stack.push(k)
+                if d != 0 && dirs[d].direct == 0 && kids.len() == 1 {
+                    let name = if outer[d] == "" { display(dirs[d].path,root) } else { outer[d].clone() }
+                    outer[k] = name
+                }
+                let docs = dirs[d].docs.clone()
+                for f in inherited[d] { docs.push(f) }
+                inherited[k] = docs
+            }
+            if dirs[d].direct == 0 { continue }
+        }
+        let base = d
+        while !loose && dirs[base].files.is_empty() && dirs[base].children.len() == 1 { base = dirs[base].children[0] }
+        let name = readable(display(dirs[d].path,root))
+        let inner = display(dirs[base].path,root)
+        if loose && d != 0 { name.push(" (loose files)") }
+        if !loose {
+            if outer[d] != "" && score(outer[d]) >= score(name) { name = outer[d].clone() }
+            if d != base && score(inner) > score(name) { name = inner.clone() }
+            name = readable(name)
+        }
+        let indices: Vec<u64> = []
+        let todo: Vec<u64> = [d]
+        let models = false
+        while !todo.is_empty() {
+            let next = todo.pop() ?? 0
+            if !loose { for k in dirs[next].children { todo.push(k) } }
+            for f in dirs[next].files {
+                indices.push(f)
+                if files[f].kind is .Model { models = true }
+            }
+        }
+        indices.sort()
+        let hash = ids.pack(inner)
+        let skip = if base == 0 { 0u64 } else { dirs[base].path.len()+1 }
+        for f in indices {
+            let rel = files[f].path[skip..].clone()
+            ids.pack_file(mut hash,rel,files[f].size)
+            let r = role(files[f],rel,models)
+            files[f].role = r
+            files[f].rel = rel
+        }
+        let id = ids.short(hash.finish())
+        for f in indices { files[f].pack = id.clone() }
+        packs.push(Pack { id, name, root: dirs[d].path.clone(), loose, files: indices, docs: inherited[d].clone() })
+    }
+    packs.sort_by { a,b => a.root.cmp(b.root) }
+    packs
+}

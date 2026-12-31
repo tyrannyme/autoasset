@@ -34,13 +34,13 @@ pub fn of_asset(main: [u8]) -> str {
 pub fn pack(name: str) -> std.hash.Blake3 {
     let h = std.hash.Blake3.new()
     h.update(b"autoasset/pack/v1\0")
-    h.update(std.text.lower(name))
+    h.update(lower(name))
     h
 }
 
 pub fn pack_file(mut h: std.hash.Blake3, path: str, size: u64) {
     h.update(b"\0")
-    h.update(std.text.lower(path))
+    h.update(lower(path))
     let n = std.bytes.Bytes.with_capacity(8)
     n.push_u64_le(size)
     h.update(n)
@@ -50,4 +50,31 @@ pub fn hex(hash: [u8]) -> str {
     let out = std.bytes.Bytes.with_capacity(hash.len() * 2)
     for b in hash { out.push_hex(b.to_u64(), 2, std.enc.Case.Lower) }
     std.text.from_utf8_lossy(out)
+}
+
+/// Unicode default lowercasing has two contextual/expanding cases
+/// that the one-codepoint Blood mapping cannot express.
+pub fn lower(s: str) -> str {
+    if !s.contains("Σ") && !s.contains("İ") { return std.text.lower(s) }
+    let out = ""
+    let before = false
+    let pos = 0u64
+    for c in s.chars() {
+        pos += std.text.decode_char(s,pos).len
+        if c == 304 { out.push("i̇") }
+        else if c == 931 && before {
+            let after = false
+            for next in s[pos..].chars() {
+                if ignored(next) { continue }
+                after = std.text.lower_char(next) != std.text.upper_char(next)
+                break
+            }
+            out.push(if after { "σ" } else { "ς" })
+        } else { std.text.push_char(mut out,std.text.lower_char(c)) }
+        if !ignored(c) { before = std.text.lower_char(c) != std.text.upper_char(c) }
+    }
+    out
+}
+fn ignored(c: std.text.Char) -> bool {
+    c == 39 || c == 46 || c == 58 || c == 8217 || std.text.mark_kind(c).is_some()
 }

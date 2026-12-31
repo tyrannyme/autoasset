@@ -1,0 +1,32 @@
+namespace auto.scene
+test "front selection, lift, release and miss" {
+    let o = Orbit.new()
+    let id = o.add(Sphere { x: 0.0,z: 0.0,color: auto.values.ACCENT },35.0)
+    let _ = o.add(Sphere { x: 0.0,z: -2.0,color: auto.values.GROUND },34.0)
+    let p = project(o,id,0.0)
+    press(mut o,0.0,p.x,p.y)
+    assert o.selected == id
+    press(mut o,0.0,p.x,p.y-auto.values.HANDLE)
+    lift(mut o,p.y-auto.values.HANDLE-10.0)
+    assert o.dragging && o.height[id]>45.0
+    o.dragging = false
+    press(mut o,0.0,0.0,0.0)
+    assert o.selected == NONE
+}
+test "thumbnail contains shaded pixels without a window" {
+    let o = Orbit.new()
+    let blank = thumbnail(o,0.0,128,72)
+    let _ = o.add(Sphere { x: 0.0,z: 0.0,radius: 30.0,color: auto.values.ACCENT },45.0)
+    let image = thumbnail(o,0.0,128,72)
+    assert blank.len()==128*72*4 && image != blank
+}
+test "pick a triangle outside its pivot and reject partial faces" {
+    let s = Orbit.new()
+    let xyz = [-45.0f32,0.0,0.0,45.0,0.0,0.0,0.0,70.0,0.0]
+    assert s.mesh(xyz[0..3],0.0,0.0,0.0,1.0,auto.values.ACCENT)==NONE
+    let id = s.mesh(xyz,0.0,10.0,0.0,1.0,auto.values.material(0))
+    let p = project(s,id,0.0)
+    press(mut s,0.0,p.x+16.0,p.y-20.0)
+    assert s.selected==id
+    assert thumbnail(s,0.0,160,90)!=thumbnail(Orbit.new(),0.0,160,90)
+}

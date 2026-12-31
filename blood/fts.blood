@@ -1,0 +1,52 @@
+namespace autoasset
+
+fn license_words(lic: str) -> str {
+    match lic {
+        "" => "",
+        "CC0-1.0" | "Public domain" => "cc0 public domain free license",
+        _ => "${ids.lower(lic).replace("-"," ")} license"
+    }
+}
+fn note_words(mut db: Db, target: str) -> (str,str) needs { Sqlite } fails { Failed } {
+    let q = db.query("SELECT field,value FROM notes WHERE id IN (SELECT max(id) FROM notes WHERE target=? AND reverted_at IS NULL GROUP BY field)",[txt(target)])?
+    let tags = ""
+    let description = ""
+    while q.step()? {
+        let v = q.get_text(1)
+        match q.get_text(0) {
+            "tags" => { let ts: Vec<str> = std.json.decode(v) ?? []; tags = std.text.join(ts," ") },
+            "description" => { description = v },
+            "license" => description.push(" $v"),
+            _ => {}
+        }
+    }
+    (tags,description)
+}
+fn asset_fts(mut db: Db, id: str, only: str) needs { Sqlite } fails { Failed } {
+    let q = db.query(r#"SELECT a.n,a.kind,a.formats,a.rel_path,a.pack_id,p.name,coalesce(p.license_note,p.license)
+          FROM assets a JOIN packs p ON p.id=a.pack_id WHERE a.id=?"#,[txt(id)])?
+    defer { q.done() }
+    if !q.step()? || (only!="" && q.get_text(4)!=only) { return }
+    let n = q.get_int(0)
+    let text = std.text.join([words(q.get_text(5)),words(q.get_text(3)),q.get_text(2).replace(","," "),q.get_text(1),license_words(q.get_text(6))]," ")
+    let notes = note_words(mut db,"a:$id")?
+    db.run("DELETE FROM assets_fts WHERE rowid=?",[Val.Int(n)])?
+    db.run("INSERT INTO assets_fts(rowid,name,words,tags,description) SELECT n,name,?2,?3,?4 FROM assets WHERE n=?1",[Val.Int(n),txt(text),txt(notes.0),txt(notes.1)])?
+}
+fn pack_fts(mut db: Db, id: str) needs { Sqlite } fails { Failed } {
+    let text: Vec<str> = []
+    for path in db.list("SELECT root FROM pack_roots WHERE pack_id=?",[txt(id)])? { text.push(words(path)) }
+    let q = db.query("SELECT DISTINCT name,kind FROM assets WHERE pack_id=? LIMIT 2000",[txt(id)])?
+    let seen = Set.new<str>()
+    while q.step()? {
+        for w in words(q.get_text(0)).split(" ") {
+            if w.len()>2 && !classify.all_digits(w) && seen.insert(w.clone()) { text.push(w.clone()) }
+        }
+        let kind = q.get_text(1)
+        if seen.insert(kind.clone()) { text.push(kind) }
+    }
+    text.push(license_words(db.first("SELECT license FROM packs WHERE id=?",[txt(id)])?))
+    let notes = note_words(mut db,"p:$id")?
+    db.run("DELETE FROM packs_fts WHERE pack_id=?",[txt(id)])?
+    db.run("INSERT INTO packs_fts SELECT id,name,?2,?3,?4 FROM packs WHERE id=?1",[txt(id),txt(std.text.join(text," ")),txt(notes.0),txt(notes.1)])?
+}

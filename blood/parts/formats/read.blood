@@ -1,0 +1,39 @@
+namespace auto.formats
+pub shareable extern service Reader {
+    fn open_scene(kind: i32, src: [u8], mtl: [u8]) -> u64 = "studio_open_scene"
+    fn release(key: u64) = "studio_release"
+    fn attach(key: u64, index: u64, src: [u8]) -> i32 = "studio_attach"
+    fn inspect(src: [u8], mut info: [u64]) -> i32 = "studio_inspect"
+    fn counts(key: u64, mut info: [u64]) -> i32 = "studio_counts"
+    fn expand(key: u64, mut xyz: [f32], mut ids: [u32]) -> i32 = "studio_expand"
+    fn resources(key: u64, field: i32) -> u64 = "studio_resources"
+    fn name(key: u64, field: i32, index: u64, mut dst: [u8]) -> u64 = "studio_name"
+    fn color(key: u64, index: u64, mut rgba: [f32]) -> i32 = "studio_color"
+    fn wave(kind: i32, src: [u8], mut info: [u64], mut pcm: [f32]) -> i32 = "studio_wave"
+    fn pcm(kind: i32, src: [u8], mut samples: [i16]) -> u64 = "studio_pcm"
+    fn positions(kind: i32, src: [u8], mut xyz: [f32]) -> u64 = "studio_positions"
+}
+@derive(Copy) pub enum Audio { Mp3, Vorbis, Flac, Wav }
+@derive(Copy) pub enum Mesh { Gltf, Obj, Fbx }
+/// Bounded mono 48 kHz preview. Returns the number of samples written, zero on failure.
+pub fn decode(codec: Audio, src: [u8], mut samples: [i16]) -> u64 needs { Reader } {
+    if src.is_empty() || samples.is_empty() { return 0 }
+    if codec is .Wav { return 0 }
+    if codec is .Flac {
+        let clip = try { flac.decode(src,samples.len()*2)? } catch { _ => {return 0} }
+        if clip.format.sample_rate!=48000 || clip.format.channels!=1 || clip.format.bits_per_sample!=16 { return 0 }
+        let count = clip.pcm_le.len()/2
+        if count>samples.len() { return 0 }
+        for i in 0..count {
+            let n = clip.pcm_le[2*i].to_i32()+256*clip.pcm_le[2*i+1].to_i32()
+            samples[i] = (if n>32767 { n-65536 } else { n }).to_i16()
+        }
+        return count
+    }
+    Reader.pcm(if codec is .Mp3 { 0 } else { 1 },src,mut samples)
+}
+/// First primitive, local-space XYZ triplets, no external resource loads.
+pub fn triangles(codec: Mesh, src: [u8], mut xyz: [f32]) -> u64 needs { Reader } {
+    if src.is_empty() || xyz.len()<9 { return 0 }
+    Reader.positions(match codec { .Gltf => 0, .Obj => 1, .Fbx => 2 },src,mut xyz)
+}

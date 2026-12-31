@@ -1,0 +1,106 @@
+namespace autoasset
+
+struct Member { offset: u64 = 0, compressed: u64 = 0, method: u64 = 0, crc: u64 = 0 }
+struct BadZip {}
+fn le(b: [u8], at: u64, n: u64) -> u64 {
+    let x = 0u64
+    for i in 0..n { x |= b[at+i].to_u64() << (8*i) }
+    x
+}
+
+/// Only the tail and directory are read while walking. Never extract to disk.
+fn zip_list(file: str, path: str, size: u64, time: i64, mut stats: Walk) -> Vec<Entry>
+needs { std.sys.Fs } fails { BadZip, std.sys.IoError } {
+    let fd = std.sys.Fs.open(file,.ReadNonBlockNoFollow)?
+    defer { let _ = try std.sys.Fs.close(fd) }
+    let n = std.num.min(size,65557)
+    if n < 22 { fail BadZip {} }
+    let tail = std.sys.Fs.read_exact_at(fd,size-n,n)?
+    let at = n-22
+    while le(tail,at,4) != 0x06054b50 || at+22+le(tail,at+20,2) != n {
+        if at == 0 { fail BadZip {} }
+        at -= 1
+    }
+    let len = le(tail,at+12,4)
+    let start = le(tail,at+16,4)
+    if start == 0xffffffff || len == 0xffffffff {
+        if size-n+at < 20 { fail BadZip {} }
+        let locator = std.sys.Fs.read_exact_at(fd,size-n+at-20,20)?
+        let z = le(locator,8,8)
+        if le(locator,0,4) != 0x07064b50 || z > size || size-z < 56 { fail BadZip {} }
+        let end = std.sys.Fs.read_exact_at(fd,z,56)?
+        if le(end,0,4) != 0x06064b50 { fail BadZip {} }
+        len = le(end,40,8)
+        start = le(end,48,8)
+    }
+    if len > 134217728 || start > size || len > size-start { fail BadZip {} }
+    let b = std.sys.Fs.read_exact_at(fd,start,len)?
+    let i = 0u64
+    let seen = Set.new<str>()
+    let out: Vec<Entry> = []
+    while i < len {
+        if i+46 > len || le(b,i,4) != 0x02014b50 { fail BadZip {} }
+        let from = i+46
+        let to = from+le(b,i+28,2)
+        let stop = to+le(b,i+30,2)
+        let next = stop+le(b,i+32,2)
+        if next > len { fail BadZip {} }
+        let raw = std.text.from_utf8_lossy(b[from..to]).replace("\\","/")
+        let fields = [le(b,i+24,4),le(b,i+20,4),le(b,i+42,4)]
+        let x = to
+        while x+4 <= stop {
+            let end = x+4+le(b,x+2,2)
+            if end > stop { fail BadZip {} }
+            if le(b,x,2) == 1 {
+                x += 4
+                for f in mut fields {
+                    if f == 0xffffffff {
+                        if x+8 > end { fail BadZip {} }
+                        f = le(b,x,8)
+                        x += 8
+                    }
+                }
+                break
+            }
+            x = end
+        }
+        let m = Member { offset: fields[2], compressed: fields[1], method: le(b,i+10,2), crc: le(b,i+16,4) }
+        i = next
+        if raw.ends_with("/") { continue }
+        let k = 0u64
+        while k < raw.len() && raw.byte(k) == '/' { k += 1 }
+        let inner = raw[k..]
+        if !seen.insert(inner.clone()) { continue }
+        let name = classify.name_of(inner).to_owned()
+        let hidden = classify.is_junk(name) || classify.kind_of(name) is .Engine
+        for d in classify.parent_of(inner).to_owned().split("/") {
+            if classify.is_skipped_dir(d) { hidden = true }
+        }
+        if hidden { stats.hidden_files += 1; continue }
+        let e = entry("$path!/$inner",fields[0],time)
+        e.zip = m
+        out.push(e)
+    }
+    out
+}
+
+fn contents(root: str,e: Entry) -> Vec<u8> needs { std.sys.Fs } fails { BadZip, std.sys.IoError } {
+    let path = e.path.split("!/")[0].clone()
+    let fd = std.sys.Fs.open(std.path.join(root,path),.ReadNonBlockNoFollow)?
+    defer { let _ = try std.sys.Fs.close(fd) }
+    if e.size > 268435456 { fail BadZip {} }
+    if path == e.path { return std.sys.Fs.read_exact_at(fd,0,e.size)? }
+    let z = e.zip
+    let size = std.sys.Fs.stat_fd(fd)?.len
+    if z.offset > size || size-z.offset < 30 || z.compressed > 268435456 { fail BadZip {} }
+    let head = std.sys.Fs.read_exact_at(fd,z.offset,30)?
+    if le(head,0,4) != 0x04034b50 || le(head,6,2) & 1 != 0 { fail BadZip {} }
+    let at = z.offset+30+le(head,26,2)+le(head,28,2)
+    if at > size || z.compressed > size-at { fail BadZip {} }
+    let data = std.sys.Fs.read_exact_at(fd,at,z.compressed)?
+    if z.method == 8 {
+        data = try { std.compress.deflate.inflate_raw(data,e.size)? } catch { _ => { fail BadZip {} } }
+    } else if z.method != 0 { fail BadZip {} }
+    if data.len() != e.size || std.hash.crc32(data).to_u64() != z.crc { fail BadZip {} }
+    data
+}

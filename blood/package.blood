@@ -2,13 +2,23 @@ Package {
     name: "autoasset"
     version: "0.2.0"
     entry: "autoasset.main"
+    caps: [.Fs,.Stdio,.Net,.Env,.Clock,.Scheduler]
+    deps: [Dep { name: "auto.formats", allow_ffi: true }, Dep { name: "auto.scene" }, Dep { name: "auto.values" }, Dep { name: "image", source: .Blood }]
     ffi: Ffi {
-        symbols: ["sqlite3_*", "aa_fbx_*", "memcpy", "malloc_trim"]
+        symbols: ["sqlite3_*", "aa_hash", "memcpy"]
         // SQLite 3.55.0 (sqlite.org) and ufbx 0.25.0 (github.com/ufbx/ufbx), the versions the Rust program has.
         common: Link {
-            c_sources: ["c/sqlite3.c", "c/ufbx.c", "c/fbx.c"]
+            c_sources: ["c/sqlite3.c",
+                "c/hash.c",
+                "c/blake3/blake3.c",
+                "c/blake3/blake3_dispatch.c",
+                "c/blake3/blake3_portable.c",
+                "c/blake3/blake3_sse2.c",
+                "c/blake3/blake3_sse41.c",
+                "c/blake3/blake3_avx2.c",
+                "c/blake3/blake3_avx512.c"]
             include_dirs: ["c"]
-            c_flags: ["-DSQLITE_ENABLE_FTS5", "-DSQLITE_THREADSAFE=2", "-DSQLITE_DQS=0", "-DSQLITE_OMIT_LOAD_EXTENSION", "-DSQLITE_DEFAULT_MEMSTATUS=0", "-DHAVE_USLEEP=1"]
+            c_flags: ["-DSQLITE_ENABLE_FTS5", "-DSQLITE_THREADSAFE=2", "-DSQLITE_DQS=0", "-DSQLITE_OMIT_LOAD_EXTENSION", "-DSQLITE_DEFAULT_MEMSTATUS=0", "-DHAVE_USLEEP=1", "-DBLAKE3_USE_NEON=0"]
         }
     }
 }

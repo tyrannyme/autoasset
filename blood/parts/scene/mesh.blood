@@ -1,0 +1,83 @@
+namespace auto.scene
+@derive(Copy) struct Span { start: u64,end: u64 }
+@derive(Copy) struct Face { a: Point, b: Point, c: Point, area: f32 }
+
+/// Flat local XYZ lists, one triangle for each nine numbers. Return a stable object ID.
+pub fn Orbit.mesh(mut o: Orbit, xyz: [f32], x: f32, y: f32, z: f32, scale: f32, color: u32) -> u64 {
+    if xyz.is_empty() || xyz.len()%9!=0 || !(scale>0.0) { return NONE }
+    for k in 0..xyz.len() {
+        let n = xyz[k]*scale
+        if !(n>= -100000.0 && n<=100000.0) { return NONE }
+    }
+    let begin = o.xyz.len()
+    for k in 0..xyz.len() { o.xyz.push(xyz[k]*scale) }
+    let id = o.add(Sphere { x,z,color },y)
+    o.spans[id] = Span { start: begin,end: o.xyz.len() }
+    id
+}
+fn vertex(o: Orbit, id: u64, n: u64, a: f32, shadow: bool) -> Point {
+    let y = o.height[id]+o.xyz[n+1]
+    let p = transform(o.objects[id].x+o.xyz[n],y,o.objects[id].z+o.xyz[n+2],a)
+    if shadow { Point { x:p.x+y*0.34,y:p.floor_y,z:0.0,floor_y:p.floor_y } }
+    else { p }
+}
+fn face(o: Orbit,id: u64,n: u64,a: f32,shadow: bool) -> Face {
+    let p = vertex(o,id,n,a,shadow)
+    let q = vertex(o,id,n+3,a,shadow)
+    let r = vertex(o,id,n+6,a,shadow)
+    Face { a:p,b:q,c:r,area: (q.x-p.x)*(r.y-p.y)-(r.x-p.x)*(q.y-p.y) }
+}
+fn at(t: Face,x: f32,y: f32) -> f32 {
+    let dx = x-t.a.x
+    let dy = y-t.a.y
+    let b = (dx*(t.c.y-t.a.y)-dy*(t.c.x-t.a.x))/t.area
+    let c = (dy*(t.b.x-t.a.x)-dx*(t.b.y-t.a.y))/t.area
+    if b<0.0 || c<0.0 || b+c>1.0 { return FAR }
+    t.a.z + b*(t.b.z-t.a.z) + c*(t.c.z-t.a.z)
+}
+fn mesh_depth(o: Orbit,id: u64,a: f32,x: f32,y: f32) -> f32 {
+    let r = o.spans[id]
+    let found = FAR
+    for i in (r.start/9)..(r.end/9) {
+        let t = face(o,id,i*9,a,false)
+        if std.f32.abs(t.area)>0.00001 { found=std.num.max(found,at(t,x,y)) }
+    }
+    found
+}
+fn triangle(t: Face, rgb: u32, shadow: bool, outline: bool, mut b: [u8], mut depth: [f32]) {
+    if std.f32.abs(t.area)<0.00001 { return }
+    let x0=std.num.max(0.0,std.num.min(t.a.x,std.num.min(t.b.x,t.c.x))).to_i32()
+    let x1=std.num.min(auto.values.W.to_f32(),std.num.max(t.a.x,std.num.max(t.b.x,t.c.x))+1.0).to_i32()
+    let y0=std.num.max(0.0,std.num.min(t.a.y,std.num.min(t.b.y,t.c.y))).to_i32()
+    let y1=std.num.min(auto.values.H.to_f32(),std.num.max(t.a.y,std.num.max(t.b.y,t.c.y))+1.0).to_i32()
+    let nx = (t.b.y-t.a.y)*(t.c.z-t.a.z)-(t.c.y-t.a.y)*(t.b.z-t.a.z)
+    let ny = (t.b.z-t.a.z)*(t.c.x-t.a.x)-(t.c.z-t.a.z)*(t.b.x-t.a.x)
+    let len = std.f32.sqrt(nx*nx+ny*ny+t.area*t.area)
+    let diffuse = std.f32.abs((-0.42*nx-0.65*ny+0.63*t.area)/len)
+    for iy in y0..y1 { for ix in x0..x1 {
+        let x = ix.to_f32()
+        let y = iy.to_f32()
+        let z = at(t,x,y)
+        if z==FAR { continue }
+        let j = iy.to_u64()*auto.values.W+ix.to_u64()
+        if shadow {
+            if depth[j]==FAR {
+                blend(mut b,j*4,auto.values.SHADOW,1.0,auto.values.SHADOW_OPACITY)
+                depth[j]=FAR+1.0
+            }
+        } else {
+            if outline {
+                let r = auto.values.OUTLINE.to_i32()
+                for dy in (0-r)..(r+1) { for dx in (0-r)..(r+1) {
+                    if ix+dx<0 || ix+dx>=auto.values.W.to_i32() || iy+dy<0 || iy+dy>=auto.values.H.to_i32() { continue }
+                    let k = (iy+dy).to_u64()*auto.values.W+(ix+dx).to_u64()
+                    if depth[k]<=FAR+1.0 { blend(mut b,k*4,auto.values.ACCENT,1.0,1.0) }
+                } }
+            }
+            if z>=depth[j] {
+                depth[j]=z
+                blend(mut b,j*4,rgb,0.38+0.78*diffuse,1.0)
+            }
+        }
+    } }
+}

@@ -1,0 +1,84 @@
+namespace autoasset
+
+struct Entry {
+    path: str, size: u64, mtime: i64, ext: str, kind: classify.Kind,
+    role: classify.Role = .Other, pack: str = "", rel: str = "",
+    hash: Vec<u8> = [], id: i64 = 0, zip: Member = Member {}
+}
+
+@derive(std.Json) struct Walk {
+    files_seen: u64 = 0, dirs_seen: u64 = 0, hidden_files: u64 = 0,
+    skipped_dirs: u64 = 0, symlinks: u64 = 0, unreadable: u64 = 0, bytes_seen: u64 = 0
+}
+@derive(std.Json) struct Report {
+    source: str, walk: Walk = Walk {}, zips_listed: u64 = 0, zips_reused: u64 = 0,
+    zip_errors: u64 = 0, entries: u64 = 0, new_files: u64 = 0, changed_files: u64 = 0,
+    deleted_files: u64 = 0, packs: u64 = 0, packs_indexed: u64 = 0, files_read: u64 = 0,
+    bytes_read: u64 = 0, read_errors: u64 = 0, assets_total: u64 = 0, stopped: bool = false,
+    seconds: Map<str,f64> = Map.new()
+}
+
+fn entry(path: str, size: u64, mtime: i64) -> Entry {
+    let ext = classify.ext_of(classify.name_of(path).to_owned())
+    let kind = classify.kind_of_ext(ext)
+    let archive = ext == "zip" && !path.contains("!/")
+    Entry { path: path.clone(), size, mtime, ext, kind, role: if archive { .Archive } else { .Other } }
+}
+
+fn walk(root: str, exclude: Vec<str>, mut report: Report) -> Vec<Entry> needs { std.sys.Fs } fails { Failed } {
+    let dirs: Vec<str> = [""]
+    let files: Vec<Entry> = []
+    while !dirs.is_empty() {
+        let dir = dirs.pop() ?? ""
+        let listing = try { std.sys.Fs.list(std.path.join(root,dir))? } catch {
+            _ => { fail Failed { code: 1, message: "cannot list $root/$dir" } }
+        }
+        for item in listing {
+            let name = item.name.clone()
+            let path = if dir == "" { name.clone() } else { "$dir/$name" }
+            if exclude.contains(path) { continue }
+            if item.kind is .Dir {
+                if !classify.is_skipped_dir(name) {
+                    dirs.push(path)
+                    report.walk.dirs_seen += 1
+                }
+                continue
+            }
+            if item.kind is .Symlink { report.walk.symlinks += 1; continue }
+            let stat = try { std.sys.Fs.lstat(std.path.join(root,path))? } catch {
+                _ => { report.walk.unreadable += 1; continue }
+            }
+            if !(stat.kind is .File) { report.walk.unreadable += 1; continue }
+            report.walk.files_seen += 1
+            report.walk.bytes_seen += stat.len
+            if classify.is_junk(name) || classify.kind_of(name) is .Engine {
+                report.walk.hidden_files += 1
+                continue
+            }
+            let e = entry(path,stat.len,stat.modified.ns)
+            files.push(e)
+        }
+    }
+    files.sort_by { a,b => a.path.cmp(b.path) }
+    report.entries = files.len()
+    files
+}
+
+
+fn archives(root: str, mut files: Vec<Entry>, mut report: Report, previous: Map<str,Known>)
+needs { std.sys.Fs } {
+    let disk = files.len()
+    for i in 0..disk {
+        if !(files[i].role is .Archive) { continue }
+        let path = files[i].path.clone()
+        let dir: Option<Vec<Entry>> = try zip_list(std.path.join(root,path),path,files[i].size,files[i].mtime,mut report.walk)
+        if dir is .Some(members) {
+            if previous.get_view(path) is .Some(old) && old.time==files[i].mtime && old.size==files[i].size {
+                report.zips_reused += 1
+            } else { report.zips_listed += 1 }
+            for member in members { files.push(member.clone()) }
+        } else { report.zip_errors += 1 }
+    }
+    if files.len()!=disk { files.sort_by { a,b => a.path.cmp(b.path) } }
+    report.entries=files.len()
+}

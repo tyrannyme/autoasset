@@ -1,0 +1,161 @@
+namespace auto.scene
+// Orthographic projection. Object indices are stable across orbit and picking.
+const FAR: f32 = -1000000.0
+pub const NONE: u64 = std.u64.MAX
+@derive(Copy) pub struct Point { x: f32, y: f32, z: f32, floor_y: f32 }
+pub struct Orbit {
+    xyz: Vec<f32>
+    spans: Vec<Span>
+    objects: Vec<Sphere>
+    height: Vec<f32>
+    selected: u64 = NONE
+    anchor: f32 = 0.0
+    start: f32 = 0.0
+    dragging: bool = false
+}
+@derive(Copy) pub struct Sphere {
+    x: f32, z: f32, radius: f32 = auto.values.R, color: u32
+}
+pub fn Orbit.new() -> Orbit { Orbit { objects: [], height: [], xyz: [], spans: [] } }
+pub fn Orbit.add(mut o: Orbit, sphere: Sphere, y: f32) -> u64 {
+    assert sphere.radius>0.0
+    let id = o.height.len()
+    o.objects.push(sphere)
+    o.height.push(y)
+    o.spans.push(Span { start:0,end:0 })
+    id
+}
+pub fn project(o: Orbit, i: u64, a: f32) -> Point {
+    transform(o.objects[i].x,o.height[i],o.objects[i].z,a)
+}
+fn transform(x: f32,h: f32,z: f32,a: f32) -> Point {
+    let c = std.f32.cos(a)
+    let s = std.f32.sin(a)
+    let d = s*x + c*z
+    let y = auto.values.H.to_f32()*0.5 + auto.values.HORIZON + d*0.46
+    Point { x: auto.values.W.to_f32()*0.5 + c*x - s*z, y: y - h*0.888, z: d*0.888 + h*0.46, floor_y: y }
+}
+pub fn press(mut o: Orbit, a: f32, x: f32, y: f32) {
+    if o.selected < o.objects.len() {
+        let p = project(o, o.selected, a)
+        if std.f32.abs(x-p.x) <= auto.values.R && std.f32.abs(y-p.y+auto.values.HANDLE) <= auto.values.R {
+            o.dragging = true
+            o.anchor = y
+            o.start = o.height[o.selected]
+            return
+        }
+    }
+    o.selected = NONE
+    let best: f32 = FAR
+    for i in 0..o.objects.len() {
+        if o.spans[i].end>0 {
+            let z = mesh_depth(o,i,a,x,y)
+            if z>best { o.selected=i; best=z }
+            continue
+        }
+        let p = project(o, i, a)
+        let dx = x-p.x
+        let dy = y-p.y
+        let q = o.objects[i].radius*o.objects[i].radius - dx*dx - dy*dy
+        if q >= 0.0 && p.z + std.f32.sqrt(q) > best {
+            o.selected = i
+            best = p.z + std.f32.sqrt(q)
+        }
+    }
+}
+pub fn lift(mut o: Orbit, y: f32) {
+    if o.dragging { o.height[o.selected] = std.num.clamp(o.start + (o.anchor-y)/0.888, o.objects[o.selected].radius, auto.values.MAX_LIFT) }
+}
+pub fn blend(mut b: [u8], j: u64, rgb: u32, light: f32, alpha: f32) {
+    for c in 0..3u64 {
+        let tint = ((rgb >> (16u32 - c.to_u32()*8u32)) & 255u32).to_f32()
+        b[j+c] = (b[j+c].to_f32()*(1.0-alpha) + std.num.min(255.0,tint*light)*alpha).to_u8()
+    }
+    b[j+3] = 255
+}
+pub fn orbit(o: Orbit, a: f32, mut b: [u8], mut depth: [f32]) {
+    assert b.len() == auto.values.W*auto.values.H*4 && depth.len() == auto.values.W*auto.values.H
+    for i in 0..auto.values.W*auto.values.H {
+        depth[i] = FAR
+        b[i*4] = (auto.values.GROUND >> 16u32).to_u8()
+        b[i*4+1] = ((auto.values.GROUND >> 8u32) & 255u32).to_u8()
+        b[i*4+2] = (auto.values.GROUND & 255u32).to_u8()
+        b[i*4+3] = 255
+    }
+    for pass in 0..2u64 { for i in 0..o.objects.len() {
+        let span = o.spans[i]
+        if span.end>0 {
+            for n in (span.start/9)..(span.end/9) {
+                triangle(face(o,i,n*9,a,pass==0),o.objects[i].color,pass==0,i==o.selected,mut b,mut depth)
+            }
+            continue
+        }
+        let p = project(o,i,a)
+        let shadow = pass == 0
+        let radius = o.objects[i].radius
+        let outline = !shadow && i == o.selected
+        let extent = if outline { radius+auto.values.OUTLINE } else { radius }
+        let x = if shadow { p.x+o.height[i]*0.34 } else { p.x }
+        let y = if shadow { p.floor_y } else { p.y }
+        let color = o.objects[i].color
+        for row in (y-extent-1.0).to_i32()..(y+extent+2.0).to_i32() {
+            if row < 0 || row >= auto.values.H.to_i32() { continue }
+            let dy = (row.to_f32()-y) * if shadow { 2.0 } else { 1.0 }
+            for col in (x-extent-1.0).to_i32()..(x+extent+2.0).to_i32() {
+                if col < 0 || col >= auto.values.W.to_i32() { continue }
+                let dx = col.to_f32()-x
+                let q = dx*dx+dy*dy
+                if q >= (extent+0.5)*(extent+0.5) { continue }
+                let j = row.to_u64()*auto.values.W+col.to_u64()
+                if shadow {
+                    blend(mut b,j*4,auto.values.SHADOW,0.0,auto.values.SHADOW_OPACITY*(1.0-q/((radius+0.5)*(radius+0.5))))
+                    continue
+                }
+                if outline && q >= radius*radius {
+                    if depth[j] <= p.z {
+                        depth[j] = p.z
+                        blend(mut b,j*4,auto.values.ACCENT,1.0,std.num.min(1.0,extent+0.5-std.f32.sqrt(q)))
+                    }
+                    continue
+                }
+                let z = std.f32.sqrt(std.num.max(0.0,radius*radius-q))
+                if depth[j] > p.z+z { continue }
+                depth[j] = p.z+z
+                let lambert = std.num.max(0.0,(-0.42*dx-0.65*dy+0.63*z)/radius)
+                blend(mut b,j*4,color,0.38+0.78*lambert,std.num.min(1.0,radius+0.5-std.f32.sqrt(q)))
+            }
+        }
+    } }
+    if o.selected < o.objects.len() {
+        let p = project(o,o.selected,a)
+        for k in 0..(auto.values.HANDLE+auto.values.R).to_i32() {
+            let y = p.y.to_i32()-k
+            if y < 0 || y >= auto.values.H.to_i32() { continue }
+            let r: i32 = if k > (auto.values.HANDLE-auto.values.R).to_i32() { auto.values.KNOB } else { auto.values.STEM }
+            for x in (p.x.to_i32()-r)..(p.x.to_i32()+r+1) {
+                if x >= 0 && x < auto.values.W.to_i32() { blend(mut b,(y.to_u64()*auto.values.W+x.to_u64())*4,auto.values.ACCENT,1.0,1.0) }
+            }
+        }
+    }
+}
+
+/// Render without a display or a UI host. Average four subpixels per output pixel.
+pub fn thumbnail(o: Orbit, a: f32, width: u64, height: u64) -> Vec<u8> {
+    assert width>0 && height>0 && width<=auto.values.W && height<=auto.values.H
+    let b = Vec.filled(auto.values.W*auto.values.H*4,255u8)
+    let depth = Vec.filled(auto.values.W*auto.values.H,0.0f32)
+    orbit(o,a,mut b,mut depth)
+    let pixels = Vec.filled(width*height*4,255u8)
+    for y in 0..height { for x in 0..width {
+        for c in 0..3u64 {
+            let sum: u64 = 0
+            for k in 0..4u64 {
+                let u = ((x*4+1+2*(k%2))*auto.values.W)/(4*width)
+                let v = ((y*4+1+2*(k/2))*auto.values.H)/(4*height)
+                sum += b[(v*auto.values.W+u)*4+c].to_u64()
+            }
+            pixels[(y*width+x)*4+c] = (sum/4).to_u8()
+        }
+    } }
+    move pixels
+}

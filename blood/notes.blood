@@ -1,0 +1,58 @@
+namespace autoasset
+
+fn tags(value: str) -> str {
+    let values: Vec<str> = std.json.decode(value) ?? value.split(",")
+    let out: Vec<str> = []
+    for raw in values {
+        let t = ids.lower(raw.trim())
+        if t!="" && !out.contains(t) { out.push(t) }
+    }
+    std.json.encode(out)
+}
+
+fn notes(mut db: Db, r: Request) -> str needs { Sqlite } fails { Failed } {
+    let id = r.arg(0)
+    if r.cmd=="notes" {
+        let target = target_for(mut db,id)?
+        return array(db.list(r#"SELECT json_object('note',id,'field',field,'value',value,'origin',origin,
+            'author',author,'created_at',created_at,'reverted_at',reverted_at)
+            FROM notes WHERE target=? ORDER BY id DESC LIMIT 50"#,[txt(target)])?)
+    }
+    db.exec("BEGIN IMMEDIATE")?
+    errdefer { let _ = try db.exec("ROLLBACK") }
+    let target = ""
+    let result = ""
+    if r.cmd=="revert" && !r.opt.contains("ai") {
+        let number = try { std.num.parse_i64(id)? } catch { _ => { fail bad("give a note number, or an id with --ai") } }
+        target = db.first("UPDATE notes SET reverted_at=unixepoch() WHERE id=? AND reverted_at IS NULL RETURNING target",[Val.Int(number)])?
+        if target=="" { fail bad("no active note $number") }
+        result = "{\"reverted_note\":$number,\"target\":${std.json.encode(target)}}"
+    } else {
+        target = target_for(mut db,id)?
+        if r.cmd=="revert" {
+            db.run("UPDATE notes SET reverted_at=unixepoch() WHERE target=?1 AND origin='ai' AND reverted_at IS NULL AND (?2 IS NULL OR field=?2)",[txt(target),optional(r.get("field"))])?
+            result = "{\"reverted\":${db.number("SELECT changes()")?}}"
+        } else {
+            let origin = r.opt.get("origin") ?? "user"
+            if !(origin is "ai" | "user") { fail bad("origin must be ai or user") }
+            let written: Vec<str> = []
+            for field in ["description","tags","license"] {
+                if !r.opt.contains(field) { continue }
+                let value = if field=="tags" { tags(r.get(field)) } else { r.get(field).trim() }
+                if value=="" { fail bad("empty value; use revert to remove a note") }
+                db.run("INSERT INTO notes(target,field,value,origin,author,created_at) VALUES(?,?,?,?,?,unixepoch())",
+                    [txt(target),txt(field),txt(value),txt(origin),optional(r.get("author"))])?
+                written.push("{\"field\":\"$field\",\"note\":${db.last_rowid()}}")
+            }
+            if written.is_empty() { fail bad("give --description, --tags or --license") }
+            result = "{\"id\":${std.json.encode(id)},\"written\":${array(written)}}"
+        }
+    }
+    let key = target[2..].clone()
+    if target.starts_with("p:") {
+        db.run("UPDATE packs SET license_note=(SELECT value FROM notes WHERE target=? AND field='license' AND reverted_at IS NULL ORDER BY id DESC LIMIT 1) WHERE id=?",[txt(target),txt(key)])?
+        pack_fts(mut db,key)?
+    } else { asset_fts(mut db,key,"")? }
+    db.exec("COMMIT")?
+    result
+}

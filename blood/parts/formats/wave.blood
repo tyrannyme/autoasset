@@ -1,0 +1,97 @@
+namespace auto.formats
+
+pub enum Error { Invalid, Limit, Missing }
+@derive(Copy) pub struct AudioInfo {
+    pub sample_rate: u32
+    pub channels: u32
+    pub frames: u64
+}
+
+// A catalog scan only needs RIFF chunk sizes. The full decoder validates PCM.
+priv fn wav_header(src: [u8]) -> AudioInfo fails { Error } {
+    if src.len()<44 || !std.bytes.starts_with(src,"RIFF") || !std.bytes.starts_with(src[8..],"WAVE") { fail .Invalid }
+    let declared=std.bytes.load_u32_le(src,4).to_u64()
+    let end=if declared==4294967295 { src.len() } else { declared+8 }
+    if end>src.len() { fail .Invalid }
+    let pos=12u64
+    let width=0u64
+    let length=std.u64.MAX
+    let channels=0u32
+    let rate=0u32
+    while pos+8<=end {
+        let body=pos+8
+        let size=std.bytes.load_u32_le(src,pos+4).to_u64()
+        if size==4294967295 && declared==4294967295 { size=end-body }
+        if size>end-body { fail .Invalid }
+        if std.bytes.starts_with(src[pos..],"fmt ") {
+            if size<16 || width!=0 { fail .Invalid }
+            let code=std.bytes.load_u16_le(src,body)
+            if code!=1 && code!=3 && code!=65534 { fail .Invalid }
+            channels=std.bytes.load_u16_le(src,body+2).to_u32()
+            rate=std.bytes.load_u32_le(src,body+4)
+            width=std.bytes.load_u16_le(src,body+12).to_u64()
+            let bits=std.bytes.load_u16_le(src,body+14).to_u64()
+            if channels==0 || rate==0 || width==0 || bits>32 || width*8!=channels.to_u64()*bits { fail .Invalid }
+        } else if std.bytes.starts_with(src[pos..],"data") {
+            if length!=std.u64.MAX { fail .Invalid }
+            length=size
+        }
+        pos=body+size+size%2
+    }
+    if width==0 || length==std.u64.MAX || length%width!=0 { fail .Invalid }
+    AudioInfo { sample_rate:rate,channels,frames:length/width }
+}
+
+pub fn probe(codec: Audio,src: [u8]) -> AudioInfo needs { Reader } fails { Error } {
+    if codec is .Wav { return wav_header(src)? }
+    if codec is .Flac {
+        let info = try { flac.probe(src)? } catch { _ => fail .Invalid }
+        return AudioInfo { sample_rate: info.format.sample_rate, channels: info.format.channels.to_u32(), frames: info.samples_per_channel }
+    }
+    let meta = Vec.filled(3,0u64)
+    let empty: Vec<f32> = []
+    if Reader.wave(if codec is .Mp3 {0} else {1},src,mut meta,mut empty)==0 { fail .Invalid }
+    AudioInfo { sample_rate: meta[0].to_u32(), channels: meta[1].to_u32(), frames: meta[2] }
+}
+
+/// One normalized mono sample per native frame. Refuse over-budget clips rather than trimming.
+pub fn waveform(codec: Audio,src: [u8],max_frames: u64) -> Vec<f32> needs { Reader } fails { Error } {
+    if max_frames==0 { fail .Limit }
+    let info = probe(codec,src)?
+    if info.frames>max_frames { fail .Limit }
+    if codec is .Wav {
+        let wav = try { audio.decode_wav_mono(src)? } catch { _ => fail .Invalid }
+        if wav.samples.len()>max_frames { fail .Limit }
+        return move wav.samples
+    }
+    if codec is .Flac {
+        let stream = try { flac.probe(src)? } catch { _ => fail .Invalid }
+        let step = try { stream.format.frame_bytes()? } catch { _ => fail .Invalid }
+        let limit = std.num.min(max_frames,std.u64.MAX/step)*step
+        let clip = try { flac.decode(src,limit)? } catch {
+            flac.Error.OutputTooLarge => fail .Limit
+            _ => fail .Invalid
+        }
+        let channels = info.channels.to_u64()
+        let bytes = step/channels
+        let scale = 1.0f64
+        for _ in 1..stream.format.bits_per_sample.to_u64() { scale *= 2.0 }
+        let mono = Vec.filled(clip.pcm_le.len()/step,0.0f32)
+        for i in 0..mono.len() {
+            let sum = 0.0f64
+            for c in 0..channels {
+                let a = i*step+c*bytes
+                let hi = clip.pcm_le[a+bytes-1].to_i32()
+                let value = (if hi>=128 {hi-256} else {hi}).to_f64()
+                for k in 1..bytes { value = value*256.0+clip.pcm_le[a+bytes-1-k].to_f64() }
+                sum += value
+            }
+            mono[i] = (sum/(scale*channels.to_f64())).to_f32()
+        }
+        return move mono
+    }
+    let meta = Vec.filled(3,0u64)
+    let mono = Vec.filled(info.frames,0.0f32)
+    if Reader.wave(if codec is .Mp3 {0} else {1},src,mut meta,mut mono)==0 { fail .Invalid }
+    move mono
+}

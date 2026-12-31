@@ -1,0 +1,492 @@
+// The Blood wrapper owns each context for the duration of one call. All paths
+// are returned to the caller as data. Neither loader is given a filesystem
+// path.
+#include "vendor/cgltf.h"
+#include "vendor/ufbx.h"
+#include <math.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct {
+  cgltf_data *g;
+  ufbx_scene *u;
+  size_t triangles, vertices;
+  int inspection;
+} preview;
+static int external(const char *s) { return s && *s && strncmp(s, "data:", 5); }
+void studio_release(uint64_t key) {
+  preview *p = (preview *)(uintptr_t)key;
+  if (p->g)
+    cgltf_free(p->g);
+  if (p->u)
+    ufbx_free_scene(p->u);
+  free(p);
+}
+static int attach(cgltf_buffer *b, const uint8_t *data, size_t n) {
+  if (b->data || !b->size || b->size > n || !data)
+    return 0;
+  b->data = malloc(b->size);
+  if (!b->data)
+    return 0;
+  memcpy(b->data, data, b->size);
+  b->data_free_method = cgltf_data_free_method_memory_free;
+  return 1;
+}
+uint64_t studio_open_scene(int kind, const uint8_t *data, size_t n,
+                           const uint8_t *mtl, size_t m) {
+  preview *p = calloc(1, sizeof(*p));
+  if (!p || !n) {
+    free(p);
+    return 0;
+  }
+  if (kind == 0) {
+    cgltf_options o = {0};
+    if (cgltf_parse(&o, data, n, &p->g) != cgltf_result_success)
+      goto error;
+    cgltf_data *d = p->g;
+    if (d->bin && d->buffers_count && !d->buffers[0].uri &&
+        !attach(d->buffers, d->bin, d->bin_size))
+      goto error;
+    d->bin = NULL;
+  } else {
+    ufbx_load_opts o = {0};
+    o.file_format = kind == 1 ? UFBX_FILE_FORMAT_OBJ : UFBX_FILE_FORMAT_FBX;
+    o.temp_allocator.memory_limit = 256u << 20;
+    o.result_allocator.memory_limit = 512u << 20;
+    if (kind == 1 && m) {
+      o.obj_mtl_data.data = mtl;
+      o.obj_mtl_data.size = m;
+    }
+    p->u = ufbx_load_memory(data, n, &o, NULL);
+    if (!p->u)
+      goto error;
+  }
+  return (uintptr_t)p;
+error:
+  studio_release((uintptr_t)p);
+  return 0;
+}
+int studio_attach(uint64_t key, size_t i, const uint8_t *data, size_t n) {
+  cgltf_data *d = ((preview *)(uintptr_t)key)->g;
+  return d && i < d->buffers_count && external(d->buffers[i].uri) &&
+         attach(&d->buffers[i], data, n);
+}
+static const char *texture_name(ufbx_string relative, ufbx_string file,
+                                ufbx_string absolute) {
+  return relative.length ? relative.data
+         : file.length   ? file.data
+                         : absolute.data;
+}
+static const char *scene_name(preview *p, int field, size_t i) {
+  if (p->g) {
+    cgltf_data *g = p->g;
+    if (field == 0)
+      return i < g->buffers_count ? g->buffers[i].uri : NULL;
+    if (field == 1)
+      return i < g->images_count ? g->images[i].uri : NULL;
+    if (i >= g->materials_count)
+      return NULL;
+    cgltf_material *m = g->materials + i;
+    if (field == 2)
+      return m->name;
+    cgltf_texture *t = m->pbr_metallic_roughness.base_color_texture.texture;
+    if (!t)
+      return NULL;
+    cgltf_image *image = t->image        ? t->image
+                         : t->webp_image ? t->webp_image
+                                         : t->basisu_image;
+    return image ? image->uri : NULL;
+  }
+  ufbx_scene *u = p->u;
+  if (field == 1 && i < u->texture_files.count) {
+    ufbx_texture_file *t = &u->texture_files.data[i];
+    return t->content.size ? NULL
+                           : texture_name(t->relative_filename, t->filename,
+                                          t->absolute_filename);
+  }
+  if (i >= u->materials.count)
+    return NULL;
+  ufbx_material *m = u->materials.data[i];
+  if (field == 2)
+    return m->name.data;
+  ufbx_texture *t = m->pbr.base_color.texture;
+  if (!t)
+    t = m->fbx.diffuse_color.texture;
+  return t && !t->content.size ? texture_name(t->relative_filename, t->filename,
+                                              t->absolute_filename)
+                               : NULL;
+}
+size_t studio_resources(uint64_t key, int field) {
+  preview *p = (preview *)(uintptr_t)key;
+  if (field == 0)
+    return p->g ? p->g->buffers_count : 0;
+  return p->g ? p->g->images_count : p->u->texture_files.count;
+}
+size_t studio_name(uint64_t key, int field, size_t i, uint8_t *dst,
+                   size_t cap) {
+  const char *name = scene_name((preview *)(uintptr_t)key, field, i);
+  if (!name || (field != 2 && !external(name)))
+    return 0;
+  size_t n = strlen(name);
+  if (n <= cap)
+    memcpy(dst, name, n);
+  return n;
+}
+int studio_color(uint64_t key, size_t i, float *out, size_t n) {
+  preview *p = (preview *)(uintptr_t)key;
+  if (n < 4)
+    return 0;
+  for (int k = 0; k < 4; k++)
+    out[k] = 1;
+  if (p->g && i < p->g->materials_count) {
+    cgltf_material *m = &p->g->materials[i];
+    if (m->has_pbr_metallic_roughness)
+      memcpy(out, m->pbr_metallic_roughness.base_color_factor,
+             4 * sizeof(float));
+    if (m->has_pbr_specular_glossiness)
+      memcpy(out, m->pbr_specular_glossiness.diffuse_factor, 4 * sizeof(float));
+    return 1;
+  }
+  if (p->u && i < p->u->materials.count) {
+    ufbx_material *m = p->u->materials.data[i];
+    ufbx_material_map *c = &m->pbr.base_color;
+    if (!c->has_value)
+      c = &m->fbx.diffuse_color;
+    if (c->has_value) {
+      out[0] = c->value_vec3.x;
+      out[1] = c->value_vec3.y;
+      out[2] = c->value_vec3.z;
+    }
+    if (m->pbr.opacity.has_value)
+      out[3] = m->pbr.opacity.value_real;
+    return 1;
+  }
+  return 0;
+}
+
+// Count first, then fill exact-size Blood vectors. Vertex totals count source
+// vertices per mesh instance, independent of the number of index references.
+static int count(preview *p, size_t triangles, size_t vertices,
+                 size_t instances) {
+  if (!instances || triangles > (SIZE_MAX - p->triangles) / instances ||
+      vertices > (SIZE_MAX - p->vertices) / instances)
+    return 0;
+  p->triangles += triangles * instances;
+  p->vertices += vertices * instances;
+  return 1;
+}
+static int instance_transform(cgltf_node *node, size_t idx, float *mat) {
+  // Reuse cgltf's parent chain for EXT_mesh_gpu_instancing's local TRS.
+  cgltf_node x = {0};
+  x.parent = node;
+  x.rotation[3] = 1;
+  x.scale[0] = x.scale[1] = x.scale[2] = 1;
+  cgltf_mesh_gpu_instancing gpu = node->mesh_gpu_instancing;
+  for (size_t i = 0; i < gpu.attributes_count; i++) {
+    cgltf_attribute attr = gpu.attributes[i];
+    if (!attr.name)
+      return 0;
+    float *dst = !strcmp(attr.name, "TRANSLATION") ? x.translation
+                 : !strcmp(attr.name, "ROTATION")  ? x.rotation
+                 : !strcmp(attr.name, "SCALE")     ? x.scale
+                                                   : NULL;
+    if (!dst)
+      continue;
+    size_t n = dst == x.rotation ? 4 : 3;
+    if (cgltf_num_components(attr.data->type) != n ||
+        !cgltf_accessor_read_float(attr.data, idx, dst, n))
+      return 0;
+  }
+  cgltf_node_transform_world(&x, mat);
+  return 1;
+}
+static int draw_mesh(preview *p, cgltf_node *node, float *xyz, uint32_t *ids,
+                     size_t *at) {
+  if (node->has_mesh_gpu_instancing &&
+      !node->mesh_gpu_instancing.attributes_count)
+    return 0;
+  size_t copies = node->has_mesh_gpu_instancing
+                      ? node->mesh_gpu_instancing.attributes[0].data->count
+                      : 1;
+  cgltf_mesh *mesh = node->mesh;
+  for (size_t q = 0; q < mesh->primitives_count; q++) {
+    cgltf_primitive *prim = &mesh->primitives[q];
+    const cgltf_accessor *a =
+        cgltf_find_accessor(prim, cgltf_attribute_type_position, 0);
+    cgltf_primitive_type mode = prim->type;
+    if (mode != cgltf_primitive_type_triangles &&
+        mode != cgltf_primitive_type_triangle_fan &&
+        mode != cgltf_primitive_type_triangle_strip)
+      continue;
+    if (!a || (!p->inspection && (a->type != cgltf_type_vec3 ||
+                                  prim->has_draco_mesh_compression)))
+      return 0;
+    size_t n = prim->indices ? prim->indices->count : a->count;
+    if (!p->inspection &&
+        (n < 3 || (mode == cgltf_primitive_type_triangles && n % 3)))
+      return 0;
+    size_t faces =
+        mode == cgltf_primitive_type_triangles ? n / 3 : (n >= 3 ? n - 2 : 0);
+    if (!xyz) {
+      if (!count(p, faces, a->count, copies))
+        return 0;
+      continue;
+    }
+    for (size_t j = 0; j < copies; j++) {
+      float w[16];
+      if (node->has_mesh_gpu_instancing) {
+        if (!instance_transform(node, j, w))
+          return 0;
+      } else
+        cgltf_node_transform_world(node, w);
+      for (size_t f = 0; f < faces; f++) {
+        ids[*at] = prim->material ? (uint32_t)(prim->material - p->g->materials)
+                                  : UINT32_MAX;
+        for (size_t k = 0; k < 3; k++) {
+          size_t t = 3 * f + k;
+          if (mode == cgltf_primitive_type_triangle_fan)
+            t = k ? f + k : 0;
+          if (mode == cgltf_primitive_type_triangle_strip)
+            t = f + ((f & 1) && k < 2 ? 1 - k : k);
+          size_t v =
+              prim->indices ? cgltf_accessor_read_index(prim->indices, t) : t;
+          float a3[3];
+          if (v >= a->count || !cgltf_accessor_read_float(a, v, a3, 3))
+            return 0;
+          for (size_t r = 0; r < 3; r++)
+            xyz[9 * (*at) + 3 * k + r] =
+                w[r] * a3[0] + w[4 + r] * a3[1] + w[8 + r] * a3[2] + w[12 + r];
+        }
+        ++*at;
+      }
+    }
+  }
+  return 1;
+}
+// Walk each declared root independently. Some exporters put descendants
+// in the root list as well, which creates an extra instance for each path.
+static int inspect_roots(preview *p, cgltf_scene *scene) {
+  struct frame {
+    cgltf_node *node;
+    size_t next;
+  } path[256];
+  size_t budget = 1000000, unused = 0;
+  for (size_t i = 0; i < scene->nodes_count; i++) {
+    path[0] = (struct frame){scene->nodes[i], 0};
+    size_t depth = 1;
+    while (depth) {
+      struct frame *at = &path[depth - 1];
+      cgltf_node *node = at->node;
+      if (!at->next) {
+        size_t instances = 1;
+        if (node->has_mesh_gpu_instancing) {
+          if (!node->mesh_gpu_instancing.attributes_count)
+            return 0;
+          instances = node->mesh_gpu_instancing.attributes[0].data->count;
+        }
+        if (!instances || instances > budget)
+          return 0;
+        budget -= instances;
+        if (node->mesh && !draw_mesh(p, node, NULL, NULL, &unused))
+          return 0;
+      }
+      if (at->next == node->children_count) {
+        depth--;
+        continue;
+      }
+      if (depth == 256)
+        return 0;
+      path[depth++] = (struct frame){node->children[at->next++], 0};
+    }
+  }
+  return 1;
+}
+static int draw_gltf(preview *p, float *xyz, uint32_t *ids) {
+  cgltf_data *d = p->g;
+  cgltf_scene *active = d->scene          ? d->scene
+                        : d->scenes_count ? d->scenes
+                                          : NULL;
+  if (p->inspection && active)
+    return inspect_roots(p, active);
+  size_t at = 0;
+  if (!d->nodes_count) {
+    for (size_t i = 0; i < d->meshes_count; i++) {
+      cgltf_node node = {0};
+      node.mesh = d->meshes + i;
+      node.scale[0] = node.scale[1] = node.scale[2] = node.rotation[3] = 1;
+      if (!draw_mesh(p, &node, xyz, ids, &at))
+        return 0;
+    }
+  }
+  unsigned char *roots = NULL;
+  if (active && d->nodes_count) {
+    roots = calloc(d->nodes_count, 1);
+    if (!roots)
+      return 0;
+    for (size_t i = 0; i < active->nodes_count; ++i)
+      roots[active->nodes[i] - d->nodes] = 1;
+  }
+  for (size_t i = 0; i < d->nodes_count; i++) {
+    cgltf_node *node = &d->nodes[i];
+    if (!node->mesh)
+      continue;
+    if (active) {
+      cgltf_node *root = node;
+      size_t remaining = d->nodes_count;
+      while (root->parent) {
+        if (!--remaining) {
+          free(roots);
+          return 0;
+        }
+        root = root->parent;
+      }
+      if (!roots[root - d->nodes])
+        continue;
+    }
+    if (!draw_mesh(p, node, xyz, ids, &at)) {
+      free(roots);
+      return 0;
+    }
+  }
+  free(roots);
+  return !xyz || at == p->triangles;
+}
+
+int studio_counts(uint64_t key, uint64_t *info, size_t fields) {
+  if (fields < 6)
+    return 0;
+  preview *p = (preview *)(uintptr_t)key;
+  p->triangles = p->vertices = 0;
+  if (p->g) {
+    cgltf_data *d = p->g;
+    if (!p->inspection) {
+      cgltf_options opt = {0};
+      for (size_t i = 0; i < d->buffers_count; i++) {
+        cgltf_buffer *b = d->buffers + i;
+        if (!b->data && !b->uri)
+          return 0;
+        if (!b->data && external(b->uri))
+          return -1;
+        if (!b->data && b->size > strlen(b->uri))
+          return 0;
+      }
+      if (cgltf_load_buffers(&opt, d, NULL) != cgltf_result_success ||
+          cgltf_validate(d) != cgltf_result_success)
+        return 0;
+      for (size_t i = 0; i < d->buffer_views_count; i++)
+        if (d->buffer_views[i].has_meshopt_compression)
+          return 0;
+    }
+    if (!draw_gltf(p, NULL, NULL))
+      return 0;
+    info[2] = d->meshes_count;
+    info[3] = d->materials_count;
+    info[4] = d->animations_count;
+    info[5] = 0;
+    if (d->skins_count) {
+      unsigned char *seen = calloc(d->nodes_count, 1);
+      if (!seen)
+        return 0;
+      for (size_t i = 0; i < d->skins_count; i++) {
+        cgltf_skin *s = d->skins + i;
+        for (size_t j = 0; j < s->joints_count; j++) {
+          size_t index = s->joints[j] - d->nodes;
+          if (!seen[index]) {
+            info[5]++;
+            seen[index] = 1;
+          }
+        }
+      }
+      free(seen);
+    }
+  } else {
+    ufbx_scene *s = p->u;
+    for (size_t i = 0; i < s->nodes.count; i++) {
+      ufbx_mesh *m = s->nodes.data[i]->mesh;
+      if (m && !count(p, m->num_triangles, m->num_vertices, 1))
+        return 0;
+    }
+    info[2] = s->meshes.count;
+    info[3] = s->materials.count;
+    info[4] = s->anim_stacks.count;
+    info[5] = s->bones.count;
+  }
+  info[0] = p->triangles;
+  info[1] = p->vertices;
+  for (size_t i = 2; i < 6; i++)
+    if (info[i] > UINT32_MAX)
+      return 0;
+  return 1;
+}
+
+// Private, stack-scoped parse. No buffer loads, accessor reads or reusable
+// handle. Geometry expansion always goes through the validated path above.
+int studio_inspect(const uint8_t *src, size_t n, uint64_t *info,
+                   size_t fields) {
+  cgltf_options opt = {0};
+  opt.inspect_overlapping_roots = 1;
+  preview p = {.inspection = 1};
+  if (!n || cgltf_parse(&opt, src, n, &p.g) != cgltf_result_success)
+    return 0;
+  int result = studio_counts((uintptr_t)&p, info, fields);
+  cgltf_free(p.g);
+  return result;
+}
+
+static int draw_ufbx(preview *p, float *xyz, uint32_t *ids) {
+  ufbx_scene *s = p->u;
+  size_t at = 0;
+  for (size_t i = 0; i < s->nodes.count; i++) {
+    ufbx_node *node = s->nodes.data[i];
+    ufbx_mesh *m = node->mesh;
+    if (!m || !m->num_triangles)
+      continue;
+    size_t size = m->max_face_triangles * 3;
+    uint32_t *indices = malloc(size * sizeof(*indices));
+    if (!indices)
+      return 0;
+    for (size_t j = 0; j < m->faces.count; j++) {
+      ufbx_face face = m->faces.data[j];
+      if (face.num_indices < 3)
+        continue;
+      size_t n = ufbx_triangulate_face(indices, size, m, face);
+      if (n > p->triangles - at || n > size / 3) {
+        free(indices);
+        return 0;
+      }
+      uint32_t slot = j < m->face_material.count ? m->face_material.data[j] : 0;
+      ufbx_material *mat = slot < node->materials.count
+                               ? node->materials.data[slot]
+                           : slot < m->materials.count ? m->materials.data[slot]
+                                                       : NULL;
+      for (size_t k = 0; k < n; k++) {
+        ids[at] = mat ? mat->typed_id : UINT32_MAX;
+        for (size_t v = 0; v < 3; v++) {
+          ufbx_vec3 pos =
+              ufbx_get_vertex_vec3(&m->vertex_position, indices[3 * k + v]);
+          pos = ufbx_transform_position(&node->geometry_to_world, pos);
+          xyz[9 * at + 3 * v] = pos.x;
+          xyz[9 * at + 3 * v + 1] = pos.y;
+          xyz[9 * at + 3 * v + 2] = pos.z;
+        }
+        at++;
+      }
+    }
+    free(indices);
+  }
+  return at == p->triangles;
+}
+
+int studio_expand(uint64_t key, float *xyz, size_t floats, uint32_t *ids,
+                  size_t n) {
+  preview *p = (preview *)(uintptr_t)key;
+  if (n != p->triangles || floats / 9 != n || !n)
+    return 0;
+  if (!(p->g ? draw_gltf(p, xyz, ids) : draw_ufbx(p, xyz, ids)))
+    return 0;
+  for (size_t i = 0; i < floats; i++)
+    if (!isfinite(xyz[i]))
+      return 0;
+  return 1;
+}

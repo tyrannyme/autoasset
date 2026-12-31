@@ -1,0 +1,98 @@
+namespace autoasset
+
+/// Resolve existing links before comparing complete path components. Repeat
+/// for each output since a destination may already contain linked folders.
+fn output_path(mut db: Db, path: str) -> str needs { Sqlite,std.sys.Fs } fails { Failed } {
+    let absolute = try { std.sys.Fs.resolve(path)? } catch { _ => { fail bad("cannot resolve output path") } }
+    let dest = ids.lower(absolute.replace("\\","/"))
+    for root in db.list("SELECT path FROM sources",[])? {
+        let source = ids.lower(root.replace("\\","/"))
+        if dest==source || dest.starts_with("$source/") || source=="/" {
+            fail bad("refusing to write inside a library folder ($root)")
+        }
+    }
+    absolute
+}
+@derive(std.Json) struct Copied { from: str, to: str, dependency: bool }
+@derive(std.Json) struct Materialized {
+    asset: str, name: str, pack: str, license: Option<str>, copied: Vec<Copied> = [],
+    skipped_existing: Vec<str> = [], missing_references: Vec<str> = [], bytes: u64 = 0
+}
+
+fn materialize(mut db: Db,r: Request) -> str needs { Sqlite,std.sys.Fs } fails { Failed } {
+    let id = r.arg(0)
+    let q = db.query(r#"SELECT a.name,p.id,p.name,coalesce(p.license_note,p.license),p.license_file,
+        (SELECT ext FROM files WHERE hash=a.primary_hash LIMIT 1)
+        FROM assets a JOIN packs p ON p.id=a.pack_id WHERE a.id=?"#,[txt(id)])?
+    if !q.step()? { fail bad("no asset with id $id") }
+    let report = Materialized { asset: id.clone(), name: q.get_text(0), pack: q.get_text(2), license: q.maybe_text(3) }
+    let pack = q.get_text(1)
+    let lic = q.get_text(4)
+    let formats = [ids.lower(ext) for ext in r.formats]
+    if formats.is_empty() { formats.push(q.get_text(5)) }
+    q.done()
+    if r.arg(1)=="" { fail bad("dest is required") }
+    let dest = output_path(mut db,r.arg(1))?
+    let files = db.query(r#"SELECT f.source_id,s.path,f.path,f.ext FROM asset_files af JOIN files f ON f.id=af.file_id
+         JOIN sources s ON s.id=f.source_id WHERE af.asset_id=? AND f.pack_id=? ORDER BY f.path"#,[txt(id),txt(pack)])?
+    let src = 0i64
+    let root = ""
+    let copy: Vec<str> = []
+    let have: Vec<str> = []
+    while files.step()? {
+        if src==0 { src=files.get_int(0); root=files.get_text(1) }
+        if files.get_int(0)!=src { continue }
+        let ext = files.get_text(3)
+        if !have.contains(ext) { have.push(ext.clone()) }
+        if r.get("all")=="true" || formats.contains(ext) { copy.push(files.get_text(2)) }
+    }
+    if src==0 { fail bad("asset has no readable files") }
+    if copy.is_empty() {
+        have.sort()
+        fail bad("asset has no ${std.text.join(formats,"/")} file; it has: ${std.text.join(have,", ")}")
+    }
+    let paths = db.list("SELECT path FROM files WHERE source_id=? AND pack_id=?",[Val.Int(src),txt(pack)])?
+    let own = copy.len()
+    let stack = copy.clone()
+    while !stack.is_empty() {
+        let from = stack.pop() ?? ""
+        let refs = db.list(r#"SELECT j.value FROM files f JOIN blobs b ON f.hash=b.hash,
+            json_each(json_array(json_extract(b.info,'$.textures'),json_extract(b.info,'$.external_files'))) a,
+            json_each(a.value) j WHERE f.source_id=? AND f.path=?"#,[Val.Int(src),txt(from)])?
+        for ref in refs {
+            if ref.starts_with("data:") { continue }
+            let p = resolve(paths,from,ref)
+            if p=="" { report.missing_references.push(ref.clone()) }
+            else if !copy.contains(p) { copy.push(p.clone()); stack.push(p) }
+        }
+    }
+    if r.get("license")=="true" && paths.contains(lic) && !copy.contains(lic) { copy.push(lic) }
+    let base = classify.parent_of(copy[0]).to_owned()
+    for p in copy {
+        if !safe_relative(p) { fail bad("unsafe member path") }
+        while base!="" && !p.starts_with("$base/") { base=classify.parent_of(base).to_owned() }
+    }
+    let start = if base=="" { 0u64 } else { base.len()+1 }
+    for i in 0..copy.len() {
+        let rel = copy[i][start..].clone().replace("!/","/")
+        if !safe_relative(rel) { fail bad("unsafe output path") }
+        let out = output_path(mut db,std.path.join(dest,rel))?
+        if (std.sys.Fs.exists(out) ?? true) && r.get("overwrite")!="true" {
+            report.skipped_existing.push(out)
+            continue
+        }
+        let data = load(root,copy[i])?
+        try {
+            std.sys.Fs.make_dir_all(std.path.parent(out) ?? dest.clone())?
+            if r.get("overwrite")=="true" { std.sys.Fs.write(out,data)? }
+            else {
+                let fd = std.sys.Fs.open(out,.CreateNew)?
+                defer { let _ = try std.sys.Fs.close(fd) }
+                std.sys.Fs.write_all(fd,data)?
+            }
+        } catch { _ => { fail bad("cannot write $out") } }
+        report.bytes += data.len()
+        report.copied.push(Copied { from: "$root/${copy[i]}", to: out, dependency: i>=own })
+    }
+    std.json.encode(report)
+}

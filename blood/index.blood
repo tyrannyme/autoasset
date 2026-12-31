@@ -1,0 +1,243 @@
+namespace autoasset
+
+struct Known { size: u64, time: i64, id: i64, hash: Vec<u8>, pack: str, role: str }
+fn can_thumb(ext: str) -> bool {
+    ext is "png" | "jpg" | "jpeg" | "gif" | "bmp" | "tga" | "webp" | "tif" | "tiff" | "qoi" | "ico" | "hdr" | "exr" |
+           "glb" | "gltf" | "fbx" | "obj" | "wav" | "ogg" | "mp3" | "flac"
+}
+shareable extern service Digest {
+    fn hash(bytes: [u8], @ptr mut out: [u8]) = "aa_hash"
+}
+struct Facts {
+    hash: Vec<u8> = [], values: Vec<Val> = Vec.filled(12,Val.Null),
+    read_ns: u64 = 0, hash_ns: u64 = 0, inspect_ns: u64 = 0
+}
+
+fn metadata(mut db: Db, e: Entry, facts: Facts) needs { Sqlite } fails { Failed } {
+    let q = db.prepare("INSERT OR IGNORE INTO blobs(hash,size,kind,ext,thumb,width,height,duration,sample_rate,channels,triangles,vertices,materials,meshes,animations,bones,info) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")?
+    q.blob(1,e.hash)
+    q.int(2,e.size.to_i64())
+    q.text(3,e.kind.name())
+    q.text(4,e.ext)
+    q.int(5,if can_thumb(e.ext) { 0 } else { 3 })
+    for i in 0..facts.values.len() { q.val(6+i.to_i32(),facts.values[i]) }
+    q.run()?
+}
+
+fn read_file(root: str,e: Entry,paths: Vec<str>) -> Facts needs { Digest,auto.formats.Reader,std.sys.Fs,std.sys.Clock } {
+    let facts = Facts {}
+    let start = std.sys.Clock.now()
+    let hash = std.hash.Blake3.new()
+    let bytes: Vec<u8> = []
+    let read = try {
+        if e.size > 268435456 && !e.path.contains("!/") {
+            let fd = std.sys.Fs.open(std.path.join(root,e.path),.ReadNonBlockNoFollow)?
+            defer { let _ = try std.sys.Fs.close(fd) }
+            let pos = 0u64
+            while pos < e.size {
+                let n = std.num.min(e.size-pos,1048576)
+                hash.update(std.sys.Fs.read_exact_at(fd,pos,n)?)
+                pos += n
+            }
+        } else {
+            bytes = contents(root,e)?
+            let before = std.sys.Clock.now()
+            facts.hash = Vec.filled(32,0u8)
+            Digest.hash(bytes,mut facts.hash.slice_mut(0,32))
+            facts.hash_ns = std.sys.Clock.now()-before
+        }
+        true
+    } catch { _ => false }
+    if !read { return facts }
+    if facts.hash.is_empty() { facts.hash = hash.finish().to_vec() }
+    let parsed = std.sys.Clock.now()
+    facts.read_ns = parsed-start-facts.hash_ns
+    if e.kind is .Image && e.ext!="svg" {
+        if image.probe(bytes,image.Caps {}) is .Some(h) {
+            facts.values[0] = Val.Int(h.w.to_i64())
+            facts.values[1] = Val.Int(h.h.to_i64())
+        }
+    } else {
+        let _ = try inspect(mut facts.values,bytes,root,e,paths)
+    }
+    facts.inspect_ns = std.sys.Clock.now()-parsed
+    facts
+}
+
+fn scan(mut db: Db, src: i64, root: str, exclude: Vec<str>, workers: u64) -> Report
+needs { Digest,Sqlite, auto.formats.Reader,std.sys.Fs,std.sys.Clock,std.tasks.Tasks } fails { Failed } {
+    let start = std.sys.Clock.now()
+    let rep = Report { source: root.clone() }
+    let files = walk(root,exclude,mut rep)?
+    let walked = std.sys.Clock.now()
+    let source = [Val.Int(src)]
+    // The sorted disk list and (source_id,path) index walk in lockstep.
+    // A clean rescan needs neither hashes nor any archive contents.
+    let disk = db.query("SELECT path,size,mtime FROM files WHERE source_id=? ORDER BY path",source)?
+    let i = 0u64
+    let members = 0u64
+    let reused = 0u64
+    let same = !files.is_empty()
+    while disk.step()? {
+        let path = disk.get_text(0)
+        if path.contains("!/") { members+=1; continue }
+        if i>=files.len() || files[i].path!=path || files[i].size.to_i64()!=disk.get_int(1) || files[i].mtime!=disk.get_int(2) {
+            same=false
+            disk.done()
+            break
+        }
+        if files[i].role is .Archive { reused+=1 }
+        i+=1
+    }
+    same = same && i==files.len()
+    if same && db.first("SELECT value FROM meta WHERE key=?",[txt("grouping_version/$src")])?=="2" &&
+        db.number("SELECT count(*) FROM packs WHERE state!='ready'")?==0 {
+        rep.zips_reused=reused
+        rep.entries+=members
+        db.run("UPDATE sources SET scanned_at=unixepoch() WHERE id=?",source)?
+        rep.packs = db.number("SELECT count(*) FROM pack_roots WHERE source_id=$src")?.to_u64()
+        rep.assets_total = db.number("SELECT count(*) FROM assets")?.to_u64()
+        rep.seconds.insert("walk",(walked-start).to_f64()/1e9)
+        rep.seconds.insert("diff",(std.sys.Clock.now()-walked).to_f64()/1e9)
+        return rep
+    }
+    let previous = Map.new<str,Known>()
+    let q = db.query("SELECT path,size,mtime,id,hash,pack_id,role FROM files WHERE source_id=?",source)?
+    while q.step()? {
+        previous.insert(q.get_text(0),Known { size: q.get_int(1).to_u64(), time: q.get_int(2), id: q.get_int(3),
+            hash: q.get_blob(4), pack: q.get_text(5), role: q.get_text(6) })
+    }
+    archives(root,mut files,mut rep,previous)
+    let dirty = Set.new<str>()
+    let packs = discover(mut files,classify.name_of(root.replace("\\","/")).to_owned())
+    rep.packs = packs.len()
+    let lookup = Map.new<str,u64>()
+    let paths: Vec<Vec<str>> = [[]]
+    for p in packs {
+        let i = lookup.get(p.id) ?? paths.len()
+        if i==paths.len() { lookup.insert(p.id.clone(),i); paths.push([]) }
+        for f in p.files { paths[i].push(files[f].path.clone()) }
+    }
+    let save = db.prepare(r#"INSERT INTO files(source_id,path,size,mtime,kind,ext,role,pack_id,hash,error)
+        VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(source_id,path) DO UPDATE SET
+        size=excluded.size,mtime=excluded.mtime,role=excluded.role,pack_id=excluded.pack_id,
+        hash=excluded.hash,error=excluded.error RETURNING id"#)?
+    let changes: Vec<u64> = []
+    let pos = 0u64
+    for e in mut files {
+        pos += 1
+        if previous.remove(e.path) is .Some(old) {
+            e.id = old.id
+            if old.time == e.mtime && old.size == e.size {
+                e.hash = old.hash.clone()
+                if old.pack == e.pack && old.role == e.role.name() && (!e.hash.is_empty() || !e.role.is_read()) { continue }
+            } else { rep.changed_files += 1 }
+            dirty.insert(old.pack.clone())
+        } else { rep.new_files += 1 }
+        dirty.insert(e.pack.clone())
+        changes.push(pos-1)
+    }
+    // Workers only read. The caller receives the results in input order and
+    // owns every SQLite operation, including assignment of file and asset IDs.
+    let prepared = std.sys.Clock.now()
+    let jobs = [i for i in changes if files[i].role.is_read() && files[i].hash.is_empty()]
+    let results = std.tasks.for_n_bounded(jobs.len(),std.num.max(1u64,workers)) { i =>
+        let f = jobs[i]
+        let pack = lookup.get(files[f].pack) ?? 0
+        read_file(root,files[f],paths[pack])
+    }
+    let indexed = std.sys.Clock.now()
+    let reads = 0u64
+    let hashes = 0u64
+    let parses = 0u64
+    for i in 0..jobs.len() {
+        let f = jobs[i]
+        rep.bytes_read += files[f].size
+        if results[i].hash.is_empty() { rep.read_errors += 1; continue }
+        rep.files_read += 1
+        reads += results[i].read_ns
+        hashes += results[i].hash_ns
+        parses += results[i].inspect_ns
+        files[f].hash = results[i].hash.clone()
+        metadata(mut db,files[f],results[i])?
+    }
+    for f in changes {
+        save_file(save,src,mut files[f])?
+    }
+    rep.deleted_files = previous.len()
+    for stale in previous.values_view() {
+        dirty.insert(stale.pack.clone())
+        db.run("DELETE FROM asset_files WHERE file_id=?",[Val.Int(stale.id)])?
+        db.run("DELETE FROM files WHERE id=?",[Val.Int(stale.id)])?
+    }
+    let now = db.number("SELECT unixepoch()")?
+    if dirty.len()>0 || files.is_empty() || db.number("SELECT count(*) FROM packs WHERE state!='ready'")? > 0 {
+        update_packs(mut db,src,root,files,packs,dirty,now,mut rep)?
+    }
+    db.run("UPDATE sources SET scanned_at=? WHERE id=?",[Val.Int(now),Val.Int(src)])?
+    db.run("INSERT OR REPLACE INTO meta VALUES(?, '2')",[txt("grouping_version/$src")])?
+    rep.assets_total = db.number("SELECT count(*) FROM assets")?.to_u64()
+    rep.seconds.insert("walk",(walked-start).to_f64()/1e9)
+    rep.seconds.insert("prepare",(prepared-walked).to_f64()/1e9)
+    rep.seconds.insert("read_and_index",(indexed-prepared).to_f64()/1e9)
+    rep.seconds.insert("write_and_group",(std.sys.Clock.now()-indexed).to_f64()/1e9)
+    rep.seconds.insert("worker_read",reads.to_f64()/1e9)
+    rep.seconds.insert("worker_hash",hashes.to_f64()/1e9)
+    rep.seconds.insert("worker_inspect",parses.to_f64()/1e9)
+    rep
+}
+
+fn update_packs(mut db: Db, src: i64, root: str, files: [Entry], packs: [Pack], dirty: Set<str>, now: i64, mut rep: Report)
+needs { Sqlite, std.sys.Fs } fails { Failed } {
+    let old = Map.new<str,str>()
+    let q = db.query("SELECT root,pack_id FROM pack_roots WHERE source_id=?",[Val.Int(src)])?
+    while q.step()? { old.insert(q.get_text(0),q.get_text(1)) }
+    db.run("DELETE FROM pack_roots WHERE source_id=?",[Val.Int(src)])?
+    let locations = Map.new<str,u64>()
+    let todo: Vec<Pack> = []
+    for p in packs {
+        db.run("INSERT INTO pack_roots VALUES(?,?,?,?)",[txt(p.id),Val.Int(src),txt(p.root),Val.Int(bit(p.loose))])?
+        let date = 0i64
+        if old.len()==0 {
+            for f in p.files { date = std.num.max(date,files[f].mtime/1000000000) }
+        }
+        if date<=0 || date>now { date = now }
+        db.run("INSERT OR IGNORE INTO packs(id,name,state,added_at,updated_at) VALUES(?,?,'pending',?,?)",[txt(p.id),txt(p.name),Val.Int(date),Val.Int(now)])?
+        if old.lookup(p.root) is .Some(before) && before != p.id { move_notes(mut db,"p:$before","p:${p.id}")? }
+        if locations.lookup(p.id) is .Some(i) {
+            for f in p.files { todo[i].files.push(f) }
+        } else {
+            locations.insert(p.id.clone(),todo.len())
+            todo.push(p.clone())
+        }
+    }
+    todo.sort_by { a,b => if a.files.len()==b.files.len() { a.root.cmp(b.root) } else { a.files.len().cmp(b.files.len()) } }
+    for p in todo {
+        if dirty.contains(p.id) || db.first("SELECT name FROM packs WHERE id=? AND state='ready'",[txt(p.id)])? != p.name {
+            finalize(mut db,src,root,files,p,now)?
+            rep.packs_indexed += 1
+        }
+    }
+    db.exec(r#"DELETE FROM assets_fts WHERE rowid IN (SELECT n FROM assets WHERE NOT EXISTS (SELECT 1 FROM asset_files WHERE asset_id=assets.id));
+        DELETE FROM assets WHERE NOT EXISTS (SELECT 1 FROM asset_files WHERE asset_id=assets.id);
+        DELETE FROM packs_fts WHERE pack_id NOT IN (SELECT pack_id FROM pack_roots);
+        DELETE FROM packs WHERE id NOT IN (SELECT pack_id FROM pack_roots);"#)?
+}
+fn move_notes(mut db: Db, before: str, after: str) needs { Sqlite } fails { Failed } {
+    db.run("UPDATE notes SET target=?2 WHERE target=?1 AND NOT EXISTS (SELECT 1 FROM notes WHERE target=?2)",[txt(before),txt(after)])?
+}
+
+fn save_file(save: Stmt,src: i64,mut e: Entry) needs { Sqlite } fails { Failed } {
+    save.int(1,src)
+    save.text(2,e.path)
+    save.int(3,e.size.to_i64())
+    save.int(4,e.mtime)
+    save.text(5,e.kind.name())
+    save.text(6,e.ext)
+    save.text(7,e.role.name())
+    save.val(8,optional(e.pack))
+    if e.hash.is_empty() { save.null(9) } else { save.blob(9,e.hash) }
+    if e.role.is_read() && e.hash.is_empty() { save.text(10,"read failed") } else { save.null(10) }
+    if save.step()? { e.id = save.get_int(0) }
+    save.run()?
+}
