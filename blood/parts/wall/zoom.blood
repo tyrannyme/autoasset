@@ -9,6 +9,7 @@ pub const MOST: f32 = 960.0
 const NAMED: f32 = 70.0          // from here on a tile has room for a name one can read
 const TWO: f32 = 92.0            // and from here on for one in two lines. A smaller one gives the room to the picture
 const REST: u64 = 140000000      // so long after the last turn the hand is through
+const RUSH: u64 = 80000000       // so long the list rests before what it passed is over
 // So many in a row: each step is seen, and none is a leap.
 const STEPS: [u64; 19] = [1,2,3,4,5,6,7,8,10,12,14,17,20,24,28,33,40,50,60]
 
@@ -150,6 +151,15 @@ fn Wall.off(s: Wall, k: auto.look.Look, me: ui.Id) -> f32 { if s.moves is .Some(
 
 /// Call it each time round, with the place the wall stands in: `w.place(ID)`. It moves the pictures to their size. True: draw again.
 pub fn Wall.tick(mut s: Wall, mut k: auto.look.Look, me: ui.Id, at: Option<ui.Rect>) -> bool {
+    let news = s.stands(mut k,me,at); if s.lent is .Some(_) && !k.menu_open() && !k.asks() { if s.gives_back() { news = true } }
+    // the first leap may be to a place one wants to see. After that nobody looks until it rests
+    let off = s.off(k,me); let far = s.h > 0.0 && std.f32.abs(off-s.was_at) > s.h; s.was_at = off
+    if far { s.rush = s.leapt > 0 && k.now < s.leapt+RUSH*2; s.leapt = k.now } else if s.rush && k.now >= s.leapt+RUSH { s.rush = false; news = true }
+    if s.rush { k.again(RUSH/1000000) }
+    if s.turning(mut k,me) { news = true }
+    news
+}
+fn Wall.stands(mut s: Wall, mut k: auto.look.Look, me: ui.Id, at: Option<ui.Rect>) -> bool {
     let news = false
     if at is .Some(r) { if r.w != s.w || r.h != s.h { s.w = r.w; s.h = r.h; s.moves = .None; s.lead = 0; news = true } }
     if s.w <= 0.0 { return news }
@@ -284,11 +294,14 @@ fn Wall.grid(s: Wall, mut out: Between, a: Lay, b: Lay, g: u64, x: f32, y: f32, 
 /// The pictures it would like now, with how many pixels wide: what is in sight and has none, or one that is too small or far too large for
 /// how it shows. Nothing while the size still moves, so what you have stays until then. Give each `Tile.wide` as it was asked for,
 /// also if yours came out smaller, and it isn't asked for again.
-pub fn Wall.wants(s: Wall, k: auto.look.Look, me: ui.Id) -> Vec<(u64,u32)> {
-    let out: Vec<(u64,u32)> = []; if s.sizing() || s.w <= 0.0 { return out }
+/// `beyond`: so many rows below and above it too, after those in sight. While someone drags through a long wall it wants nothing: nobody can look so fast.
+pub fn Wall.wants(s: Wall, k: auto.look.Look, me: ui.Id, beyond: u64 = 0) -> Vec<(u64,u32)> {
+    let out: Vec<(u64,u32)> = []; if s.sizing() || s.rush || s.w <= 0.0 { return out }
     let side = s.lay().z*0.84*k.scale; let want: u32 = 96; for q in [128u32,192,256,384,512,768,1024,1536,2048] { if want.to_f32() < side-1.0 { want = q } }
-    let seen = s.visible(k,me)
-    for g in s.groups { for t in g.tiles { if (t.picture.is_none() || t.wide < want || t.wide > want*3) && t.wide != want && seen.contains(t.n) { out.push((t.n,want)) } } }
+    for (g,i) in s.in_range(s.off(k,me),beyond) {
+        let t = s.groups[g].tiles[i]
+        if (t.picture.is_none() || t.wide < want || t.wide > want*3) && t.wide != want { out.push((t.n,want)) }
+    }
     out
 }
 

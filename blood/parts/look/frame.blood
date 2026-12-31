@@ -161,18 +161,28 @@ fn window_button(mut v: ui.View<Do>, k: Look, key: str, i: auto.look.icon.Icon, 
 fn place_wide(mut v: ui.View<Do>, k: Look, id: u32, bare: bool) -> f32 { if bare { 34.0 } else { 28.0+auto.look.size.ICON+v.measure_text(k.command(id).name,font(auto.look.type.BAR)) } }
 // When the bar gets tight, the places lose their words first, all but the one you are in. Then the name loses what stands behind it.
 // The name has at least 230 of its own, so that little changes with each thing that is opened.
-fn bar_tight(mut v: ui.View<Do>, k: Look, b: Bar) -> (bool,bool) {
+// In a small window more goes, one after the other: the word on the way back, the word of the place you are in, Undo and Redo, which the menu
+// and the keys have too, and last the name. The arrows beside it stay.
+@derive(Copy) struct Tight { places: bool = false, detail: bool = false, home: bool = false, here: bool = false, undo: bool = false, name: bool = false }
+fn Tight.bare(t: Tight, c: Command) -> bool { if c.on { t.here } else { t.places } }
+const NAME_LEAST: f32 = 60.0
+fn bar_tight(mut v: ui.View<Do>, k: Look, b: Bar) -> Tight {
     let f = font(auto.look.type.BAR); let w = 110.0+v.measure_text("Menu",f)+(if k.framed { 0.0 } else if std.os.macos() { 80.0 } else { 3.0*auto.look.size.WINDOW_BUTTON }); let long: f32 = 0.0; let short: f32 = 0.0
     if b.home != 0 && !k.command(b.home).on { w += 35.0+v.measure_text(k.command(b.home).name,f) }
     if b.places.len() > 0 { w += 20.0; for id in b.places { long += place_wide(mut v,k,id,false); short += place_wide(mut v,k,id,!k.command(id).on) } }
     if b.news.len() > 0 { w += 41.0+v.measure_text(b.news,font(auto.look.type.BODY))+v.measure_text("Show",font(auto.look.type.STRONG)) }
     let name = 24.0+v.measure_text(b.name,f)+(if b.before != 0 { 36.0 } else { 0.0 })+(if b.after != 0 { 36.0 } else { 0.0 }); let all = name+(if b.detail.len() > 0 { 8.0+v.measure_text(b.detail,font(auto.look.type.NAME)) } else { 0.0 })
-    let tight = w+long+std.num.max<f32>(230.0,all) > k.w; (tight,tight && w+short+all > k.w)
+    let q = Tight { places: w+long+std.num.max<f32>(230.0,all) > k.w }; q.detail = q.places && w+short+all > k.w; if !q.detail { return q }
+    let named = v.measure_text(b.name,f); let need = w+short+name-named+std.num.min<f32>(NAME_LEAST,named); if b.undo == 0 { need -= 56.0 }
+    if need > k.w && b.home != 0 && !k.command(b.home).on { q.home = true; need -= 7.0+v.measure_text(k.command(b.home).name,f) }
+    if need > k.w { q.here = true; for id in b.places { if k.command(id).on { need -= place_wide(mut v,k,id,false)-place_wide(mut v,k,id,true) } } }
+    if need > k.w && b.undo != 0 { q.undo = true; need -= 56.0 }
+    q.name = need-20.0 > k.w; q         // three letters and the dots are better than nothing
 }
 fn bar(mut v: ui.View<Do>, k: Look, b: Bar) {
     let ground = auto.look.color.bar(); let T = auto.look.color.text(); let soft = auto.look.color.soft()
     let st = v.style(ui.Style { bg: .Some(ground) })
-    let (tight,tighter) = bar_tight(mut v,k,b)
+    let tight = bar_tight(mut v,k,b)
     v.row("bar",ui.Box { h: .Fixed(auto.look.size.BAR), style: st, align: .Center }) { mut v =>
         let w = k.w; lit(mut v,ground,w)
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,43.0,w,1.0), fill: auto.look.color.line() })
@@ -186,8 +196,8 @@ fn bar(mut v: ui.View<Do>, k: Look, b: Bar) {
         }
         if b.home != 0 && !k.command(b.home).on {
             let f = Face { over: .Some(auto.look.color.over(ground)), radii: round(auto.look.corner.TOOL) }
-            press(mut v,k,"home",ui.Box { w: .Hug, h: .Fixed(auto.look.size.PLACE), gap: 5.0, pad: ui.Insets { left: 5.0, right: 9.0 } },f,does(k,b.home)) { mut v =>
-                let ink = lit_ink(mut v,k,soft,T); icon(mut v,"i",auto.look.icon.LEFT,auto.look.size.ICON,ink); words(mut v,"t",k.command(b.home).name,auto.look.type.BAR,ink)
+            press(mut v,k,"home",ui.Box { w: .Hug, h: .Fixed(auto.look.size.PLACE), gap: 5.0, pad: if tight.home { ui.Insets.xy(6.0,0.0) } else { ui.Insets { left: 5.0, right: 9.0 } } },f,does(k,b.home)) { mut v =>
+                let ink = lit_ink(mut v,k,soft,T); icon(mut v,"i",auto.look.icon.LEFT,auto.look.size.ICON,ink); if !tight.home { words(mut v,"t",k.command(b.home).name,auto.look.type.BAR,ink) }
             }
         }
         if b.places.len() > 0 {
@@ -195,14 +205,14 @@ fn bar(mut v: ui.View<Do>, k: Look, b: Bar) {
             let box = v.style(ui.Style { bg: .Some(auto.look.color.head()), border: .Some(auto.look.color.line()), border_w: 1.0, radius: 7.0 })
             // the light goes from place to place: as long as it is on its way, it is drawn here and not by the place itself
             let x: f32 = 2.0; let to_x: f32 = 0.0; let to_w: f32 = 0.0
-            for id in b.places { let c = k.command(id); let w = place_wide(mut v,k,id,tight && !c.on); if c.on { to_x = x; to_w = w }; x += w }
+            for id in b.places { let c = k.command(id); let w = place_wide(mut v,k,id,tight.bare(c)); if c.on { to_x = x; to_w = w }; x += w }
             let goes = false; let light = ui.Rect.new(0.0,(auto.look.size.PLACES-auto.look.size.PLACE)*0.5,0.0,auto.look.size.PLACE)
             if to_w > 0.0 && !k.cuts { light.x = glide(mut v,k,"light x",to_x); light.w = glide(mut v,k,"light w",to_w); goes = std.f32.abs(light.x-to_x)+std.f32.abs(light.w-to_w) > 0.2 }
             v.row("places",ui.Box { w: .Hug, h: .Fixed(auto.look.size.PLACES), style: box, align: .Center, pad: ui.Insets.all(2.0) }) { mut v =>
                 if goes { let _ = v.paint_rect(ui.PaintRect { at: light, fill: auto.look.color.picked(), radius: auto.look.corner.TOOL }) }
                 for id in b.places {
                     let c = k.command(id); let here = c.on; let off = c.off || c.away.len() > 0; let onto = k.onto == v.scope_id().child("p$id")
-                    let bare = tight && !here
+                    let bare = tight.bare(c)
                     press(mut v,k,"p$id",if bare { ui.Box { w: .Fixed(34.0), h: .Fixed(auto.look.size.PLACE), justify: .Center } } else { ui.Box { w: .Hug, h: .Fixed(auto.look.size.PLACE), gap: 7.0, pad: ui.Insets { left: 9.0, right: 12.0 } } },Face { ground: if here && !goes { .Some(auto.look.color.picked()) } else if onto { .Some(auto.look.color.button()) } else { .None }, over: if here && !goes { .Some(auto.look.color.picked()) } else { .None }, radii: round(auto.look.corner.TOOL) },Does { off: false, ..does(k,id) }) { mut v =>       // one that is off says `first`
                         let warm = lit_ink(mut v,k,soft,T)
                         let ink = if off && !here { auto.look.color.part(auto.look.color.head(),auto.look.color.dim(),0.55) } else if here || onto { T } else { warm }
@@ -212,13 +222,13 @@ fn bar(mut v: ui.View<Do>, k: Look, b: Bar) {
             }
             v.spacer("g1",.Fixed(8.0),.Fixed(1.0))
         }
-        if b.undo != 0 {
+        if b.undo != 0 && !tight.undo {
             for id in [b.undo,b.redo] { let c = k.command(id); icon_button(mut v,k,"u$id",c.icon,does(k,id),28.0,26.0,auto.look.size.ICON,ground) }
         }
-        v.row("name",ui.Box { w: .Fill, h: .Fixed(43.0), align: .Center, justify: .Center, gap: 8.0, pad: ui.Insets.xy(12.0,0.0) }) { mut v =>
+        v.row("name",ui.Box { w: .Fill, h: .Fixed(43.0), align: .Center, justify: .Center, gap: if tight.name { 0.0 } else { 8.0 }, pad: ui.Insets.xy(if tight.name { 0.0 } else { 12.0 },0.0) }) { mut v =>
             if b.before != 0 { let c = k.command(b.before); icon_button(mut v,k,"before",c.icon,does(k,b.before),28.0,26.0,auto.look.size.ICON,ground) }
-            words(mut v,"n",b.name,auto.look.type.BAR,T)
-            if b.detail.len() > 0 && !tighter { if b.opens != 0 { link(mut v,k,"d",b.detail,auto.look.type.NAME,does(k,b.opens),soft) } else { words(mut v,"d",b.detail,auto.look.type.NAME,soft) } }
+            if !tight.name { words(mut v,"n",b.name,auto.look.type.BAR,T) }
+            if b.detail.len() > 0 && !tight.detail { if b.opens != 0 { link(mut v,k,"d",b.detail,auto.look.type.NAME,does(k,b.opens),soft) } else { words(mut v,"d",b.detail,auto.look.type.NAME,soft) } }
             if b.after != 0 { let c = k.command(b.after); icon_button(mut v,k,"after",c.icon,does(k,b.after),28.0,26.0,auto.look.size.ICON,ground) }
         }
         if b.news.len() > 0 {
@@ -344,7 +354,7 @@ fn ghost(mut v: ui.View<Do>, k: Look, l: Load) {
     // the number stands on its corner, over the picture: painted with the box it would lie under it
     at(mut v,"ghost",std.f32.round(k.x)+8.0,std.f32.round(k.y)+2.0) { mut v => v.stack("both",ui.Box { w: .Fixed(z+6.0), h: .Fixed(z+6.0) }) { mut v =>
         let st = v.style(style_of(Face { ground: .Some(auto.look.color.tile_on()), radii: round(auto.look.corner.FLOAT), shade: .Some(auto.look.shade.FLOAT) },true))
-        at(mut v,"it at",0.0,6.0) { mut v => v.stack("it",ui.Box { w: .Fixed(z), h: .Fixed(z), style: st }) { mut v => if !l.picture.is_none() { v.image("p",ui.Size { w: z, h: z },l.picture) } } }
+        at(mut v,"it at",0.0,6.0) { mut v => v.stack("it",ui.Box { w: .Fixed(z), h: .Fixed(z), style: st }) { mut v => if !l.picture.is_none() { let r = shaped(ui.Rect.new(0.0,0.0,z,z),l.shape); at(mut v,"p at",r.x,r.y) { mut v => v.image("p",ui.Size { w: r.w, h: r.h },l.picture) } } } }
         if l.many > 1 {
             let s = "${l.many}"; let w = std.num.max<f32>(18.0,std.f32.ceil(v.measure_text(s,font(auto.look.type.MARK)))+10.0); let st = v.style(ui.Style { bg: .Some(auto.look.color.answer()), radius: auto.look.corner.KEY })
             at(mut v,"many at",z+6.0-w,0.0) { mut v => v.row("many",ui.Box { w: .Fixed(w), h: .Fixed(18.0), align: .Center, justify: .Center, style: st }) { mut v => words(mut v,"n",s,auto.look.type.MARK,auto.look.color.on_answer()) } }

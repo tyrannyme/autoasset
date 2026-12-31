@@ -36,7 +36,7 @@ pub fn measure(x: [f32], channels: u64) -> Vec<Slot> {
 /// Another sound, so many seconds long. It rises once, with its needle at the start. Whether it goes round and round stays as it was.
 pub fn Sound.take(mut s: Sound, mut t: Time, move slots: Vec<Slot>, seconds: f64) {
     s = Sound { slots, seconds }; let long = std.f64.max(0.001,seconds)
-    t = Time { long, frame: std.f64.min(long,std.f64.max(0.1,long/50.0)), runs: false, loops: t.loops }
+    t = Time { long, frame: std.f64.min(long,std.f64.max(0.1,long/50.0)), free: true, runs: false, loops: t.loops }
 }
 /// What one can do with a sound, with the numbers `Time.run` knows. The arrow keys go a little way: a fiftieth of it, and no less than a tenth of a second.
 pub fn Sound.commands(s: Sound, t: Time, first: u32, again: str = "Repeat") -> Vec<auto.look.Command> {

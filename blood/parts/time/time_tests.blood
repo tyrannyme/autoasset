@@ -159,3 +159,7 @@ test "the needle of a line stops where it is put, and gives the arrow keys back"
     let t = Time { long: 2.0, playing: true }; let k = look(); t.pull_line(mut k,auto.look.Touch { hand: .Down, x: 54.0, w: 108.0 }); assert !t.playing && std.f64.abs(t.now-1.0) < 1.0e-6
     k.asked = .None; t.pull_line(mut k,auto.look.Touch { hand: .Up, x: 54.0, w: 108.0 }); assert k.asked == .Some(ui.NO_KEY)
 }
+test "a step in a sound is as long as any other, wherever a click put the needle" {
+    let s = Sound {}; let t = Time {}; s.take(mut t,measure(Vec.filled(400,0.5f32),1),1.6); t.go(1.15); t.step(1.0); assert std.f64.abs(t.now-1.25) < 1.0e-9
+    t.step(-1.0); assert std.f64.abs(t.now-1.15) < 1.0e-9; t.step(9.0); assert t.now > 1.59 && t.now < 1.6
+}

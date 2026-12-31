@@ -63,6 +63,7 @@ pub struct Cut { things: Vec<Thing>, parts: Vec<Part>, layers: Vec<Layer> }
 pub struct Time {
     pub long: f64 = 1.0                  // seconds
     pub frame: f64 = 0.041666666666666664   // how long one is
+    pub free: bool = false               // it has no frames, as a sound: a step is always as long as one, from wherever the needle stands
     pub now: f64 = 0.0
     pub count: Count = .Clock
     pub total: str = ""                  // beside the button, when the length alone doesn't say it: "32 bars"
@@ -150,6 +151,7 @@ pub fn Time.zoom(mut s: Time, k: f64) {
 }
 /// Frames back or on. In a song, beats. A clip that ends between two frames is stepped to its true end, and back from there.
 pub fn Time.step(mut s: Time, n: f64) {
+    if s.free { s.go(s.now+n*s.frame); return }
     let g = s.grain(); let at = std.f64.floor(s.now/g+1.0e-3); let over = s.long-std.f64.floor(s.long/g+1.0e-3)*g
     if n < 0.0 && s.now >= s.end()-1.0e-6 && over > 0.002 { at += 1.0 }; s.go((at+n)*g)
 }

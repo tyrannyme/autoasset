@@ -233,12 +233,11 @@ fn Live.save(mut l: Live, mut t: Auto, now: u64) {
 fn Live.round(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channel<Ask>, jobs: std.sync.Channel<Job>, chores: std.sync.Channel<Chore>, got: std.sync.Channel<Got>, signal: autoasset.Progress, copy: autoasset.Progress) needs { auto.stage.Card, auto.audio.Device, auto.desktop.Desktop, ui.WindowHost, auto.look.Fonts } {
     let n: u64 = 0; while n < 48 { let .Ok(g) = got.try_recv() else { break }; l.hear(mut w,move g); n += 1 }
     if n == 48 { w.changed() }
-    let at = w.place(wall_id()); if w.app.tool.wall.tick(mut w.app.look,wall_id(),at) { w.changed() }
+    let at = w.place(wall_id()); if w.app.tool.ticks(mut w.app.look,at) { w.changed() }
     let size = w.app.tool.wall.size.to_f64(); if size != w.app.tool.own.size { w.app.tool.own.size = size; w.app.tool.dirty = true }
     let k = w.app.look.clone(); if w.app.tool.dress(k) || l.wall_painted { l.wall_painted = false; w.changed() }
-    if w.app.tool.unlend(k) { w.changed() }
+    w.app.tool.ends(k)
     if w.app.tool.looks(k) { w.changed() }
-    if w.app.tool.page.is < 1.0 || w.app.tool.way is .Some(_) { let at: Option<ui.Rect> = .None; if w.app.tool.way is .Some(q) { at = w.place(q.spot) }; if w.app.tool.turned_to(mut w.app.look,at) { w.changed() } }
     w.app.tool.sharpens(mut w.app.look)
     for p in w.app.tool.too_many() { w.sh.release_image(p); w.changed() }
     let on = w.app.tool.pictured(); if w.app.look.on_picture != on { w.app.look.on_picture = on; w.changed() }

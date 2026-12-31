@@ -42,10 +42,18 @@ test "a deep scroll only captures the tiles in sight" {
     let tiles: Vec<Tile> = []
     for n in 0..40000u64 { tiles.push(Tile { n, name: "tile $n" }) }
     s.groups = [Group { name: "Models", tiles: move tiles }]
-    let seen = s.sight(990000.0)
-    assert seen.bands.len()==1 && seen.bands[0].tips.len()==8
-    let .Some((n,_,_,tip)) = seen.at(310.0,HEAD+199.0) else { assert false; return }
+    let sight = s.sight(990000.0)
+    assert sight.bands.len()==1 && sight.bands[0].tips.len()==8
+    let .Some((n,_,_,tip)) = sight.at(310.0,HEAD+199.0) else { assert false; return }
     assert n==39607 && tip=="tile 39607||"
+    let me = ui.key("wall"); let k = seen(990000.0)
+    let first = s.visible(k,me); let more = s.visible(k,me,2)
+    assert first.len() == 8 && first[0] == 39600 && first[7] == 39607
+    assert more.len() == 24 && more[8] == 39608 && more[12] == 39596
+    s.groups[0].tiles[39600].n = 90001
+    s.groups[0].tiles[39601].wide = 96
+    let jobs = s.wants(k,me,2)
+    assert jobs.len() == 23 && jobs[0].0 == 90001 && jobs[1].0 == 39602
 }
 test "only the tiles inside the window, even across a group boundary" {
     let s = hung(); let k = auto.look.Look { w: 800.0,h: 600.0 }
@@ -205,4 +213,49 @@ test "a place comes back as it was left: after another place, a search, a restar
     t.comes_back("x\n1\t2\n\t\t\t\t\tall\n1\t99\t99\t0\t1e30\tall"); t.here = .None; let _ = t.tick(mut j,me,at); assert j.scrolls[0].off <= t.lay().most(t)
     // a tool that names no place is left alone
     let u = Wall { size: 200.0 }; u.groups = row_of(0,200); let i = seen(700.0); let _ = u.tick(mut i,me,at); assert i.scrolls[0].off == 700.0 && i.moves.stands.len() == 0
+}
+fn pic(n: u32) -> ui.ImageId { ui.ImageId { raw: n } }
+fn rounds(mut s: Wall, mut k: auto.look.Look, most: u64) -> u64 { let n: u64 = 0; while n < most { k.now += 16666667; let _ = s.tick(mut k,ui.key("wall"),.Some(at(1210.0))); if s.turn is .None { return n }; n += 1 }; n }
+test "a thing that is a wall itself: its picture leads in, waits for the pictures there, and goes back into its place" {
+    let s = long(20); let k = seen(0.0); let me = ui.key("wall"); let _ = s.tick(mut k,me,.Some(at(1210.0))); s.groups[0].tiles[3].picture = pic(7)
+    let outer = s.groups.clone(); s.goes_in(mut k,me,3); s.waits = true; s.groups = []
+    let .Some(q) = s.turn else { assert false; return }; assert q.cell.x == 300.0 && q.cell.y == HEAD
+    let _ = rounds(mut s,mut k,8); let .Some(q) = s.turn else { assert false; return }; assert !q.came && q.page.is == 0.0 && q.g.is > 0.0 && q.shows() == 1.0
+    s.groups = [Group { name: "Inside", tiles: [Tile { n: 90, name: "a" },Tile { n: 91, name: "b", words: "Empty" }] }]; s.waits = false
+    let _ = rounds(mut s,mut k,1); if s.turn is .Some(q) { assert !q.came }; s.groups[0].tiles[0].picture = pic(9)
+    let _ = rounds(mut s,mut k,1); if s.turn is .Some(q) { assert q.came } else { assert false }
+    assert rounds(mut s,mut k,200) < 60
+    // and back: nothing is left lying on the wall
+    s.comes_out(mut k,me,3); s.groups = outer.clone(); let _ = rounds(mut s,mut k,3); let .Some(q) = s.turn else { assert false; return }; assert q.tile is .Some(_) && q.evenly && q.g.is < 1.0
+    // someone turns round on the way: it goes on from where it is, as clear as it was
+    let _ = rounds(mut s,mut k,6); let .Some(q) = s.turn else { assert false; return }; let (far,clear) = (q.g.is,q.shows()); s.goes_in(mut k,me,3); let .Some(q) = s.turn else { assert false; return }; assert q.g.is == far && q.shows() >= clear
+    assert rounds(mut s,mut k,200) < 60
+}
+test "no picture that never comes holds up a wall, and with a key or without its tile in sight nothing flies" {
+    let s = long(20); let k = seen(0.0); let me = ui.key("wall"); let _ = s.tick(mut k,me,.Some(at(1210.0))); s.groups[0].tiles[3].picture = pic(7)
+    s.goes_in(mut k,me,3); s.waits = true; assert rounds(mut s,mut k,200) < 70
+    s.waits = false; s.goes_in(mut k,me,4); if s.turn is .Some(q) { assert q.wall } else { assert false }        // it has no picture
+    s.goes_in(mut k,me,2015); if s.turn is .Some(q) { assert q.wall } else { assert false }                      // far below
+    let still = seen(0.0); still.still = true; s.goes_in(mut still,me,3); if s.turn is .Some(q) { assert q.wall } else { assert false }
+    let cut = seen(0.0); cut.cuts = true; s.goes_in(mut cut,me,3); assert s.turn is .None
+}
+test "the right button picks for its menu only" {
+    let s = hung(); let k = auto.look.Look { w: 460.0, h: 300.0, now: 1 }; let me = ui.key("wall"); let all: Option<ui.Rect> = .Some(ui.Rect.new(0.0,0.0,460.0,300.0))
+    s.chosen = [1,4]; let t = auto.look.Touch { hand: .Down, right: true, x: 5.0, y: HEAD+50.0 }
+    let .Menu { on, left: _, top: _ } = s.touch(mut k,me,t) else { assert false; return }; assert on && s.chosen == [0u64]
+    let _ = s.tick(mut k,me,all); assert s.chosen == [1u64,4]                             // no menu is open any more
+    let _ = s.touch(mut k,me,t); s.choose_none(); let _ = s.tick(mut k,me,all); assert s.chosen.len() == 0       // its command picked none
+    s.chosen = [1,4]; t.x = 155.0; let _ = s.touch(mut k,me,t); let _ = s.tick(mut k,me,all); assert s.chosen == [1u64,4]      // on what is picked it is for all of it
+}
+test "rows beyond what is in sight come after it, the nearest first, and none while someone drags through" {
+    let s = long(2000); let k = seen(3000.0); let me = ui.key("wall"); let _ = s.tick(mut k,me,.Some(at(1210.0)))
+    let seen_now = s.visible(k,me); let more = s.visible(k,me,2); assert more.len() == seen_now.len()+48
+    for i in 0..seen_now.len() { assert more[i] == seen_now[i] }; for n in more.slice(seen_now.len(),more.len()) { assert !seen_now.contains(n) }
+    let want = s.wants(k,me,2); assert want.len() == more.len() && want[0].0 == more[0]
+    k.now += 1000000000; for i in 0..3u64 { k.now += 16666667; k.scrolls[0].off += 2000.0; let _ = s.tick(mut k,me,.Some(at(1210.0))); assert (s.wants(k,me).len() == 0) == (i > 0) }
+    k.now += 100000000; assert s.tick(mut k,me,.Some(at(1210.0))) && s.wants(k,me).len() > 0
+}
+test "a picture that isn't square hangs whole, in the middle of its place" {
+    let q = pictured(Tile { n: 0, name: "" },101.0,101.0,0.0,0.0); let wide = pictured(Tile { n: 0, name: "", shape: 2.0 },101.0,101.0,0.0,0.0); let tall = pictured(Tile { n: 0, name: "", shape: 0.5 },101.0,101.0,0.0,0.0)
+    assert q.w == 84.0 && q.h == 84.0 && wide.w == 84.0 && wide.h == 42.0 && std.f32.abs(wide.y+21.0-tall.y-tall.h*0.5) < 0.01 && tall.h == 92.0 && std.f32.abs(tall.w-46.0) < 0.01
 }

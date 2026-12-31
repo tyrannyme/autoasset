@@ -1,0 +1,86 @@
+// From one wall to another: a thing on the wall that is a wall itself, such as a pack. Its picture grows until it covers the wall, the new one
+// comes through it, and on the way back it shrinks into its place.
+namespace auto.wall
+
+const LATE: u64 = 300000000      // so long the ground waits for the first pictures
+const COVER: f32 = 0.9           // how much of the wall's shorter side the picture takes
+
+struct Turn {
+    n: u64
+    into: bool
+    wall: bool                   // only the walls change: no picture is on its way
+    tile: Option<Tile> = .None   // what it goes out of. The way back finds its own, once that hangs again
+    cell: ui.Rect = ui.Rect.new(0.0,0.0,0.0,0.0)
+    until: u64
+    came: bool = false           // the new wall has its pictures
+    page: auto.look.Goes = auto.look.goes(0.0)
+    g: auto.look.Goes = auto.look.goes(0.0)      // 0 the picture is in its tile, 1 it covers the wall
+    least: f32 = 0.0             // someone turned round on the way: it stays as clear as it was
+    evenly: bool = false         // it shrinks by the same share all the way
+}
+
+/// The next wall belongs to thing number `n` here: its picture leads into it. Call it before `groups` changes, with the wall's own id. `Wall.waits` says when that takes a while.
+pub fn Wall.goes_in(mut s: Wall, mut k: auto.look.Look, me: ui.Id, n: u64) { s.turns(mut k,me,n,true,false) }
+/// The way back to the wall where thing number `n` hangs.
+pub fn Wall.comes_out(mut s: Wall, mut k: auto.look.Look, me: ui.Id, n: u64) { s.turns(mut k,me,n,false,false) }
+/// To a wall that belongs to nothing here: it comes out of the ground.
+pub fn Wall.changes(mut s: Wall, mut k: auto.look.Look, me: ui.Id) { s.turns(mut k,me,0,true,true) }
+
+fn Wall.turns(mut s: Wall, mut k: auto.look.Look, me: ui.Id, n: u64, into: bool, wall: bool) {
+    let was = s.turn.clone(); s.turn = .None; if k.cuts || k.by_keys() { return }
+    let q = Turn { n, into, wall: wall || k.still, until: k.now+LATE, g: auto.look.goes(if into { 0.0 } else { 1.0 }), evenly: !into }
+    if was is .Some(w) { if !q.wall && !w.wall && w.n == n && w.into != into && (w.tile is .Some(_)) { q.g = w.g; q.tile = w.tile.clone(); q.cell = w.cell; q.least = w.shows(); q.evenly = w.evenly } }
+    if into && !q.wall && q.tile is .None {
+        // what isn't in sight, as when a key or a menu named it, sends no picture
+        if s.cell_of(n,s.off(k,me)) is .Some((t,r)) { q.tile = .Some(t); q.cell = r } else { q.wall = true }
+    }
+    s.turn = .Some(move q); k.again(0)
+}
+// How clear the picture is.
+fn Turn.shows(q: Turn) -> f32 { std.num.max<f32>(q.least,std.num.min<f32>(1.0,if q.into { 1.0-q.page.is } else { (1.0-q.g.is)*3.0 })) }
+// A thing in sight, and its place from the wall's top left.
+fn Wall.cell_of(s: Wall, n: u64, off: f32) -> Option<(Tile,ui.Rect)> {
+    let .Some((g,i)) = s.place_of(n) else { return .None }; let l = s.lay(); let t = s.groups[g].tiles[i]; if t.picture.is_none() || s.w <= 0.0 { return .None }
+    let c = (i+l.before(g))%l.cols; let y = s.top_at(l,g,i)-off; if y+l.z <= HEAD || y >= s.h { return .None }
+    let x = std.f32.round(c.to_f32()*l.z); .Some((t.clone(),ui.Rect.new(x,std.f32.round(y),std.f32.round((c+1).to_f32()*l.z)-x,std.f32.round(y+l.z)-std.f32.round(y))))
+}
+// The pictures in sight are there, or say why not.
+fn Wall.came(s: Wall, k: auto.look.Look, me: ui.Id) -> bool {
+    if s.waits || s.w <= 0.0 { return false }
+    for (g,i) in s.in_range(s.off(k,me),0) {
+        let t = s.groups[g].tiles[i]
+        if t.picture.is_none() && t.words.len() == 0 && t.sign.ink == 0 { return false }
+    }
+    true
+}
+fn Wall.turning(mut s: Wall, mut k: auto.look.Look, me: ui.Id) -> bool {
+    let .Some(w) = s.turn else { return false }; if k.cuts { s.turn = .None; return true }; let q = w.clone()
+    if !q.came { if s.came(k,me) || k.now >= q.until { q.came = true } else { k.again(16) } }
+    let on = !q.came || q.page.to(mut k,1.0,auto.look.time.COME,true)
+    if !q.wall {
+        // the way back begins where its tile hangs again
+        if !q.into { if s.cell_of(q.n,s.off(k,me)) is .Some((t,r)) { q.tile = .Some(t); q.cell = r } else if q.came { q.wall = true } }
+        if q.tile is .Some(_) { if q.g.to(mut k,if q.into { 1.0 } else { 0.0 },auto.look.time.GO) { on = true } }
+    }
+    s.turn = if on { .Some(move q) } else { .None }; true
+}
+// Over the wall: the ground it comes out of, and the picture on its way.
+fn turns_over(mut v: ui.View<auto.look.Do>, s: Wall, w: f32, h: f32) {
+    let .Some(q) = s.turn else { return }
+    if q.page.is < 1.0 { let st = v.style(ui.Style { bg: .Some(auto.look.color.work()), opacity: 1.0-q.page.is }); v.rect("veil",ui.Box { h: .Fill, style: st }) }
+    if q.wall { return }; let .Some(t) = q.tile else { return }; let shows = q.shows(); if shows <= 0.0 { return }
+    let a = hangs_at(mut v,t,q.cell.w,q.cell.h); a.x += q.cell.x; a.y += q.cell.y
+    let z = std.num.min<f32>(w,h)*COVER; let b = fits(t.shape,(w-z)*0.5,(h-z)*0.5,z,z)
+    let r = if q.evenly { auto.look.on_way(b,a,1.0-q.g.is,true) } else { auto.look.on_way(a,b,q.g.is) }
+    let st = v.style(ui.Style { opacity: shows }); auto.look.at(mut v,"cover",r.x,r.y,{ mut v => v.image_styled("i",ui.Size { w: r.w, h: r.h },t.picture,st) },r.w,r.h)
+}
+// A picture of this shape in the middle of a place, as large as fits. 0: it is as wide as it is high.
+fn fits(shape: f32, x: f32, y: f32, w: f32, h: f32) -> ui.Rect { let q = if shape > 0.0 { shape } else { 1.0 }; let a = std.num.min<f32>(w,h*q); let b = a/q; ui.Rect.new(x+(w-a)*0.5,y+(h-b)*0.5,a,b) }
+// Where the picture hangs in its tile, once that stands.
+fn hangs_at(mut v: ui.View<auto.look.Do>, t: Tile, w: f32, h: f32) -> ui.Rect {
+    let says = named(w); let up: f32 = 0.0; if says > 0.0 { up = lines(mut v,t.name,besides(mut v,t),w).2; if t.above.len() > 0 { up += auto.look.type.CAPTION.line } }
+    pictured(t,w,h,says,up)
+}
+// `up`: how much higher its name is than one line. A name takes its room from the picture, one in two lines a little more.
+fn tall_as(h: f32, says: f32, up: f32) -> f32 { mix(h*0.92,std.num.min<f32>(h*0.8,h*0.96-20.0-up),says) }
+fn pictured(t: Tile, w: f32, h: f32, says: f32, up: f32) -> ui.Rect { let W = w-1.0; let H = h-1.0; fits(t.shape,W*0.08,H*0.04,W*0.84,tall_as(H,says,up)) }

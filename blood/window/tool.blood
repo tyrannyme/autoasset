@@ -63,8 +63,6 @@ const POINT: u32 = 143; const ZOOM: u32 = 144          // and the two after it
 fn mark_of(id: str) -> u64 { let h: u64 = 0xcbf29ce484222325; for b in std.bytes.of_str(id) { h = (h^b.to_u64()).wrapping_mul(0x100000001b3) }; h }
 struct Came { words: str = "", kind: Option<Kind> = .None, order: Order = .Usual, id: str = "", hunt: u64 = 0 }
 
-/// The way into a pack, or out of it: its picture grows from its tile to the page, or shrinks back.
-struct Way { key: str, spot: ui.Id, into: bool, at: Option<ui.Rect> = .None, g: auto.look.Goes = auto.look.Goes {} }
 
 struct Auto {
     home: str = ""
@@ -102,10 +100,7 @@ struct Auto {
     hunted: str = ""
     paired: Vec<str> = []
     heads: Option<u64> = .None
-    way: Option<Way> = .None
-    page: auto.look.Goes = auto.look.goes(1.0)   // how much of a new wall shows
-    page_cuts: bool = false
-    page_waits: u64 = 0                   // until then it may wait for its small pictures; 0: it doesn't
+    empty_since: u64 = 0                  // when the wall was asked for that nothing hangs on yet; 0: something does
     counts: Counts = Counts {}            // how many of each kind match
     shown_packs: u64 = 0                  // packs on the wall
     words: str = ""
@@ -121,8 +116,6 @@ struct Auto {
     answered: u64 = 0
     // small pictures
     pictures: Map<str,ui.ImageId> = Map.new<str,ui.ImageId>()
-    lent: Option<u64> = .None             // picked by a right click, for as long as its menu is open
-    lent_seen: bool = false
     about_these: Vec<Item> = []           // what the open menu is about, when that isn't what is picked: the pack itself, or what was dropped
     about_seen: bool = false
     carried: Vec<Item> = []               // as the drag began; what is picked can change on the way
@@ -134,11 +127,12 @@ struct Auto {
     none: Set<str> = Set.new<str>()
     wanted: Set<str> = Set.new<str>()
     dressed: Vec<(u64,u64)> = []
+    hangs: Map<u64,(u64,u64)> = Map.new<u64,(u64,u64)>()   // the group and the place of each tile, as of `hung`
+    hung: Option<u64> = .None
     wides: Map<str,u32> = Map.new()       // how wide a picture was asked for
     looked_at: Seen = Seen {}             // the wall as it was when the sharper ones were asked for, or since when it stands
     stood_at: u64 = 0
     note: str = ""                        // nothing has all the words that were searched for
-    ran: bool = false                     // the wall went by faster than a screen at a time
     dress_at: Seen = Seen {}
     turn: u64 = 0                         // counts what changed on the wall
     // one thing
@@ -459,29 +453,24 @@ fn sign(a: Asset) -> (auto.look.icon.Icon,str) {
 fn Auto.dress(mut t: Auto, k: auto.look.Look) -> bool {
     if t.wall.w <= 0.0 || t.is_open() { return false }
     let off = t.wall.off(k,wall_id()); let here = Seen { off, w: t.wall.w, h: t.wall.h, size: t.wall.size, turn: t.turn }; if here == t.dress_at { return false }
-    // Dragged through faster than anyone can look, nothing is drawn. The first jump asks at once, and so does the end.
-    let far = std.f32.abs(off-t.dress_at.off) > t.wall.h && t.dress_at.w > 0.0; let runs = far && t.ran; t.ran = far
-    t.dress_at = if runs { Seen { off, w: 0.5 } } else { here }
-    for (g,i) in t.dressed { if g < t.wall.groups.len() && i < t.wall.groups[g].tiles.len() { t.wall.groups[g].tiles[i].picture = ui.ImageId.none() } }
-    t.dressed.clear(); let l = t.wall.lay(); let c = l.cols; let z = l.z; let y: f32 = 0.0; let low = off-z*3.0; let high = off+t.wall.h+z*3.0; let asks: [Vec<(str,u64)>; 2] = [[],[]]
-    for g in 0..t.wall.groups.len() {
-        y += auto.look.size.HEAD; let n = t.wall.groups[g].tiles.len(); let b4 = l.before(g); let tall = l.tall(t.wall,g)
-        if y+tall >= low && y <= high {
-            let a = std.num.max<f32>(0.0,(low-y)/z).to_u64()*c; a = if a > b4 { a-b4 } else { 0 }; let b = std.num.min<u64>(n,(std.num.max<f32>(0.0,(high-y)/z).to_u64()+1)*c)
-            for i in a..b {
-                let m = t.wall.groups[g].tiles[i].n; let .Some(at) = t.row(m) else { continue }; let key = t.key_of(m)
-                if t.is_lost(m) { t.wall.groups[g].tiles[i].sign = auto.look.icon.SEARCH; t.wall.groups[g].tiles[i].words = "Moved or renamed"; continue }
-                if key == "" || t.none.contains(key) { if !t.scanning { let (icon,why) = if t.soon.contains(key) { (auto.look.icon.NONE,"No picture yet") } else if m < PACK { sign(t.things[at]) } else { let c = t.packs[at].counts; (auto.look.icon.EYEOFF,if c[0]+c[1] > 0 { "Can’t be read" } else { "No pictures in it" }) }; t.wall.groups[g].tiles[i].sign = icon; t.wall.groups[g].tiles[i].words = why }; continue }
-                if t.pictures.get_cloned(key) is .Some(p) { t.wall.groups[g].tiles[i].picture = p; t.wall.groups[g].tiles[i].wide = t.wides.get(key) ?? 192; t.dressed.push((g,i)); t.used.insert(key.clone(),t.turn) }
-                // one from before a scan stays until the new one is here
-                if (!t.fresh.contains(key) || t.pictures.get_cloned(key) is .None) && !t.wanted.contains(key) && !runs { let top = y+((i+b4)/c).to_f32()*z; asks[if top+z > off && top < off+t.wall.h { 0u64 } else { 1 }].push((key,m)) }
-            }
-        }
-        y += tall
+    t.dress_at = here
+    for (g,i) in t.dressed { if g < t.wall.groups.len() && i < t.wall.groups[g].tiles.len() { t.wall.groups[g].tiles[i].picture = ui.ImageId.none(); t.wall.groups[g].tiles[i].wide = 0 } }
+    t.dressed.clear(); let missing: Vec<(str,u64)> = []; let old: Vec<(str,u64)> = []
+    if t.hung != .Some(t.turn) { t.hung = .Some(t.turn); t.hangs.clear(); for g in 0..t.wall.groups.len() { for i in 0..t.wall.groups[g].tiles.len() { t.hangs.insert(t.wall.groups[g].tiles[i].n,(g,i)) } } }
+    // those in sight come first, then three rows on either side
+    for m in t.wall.visible(k,wall_id(),3) {
+        let (g,i) = t.hangs.get(m) ?? continue; let .Some(at) = t.row(m) else { continue }; let key = t.key_of(m)
+        if t.is_lost(m) { t.wall.groups[g].tiles[i].sign = auto.look.icon.SEARCH; t.wall.groups[g].tiles[i].words = "Moved or renamed"; continue }
+        if key == "" || t.none.contains(key) { if !t.scanning { let (icon,why) = if t.soon.contains(key) { (auto.look.icon.NONE,"No picture yet") } else if m < PACK { sign(t.things[at]) } else { let c = t.packs[at].counts; (auto.look.icon.EYEOFF,if c[0]+c[1] > 0 { "Can’t be read" } else { "No pictures in it" }) }; t.wall.groups[g].tiles[i].sign = icon; t.wall.groups[g].tiles[i].words = why }; continue }
+        let has = false; if t.pictures.get_cloned(key) is .Some(p) { has = true; t.wall.groups[g].tiles[i].picture = p; t.wall.groups[g].tiles[i].wide = t.wides.get(key) ?? 192; t.dressed.push((g,i)); t.used.insert(key.clone(),t.turn) }
+        if t.wanted.contains(key) { continue }
+        // one from before a scan stays until the new one is here
+        if !has { missing.push((key,m)) } else if !t.fresh.contains(key) { old.push((key,m)) }
     }
-    // what is in sight comes first, then what is near
+    // dragged through faster than anyone can look, the wall wants none
+    if missing.len() > 0 && t.wall.wants(k,wall_id(),3).len() == 0 { missing.clear() }
     let batch: Vec<(str,Kind)> = []
-    for l in asks { for (key,m) in l {
+    for l in [missing,old] { for (key,m) in l {
         if t.wanted.len() >= 96 || !t.wanted.insert(key.clone()) { continue }
         if key.starts_with("pack ") || key.starts_with("font ") { t.fresh_small(key,m) }
         else if t.row(m) is .Some(i) { batch.push((key.clone(),t.things[i].kind)); if batch.len() == 8 { t.jobs.push(.Thumbs { all: std.mem.replace(mut batch,[]) }) } }
@@ -526,28 +515,15 @@ fn Auto.too_many(mut t: Auto) -> Vec<ui.ImageId> {
     t.dress_at.w = 0.5; out               // it is dressed once more, from where it stands
 }
 
-/// Another wall comes: out of the ground, once its pictures are there.
-fn Auto.fades(mut t: Auto, k: auto.look.Look) { if !k.cuts { t.way = .None; t.page = auto.look.goes(0.0); t.page_cuts = k.by_keys(); t.page_waits = k.now+(if t.page_cuts { 120000000 } else { 300000000 }) } }
-/// The same for a pack, whose picture leads. `n` is the pack it goes into or comes from: call it while that hangs.
-fn Auto.turns(mut t: Auto, k: auto.look.Look, n: u64, into: bool) {
-    if k.cuts { return }
-    t.fades(k); let key = t.key_of(n)
-    t.way = if k.still || k.by_keys() || t.pictures.get_cloned(key) is .None { .None } else { .Some(Way { key, spot: t.wall.spot(wall_id(),n), into, g: auto.look.goes(if into { 0.0 } else { 1.0 }) }) }
+/// Each time round: the wall by itself, before it is dressed. `at` is where it stands. True when it is to be drawn again.
+fn Auto.ticks(mut t: Auto, mut k: auto.look.Look, at: Option<ui.Rect>) -> bool {
+    t.wall.waits = t.answered != t.seq; let news = t.wall.tick(mut k,wall_id(),at)
+    if news { t.dress_at.w = 0.5 }                      // also when it rests after a long drag, and wants its pictures now
+    if !t.wall.waits || t.wall.groups.len() > 0 { t.empty_since = 0; return news }
+    if t.empty_since == 0 { t.empty_since = k.now }; if !t.slow(k) { k.again(100) }; news || t.slow(k)
 }
-/// Each time round, while a wall comes. `at` is where the pack's own small picture stands on the wall now.
-fn Auto.turned_to(mut t: Auto, mut k: auto.look.Look, at: Option<ui.Rect>) -> bool {
-    if t.is_open() { t.way = .None; t.page_waits = 0; t.page = auto.look.goes(1.0); return false }
-    let on = false
-    if t.way is .Some(w) {
-        let q = w.clone(); if at is .Some(_) && (!q.into || q.at is .None) { q.at = at }
-        // into one that isn't in sight, as by the arrows or the menu: only the page comes
-        let there = q.at is .Some(_); if !there && !q.into && t.page_waits > k.now { on = true; t.way = .Some(q) } else if there && q.g.to(mut k,if q.into { 1.0 } else { 0.0 },auto.look.time.GO) { on = true; t.way = .Some(q) } else if there && q.into && t.page.is < 1.0 { on = true; t.way = .Some(q) } else { t.way = .None; on = true }
-    }
-    if t.page_waits > 0 { if (t.answered == t.seq && t.wall.w > 0.0 && t.wanted.is_empty()) || k.now >= t.page_waits { t.page_waits = 0 } else { k.again(16); return true } }
-    if t.page_cuts && t.page.is < 1.0 { t.page = auto.look.goes(1.0); return true }      // what a key opens is just there
-    if t.page.is < 1.0 { let _ = t.page.to(mut k,1.0,auto.look.time.COME,true); on = true }
-    on
-}
+/// Nothing hangs here, and what will is taking its time.
+fn Auto.slow(t: Auto, k: auto.look.Look) -> bool { t.empty_since > 0 && k.now > t.empty_since+400000000 }
 
 // ---- Ctrl K
 /// The packs that are called so, those that begin with it first.
@@ -610,7 +586,7 @@ fn Auto.open_looked(mut t: Auto, mut k: auto.look.Look, n: u64) {
 fn Auto.open_pack(mut t: Auto, mut k: auto.look.Look, id: str) {
     if t.pack_at(id) is .None { k.tell("That pack is no longer in your library.","",0); return }
     t.from_here(id)
-    if t.pack_at(id) is .Some(i) { t.turns(k,t.packs[i].n,true) }
+    if t.pack_at(id) is .Some(i) { t.wall.goes_in(mut k,wall_id(),t.packs[i].n) }
     t.close(); t.place = LIBRARY; t.pack = id.clone(); t.other = ""; t.words = ""; t.things.clear(); t.order = .Usual; t.kind = .None
     t.kept.opened.insert(id.clone(),t.now); t.dirty = true; t.again(mut k); t.hang(); t.about = .Null; t.reading = .None; t.asks.push(.Detail { id: id.clone() })
 }
@@ -983,7 +959,7 @@ fn Auto.step_back(mut t: Auto, mut k: auto.look.Look) {
     if t.wall.chosen.len() > 0 { t.wall.choose_none(); return }
     if t.words != "" { t.words = ""; t.things.clear(); t.matching.clear(); t.again(mut k); return }
     if t.other != "" { t.other = ""; t.again(mut k); return }
-    if t.pack != "" { let was = t.pack.clone(); t.pack = ""; t.things.clear(); t.words = t.came.words.clone(); t.order = t.came.order.clone(); t.kind = t.came.kind; t.hunt = t.came.hunt; t.hunted = t.came.words.clone(); t.came = Came {}; t.again(mut k); if t.pack_at(was) is .Some(i) { let n = t.packs[i].n; t.turns(k,n,false); t.wall.last = .Some(n) }; return }
+    if t.pack != "" { let was = t.pack.clone(); t.pack = ""; t.things.clear(); t.words = t.came.words.clone(); t.order = t.came.order.clone(); t.kind = t.came.kind; t.hunt = t.came.hunt; t.hunted = t.came.words.clone(); t.came = Came {}; let from = t.pack_at(was); if from is .Some(i) { t.wall.comes_out(mut k,wall_id(),t.packs[i].n) }; t.again(mut k); if from is .Some(i) { t.wall.last = .Some(t.packs[i].n) }; return }
     if t.kind is .Some(_) || t.license != "" || t.unseen { t.kind = .None; t.license = ""; t.unseen = false; t.again(mut k) }
 }
 /// Where the way back leads, by its name: the search, the pack or the list this was opened from. Nothing when that is
@@ -998,11 +974,10 @@ fn Auto.leads(t: Auto) -> str {
 /// One place out, whatever is picked, written or read here.
 fn Auto.out(mut t: Auto, mut k: auto.look.Look) { t.reading = .None; if !t.is_open() { t.wall.choose_none(); t.words = "" }; t.step_back(mut k) }
 fn Auto.on_wall(mut t: Auto, mut k: auto.look.Look, touch: auto.look.Touch) {
-    let was = !t.wall.chosen.is_empty()
     match t.wall.touch(mut k,wall_id(),touch) {
         .Open { n } => t.open_one(mut k,n)
         .Chosen => k.hush()
-        .Menu { on, left, top } => { t.lent = if on && !was && t.wall.chosen.len() == 1 { .Some(t.wall.chosen[0]) } else { .None }; t.lent_seen = false; k.open_at(if on { M_ONES } else { M_WALL },left,top) }
+        .Menu { on, left, top } => { k.open_at(if on { M_ONES } else { M_WALL },left,top) }
         .Carry { all } => {
             t.carried = t.items(all)
             // out of the window they go as files, which must be there by then
@@ -1012,11 +987,9 @@ fn Auto.on_wall(mut t: Auto, mut k: auto.look.Look, touch: auto.look.Touch) {
         .Nothing | .Above { n: _ } | .Beside { n: _ } => ()
     }
 }
-/// A thing that only a right click picked is let go again once its menu is gone.
-fn Auto.unlend(mut t: Auto, k: auto.look.Look) -> bool {
+/// What a menu is about ends with it.
+fn Auto.ends(mut t: Auto, k: auto.look.Look) {
     if t.about_these.len() > 0 { if k.menu_open() { t.about_seen = true } else if t.about_seen { t.about_these.clear() } }
-    let n = t.lent ?? return false; if k.menu_open() { t.lent_seen = true; return false }; if !t.lent_seen { return false }
-    t.lent = .None; if t.wall.chosen.len() != 1 || t.wall.chosen[0] != n { return false }; t.wall.choose_none(); true
 }
 fn Auto.open_one(mut t: Auto, mut k: auto.look.Look, n: u64) {
     if t.is_lost(n) { t.points(mut k,n); return }
@@ -1058,10 +1031,10 @@ fn Auto.run(mut t: Auto, mut k: auto.look.Look, id: u32) {
         LIBRARY => {
             // always every pack; one step out is Back
             let was = t.place; if was == LIBRARY && t.pack == "" && t.words.trim() != "" { t.went = Came { words: t.words.trim(), kind: t.kind, order: t.order.clone(), hunt: t.hunt } }
-            t.close(); t.place = LIBRARY; if was == LISTS || t.pack != "" || t.words != "" { t.pack = ""; t.other = ""; t.words = ""; t.things.clear(); t.matching.clear(); t.order = .Usual; t.kind = .None; t.fades(k); t.again(mut k) }
+            t.close(); t.place = LIBRARY; if was == LISTS || t.pack != "" || t.words != "" { t.pack = ""; t.other = ""; t.words = ""; t.things.clear(); t.matching.clear(); t.order = .Usual; t.kind = .None; t.wall.changes(mut k,wall_id()); t.again(mut k) }
             k.focus_on(strip_id())
         }
-        LISTS => { let was = t.place; t.close(); t.place = LISTS; t.words = ""; t.pack = ""; t.other = ""; t.only_list = .None; if was != LISTS { t.fades(k) }; t.again(mut k) }
+        LISTS => { let was = t.place; t.close(); t.place = LISTS; t.words = ""; t.pack = ""; t.other = ""; t.only_list = .None; if was != LISTS { t.wall.changes(mut k,wall_id()) }; t.again(mut k) }
         FIND => { t.close(); k.focus_on(strip_id()) }
         BEFORE => t.go(mut k,-1), AFTER => t.go(mut k,1), BACK => t.step_back(mut k), OUT => t.out(mut k)
         // from where that is one step, back to the same spot of the wall
@@ -1069,7 +1042,7 @@ fn Auto.run(mut t: Auto, mut k: auto.look.Look, id: u32) {
         OPEN => { let l = t.chosen(); if l.len() > 0 { t.open_one(mut k,l[0]) } }
         ALL => t.pick_all(), NONE => t.wall.choose_none()
         TAKE_FIRST => { let l = t.chosen(); if l.len() == 0 { l = t.wall.order() }; k.let_go(); if l.len() > 0 && t.answered == t.seq { t.open_one(mut k,l[0]) } }
-        LEFT => t.wall.step(mut k,wall_id(),-1,0), RIGHT => t.wall.step(mut k,wall_id(),1,0), UP => t.wall.step(mut k,wall_id(),0,-1), DOWN => if k.has_focus(strip_id()) { t.wall.focus_first(mut k,wall_id()) } else { t.wall.step(mut k,wall_id(),0,1) }
+        LEFT => t.wall.step(mut k,wall_id(),-1,0), RIGHT => t.wall.step(mut k,wall_id(),1,0), UP => t.wall.step(mut k,wall_id(),0,-1), DOWN => t.wall.step(mut k,wall_id(),0,1)
         CLEAR => { t.words = ""; t.kind = .None; t.license = ""; t.unseen = false; t.only_list = .None; t.things.clear(); t.matching.clear(); t.again(mut k) }
         COPY => { let l = t.meant(); let to = t.own.project.clone(); t.copy_these(mut k,l,to) }
         CHANGE => if !t.busy(mut k) { t.choose = CHANGE }, BROWSE => t.choose = BROWSE

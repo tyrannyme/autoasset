@@ -392,7 +392,7 @@ pub fn value(mut v: ui.View<Do>, k: Look, key: str, id: u32, letter: str, ink: u
     }
 }
 /// A field you search with, over a list. `w` is the panel's width.
-/// Give `down` a command number to handle Down while the field has focus.
+/// Down goes to the first thing under it. `down` is a command that runs instead.
 pub fn search(mut v: ui.View<Do>, k: Look, key: str, id: u32, hint: str, text: str, w: f32, down: u32 = 0) { search_box(mut v,k,key,id,hint,text,w-16.0,8.0,|move s| Do.Write { id, text: s },down) }
 /// A field that shows a choice and opens a menu of them.
 pub fn choice(mut v: ui.View<Do>, k: Look, key: str, value: str, menu: u32, w: f32) {

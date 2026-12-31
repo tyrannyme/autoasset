@@ -68,16 +68,12 @@ test "each wall has a name, a new search is a new one, and the way back leads in
     t.words = ""; t.again(mut k); come(mut t); assert t.wall.place == all; t.words = "tree"; t.again(mut k); come(mut t); assert t.wall.place != tree
     t.order = .Size; let was = t.wall.place.clone(); t.again(mut k); come(mut t); assert t.wall.place != was
 }
-test "a pack comes out of its picture, or only fades in where nothing may move" {
-    let t = sample(); t.place = LIBRARY; t.wall.w = 700.0; t.wall.h = 500.0; let k = auto.look.Look { w: 960.0, h: 600.0, now: 1000000000, cuts: false }; t.hang()
-    t.pictures.insert("pack a",ui.ImageId.none()); let at = ui.Rect.new(20.0,90.0,100.0,100.0); t.open_pack(mut k,"a")
-    assert t.page.is == 0.0 && t.way is .Some(_) && t.turned_to(mut k,.Some(at))
-    // the page doesn't wait forever for its pictures, and in the end nothing is left over it
-    let n: u64 = 0; while (t.page.is < 1.0 || t.way is .Some(_)) && n < 200 { k.now += 16000000; let _ = t.turned_to(mut k,.None); n += 1 }
-    assert n > 5 && n < 80
-    t.step_back(mut k); assert t.way is .Some(_) && t.page.is == 0.0
-    k.still = true; t.open_pack(mut k,"a"); assert t.way is .None && t.page.is == 0.0
-    k.cuts = true; t.page = auto.look.goes(1.0); t.step_back(mut k); assert t.page.is == 1.0
+test "a pack that takes its time says so, and not before" {
+    let t = sample(); t.place = LIBRARY; let k = auto.look.Look { w: 960.0, h: 600.0, now: 1000000000 }; let at: Option<ui.Rect> = .Some(ui.Rect.new(0.0,90.0,700.0,500.0))
+    t.hang(); t.answered = t.seq; let _ = t.ticks(mut k,at); assert !t.wall.waits && !t.slow(k)
+    t.open_pack(mut k,"a"); let _ = t.ticks(mut k,at); assert t.wall.waits && t.wall.groups.len() == 0 && !t.slow(k)
+    k.now += 300000000; let _ = t.ticks(mut k,at); assert !t.slow(k); k.now += 200000000; assert t.ticks(mut k,at) && t.slow(k)
+    come(mut t); let _ = t.ticks(mut k,at); assert !t.wall.waits && !t.slow(k)
 }
 test "Ctrl K finds packs, lists and things, and a thing opens among what was found" {
     let t = sample(); t.wall.w = 700.0; t.wall.h = 500.0; let k = auto.look.Look { w: 960.0, h: 600.0, finding: true, text: "crate" }
@@ -237,7 +233,7 @@ fn two_hang(mut t: Auto) { t.wall.groups = [auto.wall.Group { name: "3D models",
 test "what a menu is about ends with the menu, and what is picked then is meant again" {
     let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; t.kept.shortlists = [List { name: "Mine", items: [] }]; t.pack = "a"; two_hang(mut t); t.nth(mut k,WHOLE,0); assert t.meant()[0].kind == "pack"
     // the menu opens, and closes without an answer
-    k.menus = [auto.look.Level { menu: M_LISTS, at: .None, x: 0.0, y: 0.0 }]; let _ = t.unlend(k); assert t.meant()[0].kind == "pack"; k.menus.clear(); let _ = t.unlend(k)
+    k.menus = [auto.look.Level { menu: M_LISTS, at: .None, x: 0.0, y: 0.0 }]; t.ends(k); assert t.meant()[0].kind == "pack"; k.menus.clear(); t.ends(k)
     t.wall.chosen = [2]; let l = t.meant(); assert l.len() == 1 && l[0].name == "Crate"
 }
 test "a press stays with its thing when a search or a scan brings others" {
@@ -339,10 +335,11 @@ test "a wall dragged by at once asks for what is in sight when it stands, and th
     let t = Auto {}; t.wall.w = 700.0; t.wall.h = 500.0; let tiles: Vec<auto.wall.Tile> = []
     for n in 0..4000u64 { t.things.push(Asset { n: n+1, id: "$n", name: "$n", kind: .Picture, thumb: "$n" }); tiles.push(auto.wall.Tile { n: n+1, name: "$n" }) }; t.numbers()
     t.wall.groups = [auto.wall.Group { name: "", dot: false, tiles }]
-    let _ = t.dress(scrolled(0.0)); assert t.wanted.contains("0"); t.wanted.clear(); t.jobs.clear()
-    let _ = t.dress(scrolled(9000.0)); assert t.jobs.len() > 0; t.wanted.clear(); t.jobs.clear()
-    for y in [18000.0f32,27000.0,36000.0] { let _ = t.dress(scrolled(y)); assert t.jobs.len() == 0; let _ = t.too_many() }
-    assert t.dress(scrolled(36000.0)) && t.jobs.len() > 0 && !t.dress(scrolled(36000.0))
+    let k = scrolled(0.0); k.now = 1000000000; let at: Option<ui.Rect> = .Some(ui.Rect.new(0.0,90.0,700.0,500.0))
+    let _ = t.ticks(mut k,at); let _ = t.dress(k); assert t.wanted.contains("0"); t.wanted.clear(); t.jobs.clear()
+    k.now += 1000000000; k.scrolls[0].off = 9000.0; let _ = t.ticks(mut k,at); let _ = t.dress(k); assert t.jobs.len() > 0; t.wanted.clear(); t.jobs.clear()
+    for y in [18000.0f32,27000.0,36000.0] { k.now += 16000000; k.scrolls[0].off = y; let _ = t.ticks(mut k,at); let _ = t.dress(k); assert t.jobs.len() == 0; let _ = t.too_many() }
+    k.now += 200000000; let _ = t.ticks(mut k,at); assert t.dress(k) && t.jobs.len() > 0 && !t.dress(k)
     let l = t.wall.lay(); let c = l.cols; let z = l.z
     assert t.jobs[0] is .Thumbs { all } && (std.num.parse_u64(all[0].0) ?? 0) == ((36000.0-auto.look.size.HEAD)/z).to_u64()*c
 }

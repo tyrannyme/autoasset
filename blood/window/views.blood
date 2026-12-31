@@ -30,13 +30,13 @@ fn Auto.many(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
     v.col("all",ui.Box { h: .Fill }) { mut v =>
         let hint = if lists { "Find in your lists" } else if t.other != "" { "Find in both packs" } else if t.pack != "" { "Find in this pack" } else { "Find models, pictures, sounds" }
         let found = !lists && t.pack == "" && t.words.trim() != ""     // from all packs: the way back comes with the first letter, behind the field
-        auto.wall.strip(mut v,k,"strip",WORDS,hint,t.words,w,auto.look.Handle { id: PANEL, sub: t.narrowed(), on: t.panel, icon: if lists || t.pack != "" { auto.look.icon.NONE } else { auto.look.icon.FILTER } },if found { HOME } else if t.leads() == "" { 0u32 } else { OUT },if found { "All packs" } else { t.leads() },found,0,DOWN)
+        auto.wall.strip(mut v,k,"strip",WORDS,hint,t.words,w,auto.look.Handle { id: PANEL, sub: t.narrowed(), on: t.panel, icon: if lists || t.pack != "" { auto.look.icon.NONE } else { auto.look.icon.FILTER } },if found { HOME } else if t.leads() == "" { 0u32 } else { OUT },if found { "All packs" } else { t.leads() },found)
         // nothing to press while it looks: there is nothing to go back to yet
-        if !lists && t.wall.groups.len() == 0 && (!t.ready || t.answered != t.seq) { v.stack("wall",ui.Box { h: .Fill }) { mut v => ground(mut v); v.col("why",ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top: std.f32.round(k.h*0.3) } }) { mut v => auto.look.words(mut v,"t",if t.shut { "Your library can’t be shown." } else if t.old { "Bringing your library along. This is only once." } else { "Looking…" },auto.look.type.HINT,auto.look.color.soft()); if t.waiting != "" { v.spacer("g",.Fixed(1.0),.Fixed(8.0)); auto.look.words(mut v,"w",t.waiting,auto.look.type.HINT,auto.look.color.soft()) } } }; return }
-        if t.says() != "" { let st = v.style(ui.Style { bg: .Some(auto.look.color.head()) }); v.row("some",ui.Box { h: .Fixed(auto.look.size.HEAD), align: .Center, style: st, pad: ui.Insets { left: 10.0, right: 10.0 } }) { mut v => auto.look.words(mut v,"t",t.says(),auto.look.type.BODY,auto.look.color.soft()) } }
+        if !lists && t.wall.groups.len() == 0 && !t.ready { v.stack("wall",ui.Box { h: .Fill }) { mut v => ground(mut v); v.col("why",ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top: std.f32.round(k.h*0.3) } }) { mut v => auto.look.words(mut v,"t",if t.shut { "Your library can’t be shown." } else if t.old { "Bringing your library along. This is only once." } else { "Looking…" },auto.look.type.HINT,auto.look.color.soft()); if t.waiting != "" { v.spacer("g",.Fixed(1.0),.Fixed(8.0)); auto.look.words(mut v,"w",t.waiting,auto.look.type.HINT,auto.look.color.soft()) } } }; return }
+        if t.says() != "" { auto.wall.line(mut v,"some",t.says()) }
         let (none,clear) = t.nothing(k); auto.wall.wall(mut v,k,"wall",HUNG,t.wall,none,clear)
     }
-    t.comes(k,mut v,w)
+    if t.slow(k) { v.col("why",ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top: std.f32.round(k.h*0.3)+auto.look.size.STRIP } }) { mut v => auto.look.words(mut v,"t","Looking…",auto.look.type.HINT,auto.look.color.soft()) } }
     let n = t.wall.chosen.len()
     if n > 0 {
         t.docked(k,mut v,true) { mut v =>
@@ -46,18 +46,6 @@ fn Auto.many(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
     } else if lists && t.things.len() > 0 && t.words == "" {
         t.docked(k,mut v,true) { mut v => auto.look.answer(mut v,k,"copy",auto.look.icon.FOLDER,if t.one_list() is .Some(_) { "Copy the list to project" } else { "Copy all to project" },.Plain,a(k,COPY_LIST)) }
     } else { auto.look.dock(mut v,k,"") { mut v => let _ = v } }
-}
-/// Over a wall that comes: the ground it comes out of, and the pack's picture on its way between its tile and the page.
-fn Auto.comes(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: f32) {
-    if t.page.is < 1.0 {
-        let veil = v.style(ui.Style { bg: .Some(auto.look.color.work()), opacity: 1.0-t.page.is })
-        v.col("veil",ui.Box { h: .Fill, pad: ui.Insets { top: auto.look.size.STRIP } }) { mut v => v.rect("ground",ui.Box { h: .Fill, style: veil }) }
-    }
-    let .Some(q) = t.way else { return }; let .Some(a) = q.at else { return }; let .Some(p) = t.pictures.get_cloned(q.key) else { return }
-    let bar = auto.look.size.BAR; let h = k.h-bar-auto.look.size.STRIP; let z = std.num.min<f32>(w,h)*0.9; let g = q.g.is
-    let x = a.x+((w-z)*0.5-a.x)*g; let y = a.y-bar+(auto.look.size.STRIP+(h-z)*0.5-a.y+bar)*g; let s = a.w+(z-a.w)*g
-    let st = v.style(ui.Style { opacity: std.num.min<f32>(1.0,if q.into { 1.0-t.page.is } else { (1.0-g)*3.0 }) })
-    v.col("way",ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x, top: y } }) { mut v => v.image_styled("i",ui.Size { w: s, h: s },p,st) }
 }
 /// What the wall is narrowed to, in two or three words.
 fn Auto.narrowed(t: Auto) -> str {

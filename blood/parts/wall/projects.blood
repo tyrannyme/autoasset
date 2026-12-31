@@ -109,7 +109,7 @@ pub fn Projects.commands(p: Projects, first: u32, chosen: u64) -> Vec<auto.look.
         auto.look.Command { id: first+HOME, name: p.name(.All), icon: auto.look.icon.MODELS, group: g.clone(), on: p.at == .All }
         auto.look.Command { id: first+WAITING, name: p.name(.Waits), icon: auto.look.icon.RING, group: g.clone(), on: p.at == .Waits, off: p.waits == 0, first: "Nothing waits for you." }
         auto.look.Command { id: first+LOOSE, name: p.name(.Loose), icon: auto.look.icon.PICTURE, group: g.clone(), on: p.at == .Loose }
-        auto.look.Command { id: first+MOVE, name: "Move to project", tip: "Or carry them onto its name", icon: i, group: g.clone(), off: chosen == 0, first: "Pick something first." }
+        auto.look.Command { id: first+MOVE, name: "Move to project", tip: "Or carry them onto its name", icon: auto.look.icon.INTO, group: g.clone(), off: chosen == 0, first: "Pick something first." }
         auto.look.Command { id: first+NEW_PROJECT, name: if chosen == 1 { "New project from this" } else if chosen > 1 { "New project from these" } else { "New project" }, icon: auto.look.icon.ADD, group: g.clone() }
         auto.look.Command { id: first+RENAME, name: "Rename project", icon: auto.look.icon.DRAW, group: g.clone(), off: !here, first: none.clone() }
         auto.look.Command { id: first+MERGE, name: "Merge project into another", icon: auto.look.icon.GROUP, group: g.clone(), off: !here || p.all.len() < 2, first: if here { "There is no other project yet." } else { none.clone() } }

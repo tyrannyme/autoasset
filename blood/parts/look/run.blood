@@ -555,6 +555,7 @@ fn Opened.key<T: Tool>(mut o: Opened<T>, key: ui.KeyIn, mods: ui.Mods) -> bool n
         if key is .Escape { run(mut o.app,asks); o.app.look.commands = commands(o.app.tool); o.fresh = true; return true }
         return !(key is .Tab || key is .Enter || key is .Space || field || writing)
     }
+    if field && key is .Down && !mods.cmd && !mods.ctrl && !mods.opt && !mods.shift && o.goes_below() { return true }
     // a capital letter after a small one begins a word of its own: the letters before it were keys
     if key is .Char { ch } { if o.word != "" && capital(ch) && !capital(last_of(o.word)) { o.word = ""; o.word_in = false } }
     // An ask may start as a spacer. Keep a burst of text together until
@@ -742,6 +743,23 @@ fn Opened.settle<T: Tool>(mut o: Opened<T>) needs { ui.WindowHost, auto.desktop.
         }
     }
     o.focus_at()
+}
+// Down in a search goes to the first thing under it: of the wall, or else of a list. A Mac would keep the key for the field.
+fn Opened.goes_below<T: Tool>(mut o: Opened<T>) -> bool needs { ui.WindowHost, auto.desktop.Desktop } {
+    let d = o.scene.slab.v.decl; let f = o.scene.focused(); let .Some(n) = d.find(f) else { return false }
+    for b in d.keys { if b.owner == f && b.key is .Down { return false } }      // the tool has a command of its own for it
+    // only the field of `search`, which stands in a box of its own
+    let box = d.parent[n.to_u64()].to_u64(); if box == 0 || d.id[box] != d.id[d.parent[box].to_u64()].child("box") { return false }
+    let .Some(from) = o.scene.rect_of(f) else { return false }; let under = from.y+from.h; let wall = ui.NO_KEY; let row = ui.NO_KEY
+    for i in 1..d.id.len() {
+        let .Some(r) = o.scene.rect_of(d.id[i]) else { continue }; if r.y < under || r.h < 60.0 || r.x > from.x+from.w || r.x+r.w < from.x { continue }
+        if wall.is_none() && o.scene.rect_of(d.id[i].child("slides")) is .Some(_) { if !o.is_box(d.id[i]) { return true }; wall = d.id[i] }      // nothing hangs there: they stay in the search
+        if row.is_none() && d.kind[i] is .Scroll { for j in i+1..d.end[i].to_u64() { if d.msg[j] is .Some(_) { if o.scene.rect_of(d.id[j]) is .Some(q) { if q.y >= r.y-1.0 && q.y < r.y+r.h { row = d.id[j]; break } } } } }
+    }
+    let to = if wall.is_none() { row } else { wall }; if to.is_none() { return false }
+    o.app.look.enters = wall; o.app.look.asked = .Some(to); o.settle()
+    if !wall.is_none() { o.route(ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 0, a: 63233, b: 0, t_ns: 0 }) }
+    o.app.look.enters = ui.NO_KEY; o.fresh = true; true
 }
 // A box of several lines takes its keys itself. A field of one line has only its route, and that only from the next picture on.
 fn Opened.is_box<T: Tool>(o: Opened<T>, id: ui.Id) -> bool {
