@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""window/release STAGE --notes FILE [--built]            stage the release that people get
+window/release STAGE --trial VERSION [--built]        stage a trial under another name, for an update that nobody sees
+
+Checks, builds for Linux and Windows (see window/windows for WINDOWS, WINDOWS_DIR and AUTO_DEVICE_DIR), and lays out the
+folder that the packager of Auto parts takes. --built takes what is in build/ already. The steps are in RELEASE.md.
+"""
+import argparse, json, os, re, shutil, subprocess, sys
+from pathlib import Path
+
+os.chdir(Path(__file__).resolve().parents[1])
+REAL, TRY = "autoasset", "autoasset-blood"
+ask = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+ask.add_argument("stage", type=Path); ask.add_argument("--notes", type=Path); ask.add_argument("--trial"); ask.add_argument("--built", action="store_true")
+a = ask.parse_args(); root = a.stage.resolve()
+def no(why): sys.exit(f"No release: {why}")
+def one(file, pattern):
+    found = re.findall(pattern, Path(file).read_text(), re.M)
+    if len(found) != 1: no(f"{file} should say it once: {pattern}")
+    return found[0]
+
+folder = one("home.blood", r'^const FOLDER: str = "([^"]*)"$')
+version = one("cli.blood", r'VERSION: str = "([^"]*)"')
+if not a.trial and folder != REAL:
+    no(f'the catalog\'s folder is still "{folder}". People have theirs in "{REAL}" and would find an empty library. Change FOLDER in home.blood.')
+if a.trial and folder == REAL: print(f'Careful: this trial opens the real folder "{REAL}" where AUTOASSET_HOME is not set.')
+for file in ("package.blood", "window/package.blood"):
+    if one(file, r'^    version: "([^"]*)"') != version: no(f"{file} has another version than cli.blood, {version}")
+if not a.trial:
+    if not a.notes or not a.notes.read_text().strip(): no("--notes FILE says in a few lines what is new; people read it before they update")
+    if subprocess.check_output(["git", "status", "--porcelain"], text=True).strip(): no("there are changes that are not committed")
+if root.exists() and any(root.iterdir()): no(f"{root} is not empty")
+device = Path(os.environ.get("AUTO_DEVICE_DIR") or no("AUTO_DEVICE_DIR is the device bundle of Auto parts, with its licenses"))
+if not a.built: subprocess.run(["window/build"], check=True); subprocess.run(["window/windows"], check=True)
+
+files = {"build/autoasset": "linux/window", "build/wgpu/lib/libwgpu_native.so": "linux/wgpu/lib/libwgpu_native.so", "build/autoasset.exe": "windows/window.exe", "build/wgpu_native.dll": "windows/wgpu_native.dll"}
+# what was built counts, not only what the source says now
+for name in ("build/autoasset", "build/autoasset.exe"):
+    data = Path(name).read_bytes()
+    if not a.trial and TRY.encode() in data: no(f'{name} was built with the folder "{TRY}". Build it again.')
+    if version.encode() not in data: no(f"{name} is not version {version}. Build it again.")
+def put(source, target):
+    target = root/target; target.parent.mkdir(parents=True, exist_ok=True); shutil.copyfile(source, target); return target
+def said(target, text): p = root/"licenses"/target; p.parent.mkdir(parents=True, exist_ok=True); p.write_text(text)
+def rest(file, start): t = Path("parts/formats/vendor", file).read_text(); said(f"formats/{file}.txt", t[t.index(start):])
+for source, target in files.items():
+    p = put(source, target)
+    if target != "windows/window.exe": subprocess.run(["llvm-strip", "--strip-all", p], check=True)
+(root/"linux/window").chmod(0o755)
+blood = Path.home()/".blood/toolchains/v0.0.28"
+for source, name in [("../LICENSE", "Autoasset.txt"), ("parts/NOTICE.md", "Auto-parts.md"), ("parts/stage/THIRD_PARTY.md", "Stage.md"), ("parts/look/fonts/OFL.txt", "Instrument-Sans.txt"), ("parts/formats/vendor/LICENSE", "formats/ufbx.txt"),
+                     ("c/blake3/LICENSE_A2", "blake3/LICENSE_A2"), ("c/blake3/NOTICE.md", "blake3/NOTICE.md"), (device/"LICENSE.APACHE", "wgpu/LICENSE.APACHE"), (device/"LICENSE.MIT", "wgpu/LICENSE.MIT"),
+                     *[(blood/n, f"blood/{n}") for n in ("LICENSE", "THIRD-PARTY-NOTICES.md", "UNICODE-LICENSE.txt")]]: put(source, Path("licenses", name))
+rest("cgltf.h", "/* cgltf is distributed under MIT license"); rest("dr_mp3.h", "ALTERNATIVE 1 - Public Domain"); rest("stb_vorbis.c", "ALTERNATIVE A - MIT License")
+t = Path("parts/formats/vendor/cgltf.h").read_text(); i = t.index("/*\n * -- jsmn.c start --"); said("formats/jsmn.txt", t[i:t.index("*/", i)+2]+"\n")
+for f in ("activation-code.h", "pointer-gestures-code.h"): t = Path("parts/desktop", f).read_text(); said(f"{f}.txt", t[:t.index("*/", t.index("Copyright"))+2]+"\n")
+said("SQLite.txt", "SQLite is in the public domain. https://sqlite.org/copyright.html\n")
+put("../site/public/apple-touch-icon.png", "icon.png")
+(root/"product.json").write_text(json.dumps(
+    dict(id="test.auto.trialasset", name="TrialAsset", command="trialasset", repository="test/trialasset", version=a.trial, extensions=[], notes=f"This is trial {a.trial}.\nNobody else gets it.") if a.trial else
+    dict(id="me.tyranny.autoasset", name="Autoasset", command="autoasset", repository="tyrannyme/autoasset", version=version, extensions=[], notes=a.notes.read_text().strip()), indent=2))
+print(f"{root}: {'trial '+a.trial if a.trial else 'release '+version}, ready for tools/distribute")

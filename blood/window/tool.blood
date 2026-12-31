@@ -57,6 +57,7 @@ struct Auto {
     place: u32 = LIBRARY
     trouble: str = ""
     old: bool = false                     // the catalog of 0.1 is being copied and opened
+    waiting: str = ""                     // how far that is, or that the disk is slow
     shut: bool = false                    // the catalog can't be opened
     newer: Newer = Newer {}
     // the library
@@ -543,7 +544,7 @@ fn Auto.take(mut t: Auto, mut k: auto.look.Look, move g: Got) {
             if t.open is .Some(o) { if o.shown is .Shut { why: _ } { t.jobs.push(.Open { seq: t.look_seq, id: o.thing.id.clone(), kind: o.thing.kind }) } }
         }
         .Trouble { why } => t.trouble = why
-        .Brought { why } => { t.old = false; if why == "" { k.tell("Your library came along. The catalog from before is kept beside it.","",0) } else { t.shut = true; t.trouble = "The catalog can’t be opened: $why." } }
+        .Brought { why, old } => { t.old = false; t.waiting = ""; if why == "" { if old { k.tell("Your library came along. The catalog from before is kept beside it.","",0) } } else { t.shut = true; t.trouble = "The catalog can’t be opened: $why." } }
         _ => ()
     }
 }

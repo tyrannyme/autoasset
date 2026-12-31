@@ -101,7 +101,7 @@ enum Got {
     /// Small pictures of old models are new: a floor left in the file is gone from them.
     Reframed
     /// The catalog of 0.1 is open, or why it isn't.
-    Brought { why: str }
+    Brought { why: str, old: bool }
     Uncopied { what: str, taken: u64, kept: u64 }
     Staged { to: str, paths: Vec<str> }
     Text { title: str, text: str }
@@ -213,15 +213,14 @@ fn counted(mut db: autoasset.Db, q: Query) -> Counts needs { autoasset.Sqlite } 
     let v = parsed(autoasset.search(mut db,asked(Query { kind: "", long: .None, sort: "", ..q.clone() },"counts",1,0),false)?)
     Counts { total: count_of(v,"total"), models: count_of(v,"model"), pictures: count_of(v,"image"), sounds: count_of(v,"audio"), music: count_of(v,"music"), fonts: count_of(v,"font") }
 }
-/// The first opening of a catalog of 0.1 copies it and takes seconds, so the window stands before it. The other threads wait
-/// at this gate: 0 is shut, 1 open, 2 it can't be opened.
-fn bring(home: str, host: u64, gate: std.sync.Atomic<u64>, got: std.sync.Channel<Got>) needs { autoasset.Sqlite, std.sys.Fs, Wake } {
+/// The catalog opens beside the window, because each step of it may wait for the disk. The other threads wait at this gate: 0 is shut, 1 open, 2 it can't be opened.
+fn bring(home: str, host: u64, gate: std.sync.Atomic<u64>, seen: autoasset.Progress, got: std.sync.Channel<Got>) needs { autoasset.Sqlite, std.sys.Fs, Wake } {
     if gate.load(.SeqCst) != 0 { return }
-    let why = made(home); gate.store(if why == "" { 1 } else { 2 },.SeqCst); let _ = got.send(.Brought { why }); Wake.wake(host)
+    empty_out("$home/drag"); let g = made(home,seen); gate.store(if g is .Brought { why: "", .. } { 1 } else { 2 },.SeqCst); let _ = got.send(move g); Wake.wake(host)
 }
-/// Makes the catalog where there is none, and says why it can't be opened.
-fn made(home: str) -> str needs { autoasset.Sqlite, std.sys.Fs } {
-    try { let db = autoasset.catalog(home,false)?; db.close(); let store = autoasset.catalog(home,true)?; store.close(); "" } catch { autoasset.Failed { message, .. } => message }
+/// Makes the catalog where there is none, brings one of 0.1 along, and says why it can't be opened.
+fn made(home: str, seen: autoasset.Progress) -> Got needs { autoasset.Sqlite, std.sys.Fs } {
+    try { let old = autoasset.made_ready(home,seen)?; Got.Brought { why: "", old } } catch { autoasset.Failed { message, .. } => Got.Brought { why: message, old: false } }
 }
 fn through(gate: std.sync.Atomic<u64>) -> bool needs { std.sys.Clock } { loop { match gate.load(.SeqCst) { 0 => std.sys.Clock.sleep(std.time.millis(15)), 1 => return true, _ => return false } } }
 

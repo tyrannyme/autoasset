@@ -14,9 +14,11 @@ tools/test autoasset.window
 
 ## The catalog
 
-The window and every command use the same folder: `--home`, else `$AUTOASSET_HOME`, else `FOLDER` of [home.blood](../home.blood) in the usual data folder. **`FOLDER` is `autoasset-blood` now, so that a try can't touch the catalog of 0.1.1. The release changes that one word to `autoasset`.**
+The window and every command use the same folder: `--home`, else `$AUTOASSET_HOME`, else `FOLDER` of [home.blood](../home.blood) in the usual data folder. **`FOLDER` is `autoasset-blood` now, so that a try can't touch the catalog of 0.1.1. The release changes that one word to `autoasset`**, and `window/release` refuses to make one before that. The steps are in [RELEASE.md](../RELEASE.md).
 
 The first opening of a catalog of 0.1.1, by the window or a command, first makes a copy: `before-0.2.0` beside it, with the catalog and the lists. Only then is the catalog changed, and if anything goes wrong it is as it was. The small pictures aren't in the copy, 0.1.1 can make them again. `tests/older.py OLD NEW` tries that with a real 0.1.1: the copy row for row, six programs at once, 60 kills, a full disk, a folder that can't be written and a damaged file. 0.1.1 opens both the copy and the changed catalog.
+
+`first-opening.log` beside the catalog says when each step of that began, in milliseconds, without names of the person's files. A disk can stop for seconds in any of its flushes. The catalog opens beside the window, so meanwhile the window takes words for the search, says “Your disk is busy” after 2 s, and closes at once. An opening that was cut short begins again at the next start. `tests/hands/slow` tries that with a flush held for 7 s.
 
 A second start with the same catalog brings the open window to the front and ends, because two windows would each write the lists. Another catalog gets a window of its own.
 

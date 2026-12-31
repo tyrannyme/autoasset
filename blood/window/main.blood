@@ -40,25 +40,28 @@ fn go(args: Vec<str>, mut renewal: Renewal, spot: str, note: str) -> u8 needs { 
     if Kept.read("$home/app.json") is .Some(x) { t.kept = x } else { t.keeps = false; t.trouble = "Your lists can’t be read: $home/app.json is damaged. It is left as it is." }
     t.stage.pads = auto.stage.Pads { top: TOP+16.0, bottom: UNDER-26.0 }; t.asks.push(.Packs)
     t.go_to(spot); if note != "" { t.trouble = note.clone() }
-    // Two threads at once on an empty folder would each make the catalog. One of 0.1 takes seconds: `bring` does it beside the window
-    t.old = script.len() == 0 && autoasset.is_old(home); let gate = std.sync.Atomic.new(0u64)
-    if !t.old { let why = made(home); gate.store(if why == "" { 1 } else { 2 },.SeqCst); if why != "" { t.shut = true; t.trouble = "The catalog can’t be opened: $why." } }
-    empty_out("$home/drag")
+    // Two threads at once on an empty folder would each make the catalog: `bring` makes it, and the others wait
+    let gate = std.sync.Atomic.new(0u64); let seen = autoasset.Progress {}
+    if script.len() > 0 { let g = made(home,seen); gate.store(if g is .Brought { why: "", .. } { 1 } else { 2 },.SeqCst); if g is .Brought { why, .. } { if why != "" { t.shut = true; t.trouble = "The catalog can’t be opened: $why." } } }
     let .Some(w) = auto.look.open("Autoasset",1280.0,800.0,move t,script) else { std.sys.Stdio.eprintln("No window can be opened here. `autoasset help` lists what you can do without one."); return 2 }
     if script.len() == 0 { renewal.u = auto.update.open() }
     w.app.look.focus_on(auto.wall.strip_words(auto.look.work().child("all").child("strip")))
     let asks = std.sync.Channel.new<Ask>(4096); let jobs = std.sync.Channel.new<Job>(4096); let chores = std.sync.Channel.new<Chore>(64); let got = std.sync.Channel.new<Got>(64)
     let host = if script.len() > 0 { 0 } else { w.sh.host_handle() }; let signal = autoasset.Progress {}; let copy = autoasset.Progress {}; let closing = std.sync.Atomic.new(false); let frame = autoasset.Progress {}; let hold = std.sync.Atomic.new(true)
     scope {
-        let a = fork { desk(home,host,gate,asks,got) }; let b = fork { reader(home,host,gate,signal,closing,chores,got) }; let c = fork { hand(home,host,gate,copy,jobs,got) }; let d = fork { hand(home,host,gate,copy,jobs,got) }; let e = fork { hand(home,host,gate,copy,jobs,got) }; let f = fork { framer(home,host,gate,frame,hold,closing,got) }; let g = fork { bring(home,host,gate,got) }
+        let a = fork { desk(home,host,gate,asks,got) }; let b = fork { reader(home,host,gate,signal,closing,chores,got) }; let c = fork { hand(home,host,gate,copy,jobs,got) }; let d = fork { hand(home,host,gate,copy,jobs,got) }; let e = fork { hand(home,host,gate,copy,jobs,got) }; let f = fork { framer(home,host,gate,frame,hold,closing,got) }; let g = fork { bring(home,host,gate,seen,got) }
         let live = Live { off: script.len() > 0, mute: mute || script.len() > 0 }
         while true {
             if live.off { live.settle(mut w,asks,jobs,chores,got) }
             if !w.next() { break }
-            live.round(mut w,asks,jobs,chores,got,signal,copy); live.rests(mut w,frame,hold); if !live.off { if auto.desktop.next_open(mut opens) is .Some(_) { let _ = auto.desktop.raise(w.sh) } }; if !live.off && renewal.step(mut w) { break }
+            live.round(mut w,asks,jobs,chores,got,signal,copy); live.rests(mut w,frame,hold); if !live.off { live.waits(mut w,seen); if auto.desktop.next_open(mut opens) is .Some(_) { let _ = auto.desktop.raise(w.sh) } }; if !live.off && renewal.step(mut w) { break }
             w.show()
         }
+        // an opening that is cut short begins again next time
+        if !live.off && !renewal.goes && gate.load(.SeqCst) == 0 { w.sh.close(); if w.app.tool.dirty { live.saved_at = 1; live.save(mut w.app.tool,2) }; save_now(w.app.tool); std.sys.Process.exit(0) }
         auto.audio.Device.stop(); closing.store(true,.SeqCst); signal.cancel(); frame.cancel(); live.leave(mut w,asks,jobs,chores,got); copy.cancel()
+        // the window goes at once, whatever the disk still holds up
+        if !live.off { w.sh.close() }
         std.sync.Channel.close(asks); std.sync.Channel.close(jobs); std.sync.Channel.close(chores); std.sync.Channel.close(got)
         std.tasks.Task.join_ok(move a); std.tasks.Task.join_ok(move b); std.tasks.Task.join_ok(move c); std.tasks.Task.join_ok(move d); std.tasks.Task.join_ok(move e); std.tasks.Task.join_ok(move f); std.tasks.Task.join_ok(move g)
     }
@@ -70,6 +73,9 @@ fn go(args: Vec<str>, mut renewal: Renewal, spot: str, note: str) -> u8 needs { 
 fn profile(home: str) -> str needs { std.sys.Fs } {
     let h = std.hash.Blake3.new(); h.update(try { std.sys.Fs.resolve(home)? } catch { _ => home.clone() }); "autoasset.${autoasset.ids.short(h.finish())}"
 }
+
+/// What the threads would save, when they never came to it.
+fn save_now(t: Auto) needs { std.sys.Fs } { for j in t.jobs { if j is .Save { path, text } { let _ = try std.sys.Fs.write(path,std.bytes.of_str(text)) } } }
 
 /// The copies made for dragging last time.
 fn empty_out(path: str) needs { std.sys.Fs } {
@@ -96,6 +102,9 @@ struct Live {
     dropped: Vec<u8> = []
     copy_from: u64 = 0
     busy: u64 = 0                    // someone does something, until this time
+    step: u64 = 0
+    step_done: u64 = 0
+    step_at: u64 = 0                 // the opening of the catalog, and since when it is there
     choosing: u32 = 0                // the computer asks for a folder, and what for
 }
 fn Live.send(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channel<Ask>, jobs: std.sync.Channel<Job>, chores: std.sync.Channel<Chore>) needs { auto.stage.Card } {
@@ -110,6 +119,16 @@ fn Live.rests(mut l: Live, mut w: auto.look.Opened<Auto>, frame: autoasset.Progr
     let still = !l.off && now >= l.busy
     if still { if hold.load(.SeqCst) { hold.store(false,.SeqCst) } } else { if !hold.load(.SeqCst) { hold.store(true,.SeqCst); frame.cancel() }; if !l.off { w.app.look.again((l.busy-now)/1000000+20) } }
 }
+/// Until the library is there: whether an old one is brought along, how far that is, and when the disk keeps it waiting.
+fn Live.waits(mut l: Live, mut w: auto.look.Opened<Auto>, seen: autoasset.Progress) {
+    if w.app.tool.ready || w.app.tool.shut { return }
+    let now = w.app.look.now; let step = seen.phase.load(.Acquire); let done = seen.files_done.load(.Relaxed); let all = seen.files_total.load(.Relaxed)
+    if l.step_at == 0 || step != l.step || done != l.step_done { l.step = step; l.step_done = done; l.step_at = now }
+    let old = w.app.tool.old || autoasset.brings(step)
+    let line = if now-l.step_at > 2000000000 && step != autoasset.COUNTING { "Your disk is busy. This goes on by itself." } else if step == autoasset.COPYING && all > 0 { "Keeping a copy of the old one, ${done*100/all}%" } else { "" }
+    if old != w.app.tool.old || line != w.app.tool.waiting { w.app.tool.old = old; w.app.tool.waiting = line; w.changed() }
+    w.app.look.again(200)
+}
 fn less(mut n: u64) { if n > 0 { n -= 1 } }
 fn Live.hear(mut l: Live, mut w: auto.look.Opened<Auto>, move g: Got) needs { ui.WindowHost, auto.stage.Card, auto.look.Fonts } {
     match g {
@@ -117,7 +136,7 @@ fn Live.hear(mut l: Live, mut w: auto.look.Opened<Auto>, move g: Got) needs { ui
         .Added { why: _ } | .Removed { path: _, why: _ } => less(mut l.chored)
         .Scanned { why: _, gone: _ } => { less(mut l.chored); less(mut l.scans) }
         .Trouble { why: _ } => { l.asked = 0 }
-        .Brought { why } => { if why != "" { l.asked = 0; l.worked = 0 } }
+        .Brought { why, .. } => { if why != "" { l.asked = 0; l.worked = 0 } }
         .Reframed => { w.app.tool.fresh.clear(); w.app.tool.turn += 1; w.changed(); return }
         _ => less(mut l.worked)
     }

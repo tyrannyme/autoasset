@@ -20,21 +20,46 @@ pub fn home_of(given: str) -> str needs { std.sys.Env } {
 // 0.1 never made this table, and everything after it does.
 const OLD: str = "SELECT count(*) FROM sqlite_master WHERE name='sources' AND NOT EXISTS(SELECT 1 FROM sqlite_master WHERE name='pack_assets')"
 
-/// Whether the catalog there is one of 0.1, so that opening it takes a moment longer.
-pub fn is_old(home: str) -> bool needs { Sqlite, std.sys.Fs } {
-    let file = std.path.join(home,"catalog.sqlite")
-    if !(std.sys.Fs.exists(file) ?? false) { return false }
-    try { let db = Db.open(file)?; defer { db.close() }; db.number(OLD)? > 0 } catch { Failed { .. } => false }
+const STEPS: [str; 14] = ["","waiting for other programs","making a folder for the copy","copying","the last part of the copy, and flushing it","copying the lists","naming the copy","making new tables","flushing them","settings","counting what each pack holds","closing the catalog","opening the small pictures","done"]
+/// The step that copies, with its pages in `files_done`, and the one that computes. All others wait for nothing but the disk.
+pub const COPYING: u64 = 3; pub const COUNTING: u64 = 10
+/// Whether a step belongs to a catalog of 0.1.
+pub fn brings(step: u64) -> bool { step > 0 && step < 9 }
+
+/// How an opening goes on. `seen` tells whoever watches. A catalog of 0.1 also leaves a log beside it, `first-opening.log`:
+/// when each step began, in milliseconds. Each line is written before its step, so one that never ends can be found, and each try is added.
+struct Steps { file: str = "", text: str = "", began: u64 = 0 }
+fn Steps.on(mut s: Steps, seen: Progress, n: u64, more: str) needs { std.sys.Fs } {
+    seen.phase.store(n,.Release); let now = std.perf.now_ns(); if s.began == 0 { s.began = now }
+    s.say(now,"${STEPS[n]}$more")
+}
+fn Steps.say(mut s: Steps, now: u64, line: str) needs { std.sys.Fs } {
+    s.text = "${s.text}${(now-s.began)/1000000} $line\n"; if s.file == "" { return }
+    // not `Fs.write`, which waits for the disk to keep it: the log must not be slow by itself
+    try { let fd = std.sys.Fs.open(s.file,.Append)?; defer { let _ = try std.sys.Fs.close(fd) }; std.sys.Fs.write_all(fd,std.bytes.of_str(s.text))? } catch { _ => () }
+    s.text = ""; let took = (std.perf.now_ns()-now)/1000000
+    if took > 20 { s.text = "${(now-s.began)/1000000+took} (writing that line took $took ms)\n" }
+}
+
+/// Opens the catalog and its small pictures once and closes them, so that everything is made and up to date. True when it
+/// was one of 0.1.
+pub fn made_ready(home: str, seen: Progress) -> bool needs { Sqlite, std.sys.Fs } fails { Failed } {
+    let s = Steps {}
+    try {
+        let db = open_catalog(home,false,seen,mut s)?; s.on(seen,11,""); db.close()
+        s.on(seen,12,""); let store = open_catalog(home,true,seen,mut s)?; store.close(); s.on(seen,13,""); s.file != ""
+    } catch { Failed { code, message } => { s.say(std.perf.now_ns(),"stopped by error $code"); fail Failed { code, message } } }
 }
 
 /// Before anything changes in a catalog of 0.1, a copy of it goes into `before-0.2.0` beside it, with the lists. Without
 /// that copy nothing is changed. The small pictures stay out: they can be made again, and 0.1 reads the new ones too.
-fn keep_old(mut db: Db, home: str) needs { Sqlite, std.sys.Fs } fails { Failed } {
+fn keep_old(mut db: Db, home: str, seen: Progress, mut s: Steps) needs { Sqlite, std.sys.Fs } fails { Failed } {
     if db.number(OLD)? == 0 { return }
     // nobody else writes meanwhile, and of two programs that start at once only the first one does this
-    db.exec("BEGIN IMMEDIATE")?
+    s.on(seen,1,""); db.exec("BEGIN IMMEDIATE")?
     errdefer { let _ = try db.exec("ROLLBACK") }
     if db.number(OLD)? > 0 {
+        s.file = std.path.join(home,"first-opening.log"); s.on(seen,2,"")
         let file = std.path.join(home,"catalog.sqlite"); let dir = std.path.join(home,"before-$VERSION"); let n: u64 = 1
         while std.sys.Fs.exists(dir) ?? true { n += 1; if n > 99 { fail bad("there are too many copies of the old catalog in $home") }; dir = std.path.join(home,"before-$VERSION-$n") }
         let need = db.number("SELECT (SELECT page_count FROM pragma_page_count)*(SELECT page_size FROM pragma_page_size)")?.to_u64()
@@ -45,24 +70,30 @@ fn keep_old(mut db: Db, home: str) needs { Sqlite, std.sys.Fs } fails { Failed }
             std.sys.Fs.make_dir_all(part)?
             for f in std.sys.Fs.list(part)? { std.sys.Fs.remove(std.path.join(part,f.name))? }
         } catch { _ => fail bad("cannot make $part for a copy of the old one. It is as it was") }
-        copy_db(file,to)?
-        let lists = std.path.join(home,"app.json")
+        s.on(seen,3,", ${need/1024} KB"); copy_db(file,to,seen,mut s)?
+        s.on(seen,5,""); let lists = std.path.join(home,"app.json")
         try {
             if std.sys.Fs.exists(lists)? { std.sys.Fs.write(std.path.join(part,"app.json"),std.sys.Fs.read(lists)?)? }
-            std.sys.Fs.rename(part,dir)?
+            s.on(seen,6,""); std.sys.Fs.rename(part,dir)?
         } catch { _ => fail bad("cannot write a copy of the old one to $dir. It is as it was") }
-        db.exec(SCHEMA)?
+        s.on(seen,7,""); db.exec(SCHEMA)?
     }
-    db.exec("COMMIT")?
+    s.on(seen,8,""); db.exec("COMMIT")?
 }
 
 /// Copies a catalog page by page, also while another program has it open.
-fn copy_db(file: str, to: str) needs { Sqlite } fails { Failed } {
+fn copy_db(file: str, to: str, seen: Progress, mut s: Steps) needs { Sqlite, std.sys.Fs } fails { Failed } {
     let from = Db.open(file)?; defer { from.close() }
     let out = Db.open(to)?; defer { out.close() }
     let made = provide { std.mem.Arena } { try { let main = std.ffi.CStr.from_str("main")?; Sqlite.backup_init(out.raw,main,from.raw,main) } catch { std.Malformed { .. } => 0u64 } }
     if made == 0 { fail bad("cannot copy the old one: ${error_of(out.raw)}. It is as it was") }
-    let code = Sqlite.backup_step(made,-1); let end = Sqlite.backup_finish(made)
+    // The last page is kept for a step of its own: that call also flushes the whole copy.
+    let code = Sqlite.backup_step(made,0); let left = Sqlite.backup_remaining(made); seen.files_total.store(Sqlite.backup_pagecount(made).to_u64(),.Relaxed)
+    while code == 0 && left > 1 {
+        code = Sqlite.backup_step(made,if left > 1024 { 1024 } else { left-1 }); left = Sqlite.backup_remaining(made); seen.files_done.store(seen.files_total.load(.Relaxed)-left.to_u64(),.Relaxed)
+    }
+    if code == 0 { s.on(seen,4,""); code = Sqlite.backup_step(made,-1) }
+    let end = Sqlite.backup_finish(made)
     if code != DONE || end != 0 { fail bad("cannot copy the old one: ${error_of(out.raw)}. It is as it was") }
 }
 

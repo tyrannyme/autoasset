@@ -85,6 +85,7 @@ The main job: find the thing I own, see or hear it, get it into my project.
 ## When something is wrong
 
 - The new version can't be fetched or put in place: a line says so, and everything is as it was.
+- The disk is slow while the library opens: the window says so after 2 s, takes words for the search, and can be closed.
 - The old catalog can't be copied, as on a full disk: it isn't touched, and the window says why it can't show the library.
 
 - A folder that isn't there: its packs stay, and a line says which folder is missing. The rest of the library goes on.

@@ -1,0 +1,16 @@
+#!/bin/bash
+# tools/hidden tests/hands/slow OLD_CATALOG OUT [FLUSH]: the window brings an old catalog along on a disk that stops for 7 s.
+# First someone waits and types, then someone closes the window in the middle and opens it again.
+set -eu
+[[ $XDG_RUNTIME_DIR == /tmp/ab.* ]]
+old=$1; out=$2; at=${3:-4}; lib=$PWD/build/slow-disk.so
+[[ -f $lib ]] || clang -O2 -shared -fPIC -o "$lib" tests/slow-disk.c -ldl
+printf '[General]\nrules=app\n[app]\ntitle=Autoasset\ntitlematch=2\nposition=20,60\npositionrule=2\nsize=1000,700\nsizerule=3\n' > "$XDG_CONFIG_HOME/kwinrulesrc"; qdbus-qt6 org.kde.KWin /KWin reconfigure; sleep .6
+hand() { build/inject "$@"; }; see() { tools/picture "$out/slow-$at-$1.png" >/dev/null; }; ms() { echo $((($(date +%s%N)-began)/1000000)); }
+begin() { began=$(date +%s%N); LD_PRELOAD=$lib SLOW_MS=7000 SLOW_AT=$at build/autoasset --home "$1" --mute 2>>"$out/slow.log" & app=$!; }
+trap 'kill "$app" 2>/dev/null || true; wait || true' EXIT
+for x in a b; do cp -R "$old" "$HOME/$x"; echo '{"shortlists":[],"opened":{}}' > "$HOME/$x/app.json"; done
+begin "$HOME/a"; sleep 3; hand 180,126 w50 down w50 up w100 k48 k30 k19 k19 k18 k38 w300; see 1
+until [[ -e $HOME/a/thumbs.sqlite-shm ]]; do sleep .02; done; echo "there after $(ms) ms"; sleep 1; see 2; kill $app; wait $app || true
+begin "$HOME/b"; sleep 3; began=$(date +%s%N); hand 998,82 w50 down w50 up; wait $app && echo "closed in the middle: ended $(ms) ms after the hand began, code 0"
+cat "$HOME/b/first-opening.log"; ls "$HOME/b"; build/autoasset --home "$HOME/b" overview | grep '"packs"'; cat "$HOME/b/first-opening.log" | tail -1; ls "$HOME/b"
