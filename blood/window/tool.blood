@@ -196,7 +196,7 @@ fn Auto.holds(t: Auto, p: PackRow) -> bool {
 }
 fn Auto.pack_tile(t: Auto, i: u64) -> auto.wall.Tile {
     let p = t.packs[i]; let l = if p.license == "" { "License not known" } else { p.license.clone() }
-    auto.wall.Tile { n: PACK+i, name: p.name.clone(), about: "${many(p.things,"thing","things")}. $l.", news: thousands(p.things) }
+    auto.wall.Tile { n: PACK+i, name: p.name.clone(), about: "${many(p.things,"thing","things")}. $l.", news: auto.look.thousands(p.things) }
 }
 fn about(a: Asset, with_pack: bool) -> str {
     let l: Vec<str> = []

@@ -373,11 +373,11 @@ pub fn paper(mut v: ui.View<Do>, k: Look, key: str, id: u32, t: Text, hint: str,
     }
 }
 /// A value you drag: `at` runs from 0 to 1. It sends Do.Touch, and `touch.share()` is the new value.
-/// Remember the old one at `.Down` for Undo. An arrow key sends a whole `.Down`, `.Drag` and `.Up`. The name has room for 7 letters.
-pub fn slider(mut v: ui.View<Do>, k: Look, key: str, id: u32, name: str, at: f32, value: str, w: f32) {
+/// Remember the old one at `.Down` for Undo. An arrow key sends a whole `.Down`, `.Drag` and `.Up`. The name has room for 7 letters; for longer ones give every slider of a group the same `room`, like 60.0.
+pub fn slider(mut v: ui.View<Do>, k: Look, key: str, id: u32, name: str, at: f32, value: str, w: f32, room: f32 = 44.0) {
     v.row(key,ui.Box { h: .Fixed(24.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(10.0,0.0) }) { mut v =>
-        v.row("n",ui.Box { w: .Fixed(44.0), h: .Fixed(16.0) }) { mut v => words(mut v,"t",name,auto.look.type.BODY,auto.look.color.soft()) }
-        way(mut v,k,id,at,w-20.0-44.0-34.0-16.0)
+        v.row("n",ui.Box { w: .Fixed(room), h: .Fixed(16.0) }) { mut v => words(mut v,"t",name,auto.look.type.BODY,auto.look.color.soft()) }
+        way(mut v,k,id,at,w-20.0-room-34.0-16.0)
         v.row("v",ui.Box { w: .Fixed(34.0), h: .Fixed(16.0), justify: .End }) { mut v => words(mut v,"t",value,auto.look.type.BODY,auto.look.color.text()) }
     }
 }
@@ -551,3 +551,6 @@ pub fn dialog_foot(mut v: ui.View<Do>, k: Look, all: Vec<(str,Does)>) {
         for i in 0..all.len() { let (name,d) = all[i]; wide_button(mut v,k,"b$i",name,i+1 == all.len(),18.0,d.clone()) }
     }
 }
+
+/// Use the same thousands separators for counts in the bar, the wall and the inspector.
+pub fn thousands(n: u64) -> str { if n < 1000 { "$n" } else { let r = n%1000; "${thousands(n/1000)},${if r < 10 { "00" } else if r < 100 { "0" } else { "" }}$r" } }

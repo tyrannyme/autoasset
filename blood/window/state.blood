@@ -33,8 +33,7 @@ fn Own.read(path: str) -> Own needs { std.sys.Fs } { try { std.json.decode<Own>(
 fn name_of(k: Kind) -> str { match k { .Model => "3D models", .Picture => "Pictures", .Sound => "Sounds", .Music => "Music", .Font => "Fonts", .Other => "Other" } }
 /// The catalog's name for it.
 fn plain(k: Kind) -> str { match k { .Model => "model", .Picture => "image", .Sound | .Music => "audio", .Font => "font", .Other => "video" } }
-fn thousands(n: u64) -> str { if n < 1000 { "$n" } else { let r = n%1000; "${thousands(n/1000)},${if r < 10 { "00" } else if r < 100 { "0" } else { "" }}$r" } }
-fn many(n: u64, one: str, more: str) -> str { "${thousands(n)} ${if n == 1 { one } else { more }}" }
+fn many(n: u64, one: str, more: str) -> str { "${auto.look.thousands(n)} ${if n == 1 { one } else { more }}" }
 fn weight(b: u64) -> str {
     if b < 1000 { return "$b bytes" }; let v = b.to_f64()/1000.0; let unit = "KB"
     for u in ["MB","GB","TB"] { if v < 1000.0 { break }; v = v/1000.0; unit = u.clone() }

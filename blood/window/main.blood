@@ -5,7 +5,7 @@ const HANDS: u64 = 3
 
 pub fn main() -> u8 {
     provide { autoasset.Heap } { autoasset.Heap.configure() }
-    provide { std.sys.Host, std.tasks.PoolTasks, autoasset.Digest, autoasset.Sqlite, auto.formats.Reader, ui.WindowHost, auto.desktop.Desktop, auto.look.Fonts, auto.stage.Card, auto.audio.Device, Wake } { go(std.os.args()) }
+    provide { std.sys.Host, std.tasks.PoolTasks, autoasset.Digest, autoasset.Sqlite, auto.formats.Reader, ui.WindowHost, auto.desktop.Desktop, auto.look.Fonts, auto.stage.Card, auto.stage.Startup, auto.audio.Device, Wake } { go(std.os.args()) }
 }
 
 /// Where the catalog is. Until this window takes over, never where 0.1.1 keeps its own.
@@ -18,7 +18,7 @@ fn home_of(given: str) -> str needs { std.sys.Env } {
 
 // autoasset-window [--home FOLDER] [--mute] [--script FILE]. A script plays without a window and without sound:
 // the steps are those of auto.look.open, and `pause MS`, which lets that much time go by for whoever works beside it.
-fn go(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks, autoasset.Digest, autoasset.Sqlite, auto.formats.Reader, ui.WindowHost, auto.desktop.Desktop, auto.look.Fonts, auto.stage.Card, auto.audio.Device, Wake } {
+fn go(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks, autoasset.Digest, autoasset.Sqlite, auto.formats.Reader, ui.WindowHost, auto.desktop.Desktop, auto.look.Fonts, auto.stage.Card, auto.stage.Startup, auto.audio.Device, Wake } {
     let given = ""; let file = ""; let mute = false; let i: u64 = 0
     while i < args.len() { if args[i] == "--script" && i+1 < args.len() { file = args[i+1].clone(); i += 1 } else if args[i] == "--home" && i+1 < args.len() { given = args[i+1].clone(); i += 1 } else if args[i] == "--mute" { mute = true }; i += 1 }
     let script: Vec<str> = if file == "" { [] } else { try { std.sys.Fs.read_text(file)?.lines() } catch { _ => return 3 } }
@@ -78,7 +78,7 @@ struct Live {
 }
 fn Live.send(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channel<Ask>, jobs: std.sync.Channel<Job>, chores: std.sync.Channel<Chore>) needs { auto.stage.Card } {
     let q = std.mem.replace(mut w.app.tool.asks,[]); l.asked += q.len(); Vec.drain_with(move q) { move x => let _ = asks.send(move x) }
-    let j = std.mem.replace(mut w.app.tool.jobs,[]); for x in j { l.worked += match x { .Thumbs { all } => all.len(), .Save { path: _, text: _ } | .Reveal { path: _ } | .RevealPack { id: _ } | .RevealThing { id: _ } => 0, _ => 1 } }; let model = false; for x in j { if x is .Open { seq: _, id: _, kind } { if kind == .Model { model = true } } }; Vec.drain_with(move j) { move x => let _ = jobs.send(move x) }; if model { let _ = l.carded() }
+    let j = std.mem.replace(mut w.app.tool.jobs,[]); for x in j { l.worked += match x { .Thumbs { all } => all.len(), .Save { path: _, text: _ } | .Reveal { path: _ } | .RevealPack { id: _ } | .RevealThing { id: _ } | .Warm => 0, _ => 1 } }; let model = false; for x in j { if x is .Open { seq: _, id: _, kind } { if kind == .Model { model = true } } }; if model && l.card is .None { let _ = jobs.send(.Warm) }; Vec.drain_with(move j) { move x => let _ = jobs.send(move x) }
     let c = std.mem.replace(mut w.app.tool.chores,[]); l.chored += c.len(); for x in c { if x is .Scan { l.scans += 1 } }; if c.len() > 0 { w.app.tool.scanning = l.scans > 0; w.changed() }; Vec.drain_with(move c) { move x => let _ = chores.send(move x) }
 }
 fn less(mut n: u64) { if n > 0 { n -= 1 } }
@@ -110,7 +110,8 @@ fn Live.hear(mut l: Live, mut w: auto.look.Opened<Auto>, move g: Got) needs { ui
         x => { w.app.tool.take(mut w.app.look,x); if !w.app.tool.scanning || l.scans == 0 { w.app.tool.scanning = l.scans > 0 }; w.changed() }
     }
 }
-/// Open the graphics card for models the first time one is shown: it takes long on some computers, and much memory.
+/// The graphics card for models opens beside the window with the first model (`Job.Warm`): it takes long on some
+/// computers, and much memory. By the time a model comes in here that is done.
 fn Live.carded(mut l: Live) -> bool needs { auto.stage.Card } {
     if l.card is .None { l.card = .Some(auto.stage.Card.open(0) > 0 || auto.stage.Card.open(1) > 0) }
     l.card ?? false
@@ -152,7 +153,7 @@ fn Live.scan(mut l: Live, mut w: auto.look.Opened<Auto>, signal: autoasset.Progr
     if l.scans == 0 { return }
     if w.app.tool.stop { w.app.tool.stop = false; signal.cancel() }
     let p = signal.phase.load(.Acquire); let d = signal.files_done.load(.Relaxed); let n = signal.files_total.load(.Relaxed); let line = if p < 9 { SAY[p].clone() } else { "" }; let at: f32 = 0.0
-    if n > 0 && (p == 4 || p == 7) { at = d.to_f32()/n.to_f32(); if at > 1.0 { at = 1.0 }; line = "$line, ${thousands(d)} of ${thousands(n)}" } else if p == 1 && d > 0 { line = "$line, ${thousands(d)}" }
+    if n > 0 && (p == 4 || p == 7) { at = d.to_f32()/n.to_f32(); if at > 1.0 { at = 1.0 }; line = "$line, ${auto.look.thousands(d)} of ${auto.look.thousands(n)}" } else if p == 1 && d > 0 { line = "$line, ${auto.look.thousands(d)}" }
     // the packs are there as soon as the pictures begin
     if p == 7 && !w.app.tool.fresh_packs { w.app.tool.fresh_packs = true; w.app.tool.asks.push(.Packs) }; if p != 7 { w.app.tool.fresh_packs = false }
     if line != w.app.tool.scan_line || at != w.app.tool.scan_done { w.app.tool.scan_line = line; w.app.tool.scan_done = at; w.changed() }
@@ -166,7 +167,7 @@ fn Live.copies(mut l: Live, mut t: Auto, mut k: auto.look.Look, now: u64, copy: 
     if l.copy_from == 0 { l.copy_from = now }; k.again(200); if now < l.copy_from+600000000 { return false }
     let n = copy.packs_total.load(.Relaxed); let i = copy.packs_done.load(.Relaxed); let all = copy.files_total.load(.Relaxed); let done = copy.files_done.load(.Relaxed)
     let (a,b) = if n > 1 { (i,n) } else { (done,all) }; if b == 0 { return false }
-    t.copy_done = std.num.max<f32>(0.02,a.to_f32()/b.to_f32()); t.copy_said = true; k.keep("Copying, ${thousands(a)} of ${thousands(b)}","Stop",STOP_COPY); true
+    t.copy_done = std.num.max<f32>(0.02,a.to_f32()/b.to_f32()); t.copy_said = true; k.keep("Copying, ${auto.look.thousands(a)} of ${auto.look.thousands(b)}","Stop",STOP_COPY); true
 }
 fn Live.save(mut l: Live, mut t: Auto, now: u64) {
     if !t.dirty { l.saved_at = 0; return }

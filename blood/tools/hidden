@@ -3,7 +3,15 @@
 set -eu
 [[ $(cat /sys/class/drm/renderD128/device/vendor) == 0x1002 ]] || exit 1
 root=$(mktemp -d /tmp/ab.XXXXXX)
-trap 'rm -rf -- "$root"' EXIT
+# Desktop services can still be releasing their private mounts on a quick exit.
+cleanup() {
+    for _ in {1..10}; do
+        if rm -rf --one-file-system -- "$root" 2>/dev/null; then return; fi
+        sleep 0.1
+    done
+    rm -rf --one-file-system -- "$root"
+}
+trap cleanup EXIT
 export XDG_RUNTIME_DIR=$root HOME=$root XDG_CONFIG_HOME=$root/config XDG_CACHE_HOME=$root/cache XDG_DATA_HOME=$root/data XDG_STATE_HOME=$root/state
 unset DISPLAY WAYLAND_DISPLAY XAUTHORITY DBUS_SESSION_BUS_ADDRESS SESSION_MANAGER WAYLAND_SOCKET
 export KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 KWIN_RENDER_NODES=/dev/dri/renderD128 KWIN_COMPOSE=O2 __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json

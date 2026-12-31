@@ -1,7 +1,8 @@
 # a folder out of the library, back with undo, and out again with redo
-say_all() { build/autoasset --home "$AT" sources 2>&1 | tail -3; echo --; }
-hand ctrl1 k43 ctrl0 w500 875,600 wheel20/200 w400; see a0
+count() { build/autoasset --home "$AT" sources 2>&1 | grep -c '"path"' || true; }
+hand k1 w300 990,130 w200 down w60 up w600 875,600 wheel20/200 w400
 hand 875,664 w200 down w60 up w500; see a1
-hand ${OUTROW:-800,690} w300 down w60 up w1500; see a2; say_all
-hand ctrl1 k44 ctrl0 w3000; see a3; say_all
-hand ctrl1 k21 ctrl0 w1500; see a4; say_all
+hand k108 w80 k108 w80 k28 w1500; see a2; count
+hand ctrl1 k44 ctrl0 w4000; see a3; count
+hand ctrl1 shift1 k44 shift0 ctrl0 w1500; see a4; count
+hand ctrl1 k44 ctrl0 w4000; see a5; count

@@ -79,7 +79,7 @@ fn Auto.show_panel(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: 
         auto.look.section(mut v,"kind","Kind",false) { mut v =>
             let on = t.kind is .None; auto.look.row(mut v,k,"all",auto.look.icon.NONE,"Everything","",on,w,nth(KIND,99))
             let l = [Kind.Model,Kind.Picture,Kind.Sound,Kind.Music,Kind.Font]
-            for i in 0..5u64 { let n = t.count_of_kind(l[i]); if n == 0 && t.kind != .Some(l[i]) { continue }; auto.look.row(mut v,k,"k$i",auto.look.icon.NONE,name_of(l[i]),thousands(n),t.kind == .Some(l[i]),w,nth(KIND,i)) }
+            for i in 0..5u64 { let n = t.count_of_kind(l[i]); if n == 0 && t.kind != .Some(l[i]) { continue }; auto.look.row(mut v,k,"k$i",auto.look.icon.NONE,name_of(l[i]),auto.look.thousands(n),t.kind == .Some(l[i]),w,nth(KIND,i)) }
         }
         auto.look.section(mut v,"order","Order",false) { mut v =>
             for id in [BEST,NEWEST,BIGGEST,BY_NAME,SHUFFLE] { if id == SHUFFLE && t.pack != "" { continue }; let c = k.command(id); auto.look.row(mut v,k,"o$id",auto.look.icon.NONE,c.name,c.key,c.on,w,a(k,id)) }
@@ -105,8 +105,8 @@ fn Auto.count_of_kind(t: Auto, k: Kind) -> u64 {
 fn Auto.list_rows(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: f32) {
     let l = t.kept.shortlists; let sum: u64 = 0; for x in l { sum += x.items.len() }
     auto.look.section(mut v,"lists","",false) { mut v =>
-        auto.look.row(mut v,k,"all",auto.look.icon.NONE,"All lists",thousands(sum),t.only_list is .None,w,nth(ONE_LIST,99999))
-        for i in 0..l.len() { auto.look.row(mut v,k,"l$i",auto.look.icon.GROUP,l[i].name,thousands(l[i].items.len()),t.only_list == .Some(i),w,nth(ONE_LIST,i)) }
+        auto.look.row(mut v,k,"all",auto.look.icon.NONE,"All lists",auto.look.thousands(sum),t.only_list is .None,w,nth(ONE_LIST,99999))
+        for i in 0..l.len() { auto.look.row(mut v,k,"l$i",auto.look.icon.GROUP,l[i].name,auto.look.thousands(l[i].items.len()),t.only_list == .Some(i),w,nth(ONE_LIST,i)) }
         auto.look.row(mut v,k,"new",auto.look.icon.ADD,"New list","",false,w,a(k,NEW_LIST))
     }
     if t.one_list() is .Some(i) { auto.look.section(mut v,"this",l[i].name,true) { mut v => auto.look.row(mut v,k,"name",auto.look.icon.WRITE,"Rename","",false,w,a(k,RENAME)); auto.look.row(mut v,k,"copy",auto.look.icon.FOLDER,"Copy to project","",false,w,a(k,COPY_LIST)); auto.look.row(mut v,k,"drop",auto.look.icon.BIN,"Delete","",false,w,a(k,DROP_LIST)) } }
@@ -123,7 +123,7 @@ fn Auto.about_pack(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: 
         let .Some(i) = t.pack_at(id) else { continue }; let p = t.packs[i]; let d = if n == "one" { t.about.clone() } else { t.about_two.clone() }
         auto.look.section(mut v,"facts $n",if t.other != "" { p.name.clone() } else { "" },false) { mut v =>
             let text = text_of(d,"description"); if text != "" { v.col("say",ui.Box { h: .Hug, pad: ui.Insets { left: 10.0, right: 10.0, top: 2.0, bottom: 6.0 } }) { mut v => let _ = auto.look.lines(mut v,"t",text,auto.look.type.PLAIN,auto.look.color.text(),w-20.0,8) } }
-            tell(mut v,"things","Things",thousands(p.things),w); tell(mut v,"bytes","Size",weight(p.bytes),w); tell(mut v,"license","License",if p.license == "" { "Not known" } else { p.license.clone() },w); tell(mut v,"from","From",text_of(d,"origin"),w); tell(mut v,"added","Added",if p.added > 0 { day(p.added) } else { "" },w)
+            tell(mut v,"things","Things",auto.look.thousands(p.things),w); tell(mut v,"bytes","Size",weight(p.bytes),w); tell(mut v,"license","License",if p.license == "" { "Not known" } else { p.license.clone() },w); tell(mut v,"from","From",text_of(d,"origin"),w); tell(mut v,"added","Added",if p.added > 0 { day(p.added) } else { "" },w)
             let f = text_of(d.get("license_detail") ?? .Null,"file"); let r = text_of(d,"readme")
             if n == "one" {
                 if r != "" { auto.look.row(mut v,k,"readme",auto.look.icon.FACTS,"Read the readme","",false,w,nth(READ,0)) }
@@ -209,7 +209,7 @@ fn Auto.fact_panel(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: 
             let rw = x.w; let rh = x.h; if o.shown is .Image { picture: _, w: _, h: _, real_w, real_h } { rw = real_w; rh = real_h }; let sec = x.seconds; if o.shown is .Sound { peaks: _, seconds, samples: _ } { sec = seconds }
             let v2 = rows_of(o.detail,"formats"); let formats = x.formats.clone(); if formats == "" { for f in v2 { if formats != "" { formats.push(", ") }; formats.push(std.text.ascii_upper_str(f.as_str() ?? "")) } }
             tell(mut v,"kind","Kind",match x.kind { .Model => "3D model", .Picture => "Picture", .Sound => "Sound", .Music => "Music", .Font => "Font", .Other => "Other" },w); tell(mut v,"form","Format",formats,w)
-            let tri = std.num.max<u64>(x.triangles,count_of(o.detail,"triangles")); if tri > 0 { tell(mut v,"tri","Triangles",thousands(tri),w) }; let m = std.num.max<u64>(x.materials,count_of(o.detail,"materials")); if m > 0 { tell(mut v,"mat","Materials",thousands(m),w) }
+            let tri = std.num.max<u64>(x.triangles,count_of(o.detail,"triangles")); if tri > 0 { tell(mut v,"tri","Triangles",auto.look.thousands(tri),w) }; let m = std.num.max<u64>(x.materials,count_of(o.detail,"materials")); if m > 0 { tell(mut v,"mat","Materials",auto.look.thousands(m),w) }
             if x.kind is .Picture && rw > 0 { tell(mut v,"dots","Dots","$rw × $rh",w) }; if sec > 0.0 { tell(mut v,"long","Length",length(sec),w) }
             let b = std.num.max<u64>(x.bytes,count_of(o.detail,"bytes")); if b > 0 { tell(mut v,"size","Size",weight(b),w) }
             tell(mut v,"license","License",{ let l = if x.license != "" { x.license.clone() } else { text_of(o.detail,"license") }; if l == "" { "Not known" } else { l } },w); tell(mut v,"pack","Pack",x.of,w)

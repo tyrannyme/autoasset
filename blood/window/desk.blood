@@ -64,6 +64,8 @@ enum Job {
     Reveal { path: str }
     RevealPack { id: str }
     RevealThing { id: str }
+    /// Open the graphics card for models, while the first one is read.
+    Warm
     /// A readme or a license, to be read here.
     Read { pack: str, path: str, title: str }
 }
@@ -207,7 +209,9 @@ fn reader(home: str, host: u64, signal: autoasset.Progress, closing: std.sync.At
 }
 
 // ---- the hands
-fn hand(home: str, host: u64, copy: autoasset.Progress, jobs: std.sync.Channel<Job>, got: std.sync.Channel<Got>) needs { std.sys.Process, autoasset.Sqlite, std.sys.Fs, auto.formats.Reader, Wake } {
+/// Every call waits for the same card, so a model that is read first waits here and the window never does.
+fn warm() needs { auto.stage.Startup } { if auto.stage.Startup.open(0) <= 0 { let _ = auto.stage.Startup.open(1) } }
+fn hand(home: str, host: u64, copy: autoasset.Progress, jobs: std.sync.Channel<Job>, got: std.sync.Channel<Got>) needs { std.sys.Process, autoasset.Sqlite, std.sys.Fs, auto.formats.Reader, auto.stage.Startup, Wake } {
     let db = try { autoasset.catalog(home,false)? } catch { _ => return }; defer { db.close() }
     let store = try { autoasset.catalog(home,true)? } catch { _ => return }; defer { store.close() }
     loop {
@@ -220,8 +224,9 @@ fn hand(home: str, host: u64, copy: autoasset.Progress, jobs: std.sync.Channel<J
             .Face { pack, preview, faces } => { let _ = got.send(if face(mut db,mut store,preview,faces) is .Some(px) { .Picture { key: "pack $pack", px } } else { .NoPicture { key: "pack $pack" } }); Wake.wake(host) }
             .Open { seq, id, kind } => {
                 let g = try { opened(mut db,seq,id,kind)? } catch { autoasset.Failed { message, .. } => Got.Shut { seq, why: message } }
-                let _ = got.send(move g); Wake.wake(host)
+                if kind == .Model { warm() }; let _ = got.send(move g); Wake.wake(host)
             }
+            .Warm => warm()
             .Copy { seq, what, ids, to } => { let _ = got.send(copied(mut db,copy,seq,what,ids,to)); Wake.wake(host) }
             .Uncopy { what, files, to } => {
                 let (taken,kept) = uncopied(files,to)

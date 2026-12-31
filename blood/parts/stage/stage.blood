@@ -1,4 +1,9 @@
 namespace auto.stage
+/// A worker may open the card while the window starts. Join it before using Card.
+/// Only the first open selects a device. Concurrent opens wait for the same result.
+pub shareable extern service Startup {
+    fn open(low: u32) -> i32 = "stage_open"
+}
 pub extern service Card {
     fn open(low: u32) -> i32 = "stage_open"
     fn card(mut name: [u8]) = "stage_card"
@@ -8,6 +13,9 @@ pub extern service Card {
     fn part(mesh: u32, first: u32, count: u32, skin: [f32], maps: [u32]) -> i32 = "stage_part"
     fn drop_mesh(id: u32) = "stage_drop_mesh"
     fn draw(view: [f32], items: [f32], which: [u32], picked: u32, over: u32, w: u32, h: u32, what: u32, lamps: [f32], suns: u32) -> i32 = "stage_draw"
+    fn sky(px: [f32], w: u32, h: u32, mut soft: [f32]) -> i32 = "stage_sky"
+    fn drop_sky(id: u32) = "stage_drop_sky"
+    fn trace(view: [f32], items: [f32], which: [u32], w: u32, h: u32, turns: u32) -> i32 = "stage_trace"
     fn take(mut out: [u8], mut w: u32, mut h: u32, wait: u32) -> i32 = "stage_take"
     fn waiting() -> u32 = "stage_waiting"
 }
@@ -22,8 +30,14 @@ pub const FLAT: u32 = 1
     occlusion: f32 = 0.0 // how much of the red of `roughness` counts: 0 shut corners stay light, 1 all of it
     cut: f32 = 0.0      // above 0: holes where the paint is clearer than this; below 0: see-through
     both: bool = false  // show the inside too
-    casts: bool = true  // throws a shadow
-    paint: u32 = WHITE, roughness: u32 = WHITE, bumps: u32 = FLAT, glowing: u32 = WHITE
+    casts: bool = true  // throws a shadow. Glass never does
+    clear: f32 = 0.0    // glass: how much light goes through instead of staying; r g b is the colour it takes. The red of `clearing` says where
+    bend: f32 = 1.5     // how much glass bends light
+    thick: bool = false // a solid block of glass bends light, with murk the colour it has after murk_far metres inside. Else r g b stands for a thin wall, and light goes straight on
+    murk: V3 = V3 { x: 1.0, y: 1.0, z: 1.0 }, murk_far: f32 = 0.0
+    pixels: bool = false // the dots of its pictures stay sharp squares
+    stop_u: bool = false, stop_v: bool = false // its pictures end at their edges and do not repeat
+    paint: u32 = WHITE, roughness: u32 = WHITE, bumps: u32 = FLAT, glowing: u32 = WHITE, clearing: u32 = WHITE
 }
 /// Twelve numbers for each corner: place, normal, texture place, colour.
 pub struct Mesh { id: u32, corners: Vec<f32>, order: Vec<u32>, points: Vec<V3>, bounds: Bounds }
@@ -40,7 +54,8 @@ pub fn load(move corners: Vec<f32>, move order: Vec<u32>, both: bool = false) ->
     .Some(Mesh { id: id.to_u32(), corners, order, points, bounds })
 }
 pub fn Mesh.part(m: Mesh, first: u32, count: u32, s: Skin) -> bool needs { Card } {
-    Card.part(m.id,first,count,[s.r,s.g,s.b,s.a, s.glow.x,s.glow.y,s.glow.z,s.rough, s.metal,s.cut,s.bump,if s.both { 1.0 } else { 0.0 }, LINED,LINED,LINED_BLUE,if s.casts { 1.0 } else { 0.0 }, s.occlusion,0.0,0.0,0.0],[s.paint,s.roughness,s.bumps,s.glowing]) == 1
+    Card.part(m.id,first,count,[s.r,s.g,s.b,s.a, s.glow.x,s.glow.y,s.glow.z,s.rough, s.metal,s.cut,s.bump,if s.both { 1.0 } else { 0.0 }, LINED,LINED,LINED_BLUE,if s.casts { 1.0 } else { 0.0 }, s.occlusion,0.0,0.0,0.0,
+        s.clear,s.bend,if s.pixels { 1.0 } else { 0.0 },if s.thick { 1.0 } else { 0.0 }, s.murk.x,s.murk.y,s.murk.z,s.murk_far, (if s.stop_u { 1.0f32 } else { 0.0f32 })+(if s.stop_v { 2.0f32 } else { 0.0f32 })],[s.paint,s.roughness,s.bumps,s.glowing,s.clearing]) == 1
 }
 @derive(Copy) pub struct Hit { at: V3, normal: V3, far: f32 }
 /// The nearest spot on the mesh under a ray.
@@ -78,7 +93,27 @@ fn Mesh.corner(m: Mesh, i: u64) -> V3 { let k = m.order[i].to_u64()*CORNER; v3(m
 /// a is how solid a handle is, or how strong an outline: 1 for picked, 0.4 for under the pointer.
 @derive(Copy) pub struct Item { mesh: u32, place: [f32; 16], r: f32 = 1.0, g: f32 = 1.0, b: f32 = 1.0, a: f32 = 1.0 }
 /// What stands behind the work.
-@derive(Copy) pub enum Behind { Ground, Color(V3), Sky(V3,V3), Nothing } // Sky: straight up, then the horizon. Nothing: the work is cut out; use it with bare. All in linear light: see tint.
+@derive(Copy) pub enum Behind { Ground, Color(V3), Sky(V3,V3), Nothing, Painted(Weather), Around } // Around: the photographed sky of the light. Sky: straight up, then the horizon. Nothing: the work is cut out; use it with bare. All in linear light: see tint.
+/// A painted sky. sun is the sun's colour; clouds and stars go from 0 to 1; seed moves the clouds.
+@derive(Copy) pub struct Weather { top: V3, low: V3, sun: V3 = v3(1.0,1.0,1.0), clouds: f32 = 0.0, stars: f32 = 0.0, seed: f32 = 0.0 }
+/// A photographed sky that lights a scene: see `around`. turn is in degrees, the way the sun's compass grows. blur, from 0 to 1, is for what is seen behind the work.
+@derive(Copy) pub struct Around { id: u32 = 0, turn: f32 = 0.0, strength: f32 = 1.0, blur: f32 = 0.0, soft: [f32; 27] = [0.0; 27] } // id 0: none
+/// Gives the card a sky photo: three numbers for each dot, red, green and blue in linear light, the first row straight up. Take
+/// the sun out of it and set the light's own: a photographed sun throws no shadow in a window. `Card.drop_sky(a.id-1)` lets it go. There is room for 16.
+pub fn around(px: [f32], w: u32, h: u32) -> Option<Around> needs { Card } {
+    let soft: Vec<f32> = Vec.filled(27,0.0f32); let id = Card.sky(px,w,h,mut soft); if id < 0 { return .None }
+    let a = Around { id: id.to_u32()+1 }; for i in 0..27u64 { a.soft[i] = soft[i] }; .Some(a)
+}
+/// A lamp. power is its colour times its strength, reach how far it shines. With a cone, in degrees from its middle, it shines along dir and fades between inside and outside.
+/// In a window the first ones that cast throw shadows: a lamp with a cone counts as one and any other as six, up to 24. In a finished picture all of them do.
+@derive(Copy) pub struct Lamp { place: V3 = V3 {}, power: V3 = V3 {}, reach: f32 = 0.0, decay: f32 = 2.0, dir: V3 = V3 {}, outside: f32 = 0.0, inside: f32 = 0.0, casts: bool = true }
+pub const LAMPS: u64 = 12
+/// Still water, seen from above. half is half its width and depth. It mirrors what stands over it: a window then draws the scene twice.
+@derive(Copy) pub struct Pool { x: f32 = 0.0, z: f32 = 0.0, half_x: f32 = 1.0, half_z: f32 = 1.0, height: f32 = 0.0, color: V3 = V3 {}, strength: f32 = 0.0, round: bool = false } // strength 0: no water
+/// What is done to a finished picture last: a glow around what is brighter than `above`, then dark corners, colour and contrast.
+@derive(Copy) pub struct Finish { glow: f32 = 0.0, above: f32 = 1.0, wide: f32 = 0.45, corners: f32 = 0.0, color: f32 = 1.0, contrast: f32 = 1.0 }
+/// A lens for a finished picture: how far away things are sharp, in metres along the view, how open it is, from 0 to 1, and how wide a dot may blur, in dots of a picture 1080 high. open 0: everything is sharp.
+@derive(Copy) pub struct Focus { far: f32 = 10.0, open: f32 = 0.0, most: f32 = 16.0 }
 @derive(Copy) pub struct Light {
     middle: V3, radius: f32          // the ball everything stands in
     floor: f32                       // height of the ground
@@ -90,6 +125,11 @@ fn Mesh.corner(m: Mesh, i: u64) -> V3 { let k = m.order[i].to_u64()*CORNER; v3(m
     disc: f32 = 2.0                  // half the width of the sun in degrees, for a fine picture: how fast its shadows widen
     fog: V3 = v3(1.0,1.0,1.0), thick: f32 = 0.0 // a thickness of 0.02 hides things some 100 m away; the sky stays clear
     behind: Behind = .Ground
+    lamps: [Lamp; 12] = [Lamp {}; 12] // those with a reach
+    pool: Pool = Pool {}
+    finish: Finish = Finish {}
+    around: Around = Around {}      // in place of sky, earth and room
+    focus: Focus = Focus {}
 }
 fn one(c: u32) -> f32 { let x = (c & 255u32).to_f32()/255.0; if x <= 0.04045 { x/12.92 } else { std.f32.pow((x+0.055)/1.055,2.4) } }
 /// A web colour in linear light.
@@ -114,7 +154,7 @@ fn edge(t: Light) -> (f32,f32) {
 }
 /// Everything the picture needs to know besides its meshes: see View in stage.wgsl.
 fn view(l: Lens, t: Light) -> Vec<f32> {
-    let out: Vec<f32> = Vec.with_capacity(116)
+    let out: Vec<f32> = Vec.with_capacity(380)
     let r = t.radius; let c = t.middle; let eye = l.cam.view(); let lens = l.projection(); let crisp = t.crisp > 0.0; let (soft,step_out) = edge(t)
     for x in mul(lens,eye) { out.push(x) }
     // from a corner of the picture, on the near side, back to the world
@@ -126,13 +166,26 @@ fn view(l: Lens, t: Light) -> Vec<f32> {
     let sun = Camera { eye: c.plus(t.to_sun.times(away)), at: c }
     for k in mul([1.0/wide,0.0,0.0,0.0, 0.0,1.0/wide,0.0,0.0, 0.0,0.0,-1.0/(far-near),0.0, 0.0,0.0,-(near/(far-near)),1.0],sun.view()) { out.push(k) }
     let step = std.f32.pow(10.0,std.f32.round(std.f32.log10(r/4.0)))
-    let (back,top,low) = match t.behind { .Ground => (0.0f32,V3 {},V3 {}), .Color(p) => (1.0f32,p,p), .Sky(p,q) => (2.0f32,p,q), .Nothing => (3.0f32,V3 {},V3 {}) }
+    let (back,top,low) = match t.behind { .Ground => (0.0f32,V3 {},V3 {}), .Color(p) => (1.0f32,p,p), .Sky(p,q) => (2.0f32,p,q), .Nothing => (3.0f32,V3 {},V3 {}), .Painted(w) => (4.0f32,w.top,w.low), .Around => (5.0f32,V3 {},V3 {}) }
     for k in [l.cam.eye.x,l.cam.eye.y,l.cam.eye.z,if crisp { step_out } else { r*0.006 }, t.to_sun.x,t.to_sun.y,t.to_sun.z,t.room,
         t.sky.x,t.sky.y,t.sky.z,0.42, t.earth.x,t.earth.y,t.earth.z,t.floor, t.sun.x,t.sun.y,t.sun.z,0.285, c.x,c.z,r,0.13,
         l.w,l.h,step,r*11.0, 1.0,1.0,1.0,0.05, 14.0,if crisp { soft } else { 0.0 },t.exposure,if crisp { 0.0003 } else { 0.0004 },
         -(z.x),-(z.y),-(z.z),if l.tall > 0.0 { 1.0 } else { 0.0 }, top.x,top.y,top.z,back, low.x,low.y,low.z,SUNS.to_f32(), t.fog.x,t.fog.y,t.fog.z,t.thick] { out.push(k) }
+    let w = match t.behind { .Painted(w) => w, _ => Weather { top, low } }; let f = t.finish; let p = t.pool; let lit: Vec<Lamp> = []
+    for a in t.lamps { if a.reach > 0.0 { lit.push(a) } }
+    for k in [w.sun.x,w.sun.y,w.sun.z,cone(t.disc), w.clouds,w.stars,w.seed*12.9898%61.0-30.0,w.seed*78.233%61.0-30.0, f.glow,f.above,f.wide,f.corners, f.color,f.contrast,c.y,0.0,
+        p.x,p.z,p.half_x,p.half_z, p.color.x,p.color.y,p.color.z,p.strength, p.height,if p.round { 1.0 } else { 0.0 },0.0,lit.len().to_f32()] { out.push(k) }
+    let sheets: u32 = 0
+    for i in 0..LAMPS { let a = if i < lit.len() { lit[i] } else { Lamp {} }; let d = a.dir.unit(); let open = a.outside > 0.0
+        let need = if open { 1u32 } else { 6u32 }; let sheet = if i < lit.len() && a.casts && a.reach > 0.1 && sheets+need <= 24 { sheets += need; (sheets-need).to_f32() } else { -1.0f32 }
+        for k in [a.place.x,a.place.y,a.place.z,a.reach, a.power.x,a.power.y,a.power.z,a.decay, d.x,d.y,d.z,if open { cone(a.outside) } else { -1.0 }, if open { cone(a.inside) } else { -1.0 },sheet,0.0,0.0] { out.push(k) } }
+    let a = t.around; let turn = a.turn/360.0; for k in [turn-std.f32.floor(turn),a.strength,a.blur,a.id.to_f32()] { out.push(k) }
+    for i in 0..9u64 { for k in 0..3u64 { out.push(a.soft[i*3+k]) }; out.push(0.0) }
+    // as wide as makes a point far away blur by `most` where 4 * open is 1
+    let q = t.focus; for k in [if q.open > 0.0 && q.most > 0.0 { 4.0*q.open*q.most*l.h/1080.0*q.far*2.0/(lens[5]*l.h) } else { 0.0 },q.far,4.0*q.open,0.0] { out.push(k) }
     move out
 }
+fn cone(degrees: f32) -> f32 { std.f32.cos(degrees*std.f32.PI/180.0) }
 const SUNS: u32 = 32
 const SKIES: u32 = 96
 /// The sun as many small ones over its disc, and light from all over the sky: see Lamp in stage.wgsl.
@@ -181,14 +234,25 @@ fn Item.write(i: Item, mut numbers: Vec<f32>, mut which: Vec<u32>) {
     for k in [u[0],u[4],u[8],0.0, u[1],u[5],u[9],0.0, u[2],u[6],u[10],0.0, 0.0,0.0,0.0,1.0, i.r,i.g,i.b,i.a] { numbers.push(k) }
 }
 /// One finished picture as RGBA, with no window: what a command or a service needs. The same light as on the stage.
+/// turns: how many samples a finished picture of a scene takes for each dot.
 /// fine: for a picture to keep. Shadows widen with distance and corners are darker. It takes far longer than one for a window.
-pub fn picture(l: Lens, t: Light, s: Set, look: Look = Look {}, fine: bool = false) -> Option<Vec<u8>> needs { Card } {
+pub fn picture(l: Lens, t: Light, s: Set, look: Look = Look {}, fine: bool = false, turns: u32 = 256) -> Option<Vec<u8>> needs { Card } {
     let out = Vec.filled(l.w.to_u64()*l.h.to_u64()*4,0u8); let w: u32 = 0; let h: u32 = 0
     while Card.waiting() > 0 { if Card.take(mut out,mut w,mut h,1) < 0 { break } } // older ones first
+    if fine && t.crisp > 0.0 && !look.lines {
+        let numbers: Vec<f32> = Vec.with_capacity(s.items.len()*36); let which: Vec<u32> = []
+        for i in s.items { i.write(mut numbers,mut which) }
+        let asked = Card.trace(view(l,t),numbers,which,l.w.to_u32(),l.h.to_u32(),turns)
+        if asked == 1 { return if Card.take(mut out,mut w,mut h,1) == 1 { .Some(whole(move out,t)) } else { .None } }
+        if asked == 0 { return .None }
+    }
     let many: Vec<f32> = if fine && !look.lines { lamps(l,t) } else { [] }
     if !send(l,t,s,look,true,many) || Card.take(mut out,mut w,mut h,1) != 1 { return .None }
+    .Some(whole(move out,t))
+}
+fn whole(move out: Vec<u8>, t: Light) -> Vec<u8> {
     if t.behind is .Nothing { // an edge is half there: its colour is whole, and its opacity says how much
         for i in 0..out.len()/4 { let a = out[i*4+3].to_u32(); if a > 0 && a < 255 { for k in i*4..i*4+3 { out[k] = std.num.min<u32>(255,(out[k].to_u32()*255+a/2)/a).to_u8() } } }
     }
-    .Some(move out)
+    out
 }

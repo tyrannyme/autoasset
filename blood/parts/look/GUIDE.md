@@ -116,7 +116,7 @@ starter's mark with its grey fold.
 | two to four ways to do one thing | `ways` in a box. More: `choice` |
 | something to do with one thing on the work | a few tools at the left, once it's picked |
 | its values, a list, facts or settings | `beside`: a panel with `head`, `list`, `section`, `row`, `fact` |
-| a number | `value`. A feeling for more or less: `slider` |
+| a number | `value`. A feeling for more or less: `slider`; give it a wider `room` when its name is long |
 | a colour | `color`: a press opens a picker under it, and the code can be typed. The tool gets only whole colours |
 | a part of the settings that can be off, like fog or water | `switched`: a switch in its head, and nothing under it while it is off |
 | words | `field` for one line, where Enter sends `Do.Enter`; `paper` for several |

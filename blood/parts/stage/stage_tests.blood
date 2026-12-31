@@ -47,13 +47,20 @@ test "pointing hits the front of a mesh, not the back, and misses beside it" {
     assert near(h.at.z,0.0) && near(h.normal.z,1.0) && near(h.far,4.0)
     assert m.hit(place,Ray { from: v3(5.9,0.9,4.0), dir: v3(0.0,0.0,-1.0) }) is .None
 }
-test "the 464-byte view ends with fog colour and thickness" {
+test "fog colour and thickness occupy their original four floats" {
     let l = lens(0.0)
     let light = studio(box())
     let clear = view(l,light)
-    assert clear.len() == 116 && clear[115] == 0.0
+    assert clear.len() == 380 && clear[115] == 0.0
     let mist = view(l,Light { fog: v3(0.25,0.5,0.75), thick: 0.02, ..light })
-    assert mist.len() == 116
+    assert mist.len() == 380
     for i in 0..112u64 { assert clear[i] == mist[i] }
     assert mist[112] == 0.25 && mist[113] == 0.5 && mist[114] == 0.75 && mist[115] == 0.02
+}
+test "what the card is told about a light has the length it expects, and lamps share the shadow maps in order" {
+    let light = outdoors(V3 {},5.0,-35.0,50.0); light.lamps[0] = Lamp { reach: 4.0, outside: 30.0, inside: 20.0 }; light.lamps[1] = Lamp { reach: 4.0, casts: false }
+    for i in 2..8u64 { light.lamps[i] = Lamp { reach: 4.0 } }
+    let v = view(lens(0.0),light); assert v.len() == 380 && v[143] == 8.0
+    let sheets: [f32; 6] = [0.0,-1.0,1.0,7.0,13.0,-1.0] // 24 maps, 6 for each lamp that shines all round
+    for i in 0..6u64 { assert v[144+i*16+13] == sheets[i] }
 }

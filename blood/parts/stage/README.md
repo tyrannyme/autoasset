@@ -10,8 +10,9 @@ shadows while the sky keeps its colour. Run `tools/build shade --release`
 and `build/shade mist.png 800 480 40 35 fine 95` in the kit to see a density
 of 0.095. The last argument is in thousandths.
 
-When updating the stage, copy `stage.blood`, `stage.c` and `stage.wgsl`
-together. All three use the same 464-byte view layout as of 0.1.19.
+When updating the stage, copy the whole package together. The 1,520-byte
+view layout and 112-byte material layout must match across Blood, C and
+the shaders. Include `sky.h`, `trace.h` and `trace.wgsl`.
 
 ![Our robot on the stage](stage.png)
 
@@ -29,22 +30,77 @@ let pixels = auto.stage.picture(lens,auto.stage.studio(m.bounds),set)   // RGBA
 - The pictures of a `Skin` are those of glTF: `roughness` holds occlusion in red, roughness in green, metal in blue. Red counts only when you set `occlusion`, glTF's strength (1 when the file gives none). A file with a picture of its own for occlusion needs its red copied in.
 - `studio` is the light for one model. `outdoors` is the light for a scene with many.
 - `picture` waits for its picture. In a window, call `draw`, then `Card.take`.
-- For a picture to keep, add `fine: true` to `picture`. Shadows then widen with distance and corners are darker, without noise. `disc` in the light is half the sun's width in degrees; `outdoors` sets it from its softness. A window can't use this. The fine picture's shadows hold about 400 MB on the card until the next ordinary picture is drawn.
+- For a picture to keep, add `fine: true` to `picture`. A window can't use this; see [finished pictures](#finished-pictures).
 - A mesh can have any number of parts. There is room for 4096 meshes and 4096 textures at once.
+- Pictures repeat and are smoothed. `stop_u` and `stop_v` end them at their edges, and `pixels` keeps the dots of a small one sharp squares.
 - For a cut-out picture, say `behind: .Nothing` in the light and `bare: true` in the look. What is not the model is clear.
 - In a scene of many things, what is covered is never lit: 258 copies at 1840 x 936 take 8 ms on a processor's built-in card.
 - `Mesh.hit` and `under` say what a pixel shows. They run in Blood and need no card.
+
+## A scene's light
+
+A light with `crisp` above 0 is a scene's, as `outdoors` makes it. It can hold:
+
+- **`lamps`:** up to 12. In a window the first ones throw shadows, as many as fit in 24 shadow maps: a lamp with a cone takes one, any other six.
+- **`around`:** a photographed sky, from `auto.stage.around(px,w,h)`. It lights the scene and shows in what shines. Say `behind: .Around` to see it too. Take the photo's sun out first, and set the light's own in its place: that one throws shadows.
+- **`pool`:** still water that mirrors what stands over it.
+- **`fog`, `finish` and `focus`:** fog; a glow around bright things, dark corners, colour and contrast; and a lens that blurs what is nearer or farther. A window shows the fog only.
+
+```blood
+let .Some(sky) = auto.stage.around(dots,2048,1024) else { .. }   // three numbers a dot, linear, the top row first
+let light = auto.stage.Light { around: sky, behind: .Around, lamps, ..auto.stage.outdoors(middle,radius,-35.0,50.0) }
+```
+
+A window guesses what a finished picture works out: how much of the sky reaches a
+place, how the lamps' light comes back from the walls, and that glass doesn't bend
+what is behind it. What shines mirrors the sky, not the things around it.
+
+Tell `draw` that shadows changed when a thing or a lamp moves. Then it draws the
+scene once for the sun, once for each lamp's shadow map and 16 times for the sky.
+
+**Glass** is a skin with `clear` above 0. `r g b` is the colour light takes, and the
+red of `clearing` says where there is glass. It throws no shadow. With `thick` it's
+solid and bends light; without, it's a thin wall.
+
+## Finished pictures
+
+`picture` with `fine: true` follows light through a scene for real, up to four
+surfaces far, with 256 samples a dot. Then it takes out the noise that is left.
+Shadows widen with distance (`disc` is half the sun's width in degrees), colours
+spread from one thing to the next, and glass, metal and water show what is around
+them. It takes seconds, more where there is much glass, and needs a graphics card
+with compute shaders. Where there is none, it falls back to many shadow maps.
+
+One model in the `studio` light always uses those shadow maps. They hold about
+400 MB on the card until the next ordinary picture is drawn.
+
+`tools/build replay --release` makes a tool that draws a saved scene again:
+see [look/replay.blood](../../look/replay.blood).
 
 ## What it draws with
 
 `Card.open` returns 1 when a graphics card draws and 2 when the processor does.
 It returns 0 when nothing can, and then no picture is made: say so to the person.
 
-It tries the strongest card first, then a smaller one, then the processor. It
-goes through Vulkan or Direct3D 12, and through OpenGL when neither is there.
+For a responsive first window, provide `auto.stage.Startup` and
+`std.tasks.PoolTasks` with the scheduler capability. Start
+`fork { auto.stage.Startup.open(0) }` in a scope before opening the
+window. Draw the ordinary controls while the job runs. Check
+`job.is_finished()` before `job.join_ok()` in the loop and arrange
+another wakeup while waiting. Join the task even on early close.
+Wait for success before using any other stage operation. Use the
+regular `Card` service on one thread for uploads, drawing and readback.
+See [the startup check](../../look/startup.blood) for a concurrent test.
+
+Only opening is shareable. The first call to either open function
+selects the mode for the process. Concurrent callers wait and receive
+the same result, including zero if opening failed. On Windows modes 0
+and 1 first try Vulkan alone for a discrete or integrated GPU respectively.
+If that match or device is unavailable, the full adapter search runs.
+Mode 2 goes straight to the full search for a CPU adapter.
 `Card.card` gives the name of what it chose.
 
-- **Windows** can always draw. Without a card it uses the system's own software renderer.
+- **Windows** can use the system software renderer when available.
 - **Linux** needs one driver: Vulkan or OpenGL. Mesa brings both, also for the
   processor (`mesa-vulkan-drivers` on Fedora and Debian). A bare server without Mesa gets 0.
 
@@ -73,4 +129,4 @@ Ship its 9 MB library beside the program. It's in Blood's cache after the first 
 For `blood test`, use the same script with the library's full folder in place of `$ORIGIN`.
 The test runner ignores `LD_LIBRARY_PATH`.
 
-The light model and its two tables come from [three.js](THIRD_PARTY.md).
+The light model, its two tables and the way finished pictures are made come from [three.js and three-gpu-pathtracer](THIRD_PARTY.md).

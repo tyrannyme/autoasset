@@ -60,3 +60,8 @@ test "a colour is read, written and mixed without changing" {
     let q = hue(0x808080,Hue { h: 0.6, s: 0.9, v: 0.9 }); assert q.h == 0.6 && q.s == 0.0 && q.rgb() == 0x808080      // grey keeps the hue it had
     let b = hue(0,Hue { h: 0.6, s: 0.9, v: 0.9 }); assert b.h == 0.6 && b.s == 0.9 && b.rgb() == 0
 }
+test "group counts separate thousands and pad inner zeros" {
+    assert thousands(0) == "0" && thousands(999) == "999"
+    assert thousands(4155) == "4,155" && thousands(210468) == "210,468"
+    assert thousands(1000001) == "1,000,001"
+}
