@@ -56,6 +56,7 @@ pub struct Space {
     picture: ui.ImageId = ui.ImageId.none()
     bytes: Vec<u8> = []
     stale: bool = true
+    settled: u32 = 0                     // how clean the picture of a scene has become since it was drawn: see auto.stage.settle
     shade: bool = true
     drag: Drag = .None
     from: P = P {}
@@ -246,7 +247,8 @@ pub fn Space.stands(mut s: Space, k: auto.look.Look, r: ui.Rect) {
     let first = s.w == 0.0; s.w = w; s.h = h; s.scale = k.scale; s.stale = true
     if first && s.fits && !s.follows { s.cam = s.fitted(s.cam.eye.minus(s.cam.at).unit()) }
 }
-/// Make the picture when something changed. `at` is where the stage stands in the window. True
+/// Make the picture when something changed. While nothing does, a scene's picture gets cleaner over the
+/// next `auto.stage.SETTLES` times round. `at` is where the stage stands in the window. True
 /// when the window has to be drawn again.
 pub fn Space.draw(mut s: Space, mut sh: ui.Window, k: auto.look.Look, at: Option<ui.Rect>) -> bool needs { auto.stage.Card, ui.WindowHost } {
     let .Some(r) = at else { return false }
@@ -259,15 +261,20 @@ pub fn Space.draw(mut s: Space, mut sh: ui.Window, k: auto.look.Look, at: Option
         if done { s.turn = .None }
     }
     let cube = s.cube && s.draw_cube(mut sh)
-    if !s.stale { return cube }
+    if !s.stale && (s.settled >= auto.stage.SETTLES || !s.alone || s.light.crisp <= 0.0) { return cube }
     let pw = std.f32.round(s.w*s.scale); let ph = std.f32.round(s.h*s.scale)
     let l = auto.stage.Lens { w: pw, h: ph, pads: auto.stage.Pads { top: s.pads.top*s.scale, bottom: s.pads.bottom*s.scale }, ..s.lens() }
     let n = pw.to_u64()*ph.to_u64()*4; if s.bytes.len() != n { s.bytes = Vec.filled(n,0u8) }
-    if s.picks { s.lay() }
     let ow: u32 = 0; let oh: u32 = 0
+    if !s.stale { // nothing changed: a little cleaner
+        s.settled += 1
+        if !auto.stage.settle(l,s.light,s.set,s.look,s.settled) || auto.stage.Card.take(mut s.bytes,mut ow,mut oh,1) != 1 { s.settled = auto.stage.SETTLES; return cube }
+        s.picture = sh.replace_image(s.picture,s.bytes,pw.to_u64(),ph.to_u64()); return true
+    }
+    if s.picks { s.lay() }
     if !auto.stage.draw(l,s.light,s.set,s.look,s.shade || !s.alone) || auto.stage.Card.take(mut s.bytes,mut ow,mut oh,1) != 1 { return true }
     s.picture = sh.replace_image(s.picture,s.bytes,pw.to_u64(),ph.to_u64())
-    s.stale = false; s.shade = false
+    s.stale = false; s.shade = false; s.settled = 0
     true
 }
 fn same(a: auto.stage.V3, b: auto.stage.V3) -> bool { a.x == b.x && a.y == b.y && a.z == b.z }

@@ -102,7 +102,7 @@ fn off(p: vec3f, d: vec3f, n0: vec3f) -> vec3f { // a point just off the surface
 }
 
 // ---- a surface
-struct Face { at: vec3f, flat_n: vec3f, n: vec3f, base: vec3f, solid: f32, rough: f32, metal: f32, glow: vec3f, clear: f32, glass: bool, bend: f32, thick: bool, inside: bool, murk: vec4f }
+struct Face { at: vec3f, flat_n: vec3f, n: vec3f, base: vec3f, solid: f32, rough: f32, metal: f32, glow: vec3f, clear: f32, glass: bool, bend: f32, thick: bool, inside: bool, murk: vec4f, dull: bool } // dull: no shine at all
 fn face(m: Met, away: vec3f, blur: f32) -> Face {
   let t = tris[m.tri]; let k = paints[whose[m.tri] & 0xffffffu]; let it = items[m.item]; let see = (whose[m.tri] & 0x4000000u) != 0u;
   let w = vec3f(1.0 - m.u - m.v, m.u, m.v); let c = vec3u(t.i, t.j, t.k) * 12u;
@@ -122,7 +122,7 @@ fn face(m: Met, away: vec3f, blur: f32) -> Face {
   n *= m.side; let facing = dot(n, away);
   if (facing <= 1e-6) { let p = n - facing * away; let l = length(p); n = select(f.flat_n, 1e-6 * away + p / max(l, 1e-9), l > 1e-6); }
   f.n = n; let base = paint_at(k.maps.x, uv, true, k.how) * k.base * tone * vec4f(it.tint.rgb, select(1.0, it.tint.a, see)); let orm = paint_at(k.maps.y, uv, false, k.how);
-  f.base = base.rgb; f.solid = select(1.0, base.a, see); f.metal = max(k.metal, 0.0) * orm.b; f.rough = clamp(k.rough * orm.g, max(0.001, blur), 1.0);
+  f.base = base.rgb; f.solid = select(1.0, base.a, see); f.metal = max(k.metal, 0.0) * orm.b; f.dull = k.metal < 0.0; f.rough = clamp(k.rough * orm.g, max(0.001, blur), 1.0);
   f.glow = paint_at(k.maps.w, uv, true, k.how).rgb * k.glow; f.clear = 0.0; f.glass = false;
   if (k.through.x > 0.0) { f.clear = k.through.x * paint_at(k.clear_map, uv, false, k.how).r * (1.0 - f.metal); f.bend = k.through.y; f.thick = k.through.w > 0.0; f.inside = m.side < 0.0; f.murk = k.murk; }
   return f;
@@ -132,6 +132,7 @@ fn stand(n: vec3f) -> mat3x3f { // a frame that stands on a surface
   return mat3x3f(vec3f(1.0 + s * n.x * n.x * a, s * b, -s * n.x), vec3f(b, s + n.y * n.y * a, -n.y), n);
 }
 fn shine_share(f: Face, nv: f32) -> f32 { // how often a ray is sent the way of the shine
+  if (f.dull) { return 0.0; }
   let s = 1.0 - nv * nv; let t = sqrt(max(0.0, 1.0 - s / 2.25)); let p = (nv - t / 1.5) / (nv + t / 1.5); let q = (nv / 1.5 - t) / (nv / 1.5 + t);
   return f.metal + (1.0 - f.metal) * 0.5 * (p * p + q * q);
 }
@@ -160,6 +161,7 @@ fn through_glass(f: Face, o: vec3f, which: f32, r: vec2f) -> vec3f {
 fn turned(f: Face, o: vec3f, l: vec3f) -> vec4f {
   if (f.glass) { return glass(f, o, l); }
   if (l.z <= 0.0) { return vec4f(0.0); }
+  if (f.dull) { return vec4f(f.base, 1.0) * l.z / PI; }
   let a2 = f.rough * f.rough * f.rough * f.rough; let nv = max(o.z, 0.001); let nl = max(l.z, 0.001); let h = normalize(o + l); let vh = saturate(dot(o, h));
   let den = h.z * h.z * a2 + dot(h.xy, h.xy); let spread = a2 / (PI * den * den);
   let gv = sqrt(a2 + (1.0 - a2) * nv * nv); let vis = 0.5 / (nl * gv + nv * sqrt(a2 + (1.0 - a2) * nl * nl)); let once = spread * vis;
@@ -204,15 +206,35 @@ fn bright_way(r0: vec2f) -> Ray { // toward the light parts of the sky more ofte
 }
 fn better(a: f32, b: f32) -> f32 { return a * a / (a * a + b * b); }
 struct Way { light: vec3f, solid: f32 } // solid 0: past everything
-fn depth(p: vec3f) -> f32 { let d = dot(p - v.eye, v.forward) * v.thick; return exp(-d * d); }
+fn seen_to(o0: vec3f, d0: vec3f, mirrored: bool) -> f32 { // how far along a line from the eye the camera still sees. mirrored: after still water
+  if (v.grade.w <= 0.0) { return FAR; }
+  var o = o0; var d = d0; if (mirrored) { o.y = 2.0 * v.pool.x - o.y; d.y = -d.y; }
+  let k = dot(d, v.forward); return select(FAR, max((v.grade.w - dot(o - v.eye, v.forward)) / k, 0.0), k > 1e-6);
+}
+fn pool_hit(o: vec3f, d: vec3f, near: f32) -> vec4f { // where a line down meets the water before anything else, and 1, or nothing
+  let t = (v.pool.x - o.y) / d.y; let on = o + d * t; let far = (on.xz - v.pool_at.xy) / v.pool_at.zw;
+  return vec4f(on, select(0.0, 1.0, v.pool_color.a > 0.0 && d.y < 0.0 && t > 0.0 && t < near && select(max(abs(far.x), abs(far.y)), length(far), v.pool.y > 0.0) <= 1.0));
+}
 // Light along one line from the eye. level: for what a pool mirrors, the height of the water.
 fn follow(o0: vec3f, d0: vec3f, first: Met, mirrored: bool) -> Way {
-  var o = o0; var d = d0; var m = first; var got = vec3f(0.0); var left = vec3f(1.0); var likely = 0.0; var least = 1.0; var skipped = 0u; var haze = 1.0; var clear = true;
+  var o = o0; var d = d0; var m = first; var got = vec3f(0.0); var left = vec3f(1.0); var likely = 0.0; var least = 1.0; var skipped = 0u; var haze = 1.0; var clear = true; var glassed = true; var wet = false; // glassed: only glass and what is see-through lies behind. wet: comes from the water behind it
   let sun_part = 2.0 * PI * (1.0 - v.disc); let sun_sure = 1.0 / sun_part; let sun_frame = stand(v.to_sun);
   for (var deep = 0u; deep < 4u;) {
     let dim = 16u + (deep + skipped) * 8u;
+    if (glassed && !mirrored && deep + skipped > 0u) { // water behind glass looks as it does beside it
+      let w = pool_hit(o, d, m.t);
+      if (w.w > 0.0) {
+        let slope = ripples(w.xz); let n = normalize(vec3f(-slope.x, 1.0, -slope.y)); let mirror = pow(1.0 - saturate(dot(-d, n)), 5.0) * 0.965 + 0.035; let r = pair(dim + 6u);
+        if (r.x >= (1.0 - v.pool_color.a) * (1.0 - mirror)) {
+          if (clear) { haze = depth(w.xyz); clear = false; }
+          got += left * water_glint(n, d); if (r.y >= mirror) { got += left * water_color(n); break; }
+          d.y = -d.y; o = w.xyz + vec3f(0.0, 0.0001, 0.0); m = meet(o, d, seen_to(o, d, true), false); wet = true; glassed = false;
+        }
+      }
+    }
     if (m.item == LEAF) {
       if (clear) { break; }
+      if (wet) { got += left * behind(d); break; }
       var c = around_all(d); if (v.air.w > 0.0) { c *= better(likely, bright_sure(photo_uv(d))); }
       got += no_more(c * left, deep);
       if (dot(d, v.to_sun) > v.disc) { got += no_more(v.sunlight * sun_sure * left * better(likely, sun_sure), deep); }
@@ -221,7 +243,7 @@ fn follow(o0: vec3f, d0: vec3f, first: Met, mirrored: bool) -> Way {
     var f = face(m, -d, sqrt(saturate(1.0 - 2.0 * least)) * 0.5); let some = pair(dim);
     if (some.x > f.solid) {
       if (skipped >= 5u) { break; }
-      skipped++; o = off(f.at, d, f.flat_n); m = meet(o, d, FAR, false); continue;
+      skipped++; o = off(f.at, d, f.flat_n); m = meet(o, d, select(FAR, seen_to(o, d, mirrored || wet), glassed || wet), false); continue;
     }
     if (clear) { var p = f.at; if (mirrored) { p.y = 2.0 * v.pool.x - p.y; } haze = depth(p); clear = false; }
     if (f.clear > 0.0) { f.glass = pair(dim + 5u).x < f.clear; if (f.thick && f.inside && f.murk.w > 0.0) { left *= pow(f.murk.rgb, vec3f(distance(o, f.at) / f.murk.w)); } }
@@ -252,9 +274,9 @@ fn follow(o0: vec3f, d0: vec3f, first: Met, mirrored: bool) -> Way {
     if (f.glass && f.thick && next.z < 0.0) { if (dot(d, f.flat_n) > 0.0) { break; } left *= f.base; likely = 1e10; deep++; }
     else { let g = turned(f, away, next); if (g.w <= 0.0) { break; } left *= g.rgb / g.w; likely = g.w; least = min(least, g.w); deep++; }
     if (max(left.r, max(left.g, left.b)) <= 0.0) { break; }
-    o = off(f.at, d, f.flat_n);
+    glassed = glassed && f.glass && dot(d, f.flat_n) < 0.0; wet = false; o = off(f.at, d, f.flat_n);
     if (deep == 4u) { if (meet(o, d, FAR, true).item == LEAF) { got += no_more(around_all(d) * left * select(1.0, better(likely, bright_sure(photo_uv(d))), v.air.w > 0.0), deep); } break; } // the last line only asks whether it sees the sky
-    m = meet(o, d, FAR, false);
+    m = meet(o, d, select(FAR, seen_to(o, d, mirrored), glassed), false);
   }
   return Way(select(mix(v.fog, got, haze), vec3f(0.0), clear), select(1.0, 0.0, clear));
 }
@@ -282,19 +304,19 @@ fn over_sky(w: Way, d: vec3f) -> vec4f {
     let r = pair(14u); let sharp = o + d * (v.lens.y / dot(d, v.forward)); let from_o = o; let k = v.lens.x * sqrt(r.x); let a = r.y * 2.0 * PI; var less = 1.0;
     let side = (vec3f(v.turn[0].x, v.turn[1].x, v.turn[2].x) * cos(a) + vec3f(v.turn[0].y, v.turn[1].y, v.turn[2].y) * sin(a)) * k;
     for (var i = 0; i < 2; i++) {
-      o = from_o + side * less; d = normalize(sharp - o); m = meet(o, d, FAR, false); let far = dot(o + d * min(m.t, 1e9) - v.eye, v.forward);
+      o = from_o + side * less; d = normalize(sharp - o); m = meet(o, d, seen_to(o, d, false), false); let far = dot(o + d * min(m.t, 1e9) - v.eye, v.forward);
       let blur = abs(far - v.lens.y) / max(far, 0.001) * v.lens.z; if (blur <= 1.0) { break; } less = 1.0 / blur;
     }
-  } else { m = meet(o, d, FAR, false); }
+  } else { m = meet(o, d, seen_to(o, d, false), false); }
   var c: vec4f;
-  let t = (v.pool.x - o.y) / d.y; let on = o + d * t; let far = (on.xz - v.pool_at.xy) / v.pool_at.zw;
-  if (v.pool_color.a > 0.0 && d.y < 0.0 && t > 0.0 && t < m.t && select(max(abs(far.x), abs(far.y)), length(far), v.pool.y > 0.0) <= 1.0) {
+  let wet = pool_hit(o, d, m.t); let on = wet.xyz;
+  if (wet.w > 0.0) {
     let slope = ripples(on.xz);
     let n = normalize(vec3f(-slope.x, 1.0, -slope.y)); let mirror = pow(1.0 - saturate(dot(-d, n)), 5.0) * 0.965 + 0.035; let r = pair(1u);
     if (r.x < (1.0 - v.pool_color.a) * (1.0 - mirror)) { c = over_sky(follow(o, d, m, false), d); }
     else {
       var w = water_color(n);
-      if (r.y < mirror) { let e = vec3f(d.x, -d.y, d.z); let s = on + vec3f(0.0, 0.0001, 0.0); w = over_sky(follow(s, e, meet(s, e, FAR, false), true), e).rgb; }
+      if (r.y < mirror) { let e = vec3f(d.x, -d.y, d.z); let s = on + vec3f(0.0, 0.0001, 0.0); w = over_sky(follow(s, e, meet(s, e, seen_to(s, e, true), false), true), e).rgb; }
       w += water_glint(n, d);
       c = vec4f(mix(v.fog, w, depth(on)), 1.0);
     }
@@ -332,38 +354,6 @@ fn noise_at(p: vec2i) -> f32 { let q = vec2u(clamp(p, vec2i(0), vec2i(i32(shot.w
   let n = shot.w * shot.h; let k = f32(shot.level) / f32(shot.turn); sum[place + 2u * n] = vec4f(mix(c[1] / all.y, c[0] / all.x, k), sum[place + n].a / f32(shot.turn));
 }
 
-// ---- the finish: a glow around what is bright, the tone curve, then darker corners, colour and contrast
-@group(1) @binding(0) var from_sheet: texture_2d<f32>;
-@group(1) @binding(1) var to_sheet: texture_storage_2d<rgba16float, write>;
-fn light_at(x: u32, y: u32) -> vec4f { return sum[(2u * shot.h + min(y, shot.h - 1u)) * shot.w + min(x, shot.w - 1u)]; }
-@compute @workgroup_size(8, 8) fn bright_cs(@builtin(global_invocation_id) id: vec3u) {
-  let size = textureDimensions(to_sheet); if (any(id.xy >= size)) { return; }
-  let p = id.xy * 2u; let c = (light_at(p.x, p.y) + light_at(p.x + 1u, p.y) + light_at(p.x, p.y + 1u) + light_at(p.x + 1u, p.y + 1u)) * 0.25;
-  let k = smoothstep(v.glow.y, v.glow.y + 0.01, dot(c.rgb, vec3f(0.2126, 0.7152, 0.0722)));
-  textureStore(to_sheet, id.xy, vec4f(c.rgb * k, 1.0));
-}
-fn wide_blur(id: vec2u, way: vec2f) {
-  let size = textureDimensions(to_sheet); if (any(id >= size)) { return; }
-  let at = (vec2f(id) + 0.5) / vec2f(size); let one = way / vec2f(size); let n = 6 + i32(shot.level) * 4; let s = f32(n) / 3.0; let k = 0.39894 / s;
-  var c = textureSampleLevel(from_sheet, smooth_edge, at, 0.0).rgb * k;
-  for (var i = 1; i < n; i++) { let w = k * exp(-0.5 * f32(i * i) / (s * s)); c += w * (textureSampleLevel(from_sheet, smooth_edge, at + one * f32(i), 0.0).rgb + textureSampleLevel(from_sheet, smooth_edge, at - one * f32(i), 0.0).rgb); }
-  textureStore(to_sheet, id, vec4f(c, 1.0));
-}
-@compute @workgroup_size(8, 8) fn wide_cs(@builtin(global_invocation_id) id: vec3u) { wide_blur(id.xy, vec2f(1.0, 0.0)); }
-@compute @workgroup_size(8, 8) fn high_cs(@builtin(global_invocation_id) id: vec3u) { wide_blur(id.xy, vec2f(0.0, 1.0)); }
-@group(1) @binding(2) var glow0: texture_2d<f32>;
-@group(1) @binding(3) var glow1: texture_2d<f32>;
-@group(1) @binding(4) var glow2: texture_2d<f32>;
-@group(1) @binding(5) var glow3: texture_2d<f32>;
-@group(1) @binding(6) var glow4: texture_2d<f32>;
-@group(1) @binding(7) var<storage, read_write> done: array<u32>;
-@compute @workgroup_size(8, 8) fn finish_cs(@builtin(global_invocation_id) id: vec3u) {
-  if (id.x >= shot.w || id.y >= shot.h) { return; }
-  let uv = (vec2f(id.xy) + 0.5) / vec2f(f32(shot.w), f32(shot.h)); var c = light_at(id.x, id.y);
-  if (v.glow.x > 0.0) {
-    let k = mix(vec2f(1.0, 0.8), vec2f(0.2, 0.4), v.glow.z); let q = mix(vec3f(0.6, 0.4, 0.2), vec3f(0.6, 0.8, 1.0), v.glow.z);
-    c += vec4f(v.glow.x * (textureSampleLevel(glow0, smooth_edge, uv, 0.0).rgb * k.x + textureSampleLevel(glow1, smooth_edge, uv, 0.0).rgb * k.y + textureSampleLevel(glow2, smooth_edge, uv, 0.0).rgb * q.x
-      + textureSampleLevel(glow3, smooth_edge, uv, 0.0).rgb * q.y + textureSampleLevel(glow4, smooth_edge, uv, 0.0).rgb * q.z), 0.0);
-  }
-  done[id.y * ((shot.w + 63u) & ~63u) + id.x] = pack4x8unorm(vec4f(graded(shown(neutral(c.rgb * v.exposure)), uv), c.a));
-}
+// ---- over to the finish, which a window has too
+@group(1) @binding(0) var to_sheet: texture_storage_2d<rgba16float, write>;
+@compute @workgroup_size(8, 8) fn hand_cs(@builtin(global_invocation_id) id: vec3u) { if (id.x < shot.w && id.y < shot.h) { textureStore(to_sheet, id.xy, sum[(2u * shot.h + id.y) * shot.w + id.x]); } }

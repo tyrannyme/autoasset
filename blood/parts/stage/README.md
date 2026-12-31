@@ -10,7 +10,7 @@ shadows while the sky keeps its colour. Run `tools/build shade --release`
 and `build/shade mist.png 800 480 40 35 fine 95` in the kit to see a density
 of 0.095. The last argument is in thousandths.
 
-When updating the stage, copy the whole package together. The 1,520-byte
+When updating the stage, copy the whole package together. The 1,536-byte
 view layout and 112-byte material layout must match across Blood, C and
 the shaders. Include `sky.h`, `trace.h` and `trace.wgsl`.
 
@@ -35,16 +35,17 @@ let pixels = auto.stage.picture(lens,auto.stage.studio(m.bounds),set)   // RGBA
 - Pictures repeat and are smoothed. `stop_u` and `stop_v` end them at their edges, and `pixels` keeps the dots of a small one sharp squares.
 - For a cut-out picture, say `behind: .Nothing` in the light and `bare: true` in the look. What is not the model is clear.
 - In a scene of many things, what is covered is never lit: 258 copies at 1840 x 936 take 8 ms on a processor's built-in card.
+- `Lens.far` is where the camera stops seeing, in metres along the view. What lies farther still throws its shadow and shows in metal, but not in water.
 - `Mesh.hit` and `under` say what a pixel shows. They run in Blood and need no card.
 
 ## A scene's light
 
 A light with `crisp` above 0 is a scene's, as `outdoors` makes it. It can hold:
 
-- **`lamps`:** up to 12. In a window the first ones throw shadows, as many as fit in 24 shadow maps: a lamp with a cone takes one, any other six.
+- **`lamps`:** up to 12. In a window as many throw shadows as fit in 24 shadow maps, those that cast first: a lamp with a cone takes one, any other six.
 - **`around`:** a photographed sky, from `auto.stage.around(px,w,h)`. It lights the scene and shows in what shines. Say `behind: .Around` to see it too. Take the photo's sun out first, and set the light's own in its place: that one throws shadows.
 - **`pool`:** still water that mirrors what stands over it.
-- **`fog`, `finish` and `focus`:** fog; a glow around bright things, dark corners, colour and contrast; and a lens that blurs what is nearer or farther. A window shows the fog only.
+- **`fog`, `finish` and `focus`:** fog; a glow around bright things, dark corners, colour and contrast; and a lens that blurs what is nearer or farther. A window shows all of it but the lens.
 
 ```blood
 let .Some(sky) = auto.stage.around(dots,2048,1024) else { .. }   // three numbers a dot, linear, the top row first
@@ -53,7 +54,14 @@ let light = auto.stage.Light { around: sky, behind: .Around, lamps, ..auto.stage
 
 A window guesses what a finished picture works out: how much of the sky reaches a
 place, how the lamps' light comes back from the walls, and that glass doesn't bend
-what is behind it. What shines mirrors the sky, not the things around it.
+what is behind it. Metal mirrors the things around it, as seen from one spot in the
+middle of all the metal. Other shiny things mirror the sky.
+
+A window draws quickly, so small shadows have a little grain. While nothing changes,
+take it away: call `settle` with step 1 to `SETTLES`, once each time round, and
+everything else as it was in `draw`. Shadows get clean and widen with distance, as in
+a finished picture. A step costs about as much as a picture in which something moves.
+`auto.space` does this by itself.
 
 Tell `draw` that shadows changed when a thing or a lamp moves. Then it draws the
 scene once for the sun, once for each lamp's shadow map and 16 times for the sky.
@@ -61,6 +69,21 @@ scene once for the sun, once for each lamp's shadow map and 16 times for the sky
 **Glass** is a skin with `clear` above 0. `r g b` is the colour light takes, and the
 red of `clearing` says where there is glass. It throws no shadow. With `thick` it's
 solid and bends light; without, it's a thin wall.
+
+## Effects
+
+Sparks, smoke, streaks and ribbons are triangles that shine by themselves. Give
+them anew with every picture, in `Set.effects`:
+
+```blood
+for p in sparks { for c in p.square(lens) { set.effects.corners.push(c) } }   // nine numbers a corner: place, colour and opacity, place in the paint
+set.effects.batches.push(auto.stage.Batch { first: 0, count: sparks.len()*6, round: true, adds: true })
+```
+
+The stage doesn't turn them to the eye: that is for whoever makes them. Solid things
+hide them. Fog thins what `adds` and covers the rest. They glow with the scene, in a
+window and in a finished picture, but no mirror, water or shadow knows them, and
+`focus` doesn't blur them.
 
 ## Finished pictures
 

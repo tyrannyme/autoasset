@@ -1,6 +1,8 @@
 // The stage: one soft sun with a wide shadow, a small bright room for the shine, a quiet ground.
 // The light model (GGX with energy compensation, prefiltered room, variance shadows, neutral tone
 // curve) follows three.js r185, MIT. See THIRD_PARTY.md.
+// RAW stands in front of this text. true: a scene is kept as light, and glow, tone curve and colour come after,
+// from finish_fs. false: every dot is made into its colour at once.
 struct Bulb { place: vec3f, reach: f32, power: vec3f, decay: f32, dir: vec3f, outside: f32, inside: f32, sheet: f32, b: f32, c: f32 } // outside, inside: the cosines of a cone; -1 for light all round. sheet: the first of its shadow maps, -1 for none
 struct View {
   look: mat4x4f, unlook: mat4x4f, turn: mat4x4f, sun: mat4x4f,
@@ -20,15 +22,16 @@ struct View {
   sun_tint: vec3f, disc: f32,     // the sun's colour in a painted sky; the cosine of half its width
   clouds: f32, stars: f32, seed: vec2f,
   glow: vec4f,                    // around bright things: strength, from which brightness, how wide; then how dark the corners are
-  grade: vec4f,                   // colour, contrast, height of the middle of everything
-  pool_at: vec4f, pool_color: vec4f, pool: vec4f, // water: its middle and half its size; its colour and strength, 0 for none; its height, whether it is round, unused, how many lamps
+  grade: vec4f,                   // colour, contrast, height of the middle of everything; how far the camera sees, 0 for no end
+  pool_at: vec4f, pool_color: vec4f, pool: vec4f, // water: its middle and half its size; its colour and strength, 0 for none; its height, whether it is round; which sample of a picture at rest this is, 0 for none; how many lamps
   lamps: array<Bulb, 12>,
   air: vec4f,                     // a photographed sky: how far it is turned, its strength, how blurred it is behind the work, and which one, 0 for none
   soft_air: array<vec4f, 9>,      // what a dull surface sees of it
   lens: vec4f,                    // for a finished picture: how wide the lens is, how far away things are sharp, how fast they blur. The last: 1 while drawing what water mirrors
+  probe: vec4f,                   // where around_map was seen from; the last: 1 when there is one
 }
 struct Item { place: mat4x4f, square: mat4x4f, tint: vec4f } // tint.a: opacity of a handle, strength of an outline
-struct Skin { base: vec4f, glow: vec3f, rough: f32, metal: f32, cut: f32, bump: f32, two: f32, line: vec4f, hidden: vec4f, through: vec4f, murk: vec4f } // hidden.x: how much of the red of rough_map counts, as light that corners keep out. through: how much light goes through, how much it bends, whether the dots of a picture stay sharp, whether it is thick. murk: the colour light has after w metres inside
+struct Skin { base: vec4f, glow: vec3f, rough: f32, metal: f32, cut: f32, bump: f32, two: f32, line: vec4f, hidden: vec4f, through: vec4f, murk: vec4f, mid: vec4f } // mid: the middle of its part. hidden.x: how much of the red of rough_map counts, as light that corners keep out. through: how much light goes through, how much it bends, whether the dots of a picture stay sharp, whether it is thick. murk: the colour light has after w metres inside
 @group(0) @binding(0) var<uniform> v: View;
 @group(0) @binding(1) var<storage, read> items: array<Item>;
 @group(0) @binding(2) var room_map: texture_2d<f32>;
@@ -49,6 +52,8 @@ struct Skin { base: vec4f, glow: vec3f, rough: f32, metal: f32, cut: f32, bump: 
 @group(0) @binding(13) var photo_map: texture_2d<f32>;
 @group(0) @binding(14) var shine_map: texture_2d<f32>;
 @group(0) @binding(15) var photo_edge: sampler;
+@group(0) @binding(16) var around_map: texture_cube<f32>;
+@group(0) @binding(17) var fill_map: texture_2d<f32>;
 const PI = 3.141592653589793;
 // ---- a photographed sky
 fn photo_uv(d: vec3f) -> vec2f { return vec2f(fract(atan2(d.z, d.x) / (2.0 * PI) + 0.5 + v.air.x), acos(clamp(d.y, -1.0, 1.0)) / PI); }
@@ -57,6 +62,12 @@ fn photo_shine(d: vec3f, rough: f32) -> vec3f { return textureSampleLevel(shine_
 fn photo_dull(n: vec3f) -> vec3f {
   let a = v.air.x * 2.0 * PI; let d = vec3f(n.x * cos(a) - n.z * sin(a), n.y, n.x * sin(a) + n.z * cos(a)); let s = v.soft_air;
   return max(s[0].rgb + s[1].rgb * d.y + s[2].rgb * d.z + s[3].rgb * d.x + s[4].rgb * d.x * d.y + s[5].rgb * d.y * d.z + s[6].rgb * (3.0 * d.z * d.z - 1.0) + s[7].rgb * d.x * d.z + s[8].rgb * (d.x * d.x - d.y * d.y), vec3f(0.0)) * v.air.y;
+}
+
+// ---- what metal mirrors: everything as seen from one place, left and right exchanged. A line down is followed to the ground, any other to the edge of the scene
+fn around_here(p: vec3f, r: vec3f, rough: f32) -> vec3f {
+  let far = select(v.radius, clamp((v.ground - p.y) / min(r.y, -1e-4), 0.0, v.radius), r.y < 0.0); let d = p + r * far - v.probe.xyz;
+  return textureSampleLevel(around_map, photo_edge, vec3f(-d.x, d.y, d.z), rough * 6.0).rgb;
 }
 
 struct Corner { @location(0) at: vec3f, @location(1) normal: vec3f, @location(2) uv: vec2f, @location(3) color: vec4f }
@@ -81,6 +92,7 @@ fn placed(c: Corner, i: u32) -> Bit {
   var o = placed(c, i); o.px = v.sun * vec4f(o.at, 1.0); return o;
 }
 // A picture made of few dots can keep them sharp: they blend only where two of them meet within one dot of the screen.
+@vertex fn tint_vs(c: Corner, @builtin(instance_index) i: u32) -> Bit { var o = placed(c, i); o.lit = (items[i].place * vec4f(skin.mid.xyz, 1.0)).xyz; return o; }
 fn dabbed(m: texture_2d<f32>, uv: vec2f) -> vec4f {
   if (skin.through.z <= 0.0) { return textureSample(m, paint, uv); }
   let size = vec2f(textureDimensions(m)); let p = uv * size; let seam = floor(p + 0.5); let w = clamp(fwidth(p), vec2f(0.00001), vec2f(1.0));
@@ -116,18 +128,18 @@ const TAPS = 25;
   mean /= f32(TAPS); square /= f32(TAPS);
   return vec4f(mean, sqrt(max(0.0, square - mean * mean)), 0.0, 1.0);
 }
-fn noise(p: vec2f) -> f32 { return fract(52.9829189 * fract(dot(p, vec2f(0.06711056, 0.00583715)))); }
+fn noise(p: vec2f) -> f32 { return fract(52.9829189 * fract(dot(p + 5.588238 * v.pool.z, vec2f(0.06711056, 0.00583715)))); }
 fn sunlit(at: vec3f, px: vec2f) -> f32 {
   let z = at.z - v.slack;
   if (any(at.xy < vec2f(0.0)) || any(at.xy > vec2f(1.0)) || z > 1.0) { return 1.0; }
   if (v.crisp > 0.0) {
     let r = v.crisp / f32(textureDimensions(hard_map).x); let turn = noise(vec2f(px.x, v.size.y - px.y)) * 2.0 * PI;
     var s = 0.0;
-    for (var i = 0; i < 12; i++) {
-      let a = f32(i) * 2.399963229728653 + turn; let o = vec2f(cos(a), -sin(a)) * sqrt((f32(i) + 0.5) / 12.0) * r;
+    for (var i = 0; i < 8; i++) {
+      let a = f32(i) * 2.399963229728653 + turn; let o = vec2f(cos(a), -sin(a)) * sqrt((f32(i) + 0.5) / 8.0) * r;
       s += textureSampleCompareLevel(hard_map, compare, at.xy + o, z);
     }
-    return s / 12.0;
+    return s / 8.0;
   }
   let d = textureSampleLevel(soft_map, smooth_edge, at.xy, 0.0).rg;
   if (z <= d.x) { return 1.0; }
@@ -152,30 +164,32 @@ fn lamp_seen(i: u32, p: vec3f, n: vec3f, px: vec2f) -> f32 {
   let s = normalize(cross(f, select(vec3f(0.0, 1.0, 0.0), vec3f(0.0, 0.0, 1.0), abs(f.y) > 0.9))); let u = cross(s, f);
   w += n * (0.008 + 4.0 * max(dot(w, f), 0.0) / (k * size)); let d = dot(w, f); if (d <= 0.05) { return 1.0; }
   let at = vec2f(dot(w, s), -dot(w, u)) * k / d * 0.5 + 0.5; let z = l.reach / (l.reach - 0.05) * (1.0 - 0.05 / d) - 0.00002; let turn = noise(px) * 2.0 * PI; var sum = 0.0;
-  for (var j = 0; j < 8; j++) { let q = f32(j) * 2.3999632 + turn; sum += textureSampleCompareLevel(lamp_maps, compare, at + vec2f(cos(q), sin(q)) * sqrt((f32(j) + 0.5) / 8.0) * 1.6 / size, layer, z); }
-  return sum / 8.0;
+  if (v.back == 6.0) { return textureSampleCompareLevel(lamp_maps, compare, at, layer, z); } // what metal mirrors is small
+  for (var j = 0; j < 5; j++) { let q = f32(j) * 2.3999632 + turn; sum += textureSampleCompareLevel(lamp_maps, compare, at + vec2f(cos(q), sin(q)) * sqrt((f32(j) + 0.5) / 5.0) * 1.6 / size, layer, z); }
+  return sum / 5.0;
 }
 
 // ---- how open a place is: one shadow map for each of a few ways to the sky. See skies in stage.c
 struct Lit { sun: f32, sky: f32, open: f32, shine: f32 } // how much of the sun and of the sky reaches a point; how much of the light from everywhere does, and of what it mirrors
-fn openness(p: vec3f, n: vec3f, away: vec3f, px: vec2f) -> vec3f {
+fn openness(p: vec3f, n0: vec3f, away: vec3f, px: vec2f) -> vec3f {
   let ways = i32(textureNumLayers(sky_maps)); if (ways < 2 || v.crisp <= 0.0) { return vec3f(1.0); }
-  let size = f32(textureDimensions(sky_maps).x); let turn = noise(px) * PI; let c = cos(turn); let e = sin(turn); let r = reflect(-away, n);
-  let q = (p + n * (0.01 + 5.0 * v.radius / size) - vec3f(v.middle.x, v.grade.z, v.middle.y)) / v.radius; var sky = vec2f(0.0, 0.0001); var shine = vec2f(0.0, 0.0001); var open = 0.0;
+  let size = f32(textureDimensions(sky_maps).x); let mine = vec2i(px) & vec2i(1); // where in its block of four dots
+  let turn = noise(floor(px * 0.5)) * PI; let c = cos(turn); let e = sin(turn); // a picture at rest turns all ways a little further each time. Turning the place back instead keeps them numbers known beforehand
+  let b = v.pool.z * 1.9416; let back = mat3x3f(vec3f(cos(b), 0.0, -sin(b)), vec3f(0.0, 1.0, 0.0), vec3f(sin(b), 0.0, cos(b))); let n = back * n0; let r = back * reflect(-away, n0);
+  let q = back * ((p + n0 * (0.01 + 5.0 * v.radius / size) - vec3f(v.middle.x, v.grade.z, v.middle.y)) / v.radius); var sky = vec4f(0.0, 0.0001, 0.0, 0.0001); var open = 0.0;
   for (var i = 0; i < ways; i++) {
     let y = (f32(i) + 0.5) / f32(ways); let a = f32(i) * 2.3999632; let f = vec3f(cos(a) * sqrt(1.0 - y * y), y, sin(a) * sqrt(1.0 - y * y));
-    let s = normalize(vec3f(-f.z, 0.0, f.x)); let u = cross(s, f); let w = dot(n, f); let at = vec2f(dot(s, q), dot(u, q)); let near = dot(f, q);
+    let s = normalize(vec3f(-f.z, 0.0, f.x)); let u = cross(s, f); let w = dot(n, f); let near = dot(f, q);
     let lean = select(vec2f(0.0), vec2f(dot(s, n), dot(u, n)) / max(w, 0.05), w > 0.0); // so that a slanted surface doesn't shade itself
-    var free = 0.0;
-    for (var j = 0; j < 4; j++) {
-      let g = (0.35 + 0.65 * f32(j) / 3.0) * 0.025; var o = select(select(vec2f(-c, -e), vec2f(e, -c), j == 1), select(vec2f(-e, c), vec2f(c, e), j == 3), j > 1) * g;
-      let k = at + o; let z = 0.5 - 0.5 * (near - clamp(dot(o, lean), -0.2, 0.2));
-      if (any(abs(k) >= vec2f(1.0))) { free += 0.25; } else { free += 0.25 * textureSampleCompareLevel(sky_maps, compare, vec2f(k.x, -k.y) * 0.5 + 0.5, i, z); }
-    }
-    sky += vec2f(max(w, 0.0) * free, max(w, 0.0)); let k = pow(max(dot(r, f), 0.0), 6.0); shine += vec2f(k * free, k); open += free / f32(ways);
+    let j = (mine.x + 2 * mine.y + i) & 3; let g = (0.35 + 0.65 * f32(j) / 3.0) * 0.025; let o = select(select(vec2f(-c, -e), vec2f(e, -c), j == 1), select(vec2f(-e, c), vec2f(c, e), j == 3), j > 1) * g;
+    let k = vec2f(dot(s, q), dot(u, q)) + o; let z = 0.5 - 0.5 * (near - clamp(dot(o, lean), -0.2, 0.2));
+    var free = 1.0; if (all(abs(k) < vec2f(1.0))) { free = textureSampleCompareLevel(sky_maps, compare, vec2f(k.x, -k.y) * 0.5 + 0.5, i, z); }
+    let l = pow(max(dot(r, f), 0.0), 6.0); sky += vec4f(max(w, 0.0) * free, max(w, 0.0), l * free, l); open += free / f32(ways);
   }
+  // the four dots of a block each took other samples: they share them
+  let to = 0.5 - vec2f(mine); sky += dpdxFine(sky) * to.x; sky += dpdyFine(sky) * to.y; open += dpdxFine(open) * to.x; open += dpdyFine(open) * to.y;
   let much = smoothstep(0.12, 0.4, open); let shut = smoothstep(0.05, 0.3, open); // a little light at the seams of a closed room is none
-  return vec3f(sky.x / sky.y * shut, much, mix(much, shine.x / shine.y * shut, saturate(shine.y * 2.0)));
+  return vec3f(sky.x / sky.y * shut, much, mix(much, sky.z / sky.w * shut, saturate(sky.w * 2.0)));
 }
 fn lit_here(b: Bit) -> Lit {
   let n = normalize(b.normal); let away = normalize(select(v.eye - b.at, -v.forward, v.flat_view > 0.0)); let o = openness(b.at, select(-n, n, dot(n, away) > 0.0), away, b.px.xy); return Lit(sunlit(b.lit, b.px.xy), o.x, o.y, o.z);
@@ -254,19 +268,44 @@ fn shown(c: vec3f) -> vec3f {
   let k = clamp(c, vec3f(0.0), vec3f(1.0));
   return select(1.055 * pow(k, vec3f(0.41666)) - 0.055, k * 12.92, k <= vec3f(0.0031308));
 }
+fn linear(c: vec3f) -> vec3f { return select(pow((c + 0.055) / 1.055, vec3f(2.4)), c / 12.92, c <= vec3f(0.04045)); }
+fn unseen(c0: vec3f) -> vec3f { // the light that shown(neutral()) makes into this colour, itself in linear light
+  let c = min(c0, vec3f(0.995)); let next = max(c.r, max(c.g, c.b)); var k = c;
+  if (next >= 0.76) { let peak = 0.0576 / (1.0 - next) + 0.52; let g = 1.0 / (0.15 * (peak - next) + 1.0); k = max((c - next * (1.0 - g)) * peak / (next * g), vec3f(0.0)); }
+  let x = min(k.r, min(k.g, k.b)); return (k + select(0.04, sqrt(x / 6.25) - x, x < 0.04)) / v.exposure;
+}
+fn seen_light(c: vec3f) -> vec3f { if (RAW) { return c; } return shown(neutral(c * v.exposure)); }
+fn seen_color(c: vec3f) -> vec3f { if (RAW) { return unseen(linear(c)); } return c; }
 // Things fade into the fog with the square of how deep they are in the picture. It lies over the finished colour, as in the picked window.
-fn fogged(c: vec3f, at: vec3f) -> vec3f { let d = dot(at - v.eye, v.forward) * v.thick; return mix(shown(v.fog), c, exp(-d * d)); }
+fn depth(p: vec3f) -> f32 { let d = dot(p - v.eye, v.forward) * v.thick; return exp(-d * d); }
+fn fogged(c: vec3f, at: vec3f) -> vec3f { return mix(select(shown(v.fog), v.fog, RAW), c, depth(at)); }
+// What keeps the sky out sends some of its light on, more the paler it is. o: how much of the sky is seen. After Jimenez and others, 2016, and less of it where most of the sky is seen: what stands there may be dark
+fn lifted(o: f32, base: vec3f) -> vec3f {
+  if (v.crisp <= 0.0) { return vec3f(1.0); } let c = saturate(base); return 1.0 + (1.0 - o) * max(vec3f(0.0), ((2.0404 * c - 0.3324) * o - 4.7951 * c + 0.6417) * o + 2.7552 * c - 0.3097);
+}
 fn dull_light(n: vec3f, lit: Lit) -> vec3f {
   if (v.air.w > 0.0) { return photo_dull(n) * mix(lit.open, lit.sky, 0.5 * n.y + 0.5) + saturate(dot(n, v.to_sun)) * v.sunlight * lit.sun / PI; }
   return (mix(v.earth * lit.open, v.sky * lit.sky, 0.5 * n.y + 0.5) + saturate(dot(n, v.to_sun)) * v.sunlight * lit.sun) / PI + room_light(n, 1.0) * mix(lit.open, lit.sky, 0.5 * n.y + 0.5);
 }
-// Light of the lamps that comes by way of walls and ground: a guess, more where less of the sky is seen.
-fn lamps_around(p: vec3f, open: f32) -> vec3f {
+// Light of the lamps that comes by way of walls and ground. fill_map knows how pale and how far away these are, seen from a lamp:
+// light goes round in a room until it is swallowed, so all of it gets about the same. Without that it is a guess, more where less of the sky is seen.
+fn lamps_around(p: vec3f, n: vec3f, open: f32, px: vec2f) -> vec3f {
   var c = vec3f(0.0);
   for (var i = 0u; i < u32(v.pool.w); i++) {
-    let l = v.lamps[i]; let d = distance(l.place, p); let fade = saturate(1.0 - pow(d / l.reach, 4.0)); c += l.power * fade * fade * select(1.0, 0.5 - 0.5 * l.outside, l.outside > -1.0) / (d * d + 4.0);
+    let l = v.lamps[i]; let d = distance(l.place, p); let fade = saturate(1.0 - pow(d / l.reach, 4.0)); let part = select(1.0, 0.5 - 0.5 * l.outside, l.outside > -1.0);
+    if (l.b > 0.0) { let k = textureLoad(fill_map, vec2i(i32(l.b) - 1, 0), 0); let far = d * d / max(k.a * 4.0, 1e-4);
+      var in_reach = 1.0; if (open > 0.0 && d * d > k.a && far < 3.0) { in_reach = mix(1.0 - smoothstep(0.0, 0.3, open), 1.0, lamp_seen(i, p, n, px)); } // out in the open, farther than what the lamp sees and hidden from it: that may be the inside of a thing
+      c += l.power * k.rgb * part / (1.0 + far * far) * in_reach; }
+    else { c += l.power * fade * fade * part / (d * d + 4.0) * mix(0.42, 0.06, open); }
   }
-  return c * mix(0.42, 0.06, open);
+  return c;
+}
+// v.probe holds the lamp's reach and power here. What a lamp sees around it: how much light a thing sends on, as far as the lamp reaches, and how large the piece is that a dot stands for
+@fragment fn pale_fs(b: Bit) -> @location(0) vec4f {
+  let base = dabbed(base_map, b.uv) * skin.base * b.color; if (base.a < skin.cut) { discard; }
+  let way = b.at - v.eye; let d2 = dot(way, way); let fade = saturate(1.0 - d2 * d2 / pow(v.probe.x, 4.0));
+  let slant = max(abs(dot(normalize(b.normal), way)) / sqrt(max(d2, 1e-8)), 0.02); let bright = dot(v.probe.yzw, saturate(base.rgb)) * slant / (PI * max(d2, 1e-8));
+  return vec4f(saturate(base.rgb) * fade * fade * 0.96 * min(1.0, 4.5 / max(bright, 1e-4)), min(d2 / slant, 2000.0)); // a shade that nearly touches its lamp lights no room: a finished picture leaves such bright dots out too (no_more)
 }
 fn dull_lamps(p: vec3f, n: vec3f, px: vec2f) -> vec3f {
   var c = vec3f(0.0);
@@ -284,7 +323,11 @@ fn dull_lamps(p: vec3f, n: vec3f, px: vec2f) -> vec3f {
 @fragment fn tint_fs(b: Bit) -> @location(0) vec4f {
   let base = dabbed(base_map, b.uv) * skin.base * b.color; let t = glassy(b.uv); if (t <= 0.02 || base.a < skin.cut || under_water(b.at)) { discard; }
   let f0 = pow((skin.through.y - 1.0) / (skin.through.y + 1.0), 2.0); let k = 1.0 - saturate(abs(dot(normalize(b.normal), normalize(select(v.eye - b.at, -v.forward, v.flat_view > 0.0)))));
-  return vec4f(pow(saturate(base.rgb * t * (1.0 - f0 - (1.0 - f0) * pow(k, 5.0))), vec3f(1.0 / 2.2)), 1.0);
+  var c = base.rgb * t * (1.0 - f0 - (1.0 - f0) * pow(k, 5.0));
+  if (skin.through.w > 0.0 && skin.murk.w > 0.0) { // each side takes what lies between it and the middle
+    let away = normalize(select(v.eye - b.at, -v.forward, v.flat_view > 0.0)); let deep = max(dot(b.at - b.lit, away) * sign(dot(b.normal, away)), 0.0); c *= pow(skin.murk.rgb, vec3f(deep / skin.murk.w));
+  }
+  if (RAW) { return vec4f(c, 1.0); } return vec4f(pow(saturate(c), vec3f(1.0 / 2.2)), 1.0);
 }
 fn glassy(uv: vec2f) -> f32 { return skin.through.x * dabbed(clear_map, uv).r * (1.0 - max(skin.metal, 0.0) * dabbed(rough_map, uv).b); }
 fn under_water(p: vec3f) -> bool { return v.lens.w > 0.0 && p.y < v.pool.x; }
@@ -319,7 +362,8 @@ fn body(b: Bit, front: bool, lit: Lit, glass: bool, studio: bool) -> vec4f {
     let det = max(dot(t, t), dot(u, u));
     if (det > 0.0) { let k = inverseSqrt(det); n = normalize(t * k * bent.x * skin.bump + u * k * bent.y * skin.bump + n * bent.z); }
   }
-  if (skin.metal < 0.0) { return vec4f(fogged(shown(neutral(((dull_light(n, lit) + dull_lamps(b.at, flat_n, b.px.xy) + lamps_around(b.at, lit.open)) * base.rgb + glow) * v.exposure)), b.at), 1.0); }
+  let seen_sky = mix(lit.open, lit.sky, 0.5 * n.y + 0.5); let lift = lifted(seen_sky, base.rgb);
+  if (skin.metal < 0.0) { return vec4f(fogged(seen_light((dull_light(n, lit) + (dull_light(n, Lit(0.0, lit.sky, lit.open, 0.0))) * (lift - 1.0) + dull_lamps(b.at, flat_n, b.px.xy) + lamps_around(b.at, flat_n, lit.open, b.px.xy)) * base.rgb + glow), b.at), 1.0); }
   let metal = skin.metal * orm.b;
   let rough = min(max(skin.rough * orm.g, 0.0525) + max(max(edge.x, edge.y), edge.z), 1.0);
   let away = normalize(select(v.eye - b.at, -v.forward, v.flat_view > 0.0)); let facing = saturate(dot(n, away));
@@ -329,25 +373,45 @@ fn body(b: Bit, front: bool, lit: Lit, glass: bool, studio: bool) -> vec4f {
   let s = Skinned(n, away, facing, rough, dull, f0, fab); var c = v.sunlight * lit.sun * sent_on(s, v.to_sun);
   if (!studio) { for (var i = 0u; i < u32(v.pool.w); i++) { let a = lamp_at(i, b.at); if (a.w > 0.0 && dot(n, a.xyz) > 0.0) { c += v.lamps[i].power * a.w * lamp_seen(i, b.at, flat_n, b.px.xy) * sent_on(s, a.xyz); } } }
   // sky and earth, then the room. Corners keep out both, but not the sun
-  let seen_sky = mix(lit.open, lit.sky, 0.5 * n.y + 0.5); let open = ((orm.r - 1.0) * skin.hidden.x + 1.0) * seen_sky;
+  let open = ((orm.r - 1.0) * skin.hidden.x + 1.0) * seen_sky;
   let kept = select(open, (orm.r - 1.0) * skin.hidden.x + 1.0, v.crisp > 0.0 && v.suns > 0.0 && lit.shine < 1.0);
   let open_shine = saturate(pow(facing + kept, exp2(-16.0 * rough - 1.0)) - 1.0 + kept) * lit.shine;
-  let photographed = v.air.w > 0.0; if (!photographed) { c += mix(v.earth * lit.open, v.sky * lit.sky, 0.5 * n.y + 0.5) * dull / PI * ((orm.r - 1.0) * skin.hidden.x + 1.0); }
+  let photographed = v.air.w > 0.0; if (!photographed) { c += mix(v.earth * lit.open, v.sky * lit.sky, 0.5 * n.y + 0.5) * lift * dull / PI * ((orm.r - 1.0) * skin.hidden.x + 1.0); }
   let r = normalize(mix(reflect(-away, n), n, rough * rough * rough * rough));
   var near: vec3f; var around: vec3f;
   if (photographed) { near = photo_shine(r, rough); around = photo_dull(n); } else { near = vec3f(room_light(r, rough)); around = vec3f(room_light(n, 1.0)); }
-  let plain = bounce(vec3f(0.04), fab); let metallic = bounce(base.rgb, fab);
-  c += (near * mix(plain.once, metallic.once, metal) + around * mix(plain.more, metallic.more, metal)) * open_shine;
-  if (v.crisp > 0.0 && !photographed) { // a scene mirrors the light it stands in
-    c += (mix(v.earth, v.sky, saturate(0.5 + 0.75 * r.y)) * mix(plain.once, metallic.once, metal) + mix(v.earth, v.sky, saturate(0.5 + 0.75 * n.y)) * mix(plain.more, metallic.more, metal)) / PI * open_shine;
+  let plain = bounce(vec3f(0.04), fab); let metallic = bounce(base.rgb, fab); let once = mix(plain.once, metallic.once, metal); let more = mix(plain.more, metallic.more, metal);
+  let mirrors = !studio && v.probe.w > 0.0 && metal > 0.5;
+  if (mirrors) { c += (around_here(b.at, r, rough) * once + around_here(b.at, n, 1.0) * more) * ((orm.r - 1.0) * skin.hidden.x + 1.0); }
+  else {
+    c += (near * once + around * more) * open_shine;
+    if (v.crisp > 0.0 && !photographed) { // a scene mirrors the light it stands in
+      c += (mix(v.earth, v.sky, saturate(0.5 + 0.75 * r.y)) * once + mix(v.earth, v.sky, saturate(0.5 + 0.75 * n.y)) * more) / PI * open_shine;
+    }
   }
-  if (!studio && v.pool.w > 0.0) { let k = lamps_around(b.at, lit.open); c += k * (dull * (1.0 - plain.once - plain.more) + mix(plain.once + plain.more, metallic.once + metallic.more, metal)); }
-  c += dull * (1.0 - plain.once - plain.more) * around * open + glow;
-  if (glass) { let d = dot(b.at - v.eye, v.forward) * v.thick; let k = shown(neutral(c * v.exposure)) * exp(-d * d); return vec4f(k, max(k.r, max(k.g, k.b))); }
-  return vec4f(fogged(shown(neutral(c * v.exposure)), b.at), select(1.0, base.a, skin.cut < 0.0));
+  if (!studio && v.pool.w > 0.0) { let k = lamps_around(b.at, flat_n, lit.open, b.px.xy); c += k * dull * (1.0 - plain.once - plain.more); if (!mirrors) { c += k * (once + more); } }
+  c += dull * (1.0 - plain.once - plain.more) * around * open * lift + glow;
+  if (glass) { let d = dot(b.at - v.eye, v.forward) * v.thick; let k = seen_light(c) * exp(-d * d); return vec4f(k, saturate(max(k.r, max(k.g, k.b)))); }
+  return vec4f(fogged(seen_light(c), b.at), select(1.0, base.a, skin.cut < 0.0));
 }
 
 @fragment fn first_fs() {}
+
+// ---- effects: triangles that shine by themselves
+struct Spark { @builtin(position) px: vec4f, @location(0) at: vec3f, @location(1) color: vec4f, @location(2) uv: vec2f }
+@group(1) @binding(0) var spark_map: texture_2d<f32>;
+@group(1) @binding(1) var spark_edge: sampler;
+@vertex fn spark_vs(@location(0) at: vec3f, @location(1) color: vec4f, @location(2) uv: vec2f) -> Spark { return Spark(v.look * vec4f(at, 1.0), at, color, uv); }
+@vertex fn spark_round_vs(@location(0) at: vec3f, @location(1) color: vec4f, @location(2) uv: vec2f) -> Spark { return Spark(v.look * vec4f(at, 1.0), at, color, uv * 2.0 - 1.0); }
+fn spark_over(s: Spark, c0: vec4f) -> vec4f { let c = max(s.color * c0, vec4f(0.0)); return vec4f(fogged(seen_light(c.rgb), s.at), min(c.a, 1.0)); }
+fn spark_add(s: Spark, c0: vec4f) -> vec4f { // where the picture has no background, light needs something to be seen on
+  let c = max(s.color * c0, vec4f(0.0)); let a = min(c.a, 1.0); return vec4f(seen_light(c.rgb) * a * depth(s.at), select(0.0, a, v.back == 3.0));
+}
+@fragment fn spark_over_fs(s: Spark) -> @location(0) vec4f { return spark_over(s, textureSample(spark_map, spark_edge, s.uv)); }
+@fragment fn spark_add_fs(s: Spark) -> @location(0) vec4f { return spark_add(s, textureSample(spark_map, spark_edge, s.uv)); }
+fn from_middle(s: Spark) -> vec4f { return textureSample(spark_map, spark_edge, s.uv * 0.5 + 0.5) * vec4f(1.0, 1.0, 1.0, 1.0 - smoothstep(0.0, 1.0, length(s.uv))); }
+@fragment fn round_over_fs(s: Spark) -> @location(0) vec4f { return spark_over(s, from_middle(s)); }
+@fragment fn round_add_fs(s: Spark) -> @location(0) vec4f { return spark_add(s, from_middle(s)); }
 
 // ---- water: its own colour, and what it mirrors, more of it the flatter one looks. The mirrored picture comes with left and right exchanged
 fn ripples(k: vec2f) -> vec2f { return vec2f(cos(dot(k, vec2f(3.1, 1.7))) * 0.042 + cos(dot(k, vec2f(7.3, -3.1))) * 0.018, cos(dot(k, vec2f(1.7, 4.1))) * 0.036 + cos(dot(k, vec2f(-4.1, 8.3))) * 0.016); }
@@ -365,8 +429,8 @@ fn water_glint(n: vec3f, d: vec3f) -> vec3f { // d: the way the eye looks
   let slope = ripples(p.at.xz); let n = normalize(vec3f(-slope.x, 1.0, -slope.y)); let d = normalize(select(p.at - v.eye, v.forward, v.flat_view > 0.0));
   let mirror = select(0.0, pow(1.0 - saturate(dot(-d, n)), 5.0) * 0.965 + 0.035, v.eye.y > v.pool.x);
   let uv = clamp(vec2f(1.0 - p.px.x / v.size.x, p.px.y / v.size.y) + slope * 0.012, vec2f(0.001), vec2f(0.999));
-  let k = textureSampleLevel(soft_map, smooth_edge, uv, 0.0).rgb; let over = select(pow((k + 0.055) / 1.055, vec3f(2.4)), k / 12.92, k <= vec3f(0.04045));
-  let c = shown(mix(neutral((water_color(n) + water_glint(n, d)) * v.exposure), over, mirror));
+  let k = textureSampleLevel(soft_map, smooth_edge, uv, 0.0).rgb; var c: vec3f;
+  if (RAW) { c = mix(water_color(n), k, mirror) + water_glint(n, d); } else { c = shown(mix(neutral((water_color(n) + water_glint(n, d)) * v.exposure), linear(k), mirror)); }
   return vec4f(fogged(c, p.at), mix(v.pool_color.a, 1.0, mirror) * edge);
 }
 
@@ -422,19 +486,20 @@ struct Page { @builtin(position) px: vec4f, @location(0) ray: vec3f }
   return Page(vec4f(p, 1.0, 1.0), select(q.xyz / q.w - v.eye, v.forward, v.flat_view > 0.0));
 }
 @fragment fn sky_fs(p: Page) -> @location(0) vec4f {
-  if (v.back == 4.0) { return vec4f(shown(neutral(painted_sky(normalize(p.ray)) * v.exposure)), 1.0); }
-  let d = normalize(p.ray); return vec4f(shown(neutral(select(photo_shine(d, v.air.z), photo(d), v.air.z <= 0.0) * v.exposure)), 1.0);
+  let d = normalize(p.ray); if (v.back == 4.0) { return vec4f(seen_light(painted_sky(d)), 1.0); }
+  if (v.back == 6.0) { if (v.air.w > 0.0) { return vec4f(photo(d), 1.0); } return vec4f(mix(v.earth, v.sky, saturate(0.5 + 0.75 * d.y)) / PI, 1.0); } // the light itself, for what metal mirrors
+  return vec4f(seen_light(select(photo_shine(d, v.air.z), photo(d), v.air.z <= 0.0)), 1.0);
 }
 @fragment fn back_fs(p: Page) -> @location(0) vec4f {
   if (v.back == 3.0) { return vec4f(0.0); } // nothing: the picture is cut out
-  if (v.back > 0.0) { return vec4f(shown(mix(v.low, v.top, select(1.0, smoothstep(-0.02, 0.55, normalize(p.ray).y), v.back > 1.0))), 1.0); }
+  if (v.back > 0.0) { let c = mix(v.low, v.top, select(1.0, smoothstep(-0.02, 0.55, normalize(p.ray).y), v.back > 1.0)); if (RAW) { return vec4f(c, 1.0); } return vec4f(shown(c), 1.0); }
   let h = v.eye.y - v.ground; var k = 0.0;
   if (h > 0.0 && p.ray.y < 0.0) {
     let q = ((v.eye - p.ray * h / p.ray.y).xz - v.middle) / v.radius - vec2f(0.25, -0.3); let l = dot(q, q);
     k = 0.62 * exp(-l * 0.2) + 0.38 * exp(-l * 0.03);
   }
   let grain = fract(sin(dot(vec2f(p.px.x, v.size.y - p.px.y), vec2f(12.9898, 78.233))) * 43758.5453) - 0.5;
-  return vec4f(vec3f(mix(v.far, v.near, k) + grain / 255.0), 1.0);
+  return vec4f(seen_color(vec3f(mix(v.far, v.near, k) + grain / 255.0)), 1.0);
 }
 struct Floor { @builtin(position) px: vec4f, @location(0) at: vec3f, @location(1) lit: vec3f }
 fn floor_at(i: u32) -> vec3f {
@@ -455,15 +520,15 @@ fn rule(q: vec2f, s: f32) -> f32 {
 }
 @fragment fn grid_fs(p: Floor) -> @location(0) vec4f {
   let q = p.at.xz; let f = 1.0 - smoothstep(v.reach * 0.25, v.reach, length(q - v.middle));
-  return vec4f(v.ink, (rule(q, v.step) * v.grid + rule(q, v.step * 5.0) * v.grid * 1.2) * f);
+  return vec4f(seen_color(v.ink), (rule(q, v.step) * v.grid + rule(q, v.step * 5.0) * v.grid * 1.2) * f);
 }
 
 // ---- mesh lines, and one mip from the next
-@fragment fn fill_fs(b: Bit, @builtin(front_facing) front: bool) -> @location(0) vec4f {
+@fragment fn lined_fs(b: Bit, @builtin(front_facing) front: bool) -> @location(0) vec4f {
   let n = normalize(b.normal);
-  return vec4f(fogged(shown(neutral((dull_light(n, Lit(sunlit(b.lit, b.px.xy), 1.0, 1.0, 1.0)) + dull_lamps(b.at, n, b.px.xy)) * skin.line.rgb * v.exposure)), b.at), 1.0);
+  return vec4f(fogged(seen_light((dull_light(n, Lit(sunlit(b.lit, b.px.xy), 1.0, 1.0, 1.0)) + dull_lamps(b.at, n, b.px.xy)) * skin.line.rgb), b.at), 1.0);
 }
-@fragment fn line_fs(b: Bit) -> @location(0) vec4f { return vec4f(fogged(vec3f(0.0627, 0.0627, 0.0784), b.at), 0.55); }
+@fragment fn line_fs(b: Bit) -> @location(0) vec4f { return vec4f(fogged(seen_color(vec3f(0.0627, 0.0627, 0.0784)), b.at), 0.55); }
 // ---- what is picked: an outline over the finished picture. Handles: plain colours, in front of everything
 @fragment fn over_fs(b: Bit) -> @location(0) vec4f { return vec4f(shown(b.color.rgb), b.color.a); }
 @fragment fn mask_fs(b: Bit) -> @location(0) vec4f { return vec4f(b.color.a, 0.0, 0.0, 1.0); }
@@ -481,4 +546,66 @@ fn around(at: vec2f, r: f32) -> f32 {
 @group(0) @binding(1) var above_edge: sampler;
 @fragment fn half_fs(@builtin(position) px: vec4f) -> @location(0) vec4f {
   return textureSampleLevel(above, above_edge, px.xy * 2.0 / vec2f(textureDimensions(above)), 0.0);
+}
+
+// ---- the finish of a scene: a glow around what is bright, the tone curve, then darker corners, colour and contrast, and the handles over it
+struct Smear { @builtin(position) px: vec4f, @location(0) uv: vec2f, @location(1) @interpolate(flat) turn: u32 }
+@group(1) @binding(0) var from_sheet: texture_2d<f32>;
+@group(1) @binding(1) var glow0: texture_2d<f32>;
+@group(1) @binding(2) var glow1: texture_2d<f32>;
+@group(1) @binding(3) var glow2: texture_2d<f32>;
+@group(1) @binding(4) var glow3: texture_2d<f32>;
+@group(1) @binding(5) var glow4: texture_2d<f32>;
+@group(1) @binding(6) var over_map: texture_2d<f32>;
+@vertex fn smear_vs(@builtin(vertex_index) i: u32, @builtin(instance_index) turn: u32) -> Smear {
+  let p = vec2f(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0); return Smear(vec4f(p, 0.0, 1.0), vec2f(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5), turn);
+}
+@fragment fn bright_fs(s: Smear) -> @location(0) vec4f {
+  let c = textureSampleLevel(from_sheet, smooth_edge, s.uv, 0.0).rgb; return vec4f(c * smoothstep(v.glow.y, v.glow.y + 0.01, dot(c, vec3f(0.2126, 0.7152, 0.0722))), 1.0);
+}
+@fragment fn lay_fs(s: Smear) -> @location(0) vec4f { return textureLoad(from_sheet, vec2i(s.px.xy), 0); }
+@fragment fn smear_fs(s: Smear) -> @location(0) vec4f { // turn: twice the level, one more for up and down
+  let one = vec2f(dpdx(s.uv.x), dpdy(s.uv.y)) * select(vec2f(1.0, 0.0), vec2f(0.0, 1.0), (s.turn & 1u) == 1u); let n = 6 + i32(s.turn >> 1u) * 4; let wide = f32(n) / 3.0; let k = 0.39894 / wide;
+  var c = textureSampleLevel(from_sheet, smooth_edge, s.uv, 0.0).rgb * k;
+  for (var i = 1; i < n; i++) { let w = k * exp(-0.5 * f32(i * i) / (wide * wide)); c += w * (textureSampleLevel(from_sheet, smooth_edge, s.uv + one * f32(i), 0.0).rgb + textureSampleLevel(from_sheet, smooth_edge, s.uv - one * f32(i), 0.0).rgb); }
+  return vec4f(c, 1.0);
+}
+@fragment fn finish_fs(s: Smear) -> @location(0) vec4f {
+  var c = textureLoad(from_sheet, vec2i(s.px.xy), 0);
+  if (v.glow.x > 0.0) {
+    let k = mix(vec2f(1.0, 0.8), vec2f(0.2, 0.4), v.glow.z); let q = mix(vec3f(0.6, 0.4, 0.2), vec3f(0.6, 0.8, 1.0), v.glow.z);
+    c += vec4f(v.glow.x * (textureSampleLevel(glow0, smooth_edge, s.uv, 0.0).rgb * k.x + textureSampleLevel(glow1, smooth_edge, s.uv, 0.0).rgb * k.y + textureSampleLevel(glow2, smooth_edge, s.uv, 0.0).rgb * q.x
+      + textureSampleLevel(glow3, smooth_edge, s.uv, 0.0).rgb * q.y + textureSampleLevel(glow4, smooth_edge, s.uv, 0.0).rgb * q.z), 0.0);
+  }
+  let o = textureLoad(over_map, vec2i(s.px.xy), 0); return vec4f(saturate(graded(shown(neutral(c.rgb * v.exposure)), s.uv)) * (1.0 - o.a) + o.rgb, o.a + c.a * (1.0 - o.a));
+}
+// ---- around_map from what was drawn: first ever smaller copies, then from those one for each roughness. turn: six times the level, and the side of the cube
+@group(1) @binding(0) var cube_from: texture_cube<f32>;
+fn cube_way(q: Smear) -> vec3f {
+  let s = q.uv.x * 2.0 - 1.0; let t = q.uv.y * 2.0 - 1.0;
+  return normalize(array(vec3f(1.0, -t, -s), vec3f(-1.0, -t, s), vec3f(s, 1.0, t), vec3f(s, -1.0, -t), vec3f(s, -t, 1.0), vec3f(-s, -t, -1.0))[q.turn % 6u]);
+}
+struct Three { @location(0) a: vec4f, @location(1) b: vec4f, @location(2) c: vec4f } // three sides at a time
+fn side_on(q: Smear, by: u32) -> vec3f { return cube_way(Smear(q.px, q.uv, q.turn + by)); }
+fn halved(n: vec3f) -> vec4f { return textureSampleLevel(cube_from, smooth_edge, n, 0.0); }
+@fragment fn half_cube_fs(q: Smear) -> Three { return Three(halved(side_on(q, 0u)), halved(side_on(q, 1u)), halved(side_on(q, 2u))); }
+@fragment fn cube_fs(q: Smear) -> Three { let l = f32(q.turn / 6u); return Three(softened(side_on(q, 0u), l), softened(side_on(q, 1u), l), softened(side_on(q, 2u), l)); }
+fn softened(n: vec3f, level: f32) -> vec4f {
+  if (level == 0.0) { return textureSampleLevel(cube_from, photo_edge, n, 0.0); }
+  let e = normalize(cross(n, select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(n.y) > 0.9))); let f = cross(n, e); let a = pow(level / 6.0, 4.0); // the square of how wide the light is spread
+  var c = vec3f(0.0); var all = 0.0; let dots = f32(textureDimensions(cube_from).x);
+  for (var i = 0; i < 32; i++) {
+    let u = (f32(i) + 0.5) / 32.0; let up2 = (1.0 - u) / (1.0 + (a - 1.0) * u); let up = sqrt(up2); let side = sqrt(1.0 - up2); let turn = f32(i) * 2.3999632;
+    let h = n * up + (e * cos(turn) + f * sin(turn)) * side; let l = 2.0 * up * h - n; let w = dot(n, l); let k = up2 * (a - 1.0) + 1.0;
+    let sure = a / (PI * k * k) * 0.25; let small = 0.5 * log2(6.0 * dots * dots / (4.0 * PI * 32.0 * sure)) + 1.0; // a copy whose dots are as wide as one line stands for
+    if (w > 0.0) { c += textureSampleLevel(cube_from, photo_edge, l, max(small, 0.0)).rgb * w; all += w; }
+  }
+  return vec4f(c / all, 1.0);
+}
+@fragment fn fill_fs(q: Smear) -> @location(0) vec4f { // what lamps_around reads, from what a lamp sees
+  var c = vec4f(0.0); var all = 0.0;
+  for (var i = 0u; i < 6u; i++) { for (var y = 0; y < 16; y++) { for (var x = 0; x < 16; x++) {
+    let p = (vec2f(f32(x), f32(y)) + 0.5) / 16.0; let k = p * 2.0 - 1.0; let w = pow(1.0 + dot(k, k), -1.5); c += w * textureSampleLevel(cube_from, photo_edge, cube_way(Smear(q.px, p, i)), 0.0); all += w;
+  } } }
+  c /= all; return vec4f(c.rgb / (1.0 - min(c.rgb, vec3f(0.9))) / (PI * max(c.a, 0.05)), c.a);
 }

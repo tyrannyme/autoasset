@@ -73,7 +73,7 @@ int32_t stage_sky(const float *px, size_t n, uint32_t w, uint32_t h, float *soft
     free(room); for (int i = 0; i < 10; i++) free(stack[i]); for (int i = 0; i < 3; i++) s->v[i] = wgpuTextureCreateView(s->t[i], NULL); sky_at[id] = s; return id;
 }
 static const Sky *sky_in(const float *view) { static Sky none; const int id = (int)view[339] - 1; if (id >= 0 && id < SKIES && sky_at[id]) return sky_at[id]; for (int i = 0; i < 3; i++) none.v[i] = S.fres; return &none; }
-// What every picture starts with: the view, the items, the room, the shine table, a sampler, and the sky.
-static WGPUBindGroup seen(WGPUBuffer view, uint64_t at, const Sky *k) {
-    return group(S.l_view, (Thing[]){{.b = view, .at = at, .size = VIEW}, {.b = S.items}, {.t = S.room}, {.t = S.fres}, {.s = S.linear}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {.t = k->v[0]}, {.t = k->v[1]}, {.s = S.around}}, 16, 0);
+// What every picture starts with: the view, the items, the room, the shine table, a sampler, the sky, what metal mirrors, and what walls give back of the lamps.
+static WGPUBindGroup seen(WGPUBuffer view, uint64_t at, const Sky *k, WGPUTextureView cube, WGPUTextureView fill) {
+    return group(S.l_view, (Thing[]){{.b = view, .at = at, .size = VIEW}, {.b = S.items}, {.t = S.room}, {.t = S.fres}, {.s = S.linear}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {.t = k->v[0]}, {.t = k->v[1]}, {.s = S.around}, {.t = cube}, {.t = fill}}, 18, 0);
 }

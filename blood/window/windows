@@ -7,10 +7,15 @@ cd "$(dirname "$0")/.."
 dir=build/ir-windows; rm -rf "$dir"
 nice -n 19 blood build autoasset.window.main --release --target x86_64-pc-windows-msvc --emit ir -o "$dir"
 shell=$(echo "$dir"/native/p*/win/shell_win.c); root=$(dirname "$(dirname "$shell")")
-for p in windows client-chrome-windows; do patch -s -p3 -d "$root" < patches/$p.patch; done
+for p in windows windows-atlas client-chrome-windows; do patch -s -p3 -d "$root" < patches/$p.patch; done
 hash=$(sed -nE '/target: "windows-x64"/s/.*sha256: "([0-9a-f]{64})".*/\1/p' parts/stage/package.blood)
 lib="${XDG_CACHE_HOME:-$HOME/.cache}/blood/v1/pkgs/native/$hash/lib"
 cp "$lib"/wgpu_native.dll{,.lib} "$dir/"
+# With $AUTO_DEVICE_DIR (the device bundle of Auto parts) the 3D part shares the window's own device.
+if [[ -n ${AUTO_DEVICE_DIR:-} ]]; then
+    (cd "$AUTO_DEVICE_DIR" && echo "fe4e81366a5ba0b5a7c9faf0db798f505cf408d8b64b596228c9c2e3fda659ec  wgpu_native.dll" | sha256sum -c --quiet)
+    cp "$AUTO_DEVICE_DIR/wgpu_native.dll" "$dir/"; sed -i '1i#define AUTO_STAGE_SHARED_DX12 1' "$dir"/native/p*/stage.c
+fi
 sed -i 's/blood0.res @sysLibs/blood0.res wgpu_native.dll.lib @sysLibs -ldcomp -ld3d12 -ldxgi -ldwrite -ldwmapi -luiautomationcore -limm32 -lole32 -loleaut32 -ldxguid -luser32 -lgdi32 -lshell32 -luuid -lwinmm -lcomctl32 -lcomdlg32/' "$dir/bootstrap.ps1"
 tar czf build/ir-windows.tar.gz -C "$dir" .
 cat > build/compile.ps1 <<PS

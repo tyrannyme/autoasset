@@ -1,0 +1,305 @@
+--- a/pkg/ui/win/ui_win.h
++++ b/pkg/ui/win/ui_win.h
+@@ -139,6 +139,7 @@
+     ClipRect *clips, uint32_t *clip_count, uint32_t clip_cap, uint32_t frame_clips
+ );
+ bool           ui_text_take_dirty(UiText *t, uint32_t *y0, uint32_t *y1);
++uint32_t ui_text_rows(const UiText *t);
+ const uint8_t *ui_text_atlas(const UiText *t);
+ // Forces the entire atlas dirty (e.g., after D3D12 device-removed recovery rebuilds the GPU atlas).
+ void           ui_text_mark_all_dirty(UiText *t);
+--- a/pkg/ui/win/text_win.c
++++ b/pkg/ui/win/text_win.c
+@@ -153,7 +153,7 @@
+     uint8_t               *atlas_rgba;  // Lazily allocated UI_ATLAS_DIM^2 * 4 ClearType 3x1 atlas
+     uint8_t               *scratch;     // GLYPH_MAX_PX * GLYPH_MAX_PX
+     uint8_t               *scratch_rgb; // Lazily allocated GLYPH_MAX_PX * GLYPH_MAX_PX * 3
+-    uint32_t               shelf_x, shelf_y, shelf_h;
++    uint32_t               shelf_x, shelf_y, shelf_h, rows, frame_rows;
+     uint32_t               dirty_y0, dirty_y1;
+     uint32_t               ct_dirty_y0, ct_dirty_y1;
+     uint32_t              *ct_mask;
+@@ -476,11 +476,11 @@
+ static void forget_glyphs(UiText *t) {
+     clear_shape_cache(t);
+     memset(t->glyphs, 0, sizeof(t->glyphs));
+-    memset(t->atlas, 0, (size_t)UI_ATLAS_DIM * UI_ATLAS_DIM);
++    memset(t->atlas, 0, (size_t)UI_ATLAS_DIM * t->rows);
+     if (t->atlas_rgba) {
+-        memset(t->atlas_rgba, 0, (size_t)UI_ATLAS_DIM * UI_ATLAS_DIM * 4u);
++        memset(t->atlas_rgba, 0, (size_t)UI_ATLAS_DIM * t->rows * 4u);
+         t->ct_dirty_y0 = 0u;
+-        t->ct_dirty_y1 = UI_ATLAS_DIM;
++        t->ct_dirty_y1 = t->rows;
+     } else {
+         t->ct_dirty_y0 = UI_ATLAS_DIM;
+         t->ct_dirty_y1 = 0u;
+@@ -489,7 +489,7 @@
+     t->shelf_y = 1u;
+     t->shelf_h = 0u;
+     t->dirty_y0 = 0u;
+-    t->dirty_y1 = UI_ATLAS_DIM;
++    t->dirty_y1 = t->rows;
+     t->atlas_full = false;
+     clear_face_cache(t);
+     for (uint32_t i = 0u; i < UI_FACE_SLOTS; i++) {
+@@ -942,7 +942,8 @@
+ UiText *ui_text_create(float scale) {
+     UiText *t = calloc(1, sizeof(UiText));
+     if (!t) return NULL;
+-    t->atlas = calloc((size_t)UI_ATLAS_DIM * UI_ATLAS_DIM, 1u);
++    t->rows = t->frame_rows = 64u;
++    t->atlas = calloc((size_t)UI_ATLAS_DIM * t->rows, 1u);
+     t->scratch = calloc((size_t)GLYPH_MAX_PX * GLYPH_MAX_PX, 1u);
+     t->sc_entries = calloc(SHAPE_CACHE_SLOTS, sizeof(ShapeCacheEntry));
+     if (!t->atlas || !t->scratch || !t->sc_entries) {
+@@ -1061,6 +1062,7 @@
+ 
+ void ui_text_begin_frame(UiText *t) {
+     if (t && t->atlas_full) forget_glyphs(t);
++    if (t) t->frame_rows = t->rows;
+ }
+ 
+ static bool utf8_to_utf16_buf(const uint8_t *s, uint64_t len, WCHAR *out, uint32_t out_cap, uint32_t *out_len) {
+@@ -1142,10 +1144,33 @@
+ // -----------------------------------------------------------------------------
+ // DirectWrite Grayscale 1x1 R8 glyph rasterization (4 horizontal subbins)
+ // -----------------------------------------------------------------------------
++uint32_t ui_text_rows(const UiText *t) { return t->rows; }
++
++// Keep the shelf width and the original glyph limit. The common case needs
++// only a few rows. Grow both mirrors together before emitting a taller glyph.
++static bool reserve_rows(UiText *t, uint32_t need) {
++    if (need <= t->rows) return true;
++    uint32_t rows = t->rows;
++    while (rows < need) rows *= 2u;
++    size_t n = (size_t)UI_ATLAS_DIM * rows, old = (size_t)UI_ATLAS_DIM * t->rows;
++    uint8_t *gray = calloc(n, 1u);
++    uint8_t *rgba = t->atlas_rgba ? calloc(n, 4u) : NULL;
++    if (!gray || (t->atlas_rgba && !rgba)) { free(gray); free(rgba); return false; }
++    memcpy(gray, t->atlas, old);
++    if (rgba) memcpy(rgba, t->atlas_rgba, old * 4u);
++    free(t->atlas);
++    free(t->atlas_rgba);
++    t->atlas = gray;
++    t->atlas_rgba = rgba;
++    t->rows = rows;
++    ui_text_mark_all_dirty(t);
++    return true;
++}
++
+ static bool ensure_ct_atlas(UiText *t) {
+     if (!t) return false;
+     if (t->atlas_rgba && t->scratch_rgb) return true;
+-    size_t atlas_bytes = (size_t)UI_ATLAS_DIM * UI_ATLAS_DIM * 4u;
++    size_t atlas_bytes = (size_t)UI_ATLAS_DIM * t->rows * 4u;
+     size_t scratch_bytes = (size_t)GLYPH_MAX_PX * GLYPH_MAX_PX * 3u;
+     uint8_t *rgba = t->atlas_rgba ? t->atlas_rgba : calloc(atlas_bytes, 1u);
+     uint8_t *scr = t->scratch_rgb ? t->scratch_rgb : malloc(scratch_bytes);
+@@ -1161,7 +1186,7 @@
+         // Backfill any already-cached grayscale-only (icon/PUA) rows as neutral R == G == B.
+         if (t->shelf_x > 1u || t->shelf_y > 1u || t->shelf_h > 0u) {
+             uint32_t used_y = t->shelf_y + t->shelf_h;
+-            if (used_y > UI_ATLAS_DIM) used_y = UI_ATLAS_DIM;
++            if (used_y > t->rows) used_y = t->rows;
+             size_t npx = (size_t)used_y * UI_ATLAS_DIM;
+             for (size_t i = 0u; i < npx; i++) {
+                 uint8_t v = t->atlas[i];
+@@ -1174,7 +1199,7 @@
+             }
+         }
+         t->ct_dirty_y0 = 0u;
+-        t->ct_dirty_y1 = UI_ATLAS_DIM;
++        t->ct_dirty_y1 = t->rows;
+     }
+     return true;
+ }
+@@ -1317,7 +1342,7 @@
+         t->shelf_y += t->shelf_h + 1u;
+         t->shelf_h = 0u;
+     }
+-    if (t->shelf_y + uh + 1u >= UI_ATLAS_DIM) {
++    if (t->shelf_y + uh + 1u >= UI_ATLAS_DIM || !reserve_rows(t, t->shelf_y + uh + 1u)) {
+         t->atlas_full = true;
+         return NULL;
+     }
+@@ -1787,8 +1812,8 @@
+     }
+     g->color = em->color;
+     g->size = ui_f16x2(e->w * em->zoom, e->h * em->zoom_y);
+-    g->uv_pos = ui_f16x2((float)e->x * inv, (float)e->y * inv);
+-    g->uv_size = ui_f16x2((float)e->w * inv, (float)e->h * inv);
++    g->uv_pos = ui_f16x2((float)e->x * inv, (float)e->y / (float)t->frame_rows);
++    g->uv_size = ui_f16x2((float)e->w * inv, (float)e->h / (float)t->frame_rows);
+     g->clip_ix = em->clip_ix;
+     if (t->ct_mask && out_ix < t->ct_mask_cap) {
+         uint32_t word = out_ix >> 5u;
+@@ -2156,10 +2181,10 @@
+ void ui_text_mark_all_dirty(UiText *t) {
+     if (!t) return;
+     t->dirty_y0 = 0u;
+-    t->dirty_y1 = UI_ATLAS_DIM;
++    t->dirty_y1 = t->rows;
+     if (t->atlas_rgba) {
+         t->ct_dirty_y0 = 0u;
+-        t->ct_dirty_y1 = UI_ATLAS_DIM;
++        t->ct_dirty_y1 = t->rows;
+     }
+ }
+ 
+--- a/pkg/ui/win/d3d12_win.c
++++ b/pkg/ui/win/d3d12_win.c
+@@ -814,6 +814,7 @@
+     HANDLE                      fence_ev;
+     uint64_t                    fence_next;
+     uint64_t                    ring_fence[RING_COUNT];
++    uint32_t                    atlas_rows;
+     uint64_t                    atlas_fence;
+     uint32_t                    ring_ix;
+     // Per-ring-slot COM refs on override PSOs in flight; released only after ring_fence[ri] retires.
+@@ -1865,6 +1866,22 @@
+     *cap = 0u;
+ }
+ 
++static void release_atlases(UiGpu *g) {
++    if (g->atlas_ct_upload && g->atlas_ct_upload_ptr) {
++        ID3D12Resource_Unmap(g->atlas_ct_upload, 0u, NULL);
++        g->atlas_ct_upload_ptr = NULL;
++    }
++    COM_RELEASE(g->atlas_ct_upload);
++    COM_RELEASE(g->atlas_ct_tex);
++    if (g->atlas_upload && g->atlas_upload_ptr) {
++        ID3D12Resource_Unmap(g->atlas_upload, 0u, NULL);
++        g->atlas_upload_ptr = NULL;
++    }
++    COM_RELEASE(g->atlas_upload);
++    COM_RELEASE(g->atlas_tex);
++    g->atlas_rows = 0u;
++}
++
+ // Returns false without releasing live GPU objects when draining fails on a live device.
+ static bool release_gpu_objects(UiGpu *g, bool skip_wait, bool keep_retained) {
+     if (g->upload_state == UPLOAD_RECORDING) {
+@@ -1929,18 +1946,7 @@
+         memset(&g->externals[i], 0, sizeof(g->externals[i]));
+     }
+     COM_RELEASE(g->dummy_tex);
+-    if (g->atlas_ct_upload && g->atlas_ct_upload_ptr) {
+-        ID3D12Resource_Unmap(g->atlas_ct_upload, 0u, NULL);
+-        g->atlas_ct_upload_ptr = NULL;
+-    }
+-    COM_RELEASE(g->atlas_ct_upload);
+-    COM_RELEASE(g->atlas_ct_tex);
+-    if (g->atlas_upload && g->atlas_upload_ptr) {
+-        ID3D12Resource_Unmap(g->atlas_upload, 0u, NULL);
+-        g->atlas_upload_ptr = NULL;
+-    }
+-    COM_RELEASE(g->atlas_upload);
+-    COM_RELEASE(g->atlas_tex);
++    release_atlases(g);
+     if (g->ring_buf && g->ring_ptr) {
+         ID3D12Resource_Unmap(g->ring_buf, 0u, NULL);
+         g->ring_ptr = NULL;
+@@ -2069,6 +2075,44 @@
+     return next >= need;
+ }
+ 
++// Replace descriptors only when the preceding draws have completed. A failed
++// allocation leaves the old resources intact and the new CPU rows dirty.
++static bool ensure_atlas(UiGpu *g) {
++    uint32_t rows = ui_text_rows(g->text);
++    if (g->atlas_rows == rows) return true;
++    ID3D12Device *dev = g->shared->device;
++    ID3D12Resource *tex = create_tex2d(dev, UI_ATLAS_DIM, rows, DXGI_FORMAT_R8_UNORM,
++        D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, NULL);
++    ID3D12Resource *up = create_buffer(dev, D3D12_HEAP_TYPE_UPLOAD,
++        (uint64_t)UI_ATLAS_DIM * rows, D3D12_RESOURCE_STATE_GENERIC_READ);
++    D3D12_RANGE zero = {0};
++    uint8_t *ptr = NULL;
++    if (!tex || !up || (g->atlas_rows && !wait_gpu_idle(g)) ||
++        FAILED(ID3D12Resource_Map(up, 0u, &zero, (void **)&ptr)) || !ptr) {
++        COM_RELEASE(tex);
++        COM_RELEASE(up);
++        return false;
++    }
++    release_atlases(g);
++    g->atlas_rows = rows;
++    g->atlas_tex = tex;
++    g->atlas_upload = up;
++    g->atlas_upload_ptr = ptr;
++    write_tex_srv(dev, tex, DXGI_FORMAT_R8_UNORM, srv_cpu(g, SRV_SLOT_ATLAS));
++    if (g->dummy_tex) write_tex_srv(dev, g->dummy_tex, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, srv_cpu(g, SRV_SLOT_ATLAS_CT));
++    ui_text_mark_all_dirty(g->text);
++    return true;
++}
++
++// A frame may grow the atlas partway through shaping. All glyphs were
++// normalized against the height at begin_frame. Only that frame needs repair.
++static void scale_v(blood_f16x2 *uv, float factor) {
++    uint16_t bits[2];
++    memcpy(bits, uv, sizeof(bits));
++    bits[1] = ui_f32_to_f16_bits(ui_f16_bits_to_f32(bits[1]) * factor);
++    memcpy(uv, bits, sizeof(bits));
++}
++
+ static bool create_gpu_objects(UiGpu *g) {
+     ID3D12Device *dev = g->shared->device;
+     g->dev_gen = g->shared->generation;
+@@ -2159,12 +2203,7 @@
+     g->tri_short_reported = false;
+     g->image_short_reported = false;
+ 
+-    // 4. R8 2048x2048 glyph atlas texture + upload buffer.
+-    g->atlas_tex = create_tex2d(dev, UI_ATLAS_DIM, UI_ATLAS_DIM, DXGI_FORMAT_R8_UNORM, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, NULL);
+-    g->atlas_upload = create_buffer(dev, D3D12_HEAP_TYPE_UPLOAD, (uint64_t)UI_ATLAS_DIM * UI_ATLAS_DIM, D3D12_RESOURCE_STATE_GENERIC_READ);
+-    if (!g->atlas_tex || !g->atlas_upload) return false;
+-    if (FAILED(ID3D12Resource_Map(g->atlas_upload, 0u, &zero_r, (void **)&g->atlas_upload_ptr)) || !g->atlas_upload_ptr) return false;
+-    write_tex_srv(dev, g->atlas_tex, DXGI_FORMAT_R8_UNORM, srv_cpu(g, SRV_SLOT_ATLAS));
++    if (!ensure_atlas(g)) return false;
+ 
+     // 5. Dummy 1x1 transparent RGBA8 texture (bound when no image slot is selected).
+     static const uint8_t zero_px[4] = { 0u, 0u, 0u, 0u };
+@@ -2196,9 +2235,9 @@
+     if (!g || !g->shared || !g->shared->device || !g->srv_heap) return false;
+     if (g->atlas_ct_tex && g->atlas_ct_upload && g->atlas_ct_upload_ptr) return true;
+     ID3D12Device *dev = g->shared->device;
+-    uint64_t bytes = (uint64_t)UI_ATLAS_DIM * UI_ATLAS_DIM * 4uLL;
++    uint64_t bytes = (uint64_t)UI_ATLAS_DIM * g->atlas_rows * 4uLL;
+     ID3D12Resource *tex = create_tex2d(
+-        dev, UI_ATLAS_DIM, UI_ATLAS_DIM, DXGI_FORMAT_R8G8B8A8_UNORM,
++        dev, UI_ATLAS_DIM, g->atlas_rows, DXGI_FORMAT_R8G8B8A8_UNORM,
+         D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, NULL
+     );
+     ID3D12Resource *up = tex
+@@ -3986,6 +4025,7 @@
+         ui_text_set_cleartype(g->text, true);
+         ct_frame = true;
+     }
++    uint32_t frame_rows = ui_text_rows(g->text);
+     ui_text_begin_frame(g->text);
+ 
+     uint32_t cn = fb_cn;
+@@ -4101,6 +4141,14 @@
+         }
+         if (tn > 0u) memcpy(g->tri_ptr[ri], g->tris, (size_t)tn * sizeof(TriInst));
+     }
++    if (!ensure_atlas(g)) return 0uLL;
++    if (frame_rows != g->atlas_rows) {
++        float factor = (float)frame_rows / (float)g->atlas_rows;
++        for (uint32_t i = 0; i < gn; i++) {
++            scale_v(&g->glyphs[i].uv_pos, factor);
++            scale_v(&g->glyphs[i].uv_size, factor);
++        }
++    }
+     if (gn > 0u) memcpy(slot_cpu + g->off_glyphs, g->glyphs, (size_t)gn * sizeof(GlyphInst));
+     if (upload_cn > 0u) memcpy(slot_cpu + g->off_clips, g->clips, (size_t)upload_cn * sizeof(ClipRect));
+     const StrokeInst *s_src = strokes_sorted ? strokes : g->strokes;
+@@ -4187,7 +4235,7 @@
+             need_ct = ui_text_take_dirty_rgba(g->text, &cy0, &cy1) && cy1 > cy0;
+             if (!had_ct_tex) {
+                 cy0 = 0u;
+-                cy1 = UI_ATLAS_DIM;
++                cy1 = g->atlas_rows;
+                 need_ct = true;
+             }
+             ct_ready = true;

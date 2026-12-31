@@ -51,16 +51,52 @@ test "fog colour and thickness occupy their original four floats" {
     let l = lens(0.0)
     let light = studio(box())
     let clear = view(l,light)
-    assert clear.len() == 380 && clear[115] == 0.0
+    assert clear.len() == 384 && clear[115] == 0.0
     let mist = view(l,Light { fog: v3(0.25,0.5,0.75), thick: 0.02, ..light })
-    assert mist.len() == 380
+    assert mist.len() == 384
     for i in 0..112u64 { assert clear[i] == mist[i] }
     assert mist[112] == 0.25 && mist[113] == 0.5 && mist[114] == 0.75 && mist[115] == 0.02
 }
 test "what the card is told about a light has the length it expects, and lamps share the shadow maps in order" {
     let light = outdoors(V3 {},5.0,-35.0,50.0); light.lamps[0] = Lamp { reach: 4.0, outside: 30.0, inside: 20.0 }; light.lamps[1] = Lamp { reach: 4.0, casts: false }
     for i in 2..8u64 { light.lamps[i] = Lamp { reach: 4.0 } }
-    let v = view(lens(0.0),light); assert v.len() == 380 && v[143] == 8.0
+    let v = view(lens(0.0),light); assert v.len() == 384 && v[143] == 8.0
     let sheets: [f32; 6] = [0.0,-1.0,1.0,7.0,13.0,-1.0] // 24 maps, 6 for each lamp that shines all round
     for i in 0..6u64 { assert v[144+i*16+13] == sheets[i] }
+}
+test "the way back from the picture meets the point it shows, in both kinds of view" {
+    for tall in [0.0f32,3.0] {
+        let l = lens(tall); let v = view(l,studio(box())); let p = v3(0.3,1.2,0.1); let q = l.pixel(p); let sx = q.x/l.w*2.0-1.0; let sy = 1.0-q.y/l.h*2.0
+        let n = v3(v[16]*sx+v[20]*sy+v[28],v[17]*sx+v[21]*sy+v[29],v[18]*sx+v[22]*sy+v[30]); let forward = v3(v[100],v[101],v[102])
+        let way = if tall > 0.0 { forward } else { n.minus(l.cam.eye).unit() }; let along = p.minus(n).dot(way); assert n.plus(way.times(along)).minus(p).len() < 0.001
+    }
+}
+test "what lies behind the camera's end is outside the picture's depth" {
+    for tall in [0.0f32,3.0] {
+        let l = Lens { far: 40.0, ..lens(tall) }; let v = view(l,studio(box())); assert v[131] == 40.0
+        for (along,seen) in [(39.0f32,true),(41.0,false)] {
+            let p = l.cam.eye.plus(v3(v[100],v[101],v[102]).times(along)); let z = v[2]*p.x+v[6]*p.y+v[10]*p.z+v[14]; let w = v[3]*p.x+v[7]*p.y+v[11]*p.z+v[15]
+            assert (z >= 0.0 && z <= w) == seen
+        }
+    }
+}
+test "a window and a finished picture show an effect, but not behind a wall" {
+    provide { Card } {
+        if Card.open(0) != 1 { return } // no card here
+        let corners: Vec<f32> = []; for (x,y) in [(-1.0f32,-1.0f32),(1.0,-1.0),(1.0,1.0),(-1.0,1.0)] { for k in [x,y,0.0,0.0,0.0,1.0,0.0,0.0,1.0,1.0,1.0,1.0] { corners.push(k) } }
+        let .Some(m) = load(move corners,[0,1,2,0,2,3]) else { assert false; return }; assert m.part(0,6,Skin { r: 0.0, g: 0.0, b: 0.0, metal: -1.0 })
+        let l = Lens { cam: Camera { eye: v3(0.0,0.0,5.0), at: V3 {} }, w: 64.0, h: 64.0, pads: Pads { top: 0.0, bottom: 0.0 }, radius: 2.0 }
+        let light = Light { behind: .Color(V3 {}), ..outdoors(V3 {},2.0,-35.0,50.0) }
+        for fine in [false,true] { for (z,seen) in [(1.0f32,true),(-1.0,false)] {
+            let set = Set { items: [Item { mesh: m.id, place: still() }] }
+            for (x,y) in [(-1.0f32,-1.0f32),(1.0,-1.0),(1.0,1.0),(-1.0,-1.0),(1.0,1.0),(-1.0,1.0)] { for k in [x*0.3,y*0.3,z,4.0,0.0,0.0,1.0,x*0.5+0.5,y*0.5+0.5] { set.effects.corners.push(k) } }
+            set.effects.batches.push(Batch { first: 0, count: 6, round: true, adds: true })
+            let .Some(px) = picture(l,light,set,Look {},fine,2) else { assert false; return }
+            let k = (32*64+32)*4; assert (px[k].to_u32() > px[k+1].to_u32()+60u32) == seen
+            if fine { continue }
+            assert !settle(l,light,set,Look {},2) // not the next step
+            for i in 1..=SETTLES { let w: u32 = 0; let h: u32 = 0; assert settle(l,light,set,Look {},i) && Card.take(mut px,mut w,mut h,1) == 1 }
+            assert (px[k].to_u32() > px[k+1].to_u32()+60u32) == seen && !settle(l,light,set,Look {},SETTLES+1)
+        } }
+    }
 }
