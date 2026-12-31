@@ -109,6 +109,12 @@ test "a long path keeps the file's own name" {
     let long = narrow("/mnt/disk/game-assets/20_Library/Visuals/2D/Downloaded Packs/Humble Pixel/Pixel Buttons [1176196]/files/9854015/Pixel Buttons v1.0/5 SpriteSheet/7.png",84); assert long.starts_with("/mnt/disk/game-assets/…/") && long.ends_with("/Pixel Buttons v1.0/5 SpriteSheet/7.png") && long.char_count() <= 84
     let win = narrow("D:\\Assets\\A folder with a rather long name\\Another one that is long as well\\And one more\\barrel.png",60); assert win.starts_with("D:\\Assets\\…\\") && win.ends_with("\\barrel.png")
 }
+test "what is dragged out has a path that its computer takes" {
+    let win = std.os.target() is .Windows; let home = if win { "\\\\?\\C:\\Me\\autoasset" } else { "/me/autoasset" }; let own = if win { "C:\\Me\\autoasset\\drag\\3\\0\\" } else { "/me/autoasset/drag/3/0/" }
+    assert on_top("$home/drag/3/0/oak.glb","$home/drag/3",0) is .Some(p) && p == "${own}oak.glb"
+    assert on_top("$home/drag/3/0/textures/bark.png","$home/drag/3",0) is .Some(p) && p == "${own}textures"
+    assert on_top("$home/drag/2/0/oak.glb","$home/drag/3",0) is .None
+}
 test "the arrow keys begin at the first result of a new search" {
     let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; t.hang()
     for _ in 0..2 { t.wall.step(mut k,wall_id(),0,1) }; let first = t.wall.order()[0]; assert t.wall.chosen != [first]

@@ -98,4 +98,4 @@ The Windows table is from before parts 0.1.26. With parts 0.1.37 and one graphic
 
 **On Apple silicon** (M4, macOS 27.3) all tests pass, and searching, a model, playing without sound, copying and taking back work, in a real window too. Commands and MCP work. So do a catalog of 0.1.1 and an update, also with a spoiled download and one that couldn't be put in place. Not tried there: Finder and sound aloud.
 
-Not tried anywhere: dragging out of the window on Windows, and playing sound aloud.
+Not tried anywhere: dragging out of the window on Windows with a mouse, and playing sound aloud. Until 31 December 2026 dragging out could not work there: Windows refuses a path with a `/` in it, and the copies were handed over with some. Now the paths are as Windows writes them, checked there with the window's own code but without a drag.

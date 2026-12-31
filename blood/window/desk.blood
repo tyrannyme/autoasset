@@ -433,7 +433,7 @@ fn hand(home: str, shared: str, host: u64, gate: std.sync.Atomic<u64>, copy: aut
                 for id in ids {
                     let r = autoasset.Request { cmd: "materialize", args: [id.clone(),"$to/$nr"] }; r.opt.insert("overwrite","true")
                     let l = try { let s = autoasset.materialize(mut db,r)?; if autoasset.halfway(s) { [] } else { rows_of(parsed(s),"copied") } } catch { _ => [] }
-                    for x in l { let p = text_of(x,"to").replace("\\","/"); let mark = "/drag/${to.split("/")[to.split("/").len()-1]}/$nr/"; let a = p.find(mark) ?? p.len(); if a < p.len() { let from = a+mark.len(); let end = from+(p[from..].find("/") ?? p.len()-from); let top = p[0..end].clone(); if !paths.contains(top) { paths.push(top) } } }
+                    for x in l { if on_top(text_of(x,"to"),to,nr) is .Some(top) { if !paths.contains(top) { paths.push(top) } } }
                     nr += 1
                 }
                 let _ = got.send(.Staged { to, paths }); auto.desktop.wake(host)
@@ -446,6 +446,11 @@ fn plain_text(b: [u8]) -> str {
     let n = std.num.min<u64>(b.len(),60000); while n > 0 && n < b.len() && b[n]&0xc0 == 0x80 { n -= 1 }
     let s = try { std.bytes.to_str(b[0..n])?.replace("\r\n","\n") } catch { _ => { let o = std.bytes.Bytes.new(); for x in b[0..n] { if x >= 32 && x < 127 || x == 10 { o.push_byte(x) } }; o.to_str() ?? "" } }
     s.trim()
+}
+/// What lies on top in the folder `nr` of a drag, for a file that was copied into it. Windows takes no path with a / in it.
+fn on_top(path: str, to: str, nr: u64) -> Option<str> {
+    let p = autoasset.native(path).replace("\\","/"); let l = to.replace("\\","/").split("/"); let mark = "/drag/${l[l.len()-1]}/$nr/"; let from = (p.find(mark) ?? return .None)+mark.len()
+    let top = p[0..from+(p[from..].find("/") ?? p.len()-from)].clone(); .Some(shown(top))
 }
 /// Shows a file in the computer's own window of files. A script has no window (`host` is 0), and opens none.
 fn reveal(host: u64, path: str, got: std.sync.Channel<Got>) needs { std.sys.Process, std.sys.Fs } {
