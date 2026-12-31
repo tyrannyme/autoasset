@@ -485,11 +485,13 @@ fn under(mut px: Vec<u8>, wide: u64, left: u64, top: u64, w: u64, h: u64) {
     let c: [u32; 3] = [0xc8,0xc8,0xcc]
     for y in top..top+h { for x in left..left+w { let p = (y*wide+x)*4; let a = px[p+3].to_u32(); for k in 0..3u64 { px[p+k] = ((px[p+k].to_u32()*a+c[k]*(255-a))/255).to_u8() }; px[p+3] = 255 } }
 }
-fn face(mut db: autoasset.Db, mut store: autoasset.Db, preview: str, faces: Vec<str>, times: u64) -> Option<Vec<u8>> needs { autoasset.Sqlite, std.sys.Fs } {
+fn face(mut db: autoasset.Db, mut store: autoasset.Db, preview: str, faces: Vec<str>, times: u64) -> Option<Vec<u8>> needs { std.sys.Process, autoasset.Sqlite, std.sys.Fs } {
     // a pack of models is known by its models: neither the strip of colours they share nor a preview as small as one says what it is
     let side = SMALL*times; let models: Vec<str> = []; for id in faces { if (db.first("SELECT kind FROM assets WHERE id=?",[autoasset.txt(id)]) ?? "") == "model" { models.push(id.clone()) } }
     let faces = if models.len() > 0 { models.clone() } else { faces.clone() }
-    if preview != "" { if small(mut store,preview) is .Some(i) { if models.len() == 0 || std.num.max(i.w,i.h) >= 96 { return .Some(squared(i,side,true,times)) } } }
+    if preview != "" { if small(mut store,preview) is .Some(i) { if models.len() == 0 || std.num.max(i.w,i.h) >= 96 { if times > 1 { if source_of(mut db,preview) is .Some(big) { i = big } }; return .Some(squared(i,side,true,times)) } }
+    // four together are sharp enough at twice the size
+    if times > 2 { return face(mut db,mut store,"",faces,2) } }
     let all: Vec<image.Image> = []; let lit: Vec<bool> = []
     for id in faces {
         let row = db.first("SELECT kind||' '||coalesce(lower(hex(thumb_hash)),'') FROM assets WHERE id=?",[autoasset.txt(id)]) ?? ""
@@ -504,10 +506,18 @@ fn face(mut db: autoasset.Db, mut store: autoasset.Db, preview: str, faces: Vec<
     .Some(out)
 }
 
+/// The picture a small one was made from, by its hash.
+fn source_of(mut db: autoasset.Db, hash: str) -> Option<image.Image> needs { std.sys.Process, autoasset.Sqlite, std.sys.Fs } {
+    try {
+        let q = db.query("SELECT s.path,f.path,f.ext FROM files f JOIN sources s ON s.id=f.source_id WHERE f.hash=? AND f.error IS NULL LIMIT 1",[.Blob(std.enc.hex_decode_vec(hash) ?? [])])?; defer { q.done() }
+        if !q.step()? { return .None }
+        .Some(autoasset.decode_image(autoasset.load(q.get_text(0),q.get_text(1))?,q.get_text(2),image.Caps { max_pixels: MOST_DOTS })?)
+    } catch { _ => .None }
+}
 /// One picture for a large tile, and how wide it is.
 fn sharper(mut db: autoasset.Db, mut store: autoasset.Db, key: str, id: str, kind: Kind, preview: str, faces: Vec<str>, times: u64) -> Option<(Vec<u8>,u64)> needs { std.sys.Process, autoasset.Sqlite, std.sys.Fs, auto.formats.Reader } fails { autoasset.Failed, auto.formats.Error } {
     let side = SMALL*times
-    if key.starts_with("pack ") { let .Some(px) = face(mut db,mut store,preview,faces,times) else { return .None }; return .Some((px,side)) }
+    if key.starts_with("pack ") { let .Some(px) = face(mut db,mut store,preview,faces,times) else { return .None }; return .Some((px,if px.len() == SMALL*SMALL*16 { SMALL*2 } else { side })) }
     let f = autoasset.asset_file(mut db,id)?
     if key.starts_with("font ") { let .Some(px) = letters(autoasset.load(f.root,f.path)?,side) else { return .None }; return .Some((px,side)) }
     let i = match kind {

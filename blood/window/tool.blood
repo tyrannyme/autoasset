@@ -493,7 +493,7 @@ fn Auto.sharpens(mut t: Auto, mut k: auto.look.Look) {
         let key = t.key_of(n); if key == "" || t.wanted.contains(key) || t.pictures.get_cloned(key) is .None { continue }
         if wide <= 192 { t.wanted.insert(key.clone()); let _ = t.wides.remove(key); t.fresh_small(key,n); continue }
         t.wides.insert(key.clone(),wide); let times: u64 = if wide <= 384 { 2 } else { SHARPER }
-        if n >= PACK { let p = t.packs[n-PACK]; t.jobs.push(.Sharper { key: key.clone(), id: "", kind: .Other, preview: p.preview.clone(), faces: p.faces.clone(), times: 2, wide }) }
+        if n >= PACK { let p = t.packs[n-PACK]; t.jobs.push(.Sharper { key: key.clone(), id: "", kind: .Other, preview: p.preview.clone(), faces: p.faces.clone(), times, wide }) }
         else { let a = t.things[n]; if key.starts_with("pack ") || a.kind == .Model && a.triangles > MOST_FACES || a.kind == .Picture && a.w*a.h > MOST_DOTS { continue }; t.jobs.push(.Sharper { key: key.clone(), id: a.id.clone(), kind: a.kind, preview: "", faces: [], times, wide }) }
         t.wanted.insert(key)
     }
