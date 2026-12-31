@@ -55,5 +55,11 @@ fn narrow(path: str, most: u64) -> str {
 fn leaf(path: str) -> str { let l = path.replace("\\","/").split("/"); let i = l.len(); while i > 0 { i -= 1; if l[i] != "" { return l[i].clone() } }; path.clone() }
 /// The last two parts: enough to know one project's "assets" from another's.
 /// At most so many letters.
-fn clipped(s: str, most: u64) -> str { if s.char_count() <= most { return s.clone() }; let out = ""; let n: u64 = 0; for c in s.chars() { if n+1 == most { break }; out.push_char(c); n += 1 }; "${out.trim()}…" }
+/// At most so many letters. A letter with its marks, a flag or a family of emoji is one, and is never cut apart.
+fn clipped(s: str, most: u64) -> str {
+    if s.char_count() <= most { return s.clone() }
+    let all = std.bytes.of_str(s); let b = all.view_of(); let at: u64 = 0; let cut: u64 = 0; let n: u64 = 0
+    while at < b.len() { let next = ui.next_utf8_cluster(b,at,b.len()); if next <= at { break }; n += 1; at = next; if n+1 <= most { cut = at } }
+    if n <= most { s.clone() } else { "${s[..cut].trim()}…" }
+}
 fn short(path: str) -> str { let l: Vec<str> = []; for p in path.replace("\\","/").split("/") { if p != "" { l.push(p.clone()) } }; let n = l.len(); if n < 2 { path.clone() } else { "${l[n-2]}/${l[n-1]}" } }

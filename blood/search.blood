@@ -7,7 +7,8 @@ fn terms(text: str) -> Vec<str> {
     let word = ""
     let padded = "$text "
     for c in padded.chars() {
-        if std.text.is_alphanumeric(c) { std.text.push_char(mut word,c); continue }
+        // a mark belongs to its letter; what has no spaces between words is for `runs`
+        if !spaceless(c) && (std.text.is_alphanumeric(c) || word != "" && std.text.mark_kind(c).is_some()) { std.text.push_char(mut word,c); continue }
         if word=="" { continue }
         let w = ids.lower(word)
         word = ""
@@ -122,6 +123,8 @@ fn search(mut db: Db, r: Request, compact: bool) -> str needs { Sqlite } fails {
     let ranked = !tokens.is_empty()
     let sort = r.opt.get("sort") ?? (if ranked { "relevance" } else { "name" })
     let order = ordering(packs,sort,ranked)
+    // what is called so itself comes before what lies in a folder or a pack that is. A run holds no quotes
+    if !r.opt.contains("sort") || sort=="relevance" { for run in runs(r.get("q")) { order="instr(${if packs { "p" } else { "a" }}.name,'${joined(run)}')>0 DESC,$order" } }
     let clauses: Vec<str> = []
     let args: Vec<Val> = []
     if packs { clauses.push("(p.asset_count>0 OR p.state!='ready')") }
@@ -129,6 +132,7 @@ fn search(mut db: Db, r: Request, compact: bool) -> str needs { Sqlite } fails {
         clauses.push(if packs { "packs_fts MATCH ?" } else { "assets_fts MATCH ?" })
         args.push(txt(std.text.join(tokens," OR ")))
     }
+    holding(r.get("q"),packs,mut clauses,mut args)
     filters(r,packs,mut clauses,mut args)?
     // Choose once per question, before kind tabs, pagination or sorting.
     // With fewer than 50 full matches, keep them ahead of looser matches.

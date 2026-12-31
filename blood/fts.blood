@@ -28,18 +28,18 @@ fn asset_fts(mut db: Db, id: str, only: str) needs { Sqlite } fails { Failed } {
     defer { q.done() }
     if !q.step()? || (only!="" && q.get_text(4)!=only) { return }
     let n = q.get_int(0)
-    let text = std.text.join([words(q.get_text(5)),words(q.get_text(3)),q.get_text(2).replace(","," "),q.get_text(1),license_words(q.get_text(6))]," ")
+    let text = std.text.join([indexed(q.get_text(5)),indexed(q.get_text(3)),q.get_text(2).replace(","," "),q.get_text(1),license_words(q.get_text(6))]," ")
     let notes = note_words(mut db,"a:$id")?
     db.run("DELETE FROM assets_fts WHERE rowid=?",[Val.Int(n)])?
     db.run("INSERT INTO assets_fts(rowid,name,words,tags,description) SELECT n,name,?2,?3,?4 FROM assets WHERE n=?1",[Val.Int(n),txt(text),txt(notes.0),txt(notes.1)])?
 }
 fn pack_fts(mut db: Db, id: str) needs { Sqlite } fails { Failed } {
     let text: Vec<str> = []
-    for path in db.list("SELECT root FROM pack_roots WHERE pack_id=?",[txt(id)])? { text.push(words(path)) }
+    for path in db.list("SELECT root FROM pack_roots WHERE pack_id=?",[txt(id)])? { text.push(indexed(path)) }
     let q = db.query("SELECT DISTINCT name,kind FROM assets WHERE pack_id=? LIMIT 2000",[txt(id)])?
     let seen = Set.new<str>()
     while q.step()? {
-        for w in words(q.get_text(0)).split(" ") {
+        for w in indexed(q.get_text(0)).split(" ") {
             if w.len()>2 && !classify.all_digits(w) && seen.insert(w.clone()) { text.push(w.clone()) }
         }
         let kind = q.get_text(1)

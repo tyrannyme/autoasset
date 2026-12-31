@@ -1,0 +1,85 @@
+/// Names in every script: what counts as the same letter, and what the words of the index can't find.
+namespace autoasset
+
+// The letter a word may be typed with, and those it stands for.
+const SAME: [str; 34] = ["aàáâãäåāăąǎǻạảấầẩẫậắằẳẵặ","cçćĉċč","dďđð","eèéêëēĕėęěẹẻẽếềểễệ","gĝğġģǧǵ","hĥħ","iìíîïĩīĭįıǐỉị","jĵ","kķǩḱ","lĺļľŀł","mḿ","nñńņňŉŋǹ","oòóôõöøōŏőơǒǿọỏốồổỗộớờởỡợ","pṕ","rŕŗř","sśŝşšșſ","tţťŧț","uùúûüũūŭůűųưǔụủứừửữự","wŵẁẃẅ","yýÿŷỳỵỷỹ","zźżž","αά","εέ","ηή","ιίϊΐ","οό","σς","υύϋΰ","ωώ","её","иѐй","гґ","іїì","اأإآ"]
+fn base(c: u32) -> u32 {
+    if c < 128 { return c }
+    for l in SAME { let first = true; let one: u32 = 0; for x in l.chars() { let q: u32 = x; if first { one = q; first = false } else if q == c { return one } } }
+    c
+}
+/// Marks over and under a letter, and the long stroke in Arabic words: people write names with and without them.
+fn mark(c: u32) -> bool { c >= 0x300 && c <= 0x36F || c >= 0x591 && c <= 0x5C7 || c >= 0x64B && c <= 0x65F || c == 0x670 || c == 0x640 || c == 0xFE0E || c == 0xFE0F }
+/// The mark on a syllable of kana, and the syllable without it. 0: it has none.
+fn voiced(c: u32) -> (u32,u32) {
+    if c >= 0x30A0 && c <= 0x30FF {
+        if c == 0x30FE { return (0x30FD,0x3099) }; if c >= 0x30F7 && c <= 0x30FA { return (c-8,0x3099) }
+        let (a,m) = voiced(c-0x60); return if m == 0 { (c,0) } else { (a+0x60,m) }
+    }
+    if c == 0x3094 { return (0x3046,0x3099) }; if c == 0x309E { return (0x309D,0x3099) }
+    if c >= 0x304C && c <= 0x3062 && c%2 == 0 || c == 0x3065 || c == 0x3067 || c == 0x3069 { return (c-1,0x3099) }
+    if c >= 0x306F && c <= 0x307D { let r = (c-0x306F)%3; if r == 1 { return (c-1,0x3099) }; if r == 2 { return (c-2,0x309A) } }
+    (c,0)
+}
+/// Syllables of kana and Hangul in their parts, as a Mac writes the names of files.
+fn apart(s: str) -> str {
+    let out = ""
+    for x in s.chars() {
+        let c: u32 = x; let (a,m) = voiced(c)
+        if m != 0 { std.text.push_scalar(mut out,a); std.text.push_scalar(mut out,m) }
+        else if c >= 0xAC00 && c <= 0xD7A3 { let i = c-0xAC00; std.text.push_scalar(mut out,0x1100+i/588); std.text.push_scalar(mut out,0x1161+i%588/28); if i%28 != 0 { std.text.push_scalar(mut out,0x11A7+i%28) } }
+        else { std.text.push_scalar(mut out,c) }
+    }
+    out
+}
+/// The same syllables in one piece, as they are typed.
+fn joined(s: str) -> str {
+    let out: Vec<u32> = []
+    for x in s.chars() {
+        let c: u32 = x; let n = out.len(); let last: u32 = if n > 0 { out[n-1] } else { 0 }
+        if c == 0x3099 || c == 0x309A { let d: u32 = if last == 0x3046 || last == 0x30A6 { 78 } else if last >= 0x30EF && last <= 0x30F2 { 8 } else { c-0x3098 }; if n > 0 && voiced(last+d) == (last,c) { out[n-1] = last+d; continue } }
+        if c >= 0x1161 && c <= 0x1175 && last >= 0x1100 && last <= 0x1112 { out[n-1] = 0xAC00+((last-0x1100)*21+c-0x1161)*28; continue }
+        if c >= 0x11A8 && c <= 0x11C2 && last >= 0xAC00 && last <= 0xD7A3 && (last-0xAC00)%28 == 0 { out[n-1] = last+c-0x11A7; continue }
+        out.push(c)
+    }
+    let t = ""; for c in out { std.text.push_scalar(mut t,c) }; t
+}
+/// A name as it is compared: small letters without their marks. "Łódź" and "lodz" are the same then.
+pub fn loose(s: str) -> str {
+    let l = ids.lower(s); if std.text.is_ascii(l) { return l }
+    let out = ""; for x in l.chars() { let c: u32 = x; if !mark(c) { std.text.push_scalar(mut out,base(c)) } }; apart(out)
+}
+/// Letters of scripts that put no space between words, and signs such as an emoji. The index has whole words only.
+fn spaceless(c: u32) -> bool {
+    c >= 0xE00 && c <= 0xEFF || c >= 0x1000 && c <= 0x109F || c >= 0x1100 && c <= 0x11FF || c >= 0x1780 && c <= 0x17FF || c >= 0x3005 && c <= 0x3007 || c >= 0x3040 && c <= 0x30FF
+        || c >= 0x3130 && c <= 0x318F || c >= 0x31F0 && c <= 0x31FF || c >= 0x3400 && c <= 0x9FFF || c >= 0xAC00 && c <= 0xD7AF || c >= 0xF900 && c <= 0xFAFF || c >= 0xFF66 && c <= 0xFF9F || c >= 0x20000 && c <= 0x3FFFF || sign(c)
+}
+fn sign(c: u32) -> bool { c >= 0x2190 && c <= 0x2BFF || c >= 0x1F000 && c <= 0x1FAFF }
+/// What of a question can stand anywhere in a name: "塔" is in "城の塔".
+pub fn runs(text: str) -> Vec<str> {
+    let out: Vec<str> = []; let one = ""
+    for x in "$text ".chars() {
+        let c: u32 = x; if spaceless(c) || one != "" && (c == 0x200D || c == 0xFE0F) { std.text.push_scalar(mut one,c); continue }
+        if one != "" && !out.contains(one) { out.push(one.clone()) }; one = ""
+    }
+    out
+}
+/// The ways a run can be written in the name of a file.
+fn spelled(run: str) -> Vec<str> {
+    let bare = run.replace("️",""); let out: Vec<str> = [run.clone()]
+    for s in [bare.clone(),apart(bare),joined(bare)] { if s != "" && !out.contains(s) { out.push(s.clone()) } }; out
+}
+/// The words of a name for the index, and those of other scripts once more as they may be typed.
+fn indexed(s: str) -> str { let w = words(s); let l = loose(w); if l == ids.lower(w) { w } else { "$w $l" } }
+/// Every run has to be in the name of the thing, its folder or its pack.
+fn holding(q: str, packs: bool, mut clauses: Vec<str>, mut args: Vec<Val>) {
+    for run in runs(q) {
+        let any: Vec<str> = []; let spoken = false; for x in run.chars() { let c: u32 = x; if !sign(c) && c != 0x200D && c != 0xFE0F { spoken = true } }
+        for w in spelled(run) {
+            for col in if packs { ["instr(p.name,?)>0","p.id IN (SELECT pack_id FROM assets WHERE instr(rel_path,?)>0)"] } else { ["instr(a.rel_path,?)>0","a.pack_id IN (SELECT id FROM packs WHERE instr(name,?)>0)"] } { any.push(col.clone()); args.push(txt(w)) }
+        }
+        // what someone wrote about it is only in the index
+        if spoken { any.push(if packs { "p.id IN (SELECT pack_id FROM packs_fts WHERE packs_fts MATCH ?)" } else { "a.n IN (SELECT rowid FROM assets_fts WHERE assets_fts MATCH ?)" }); args.push(txt("\"$run\"*")) }
+        clauses.push("(${std.text.join(any," OR ")})")
+    }
+}

@@ -280,7 +280,7 @@ fn Live.round(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channel
 }
 /// A folder is asked for with the computer's own window, or with a box of ours where there is none.
 fn Live.folder(mut l: Live, mut w: auto.look.Opened<Auto>) needs { auto.desktop.Desktop } {
-    let what = w.app.tool.choose
+    let what = w.app.tool.choose; defer { w.app.tool.choosing = l.choosing != 0 && l.choosing != BROWSE }
     if what != 0 {
         w.app.tool.choose = 0; w.changed(); if l.choosing != 0 { return }
         if !l.off && auto.desktop.choose_folder() { l.choosing = what } else if what == BROWSE { w.app.tool.no_window = true } else { w.app.tool.asking = .Some(Where { what }); w.app.look.focus_on(path_id()) }

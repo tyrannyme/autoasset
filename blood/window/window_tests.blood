@@ -212,3 +212,36 @@ test "the first copy asks for the folder, with none filled in" {
     // from then on another folder is asked for with the computer's own window
     t.run(mut k,COPY_TO); assert t.choose == COPY_TO && t.asking is .None
 }
+fn two_hang(mut t: Auto) { t.wall.groups = [auto.wall.Group { name: "3D models", dot: false, tiles: [auto.wall.Tile { n: 0, name: "Barrel" }, auto.wall.Tile { n: 1, name: "Crate" }] }] }
+test "what a menu is about ends with the menu, and what is picked then is meant again" {
+    let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; t.kept.shortlists = [List { name: "Mine", items: [] }]; t.pack = "a"; two_hang(mut t); t.nth(mut k,WHOLE,0); assert t.meant()[0].kind == "pack"
+    // the menu opens, and closes without an answer
+    k.menus = [auto.look.Level { menu: M_LISTS, at: .None, x: 0.0, y: 0.0 }]; let _ = t.unlend(k); assert t.meant()[0].kind == "pack"; k.menus.clear(); let _ = t.unlend(k)
+    t.wall.chosen = [1]; let l = t.meant(); assert l.len() == 1 && l[0].name == "Crate"
+}
+test "a press stays with its thing when a search or a scan brings others" {
+    let t = sample(); t.wall.press = .Some(1); let was = std.mem.replace(mut t.things,[]); t.things = [was[1].clone(),was[0].clone()]; t.moved(was); assert t.wall.press == .Some(0)
+    let gone = std.mem.replace(mut t.things,[]); t.moved(gone); assert t.wall.press is .None
+    t.wall.press = .Some(PACK); t.packs = [t.packs[1].clone(),t.packs[0].clone()]; t.packs_moved(["a","b"]); assert t.wall.press == .Some(PACK+1)
+}
+test "a thing picked in one list isn't taken out of another" {
+    let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; let one = item(t.things[0]); t.place = LISTS; t.kept.shortlists = [List { name: "A", items: [one.clone()] }, List { name: "B", items: [one.clone()] }]; t.hang(); t.wall.chosen = [0]
+    t.change_lists("adding Crate",[List { name: "A", items: [one.clone()] }, List { name: "B", items: [one.clone()] }, List { name: "C", items: [one] }]); assert t.wall.chosen == [0]
+    t.take_out(mut k); assert t.kept.shortlists[0].items.is_empty() && t.kept.shortlists[1].items.len() == 1
+}
+test "one question for a folder at a time, and big copies are asked about one after the other" {
+    let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; two_hang(mut t); t.own.project = "/p"; t.wall.chosen = [0]; t.run(mut k,COPY_TO); assert t.copy_ids == ["1"]
+    t.choosing = true; t.choose = 0; t.wall.chosen = [1]; t.run(mut k,COPY_TO); t.run(mut k,ADD_FOLDER); assert t.copy_ids == ["1"] && t.choose == 0
+    let big = Big { what: "Harbor", ids: ["a"], to: "/p", files: 9000, bytes: 1, free: 0 }; t.weighed(mut k,big); t.weighed(mut k,Big { what: "Meadow", ids: ["b"], ..big })
+    if t.sure is .Some(b) { assert b.what == "Harbor" }; t.run(mut k,SURE); if t.sure is .Some(b) { assert b.what == "Meadow" } else { assert false }; t.run(mut k,CANCEL); assert t.sure is .None && t.copying
+}
+test "what was written in a box is there again after Escape" {
+    let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; two_hang(mut t); t.wall.chosen = [0]; t.run(mut k,NEW_LIST); t.on(mut k,.Write { id: NAMING, text: "My game" }); t.run(mut k,CANCEL)
+    t.run(mut k,NEW_LIST); if t.naming is .Some(n) { assert n.text == "My game" && n.with.len() == 1 } else { assert false }; t.run(mut k,NAMED); t.run(mut k,NEW_LIST); if t.naming is .Some(n) { assert n.text == "" }; t.run(mut k,CANCEL)
+    t.run(mut k,COPY); t.on(mut k,.Write { id: PATH, text: "/games/mi" }); t.run(mut k,CANCEL); t.run(mut k,COPY); if t.asking is .Some(w) { assert w.text == "/games/mi" } else { assert false }
+}
+test "names in every script fit what was typed, and are cut between letters" {
+    assert named_so("日本の城","城") && named_so("Łódź Kraków","lodz") && named_so("🚀 Space","🚀") && !named_so("日本の城","塔") && named_so("Деревня","деревн")
+    assert fit("Αρχαίος Ναός","αρχαιος ναος") == 0 && fit("城の塔","塔") == 2
+    assert clipped("👩‍🚀👩‍🚀👩‍🚀👩‍🚀",3) == "👩‍🚀👩‍🚀…" && clipped("👩‍🚀👩‍🚀",2) == "👩‍🚀👩‍🚀" && clipped("Barrel of oil",7) == "Barrel…"
+}

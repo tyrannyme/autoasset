@@ -208,7 +208,7 @@ fn Auto.hung_at(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: f32
     lands(mut v,std.f32.round((w-z)*0.5),top,z) { mut v => auto.look.at(mut v,"p",std.f32.round((z-a)*0.5),std.f32.round((z-b)*0.5)) { mut v => v.image_styled("i",ui.Size { w: a, h: b },picture,there) } }
     v.stack("over",ui.Box { h: .Fill }) { mut v => v.spacer("all",.Fill,.Fill) }; auto.look.touched(mut v,k,PLAIN_STAGE)
 }
-fn short_name(s: str) -> str { if s.char_count() <= 22 { return s.clone() }; let out = ""; let n: u64 = 0; for c in s.chars() { if n >= 20 { break }; out.push_char(c); n += 1 }; "${out.trim()}…" }
+fn short_name(s: str) -> str { clipped(s,22) }
 fn ground(mut v: ui.View<auto.look.Do>) { let st = v.style(ui.Style { bg: .Some(auto.look.color.work()) }); v.rect("ground",ui.Box { h: .Fill, style: st }) }
 fn Auto.letters(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: f32, h: f32) {
     let _ = t; let _ = h
