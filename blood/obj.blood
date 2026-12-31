@@ -1,0 +1,32 @@
+namespace autoasset
+
+// The catalog counts OBJ source positions once, even if several groups
+// reference them. A material change splits a group only for known materials.
+fn obj_counts(bytes: [u8],refs: [auto.formats.External],mut info: auto.formats.SceneInfo) {
+    let known=Set.new<str>()
+    for f in refs {
+        for line in std.text.from_utf8_lossy(f.bytes).lines() {
+            let s=line.trim()
+            if s.starts_with("newmtl ") { known.insert(s[7..].trim()) }
+        }
+    }
+    let material=""
+    let faces=false
+    let groups=1u32
+    let positions=0u64
+    for line in std.text.from_utf8_lossy(bytes).lines() {
+        let s=line.trim()
+        if s.starts_with("v ") { positions+=1 }
+        else if s.starts_with("f ") || s.starts_with("f\t") || s.starts_with("l ") { faces=true }
+        else if s.starts_with("o ") || s.starts_with("g ") || s=="o" || s=="g" {
+            if faces { groups+=1; faces=false }
+        } else if s.starts_with("usemtl ") {
+            let name=s[7..].trim()
+            if !known.contains(name) { name="" }
+            if faces && name!=material { groups+=1; faces=false }
+            material=name
+        }
+    }
+    info.vertices=positions
+    info.meshes=groups
+}

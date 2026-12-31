@@ -48,7 +48,16 @@ def models(folder):
     (folder/"packed.glb").write_bytes(glb)
     scene["buffers"][0]["uri"] = "mesh.bin"
     (folder/"sidecar.gltf").write_text(json.dumps(scene))
+    scene["nodes"] = [dict(mesh=0, children=[1]), dict(children=[0])]
+    (folder/"loop.gltf").write_text(json.dumps(scene))
+    scene["nodes"] = [dict(children=[1]), dict(mesh=0)]
+    scene["scenes"][0]["nodes"] = [0, 1]
+    (folder/"overlap.gltf").write_text(json.dumps(scene))
     (folder/"mesh.bin").write_bytes(data)
+    (folder/"grouped.obj").write_text(
+        "mtllib grouped.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\n"
+        "usemtl First\nf 1 2 3\nusemtl Second\nf 1 2 3\n")
+    (folder/"grouped.mtl").write_text("newmtl First\nKd 1 1 1\nnewmtl Second\nKd 1 1 1\n")
     (folder/"triangle.fbx").write_bytes(FBX)
 
 
@@ -58,12 +67,16 @@ def run(binary, home, src):
     call("add", src)
     report = call("scan", "-j", "2")
     items = call("search")["items"]
-    assert len(items) == 3, items
-    assert report["thumbnails"]["made"] == 3, report
+    assert len(items) == 6, items
+    assert report["thumbnails"]["made"] == 6, report
+    db = sqlite3.connect(home/"catalog.sqlite")
+    assert db.execute("select meshes,vertices from blobs where ext='obj'").fetchone() == (2, 3)
+    db.close()
     db = sqlite3.connect(home/"thumbs.sqlite")
     pixels = {}
     for item in items:
-        assert item["triangles"] == 1, item
+        expected = {"loop.gltf": 33, "overlap.gltf": 2, "grouped.obj": 2}
+        assert item["triangles"] == expected.get(item["path"], 1), item
         data, = db.execute("select data from thumbs where hash=?", (bytes.fromhex(item["thumb"]),)).fetchone()
         if sys.platform != "win32":
             from PIL import Image
@@ -89,4 +102,4 @@ if __name__ == "__main__":
         for key, buf in left.items():
             print(key, sum(x != y for x, y in zip(buf, right[key])), "different channels")
         assert a == b and left == right
-        print("FBX, binary glTF and external-buffer glTF passed")
+        print("FBX, grouped OBJ, GLB, external buffers, overlapping roots and bounded cycles passed")

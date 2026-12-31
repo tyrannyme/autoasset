@@ -34,6 +34,38 @@ static int attach(cgltf_buffer *b, const uint8_t *data, size_t n) {
   b->data_free_method = cgltf_data_free_method_memory_free;
   return 1;
 }
+// cgltf rejects a second parent during parse. Check for cycles even in
+// disconnected nodes before returning names or following any parent chain.
+static int parse_gltf(const uint8_t *src, size_t n, cgltf_data **out) {
+  cgltf_options opt = {0};
+  opt.allow_overlapping_roots = 1;
+  if (cgltf_parse(&opt, src, n, out) != cgltf_result_success)
+    return 0;
+  cgltf_data *d = *out;
+  if (!d->nodes_count)
+    return 1;
+  unsigned char *state = calloc(d->nodes_count, 1);
+  if (!state)
+    return 0;
+  for (size_t i = 0; i < d->nodes_count; ++i) {
+    cgltf_node *node = d->nodes + i;
+    while (node && !state[node - d->nodes]) {
+      state[node - d->nodes] = 1;
+      node = node->parent;
+    }
+    if (node && state[node - d->nodes] == 1) {
+      free(state);
+      return 0;
+    }
+    node = d->nodes + i;
+    while (node && state[node - d->nodes] == 1) {
+      state[node - d->nodes] = 2;
+      node = node->parent;
+    }
+  }
+  free(state);
+  return 1;
+}
 uint64_t studio_open_scene(int kind, const uint8_t *data, size_t n,
                            const uint8_t *mtl, size_t m) {
   preview *p = calloc(1, sizeof(*p));
@@ -42,8 +74,7 @@ uint64_t studio_open_scene(int kind, const uint8_t *data, size_t n,
     return 0;
   }
   if (kind == 0) {
-    cgltf_options o = {0};
-    if (cgltf_parse(&o, data, n, &p->g) != cgltf_result_success)
+    if (!parse_gltf(data, n, &p->g))
       goto error;
     cgltf_data *d = p->g;
     if (d->bin && d->buffers_count && !d->buffers[0].uri &&
@@ -53,6 +84,11 @@ uint64_t studio_open_scene(int kind, const uint8_t *data, size_t n,
   } else {
     ufbx_load_opts o = {0};
     o.file_format = kind == 1 ? UFBX_FILE_FORMAT_OBJ : UFBX_FILE_FORMAT_FBX;
+    if (kind == 3) { // FBX material and texture names only.
+      o.ignore_geometry = true;
+      o.ignore_animation = true;
+      o.ignore_embedded = true;
+    }
     o.temp_allocator.memory_limit = 256u << 20;
     o.result_allocator.memory_limit = 512u << 20;
     if (kind == 1 && m) {
@@ -122,11 +158,29 @@ size_t studio_resources(uint64_t key, int field) {
   preview *p = (preview *)(uintptr_t)key;
   if (field == 0)
     return p->g ? p->g->buffers_count : 0;
+  if (field == 2)
+    return p->g ? p->g->materials_count : p->u->materials.count;
+  if (field == 4)
+    return p->u ? p->u->textures.count : 0;
   return p->g ? p->g->images_count : p->u->texture_files.count;
 }
 size_t studio_name(uint64_t key, int field, size_t i, uint8_t *dst,
                    size_t cap) {
-  const char *name = scene_name((preview *)(uintptr_t)key, field, i);
+  preview *p = (preview *)(uintptr_t)key;
+  if (field == 4) {
+    // Keep each FBX texture object, including repeats and embedded files.
+    if (!p->u || i >= p->u->textures.count)
+      return 0;
+    const ufbx_texture *t = p->u->textures.data[i];
+    if (t->type != UFBX_TEXTURE_FILE)
+      return 0;
+    ufbx_string path = t->relative_filename.length ? t->relative_filename
+                                                   : t->absolute_filename;
+    if (path.length && path.length <= cap)
+      memcpy(dst, path.data, path.length);
+    return path.length;
+  }
+  const char *name = scene_name(p, field, i);
   if (!name || (field != 2 && !external(name)))
     return 0;
   size_t n = strlen(name);
@@ -328,39 +382,37 @@ static int draw_mesh(preview *p, cgltf_node *node, float *xyz, uint32_t *ids,
 }
 // Walk each declared root independently. Some exporters put descendants
 // in the root list as well, which creates an extra instance for each path.
-static int inspect_roots(preview *p, cgltf_scene *scene) {
+static int walk_root(preview *p, cgltf_node *root, float *xyz, uint32_t *ids,
+                     size_t *written, size_t *budget) {
   struct frame {
     cgltf_node *node;
     size_t next;
   } path[256];
-  size_t budget = 1000000, unused = 0;
-  for (size_t i = 0; i < scene->nodes_count; i++) {
-    path[0] = (struct frame){scene->nodes[i], 0};
-    size_t depth = 1;
-    while (depth) {
-      struct frame *at = &path[depth - 1];
-      cgltf_node *node = at->node;
-      if (!at->next) {
-        size_t instances = 1;
-        if (node->has_mesh_gpu_instancing) {
-          if (!node->mesh_gpu_instancing.attributes_count)
-            return 0;
-          instances = node->mesh_gpu_instancing.attributes[0].data->count;
-        }
-        if (!instances || instances > budget)
+  path[0] = (struct frame){root, 0};
+  size_t depth = 1;
+  while (depth) {
+    struct frame *at = &path[depth - 1];
+    cgltf_node *node = at->node;
+    if (!at->next) {
+      size_t instances = 1;
+      if (node->has_mesh_gpu_instancing) {
+        if (!node->mesh_gpu_instancing.attributes_count)
           return 0;
-        budget -= instances;
-        if (node->mesh && !draw_mesh(p, node, NULL, NULL, &unused))
-          return 0;
+        instances = node->mesh_gpu_instancing.attributes[0].data->count;
       }
-      if (at->next == node->children_count) {
-        depth--;
-        continue;
-      }
-      if (depth == 256)
+      if (!instances || instances > *budget)
         return 0;
-      path[depth++] = (struct frame){node->children[at->next++], 0};
+      *budget -= instances;
+      if (node->mesh && !draw_mesh(p, node, xyz, ids, written))
+        return 0;
     }
+    if (at->next == node->children_count) {
+      depth--;
+      continue;
+    }
+    if (depth == 256)
+      return 0;
+    path[depth++] = (struct frame){node->children[at->next++], 0};
   }
   return 1;
 }
@@ -369,9 +421,21 @@ static int draw_gltf(preview *p, float *xyz, uint32_t *ids) {
   cgltf_scene *active = d->scene          ? d->scene
                         : d->scenes_count ? d->scenes
                                           : NULL;
-  if (p->inspection && active)
-    return inspect_roots(p, active);
   size_t at = 0;
+  if (active) {
+    size_t budget = 1000000;
+    for (size_t i = 0; i < active->nodes_count; ++i) {
+      // The graph belongs to this call. Bound cgltf's world transform (also
+      // used by GPU instances) at this root, then restore it for other paths.
+      cgltf_node *root = active->nodes[i], *parent = root->parent;
+      root->parent = NULL;
+      int ok = walk_root(p, root, xyz, ids, &at, &budget);
+      root->parent = parent;
+      if (!ok)
+        return 0;
+    }
+    return !xyz || at == p->triangles;
+  }
   if (!d->nodes_count) {
     for (size_t i = 0; i < d->meshes_count; i++) {
       cgltf_node node = {0};
@@ -381,37 +445,11 @@ static int draw_gltf(preview *p, float *xyz, uint32_t *ids) {
         return 0;
     }
   }
-  unsigned char *roots = NULL;
-  if (active && d->nodes_count) {
-    roots = calloc(d->nodes_count, 1);
-    if (!roots)
-      return 0;
-    for (size_t i = 0; i < active->nodes_count; ++i)
-      roots[active->nodes[i] - d->nodes] = 1;
-  }
   for (size_t i = 0; i < d->nodes_count; i++) {
     cgltf_node *node = &d->nodes[i];
-    if (!node->mesh)
-      continue;
-    if (active) {
-      cgltf_node *root = node;
-      size_t remaining = d->nodes_count;
-      while (root->parent) {
-        if (!--remaining) {
-          free(roots);
-          return 0;
-        }
-        root = root->parent;
-      }
-      if (!roots[root - d->nodes])
-        continue;
-    }
-    if (!draw_mesh(p, node, xyz, ids, &at)) {
-      free(roots);
+    if (node->mesh && !draw_mesh(p, node, xyz, ids, &at))
       return 0;
-    }
   }
-  free(roots);
   return !xyz || at == p->triangles;
 }
 
@@ -486,13 +524,11 @@ int studio_counts(uint64_t key, uint64_t *info, size_t fields) {
 // handle. Geometry expansion always goes through the validated path above.
 int studio_inspect(const uint8_t *src, size_t n, uint64_t *info,
                    size_t fields) {
-  cgltf_options opt = {0};
-  opt.inspect_overlapping_roots = 1;
   preview p = {.inspection = 1};
-  if (!n || cgltf_parse(&opt, src, n, &p.g) != cgltf_result_success)
-    return 0;
-  int result = studio_counts((uintptr_t)&p, info, fields);
-  cgltf_free(p.g);
+  int result = n && parse_gltf(src, n, &p.g) &&
+               studio_counts((uintptr_t)&p, info, fields) == 1;
+  if (p.g)
+    cgltf_free(p.g);
   return result;
 }
 

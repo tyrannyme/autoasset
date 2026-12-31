@@ -24,7 +24,7 @@ fn metadata(mut db: Db, e: Entry, facts: Facts) needs { Sqlite } fails { Failed 
     q.run()?
 }
 
-fn read_file(root: str,e: Entry,paths: Vec<str>) -> Facts needs { Digest,auto.formats.Reader,std.sys.Fs,std.sys.Clock } {
+fn read_file(root: str,e: Entry,paths: PackPaths) -> Facts needs { Digest,auto.formats.Reader,std.sys.Fs,std.sys.Clock } {
     let facts = Facts {}
     let start = std.sys.Clock.now()
     let hash = std.hash.Blake3.new()
@@ -117,11 +117,15 @@ needs { Digest,Sqlite, auto.formats.Reader,std.sys.Fs,std.sys.Clock,std.tasks.Ta
     if repairing { repair_history(mut db,files,previous)? }
     rep.packs = packs.len()
     let lookup = Map.new<str,u64>()
-    let paths: Vec<Vec<str>> = [[]]
+    let paths: Vec<PackPaths> = [PackPaths {}]
     for p in packs {
         let i = lookup.get(p.id) ?? paths.len()
-        if i==paths.len() { lookup.insert(p.id.clone(),i); paths.push([]) }
-        for f in p.files { paths[i].push(files[f].path.clone()) }
+        if i==paths.len() { lookup.insert(p.id.clone(),i); paths.push(PackPaths {}) }
+        let models=false
+        for f in p.files { if files[f].kind is .Model { models=true; break } }
+        if models {
+            for f in p.files { paths[i].add(files[f].path) }
+        }
     }
     let save = db.prepare(r#"INSERT INTO files(source_id,path,size,mtime,kind,ext,role,pack_id,hash,error)
         VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(source_id,path) DO UPDATE SET
@@ -155,10 +159,16 @@ needs { Digest,Sqlite, auto.formats.Reader,std.sys.Fs,std.sys.Clock,std.tasks.Ta
     progress.packs_total.store(0,.Relaxed)
     progress.packs_done.store(0,.Relaxed)
     progress.set("reading files")
+    // Inflating several large archive members together can exhaust memory
+    // before any one of the worker results reaches the writer.
+    let large=std.sync.Mutex.new(0u64)
+    defer { let _=std.sync.Mutex.into_inner(move large) }
     let results = std.tasks.for_n_bounded(jobs.len(),std.num.max(1u64,workers)) { i =>
         let f = jobs[i]
         let pack = lookup.get(files[f].pack) ?? 0
-        let facts=read_file(root,files[f],paths[pack])
+        let facts=if files[f].size>50331648 {
+            large.with { mut _guard => read_file(root,files[f],paths[pack]) }
+        } else { read_file(root,files[f],paths[pack]) }
         progress.files_done.fetch_add(1,.Relaxed)
         progress.bytes_done.fetch_add(files[f].size,.Relaxed)
         if facts.hash.is_empty() { progress.errors.fetch_add(1,.Relaxed) }

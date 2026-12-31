@@ -151,7 +151,7 @@ typedef struct cgltf_options
 	cgltf_size json_token_count; /* 0 == auto */
 	cgltf_memory_options memory;
 	cgltf_file_options file;
-	cgltf_bool inspect_overlapping_roots; /* Catalog metadata only. */
+	cgltf_bool allow_overlapping_roots; /* Treat each scene entry as an independent path. */
 } cgltf_options;
 
 typedef enum cgltf_buffer_view_type
@@ -770,6 +770,7 @@ typedef struct cgltf_asset {
 
 typedef struct cgltf_data
 {
+	cgltf_bool allow_overlapping_roots;
 	cgltf_file_type file_type;
 	void* file_data;
 	cgltf_size file_size;
@@ -1768,7 +1769,7 @@ cgltf_result cgltf_validate(cgltf_data* data)
 	{
 		for (cgltf_size j = 0; j < data->scenes[i].nodes_count; ++j)
 		{
-			CGLTF_ASSERT_IF(data->scenes[i].nodes[j]->parent, cgltf_result_invalid_gltf);
+			CGLTF_ASSERT_IF(!data->allow_overlapping_roots && data->scenes[i].nodes[j]->parent, cgltf_result_invalid_gltf);
 		}
 	}
 
@@ -6413,7 +6414,7 @@ cgltf_size cgltf_calc_size(cgltf_type type, cgltf_component_type component_type)
 	return component_size * cgltf_num_components(type);
 }
 
-static int cgltf_fixup_pointers(cgltf_data* out_data, cgltf_bool inspect);
+static int cgltf_fixup_pointers(cgltf_data* out_data);
 
 static int cgltf_parse_json_root(cgltf_options* options, jsmntok_t const* tokens, int i, const uint8_t* json_chunk, cgltf_data* out_data)
 {
@@ -6671,7 +6672,8 @@ cgltf_result cgltf_parse_json(cgltf_options* options, const uint8_t* json_chunk,
 		}
 	}
 
-	if (cgltf_fixup_pointers(data, options->inspect_overlapping_roots) < 0)
+	data->allow_overlapping_roots = options->allow_overlapping_roots;
+	if (cgltf_fixup_pointers(data) < 0)
 	{
 		cgltf_free(data);
 		return cgltf_result_invalid_gltf;
@@ -6685,7 +6687,7 @@ cgltf_result cgltf_parse_json(cgltf_options* options, const uint8_t* json_chunk,
 	return cgltf_result_success;
 }
 
-static int cgltf_fixup_pointers(cgltf_data* data, cgltf_bool inspect)
+static int cgltf_fixup_pointers(cgltf_data* data)
 {
 	for (cgltf_size i = 0; i < data->meshes_count; ++i)
 	{
@@ -6847,7 +6849,7 @@ static int cgltf_fixup_pointers(cgltf_data* data, cgltf_bool inspect)
 		{
 			CGLTF_PTRFIXUP_REQ(data->scenes[i].nodes[j], data->nodes, data->nodes_count);
 
-			if (!inspect && data->scenes[i].nodes[j]->parent)
+			if (!data->allow_overlapping_roots && data->scenes[i].nodes[j]->parent)
 			{
 				return CGLTF_ERROR_JSON;
 			}

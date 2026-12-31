@@ -1,33 +1,5 @@
 namespace autoasset
 
-/// A reference is a lookup in the pack, never a path to open directly.
-fn resolve(paths: Vec<str>, from: str, reference: str) -> str {
-    let ref = reference.replace("\\","/").trim()
-    if ref.starts_with("file://") { ref = ref[7..].clone() }
-    if (try std.enc.percent_decode_bytes(ref)) is .Ok(bytes) { ref = std.text.from_utf8_lossy(bytes) }
-    let base = classify.parent_of(from).to_owned()
-    let parts: Vec<str> = []
-    for part in "$base/$ref".split("/") {
-        if part is "" | "." { continue }
-        if part==".." {
-            if !parts.is_empty() && !parts[parts.len()-1].ends_with("!") { let _ = try parts.pop() }
-        } else { parts.push(part.clone()) }
-    }
-    let joined = ids.lower(std.text.join(parts,"/"))
-    let name = ids.lower(classify.name_of(ref).to_owned())
-    let absolute = ref.starts_with("/") || (ref.len()>1 && ref.byte(1)==':')
-    let best = ""
-    let length = 0u64
-    for p in paths {
-        if !absolute && ids.lower(p)==joined { return p.clone() }
-        if ids.lower(classify.name_of(p).to_owned()) != name { continue }
-        let i = 0u64
-        while i<p.len() && i<base.len() && p.byte(i)==base.byte(i) { i += 1 }
-        if i>=length { best = p.clone(); length = i }
-    }
-    best
-}
-
 fn load(root: str,path: str) -> Vec<u8> needs { std.sys.Fs } fails { Failed } {
     let file = path.split("!/")[0].clone()
     if !safe_relative(file) { fail bad("invalid file path") }
@@ -60,17 +32,17 @@ fn mesh(ext: str) -> auto.formats.Mesh {
 fn audio_codec(ext: str) -> auto.formats.Audio {
     match ext { "wav" => .Wav, "ogg" => .Vorbis, "mp3" => .Mp3, _ => .Flac }
 }
-fn external(codec: auto.formats.Mesh, bytes: [u8], root: str, path: str, paths: Vec<str>) -> Vec<auto.formats.External>
+fn external(codec: auto.formats.Mesh, bytes: [u8], root: str, path: str, paths: PackPaths) -> Vec<auto.formats.External>
 needs { auto.formats.Reader,std.sys.Fs } fails { auto.formats.Error } {
     let refs = auto.formats.external(codec,bytes)?
     for f in mut refs {
-        let name = resolve(paths,path,f.name)
+        let name = paths.find(path,f.name)
         if name!="" { f.bytes = load(root,name) ?? [] }
     }
     refs
 }
 
-fn inspect(mut q: Vec<Val>, bytes: [u8], root: str, e: Entry, paths: Vec<str>)
+fn inspect(mut q: Vec<Val>, bytes: [u8], root: str, e: Entry, paths: PackPaths)
 needs { auto.formats.Reader,std.sys.Fs } fails { auto.formats.Error } {
     if e.kind is .Audio && can_thumb(e.ext) {
         let m = auto.formats.probe(audio_codec(e.ext),bytes)?
@@ -82,23 +54,45 @@ needs { auto.formats.Reader,std.sys.Fs } fails { auto.formats.Error } {
     }
     if e.kind is .Model && can_thumb(e.ext) {
         let codec = mesh(e.ext)
-        let refs = if codec is .Gltf { auto.formats.external(codec,bytes) ?? [] } else { external(codec,bytes,root,e.path,paths)? }
-        let m = if codec is .Gltf { auto.formats.inspect_gltf(bytes)? } else { auto.formats.scene_info(codec,bytes,refs)? }
-        q[5] = Val.Int(m.triangles.to_i64())
-        q[6] = Val.Int(m.vertices.to_i64())
-        q[7] = Val.Int(m.materials.to_i64())
-        q[8] = Val.Int(m.meshes.to_i64())
-        q[9] = Val.Int(m.animations.to_i64())
-        q[10] = Val.Int(m.bones.to_i64())
-        let textures = auto.formats.textures(codec,bytes,refs) ?? []
-        let fields: Vec<str> = []
-        if !textures.is_empty() { fields.push("\"textures\":${std.json.encode(textures)}") }
-        let names = [x.name.clone() for x in refs]
-        if !names.is_empty() { fields.push("\"external_files\":${std.json.encode(names)}") }
-        if !fields.is_empty() { q[11] = Val.Text("{${std.text.join(fields,",")}}") }
+        try { inspect_model(mut q,bytes,root,e,paths,codec)? } catch {
+            _ => {
+                if e.ext!="gltf" { fail .Invalid }
+                let tree=finite_scene(bytes) ?? []
+                if tree.is_empty() { fail .Invalid }
+                inspect_model(mut q,tree,root,e,paths,codec)?
+            }
+        }
     } else if e.ext=="blend" && bytes.len()>12 && std.bytes.starts_with(bytes,"BLENDER") {
         q[11] = Val.Text("{\"blender_version\":${std.json.encode(std.text.from_utf8_lossy(bytes[9..12]))}}")
     }
+}
+fn inspect_model(mut q: Vec<Val>,bytes: [u8],root: str,e: Entry,paths: PackPaths,codec: auto.formats.Mesh)
+needs { auto.formats.Reader,std.sys.Fs } fails { auto.formats.Error } {
+    let refs = if codec is .Gltf { auto.formats.external(codec,bytes) ?? [] } else { external(codec,bytes,root,e.path,paths)? }
+    let m = if codec is .Gltf { auto.formats.inspect_gltf(bytes)? } else { auto.formats.scene_info(codec,bytes,refs)? }
+    if codec is .Obj { obj_counts(bytes,refs,mut m) }
+    q[5] = Val.Int(m.triangles.to_i64())
+    q[6] = Val.Int(m.vertices.to_i64())
+    q[7] = Val.Int(m.materials.to_i64())
+    q[8] = Val.Int(m.meshes.to_i64())
+    q[9] = Val.Int(m.animations.to_i64())
+    q[10] = Val.Int(m.bones.to_i64())
+    let textures: Vec<str> = []
+    let names_in_file=if codec is .Fbx { auto.formats.fbx_texture_refs(bytes) ?? [] } else { auto.formats.textures(codec,bytes,refs) ?? [] }
+    for name in names_in_file { if !textures.contains(name) { textures.push(name.clone()) } }
+    if codec is .Fbx {
+        let mat=auto.formats.fbx_materials(bytes) ?? []
+        for m in mat {
+            if m.texture!="" || m.name=="" { continue }
+            let name=named_texture(paths,m.name)
+            if name!="" && !textures.contains(name) { textures.push(name) }
+        }
+    }
+    let fields: Vec<str> = []
+    if !textures.is_empty() { fields.push("\"textures\":${std.json.encode(textures)}") }
+    let names = [x.name.clone() for x in refs]
+    if !names.is_empty() { fields.push("\"external_files\":${std.json.encode(names)}") }
+    if !fields.is_empty() { q[11] = Val.Text("{${std.text.join(fields,",")}}") }
 }
 
 // TGA lacks a reliable magic number. Use the catalog extension when known.

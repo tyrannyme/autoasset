@@ -223,7 +223,7 @@ fn catalog(home: str, thumbs: bool) -> Db needs { Sqlite, std.sys.Fs } fails { F
     let file = if thumbs { "thumbs.sqlite" } else { "catalog.sqlite" }
     let db = Db.open(std.path.join(home,file))?
     errdefer { db.close() }
-    db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY; PRAGMA cache_size=-16384;")?
+    db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY; PRAGMA cache_size=-16384; PRAGMA wal_autocheckpoint=8192;")?
     if thumbs { db.exec(THUMB_SCHEMA)? }
     else {
         db.exec(SCHEMA)?

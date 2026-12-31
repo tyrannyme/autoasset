@@ -1,0 +1,77 @@
+namespace autoasset
+
+// Rust visits a node again for every incoming edge up to depth 64, even
+// in a cyclic scene. For rejected static JSON scenes, construct that finite
+// tree in memory. The normal reader still validates all accessors and data.
+fn without_fields(mut obj: std.json.Cursor,skip: Vec<str>) -> Vec<str> fails { std.json.Bad } {
+    let fields: Vec<str> = []
+    while obj.next_field()? is .Some(f) {
+        let key=std.text.from_utf8_lossy(f.key_raw)
+        if skip.contains(key) { continue }
+        fields.push("\"$key\":${std.text.from_utf8_lossy(f.value.raw()?)}")
+    }
+    fields
+}
+
+fn finite_scene(src: [u8]) -> Vec<u8> fails { std.json.Bad } {
+    if src.len()>1048576 { return [] }
+    let doc=std.json.Cursor.new(std.text.from_utf8_lossy(src))
+    if raw(doc,"skins")!="" || raw(doc,"animations")!="" { return [] }
+    let template: Vec<Vec<str>> = []
+    let edges: Vec<Vec<u64>> = []
+    let nodes=doc.field("nodes")?
+    while nodes.next_elem()? is .Some(node) {
+        let children=raw(node,"children")
+        edges.push(if children=="" { [] } else { std.json.decode(children)? })
+        let obj=node
+        template.push(without_fields(mut obj,["children"])?)
+    }
+    let scenes=doc.field("scenes")?
+    let roots: Vec<u64> = []
+    for i in 0..=count(doc,"scene") {
+        let .Some(scene)=scenes.next_elem()? else { return [] }
+        if i==count(doc,"scene") { roots=std.json.decode(raw(scene,"nodes"))? }
+    }
+    let pending: Vec<(u64,u64)> = []
+    let first: Vec<u64> = []
+    for root in roots { first.push(pending.len()); pending.push((root,0)) }
+    let tree: Vec<str> = []
+    let size=0u64
+    let truncated=false
+    while tree.len()<pending.len() {
+        let (index,level)=pending[tree.len()]
+        if index>=template.len() || pending.len()>4096 { return [] }
+        let fields=template[index].clone()
+        if !edges[index].is_empty() {
+            if level==64 { truncated=true }
+            else {
+                let children: Vec<u64> = []
+                for child in edges[index] {
+                    children.push(pending.len())
+                    pending.push((child,level+1))
+                }
+                fields.push("\"children\":${std.json.encode(children)}")
+            }
+        }
+        let entry="{${std.text.join(fields,",")}}"
+        size+=entry.len()
+        if size>4194304 { return [] }
+        tree.push(entry)
+    }
+    if !truncated { return [] }
+    let top=without_fields(mut doc,["nodes","scene","scenes"])?
+    top.push("\"nodes\":${array(tree)}")
+    top.push("\"scene\":0,\"scenes\":[{\"nodes\":${std.json.encode(first)}}]")
+    let result="{${std.text.join(top,",")}}"
+    [result.byte(i) for i in 0..result.len()]
+}
+
+fn named_texture(paths: PackPaths,name: str) -> str {
+    let stem=name.trim()
+    if stem=="" || stem.contains("/") || stem.contains("\\") { return "" }
+    for ext in ["png","jpg","jpeg","tga"] {
+        let key="$stem.$ext"
+        if paths.by_name.contains(ids.lower(key)) { return key }
+    }
+    ""
+}

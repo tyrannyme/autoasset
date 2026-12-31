@@ -60,7 +60,12 @@ needs { std.sys.Fs } fails { BadZip, std.sys.IoError } {
                         x += 8
                     }
                 }
-                break
+            } else if le(b,x,2)==0x7075 && end>=x+9 && b[x+4]==1 && le(b,x+5,4)==std.hash.crc32(b[from..to]).to_u64() {
+                // Info-ZIP Unicode Path. The CRC binds the override to the
+                // original name in this central directory entry.
+                if (try std.text.from_utf8_slice(b[x+9..end])) is .Ok(name) {
+                    raw=name.replace("\\","/")
+                }
             }
             x = end
         }
@@ -91,18 +96,18 @@ fn contents(root: str,e: Entry) -> Vec<u8> needs { std.sys.Fs } fails { BadZip, 
     let path = e.path.split("!/")[0].clone()
     let fd = std.sys.Fs.open(disk_path(root,path),.ReadNonBlockNoFollow)?
     defer { let _ = try std.sys.Fs.close(fd) }
-    if e.size > 268435456 { fail BadZip {} }
+    if e.size > 536870912 { fail BadZip {} }
     if path == e.path { return std.sys.Fs.read_exact_at(fd,0,e.size)? }
     let z = e.zip
     let size = std.sys.Fs.stat_fd(fd)?.len
-    if z.offset > size || size-z.offset < 30 || z.compressed > 268435456 { fail BadZip {} }
+    if z.offset > size || size-z.offset < 30 || z.compressed > 536870912 { fail BadZip {} }
     let head = std.sys.Fs.read_exact_at(fd,z.offset,30)?
     if le(head,0,4) != 0x04034b50 || le(head,6,2) & 1 != 0 { fail BadZip {} }
     let at = z.offset+30+le(head,26,2)+le(head,28,2)
     if at > size || z.compressed > size-at { fail BadZip {} }
     let data = std.sys.Fs.read_exact_at(fd,at,z.compressed)?
     if z.method == 8 {
-        data = try { std.compress.deflate.inflate_raw(data,e.size)? } catch { _ => { fail BadZip {} } }
+        data = try { std.compress.deflate.inflate(data,std.compress.deflate.Options { max_out:e.size, size_hint:e.size, max_blocks:std.u64.MAX })? } catch { _ => { fail BadZip {} } }
     } else if z.method != 0 { fail BadZip {} }
     if data.len() != e.size || std.hash.crc32(data).to_u64() != z.crc { fail BadZip {} }
     data

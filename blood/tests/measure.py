@@ -20,11 +20,12 @@ if os.name == "nt":
         _fields_ = [("size", wintypes.DWORD), ("faults", wintypes.DWORD),
                     ("peak", ctypes.c_size_t), ("other", ctypes.c_size_t*7)]
 
-    def windows_measure(binary, home, *args):
+    def windows_measure(binary, home, *args, quiet=False):
         stats = Counters()
         stats.size = ctypes.sizeof(stats)
         start = time.perf_counter_ns()
         with subprocess.Popen([binary, "--home", home, *args], stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL if quiet else None,
                               creationflags=subprocess.IDLE_PRIORITY_CLASS | subprocess.CREATE_NO_WINDOW) as p:
             out, _ = p.communicate()
             ms = (time.perf_counter_ns()-start)/1e6
@@ -35,13 +36,13 @@ if os.name == "nt":
             return ms, stats.peak / 1048576, json.loads(out)
 
 
-def measure(bin_path, home, *args):
+def measure(bin_path, home, *args, quiet=False):
     if os.name == "nt":
-        return windows_measure(bin_path, home, *args)
+        return windows_measure(bin_path, home, *args, quiet=quiet)
     stats = home.parent / "rss"
     start = time.perf_counter_ns()
     r = subprocess.run(["/usr/bin/time", "-f", "%M", "-o", stats, bin_path, "--home", home, *args],
-                       check=True, stdout=subprocess.PIPE)
+                       check=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL if quiet else None)
     ms = (time.perf_counter_ns() - start) / 1e6
     return ms, int(stats.read_text()) / 1024, json.loads(r.stdout)
 

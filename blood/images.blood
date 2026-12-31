@@ -76,7 +76,7 @@ fn header_size(data: [u8],ext: str) -> Option<(u64,u64)> {
     if (ext is "ase" | "aseprite") && data.len()>=12 && le(data,4,2)==0xa5e0 {
         return .Some((le(data,8,2),le(data,10,2)))
     }
-    let header=if ext=="tga" { (try image.tga_inspect(data,image.Caps {})).ok() } else { image.probe(data,image.Caps {}) }
+    let header=if ext=="tga" { (try image.tga_inspect(data,image.Caps {})).ok() } else { image.probe(data,image.Caps { max_pixels:67108864 }) }
     let h=header?
     .Some((h.w.to_u64(),h.h.to_u64()))
 }

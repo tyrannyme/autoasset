@@ -52,6 +52,7 @@ fn materialize(mut db: Db,r: Request) -> str needs { Sqlite,std.sys.Fs } fails {
         fail bad("asset has no ${std.text.join(formats,"/")} file; it has: ${std.text.join(have,", ")}")
     }
     let paths = db.list("SELECT path FROM files WHERE source_id=? AND pack_id=?",[Val.Int(src),txt(pack)])?
+    let dir=pack_paths(paths)
     let own = copy.len()
     let stack = copy.clone()
     while !stack.is_empty() {
@@ -61,7 +62,7 @@ fn materialize(mut db: Db,r: Request) -> str needs { Sqlite,std.sys.Fs } fails {
             json_each(a.value) j WHERE f.source_id=? AND f.path=?"#,[Val.Int(src),txt(from)])?
         for ref in refs {
             if ref.starts_with("data:") { continue }
-            let p = resolve(paths,from,ref)
+            let p = dir.find(from,ref)
             if p=="" { report.missing_references.push(ref.clone()) }
             else if !copy.contains(p) { copy.push(p.clone()); stack.push(p) }
         }

@@ -1,0 +1,52 @@
+namespace autoasset
+
+// Reduce integer PCM directly to one peak per column. This keeps long
+// stereo tracks out of the floating-point decoder and preserves either
+// channel's peak even when the signal is out of phase.
+fn pcm_peaks(data: [u8]) -> Option<Vec<f32>> {
+    if data.len()<44 || !std.bytes.starts_with(data,b"RIFF") || !std.bytes.starts_with(data[8..],b"WAVE") { return .None }
+    let pos=12u64
+    let frame=0u64
+    let step=0u64
+    while pos+8<=data.len() {
+        let start=pos+8
+        let len=le(data,pos+4,4)
+        if len>data.len()-start { return .None }
+        if std.bytes.starts_with(data[pos..],b"fmt ") {
+            if len<16 || le(data,start,2)!=1 { return .None }
+            let bits=le(data,start+14,2)
+            if bits!=16 && bits!=24 { return .None }
+            step=bits/8
+            frame=le(data,start+12,2)
+            if frame==0 || frame!=step*le(data,start+2,2) { return .None }
+        } else if std.bytes.starts_with(data[pos..],b"data") {
+            if frame==0 || len<frame || len%frame!=0 { return .None }
+            let frames=len/frame
+            let peaks=Vec.filled(256,0.0f32)
+            for x in 0..256u64 {
+                let a=x*frames/256
+                let b=std.num.max(a+1,(x+1)*frames/256)
+                let i=start+a*frame
+                let end=start+b*frame
+                let peak=0u64
+                if step==2 {
+                    while i<end {
+                        let v=std.bytes.load_u16_le(data,i).to_u64()
+                        peak=std.num.max(peak,if v>=32768 { 65536-v } else { v })
+                        i+=2
+                    }
+                } else {
+                    while i<end {
+                        let v=std.bytes.load_u16_le(data,i).to_u64()+(data[i+2].to_u64()<<16)
+                        peak=std.num.max(peak,if v>=8388608 { 16777216-v } else { v })
+                        i+=3
+                    }
+                }
+                peaks[x]=peak.to_f32()
+            }
+            return .Some(peaks)
+        }
+        pos=start+len+len%2
+    }
+    .None
+}

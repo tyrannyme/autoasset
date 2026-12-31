@@ -1,0 +1,88 @@
+namespace autoasset
+
+// The pack lookup is read-only while jobs are running. Full relative paths
+// win. Fall back to the closest namesake for absolute and moved references.
+struct PackPaths {
+    exact: Map<str,str> = Map.new()
+    by_name: Map<str,Vec<str>> = Map.new()
+}
+
+fn pack_paths(paths: Vec<str>) -> PackPaths {
+    let dir=PackPaths {}
+    for path in paths { dir.add(path) }
+    dir
+}
+fn PackPaths.add(mut dir: PackPaths,path: str) {
+    let lower=ids.lower(path)
+    let name=classify.name_of(lower).to_owned()
+    dir.exact.insert(lower,path.clone())
+    let matches=dir.by_name.remove(name) ?? []
+    matches.push(path.clone())
+    dir.by_name.insert(name,matches)
+}
+fn PackPaths.find(dir: PackPaths,from: str,reference: str) -> str {
+    let ref=reference.replace("\\","/").trim()
+    if ref.starts_with("file://") { ref=ref[7..].clone() }
+    if ref.contains("%") { if (try std.enc.percent_decode_bytes(ref)) is .Ok(bytes) { ref=std.text.from_utf8_lossy(bytes) } }
+    let base=classify.parent_of(from).to_owned()
+    if !ref.starts_with("/") && !(ref.len()>1 && ref.byte(1)==':') {
+        let parts: Vec<str> = []
+        for part in "$base/$ref".split("/") {
+            if part is "" | "." { continue }
+            if part==".." {
+                if !parts.is_empty() && !parts[parts.len()-1].ends_with("!") { let _=try parts.pop() }
+            } else { parts.push(part.clone()) }
+        }
+        if dir.exact.lookup(ids.lower(std.text.join(parts,"/"))) is .Some(path) { return path }
+    }
+    let name=ids.lower(classify.name_of(ref).to_owned())
+    let .Some(matches)=dir.by_name.get_view(name) else { return "" }
+    let best=""
+    let length=0u64
+    for p in matches {
+        let i=0u64
+        while i<p.len() && i<base.len() && p.byte(i)==base.byte(i) { i+=1 }
+        if i>=length { best=p.clone(); length=i }
+    }
+    best
+}
+
+struct Texture { root: str, path: str, key: str }
+struct Images { pixels: u64=0, index: Map<str,u64> = Map.new(), atlases: Vec<image.Image> = [] }
+fn texture_key(pack: u64,path: str) -> str { "$pack/$path" }
+
+// Decode repeated external images once per batch. Large single-use images
+// stay local to the renderer. Never share files across packs or sources.
+fn shared_images(jobs: Vec<Job>,paths: Vec<PackPaths>,base: u64,scenes: Vec<Prepared>) -> Images needs { std.sys.Process,std.sys.Fs } {
+    let counts=Map.new<str,u64>()
+    let repeated: Vec<Texture> = []
+    for i in 0..scenes.len() {
+        let .Some(scene)=scenes[i].mesh else { continue }
+        let job=jobs[base+i]
+        for m in scene.palette {
+            if !m.embedded.is_empty() { continue }
+            let name=if job.ext=="fbx" && m.texture=="" { named_texture(paths[job.pack],m.name) } else { m.texture.clone() }
+            if name=="" { continue }
+            let path=paths[job.pack].find(job.path,name)
+            if path=="" { continue }
+            let key=texture_key(job.pack,path)
+            let count=counts.get(key) ?? 0u64
+            if count==1 { repeated.push(Texture { root:job.root.clone(),path,key:key.clone() }) }
+            counts.insert(key,count+1)
+        }
+    }
+    repeated.sort_by { a,b => (counts.get(b.key) ?? 0u64).cmp(counts.get(a.key) ?? 0u64) }
+    let result=Images {}
+    let budget=33554432u64
+    for file in repeated {
+        let remaining=budget-result.pixels
+        if remaining==0 { break }
+        let .Ok(data)=try load(file.root,file.path) else { continue }
+        if (try decode_image(data,classify.ext_of(file.path),image.Caps { max_pixels:remaining })) is .Ok(img) {
+            result.pixels+=img.w.to_u64()*img.h.to_u64()
+            result.index.insert(file.key.clone(),result.atlases.len())
+            result.atlases.push(move img)
+        }
+    }
+    result
+}

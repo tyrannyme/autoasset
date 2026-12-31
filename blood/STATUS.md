@@ -19,7 +19,7 @@ The program requires an explicit `--home` or `AUTOASSET_HOME`. Keep the two impl
 
 Windows was built with `blood build --release --emit ir --target x86_64-pc-windows-msvc -o ir` on Linux. Copy that output to Windows and run the generated `bootstrap.ps1` with clang and the MSVC build tools available. Set `CC` to clang and `BLOOD_JOBS` to 5. The result is `blood0.exe`. All Windows checks ran without a window.
 
-[Auto parts 0.1.8](parts/NOTICE.md) supplies the model and audio readers. [BLAKE3 1.8.9](c/blake3/NOTICE.md) hashes file buffers. Both are source copies with notices. SQLite 3.55.0 builds with FTS5. The lockfile pins the Blood packages. The CPU renderer needs no GPU. EXR, Radiance HDR and bitmap-backed ICO thumbnails require FFmpeg on PATH. PNG-backed icons decode directly. Only the optional provider command uses curl, with credentials supplied at runtime.
+[Auto parts 0.1.12](parts/NOTICE.md) supplies the model and audio readers. [BLAKE3 1.8.9](c/blake3/NOTICE.md) hashes file buffers. Both are source copies with notices. SQLite 3.55.0 builds with FTS5. The lockfile pins the Blood packages. The CPU renderer needs no GPU. EXR, Radiance HDR and bitmap-backed ICO thumbnails require FFmpeg on PATH. PNG-backed icons decode directly. Only the optional provider command uses curl, with credentials supplied at runtime.
 
 ## Reproduce the comparison
 
@@ -44,14 +44,56 @@ check_autoasset tests/measure.py "$R" "$B" 5 --profile
 On Windows use `python -X utf8` in place of the Linux scope. The provider stand-in is Linux only. The Windows path test uses a 0.1.0 reference to create an old catalog. For this run a local build supplied that executable in place of the test's release download.
 
 - **Catalog and search.** Append one or more source directories to the catalog command to compare real folders read-only. It reports every differing row or field by ordinal, including each query and rank, without printing paths or images. It compares counts and the first 100 ordered results for the empty query and all 40 benchmark queries in both packs and assets. Generated inputs gave 401 files, 393 blobs, 7 packs, 388 assets and 392 memberships. All IDs, fields and 82 lists matched.
-- **Three read-only source samples.** Both programs found 2,704 files, 1,219 blobs, 19 packs, 1,153 assets and 1,836 memberships. All IDs and 82 ranked lists matched. Eight fields differed on one cyclic glTF. Rust traverses the same nodes up to a depth limit, counting one triangle 33 times. Blood leaves the six mesh statistics and two corresponding asset fields unknown. This avoids publishing inflated counts.
 - **Duplicate ordering.** The reference scan uses one worker. With four Rust workers, duplicate pack completion order changed 10 of 41 pack result lists in one run. Blood reads with eight workers and writes in sorted order, so scheduling does not decide which copy wins. Performance measurements use equal worker settings.
 - **Clients.** The compared commands, four text views, five MCP tools and 14 HTTP routes matched on both systems, including notes, materialization, missing IDs and thumbnail batches. The comparison checks return codes and parsed JSON, normalizes home paths and omits timestamps, phase durations and compressed byte counts. It checks PNG signatures and WebP framing independently of the pixel comparison. Help, all invalid invocations and exact JSON formatting are outside this guarantee. Dry runs were compared before thumbnails existed. Provider requests and reversions were exercised with an offline curl stand-in only.
-- **Pictures.** All 260 generated thumbnails matched in dimensions and decoded RGBA on Linux, including textured OBJ and a waveform. Cache payloads totaled 43,968 bytes in Rust and 17,140 in Blood. Separate FBX, GLB, glTF with a sidecar, resized PNG, TGA, two ICO variants, EXR and HDR fixtures matched pixels on Linux. Windows checked creation and catalog metadata. These scenes leave complex materials, transparency and unusual encodings unproven.
+- **Pictures.** All 260 generated thumbnails matched in dimensions and decoded RGBA on Linux, including textured OBJ and a waveform. Cache payloads totaled 43,968 bytes in Rust and 17,140 in Blood. Separate FBX, grouped OBJ, GLB, sidecar and cyclic glTF, resized PNG, TGA, two ICO variants, EXR, HDR and 16-bit and 24-bit stereo waveform fixtures matched pixels on Linux. Windows checked creation and catalog metadata. These scenes leave complex materials, transparency and unusual encodings unproven.
 - **Recovery.** Both systems passed termination during catalog writes at 64 KiB, 1 MiB and 4 MiB of WAL growth while indexing a 16,000-member archive. On reopen the old rows, notes and search results survived, SQLite and FTS integrity checks passed, and a retry committed the new rows. A separate kill after 1 MiB of thumbnail WAL growth preserved the catalog and a retry completed all 256 thumbnails. These are process termination tests. They do not simulate storage failure or power loss.
-- **Limits.** Loose files over 256 MiB are hashed in chunks without full inspection. In-memory member reads, exports and file responses are limited to 256 MiB. Scene rendering accepts up to one million triangles and waveform decoding is capped at 16 million samples.
+- **Limits.** Loose files over 256 MiB are hashed in chunks without full inspection. In-memory member reads, exports and file responses are limited to 512 MiB. Scene rendering accepts up to one million triangles. Integer PCM WAVs use a peak reduction directly over the input. Other waveform decoders are capped at 16 million frames.
 
-## Measurements
+## Library comparison
+
+Use the same executable variables as above. For these scans the Linux scope used `MemoryMax=2400M`. Run each sample separately to keep the disposable catalogs small. SQLite 3.39 or newer is required by the Python comparison.
+
+```sh
+check_autoasset tests/library.py "$R" "$B" "$SOURCE_A" "$SOURCE_B" --rounds 2 --serial-reference
+```
+
+Each round adds the supplied folders to two new temporary catalogs and times the full command, including thumbnail creation, at eight workers. Order alternates each round. The script reports wall time, peak process memory, every stage reported by each engine, worker time by kind, and counts of changed fields and thumbnail failures by format. Worker times are sums that can exceed elapsed time. The search check compares totals and the first 100 items for the empty query, `coin sound` and the benchmark list. No filenames, IDs, image data or query contents are printed. Exit 1 means a difference was found, including internal row numbers and extra successful thumbnails. Exit 2 means the comparison could not finish.
+
+Use `--serial-reference` to add a fresh index-only comparison with a single Rust worker and eight Blood workers. With parallel Rust workers, `assets.n` follows pack completion order and affects the order of tied hits. For example, the first differing hit for `coin sound` changed between runs. The single-worker reference makes that ordering reproducible.
+
+### Full scans of four read-only folders on Linux
+
+The first sample combines two folders. The other samples each cover one folder. All scans used eight workers, idle priority and separate new catalogs under a 2,400 MiB memory limit. The inputs had been read previously, with no guarantee the larger sample fit in cache. No caches were flushed. Columns show elapsed seconds including thumbnails and peak resident MiB. The first two samples ran in both orders. The largest ran Rust first. Storage traffic and CPU availability varied on the shared host.
+
+| Entries | Assets | First | Rust seconds | Blood seconds | Rust MiB | Blood MiB | Rust thumbnails | Blood thumbnails |
+|---:|---:|---|---:|---:|---:|---:|---:|---:|
+| 25,019 | 12,450 | Rust | 15.30 | 14.50 | 501 | 614 | 12,536 | 12,537 |
+| 25,019 | 12,450 | Blood | 13.99 | 13.68 | 512 | 651 | 12,536 | 12,537 |
+| 11,689 | 1,505 | Rust | 2.62 | 1.91 | 234 | 420 | 1,503 | 1,503 |
+| 11,689 | 1,505 | Blood | 2.43 | 1.26 | 235 | 419 | 1,503 | 1,503 |
+| 212,104 | 38,271 | Rust | 181.56 | 135.57 | 725 | 964 | 37,884 | 37,885 |
+
+Across the three samples, Blood produced every thumbnail Rust produced. In the first sample both made 11,286 model thumbnails and failed on 19 FBX and three glTF inputs. Blood decoded one additional file with a PNG extension in each of the first and last samples. Neither program failed on the middle sample. These counts check successful creation. Only the generated fixtures check pixels.
+
+Across all samples the single-worker Rust reference and parallel Blood index agreed on asset and pack IDs, membership, metadata, and all 84 ordered lists per sample. Timestamps are excluded. Parallel Rust changed internal row numbers and the order of tied search results. The extra PNG successes changed the corresponding thumbnail flags. There were no other field differences.
+
+The model-heavy sample took 11.87 and 11.48 seconds for thumbnails in Blood, against 12.68 and 11.70 in Rust. The two full-scan leads were 0.80 and 0.31 seconds. A trial with a lower trimming threshold and a limit of eight allocator arenas reached 532–562 MiB, but lost one round by 0.26 seconds. The final setting gives up some of that memory saving for throughput. The results are too close to assume a win on every run.
+
+The last pair used a fresh Blood run after a termination during indexing. The interrupted catalog had zero committed files. The completed Rust catalog was retained for comparison. The successful runs spent 75.15 s in Blood and 92.93 s in Rust reading and indexing, then 55.33 s and 83.84 s on thumbnails. Both reported zero file and archive read errors over 81 archives. Blood used more peak memory in all five pairs, including 239 MiB more on the largest sample.
+
+The archive-heavy sample also had an earlier pair of full scans, before the final heap and scheduling changes. Blood took 185.32 s and 978 MiB, Rust 299.96 s and 720 MiB. The read and index stages alone took 109.92 s and 203.54 s respectively. Storage contention affected the timings. For this sample the serial check compared a separate Rust index to the earlier complete Blood catalog. The only differences were flags for thumbnails that the index-only run had skipped.
+
+### Changes since the generated benchmark
+
+- In the first model sample, the time summed across successful model jobs was about 0.30 s reading, 4.66 s decoding geometry, 18.56 s resolving and decoding textures, 69.29 s projecting, shading and filtering, and 2.88 s encoding. Those measurements were for 10,219 successful models. The renderer now reuses flat shading, steps coverage and depth together and filters packed samples. Models share external textures in bounded batches. Shared preparation is included in elapsed time and excluded from individual render timers.
+- Auto parts now accepts a child also listed as a scene root, retains embedded FBX texture references and handles short final Vorbis blocks. For a rejected cyclic static glTF, the catalog constructs Rust's depth-limited traversal in memory and validates that finite scene through the normal reader. The recovery path accepts JSON inputs up to 1 MiB, 4,096 expanded nodes and 4 MiB of node data. No source is rewritten.
+- OBJ counts use original positions and split groups at resolved material changes. The FBX material-name fallback looks inside the pack. The license reader collapses nonbreaking spaces. ZIP membership honors CRC-checked Unicode path fields. Thumbnail jobs reuse the central directory offsets, and integer PCM waveforms keep the stronger channel at each peak.
+- The Linux process can retain free pages from multiple worker heaps. Large images use at most three workers and large models use at most two. The scanner serializes reads over 48 MiB. On glibc the program sets a fixed 4 MiB threshold for separate allocations and requests trimming at 2 MiB of free space at the top of an arena. This reduces retention after large decodes. It does not bound total memory. A 308 MiB ZIP member still needs its compressed input alongside its full decoded bytes. This is a remaining memory cost.
+
+## Earlier measurements on generated inputs
+
+These numbers predate the library optimizations above. They describe the initial headless comparison against Rust 0.1.1.
 
 Each entry is median elapsed milliseconds followed by peak process memory in MiB where measured. Each pair ran on the same host, alternating order over five runs, with fresh catalogs. The generated library includes 128 one-MiB files and 256 small PNGs alongside the mixed fixture. Linux uses a 2 GiB scope, idle priority and GNU time peak RSS. Windows uses idle priority for timed commands and peak working set. Process launch and output capture count toward elapsed time. These figures are for the fixture, not projections to an entire library.
 

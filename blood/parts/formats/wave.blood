@@ -93,5 +93,7 @@ pub fn waveform(codec: Audio,src: [u8],max_frames: u64) -> Vec<f32> needs { Read
     let meta = Vec.filled(3,0u64)
     let mono = Vec.filled(info.frames,0.0f32)
     if Reader.wave(if codec is .Mp3 {0} else {1},src,mut meta,mut mono)==0 { fail .Invalid }
+    if meta[2]==0 || meta[2]>info.frames { fail .Invalid }
+    mono.truncate(meta[2])
     move mono
 }

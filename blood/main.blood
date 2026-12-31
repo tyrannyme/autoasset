@@ -93,7 +93,12 @@ fn run() -> str needs { Digest,Sqlite,auto.formats.Reader,std.tasks.Tasks,std.sy
     }
     std.json.format_pretty(out) ?? out.clone()
 }
+extern service Heap {
+    fn configure() = "aa_configure_heap"
+}
+
 pub fn main() -> u8 {
+    provide { Heap } { Heap.configure() }
     provide { std.sys.Host, Digest, auto.formats.Reader, std.tasks.PoolTasks, Sqlite } {
         let result = try run()
         if result is .Ok(out) {

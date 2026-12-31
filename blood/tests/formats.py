@@ -1,4 +1,4 @@
-"""Headless fixtures for the less common image codecs."""
+"""Headless fixtures for the image, archive and waveform readers."""
 import io
 import json
 from pathlib import Path
@@ -7,6 +7,9 @@ import struct
 import subprocess
 import sys
 import tempfile
+import wave
+import zipfile
+import zlib
 
 from fixtures import png
 
@@ -48,6 +51,21 @@ def test(binaries):
             "map.tga": struct.pack("<BBBHHBHHHHBB", 0, 0, 2, 0, 0, 0, 0, 0, 4, 4, 24, 32)+bytes([0,0,255])*16,
         }.items():
             (folder/file).write_bytes(data)
+        with zipfile.ZipFile(folder/"legacy.zip", "w") as z:
+            name = "Kit/notice.txt"
+            payload = struct.pack("<BI", 1, zlib.crc32(name.encode())) + "Kit/注意.txt".encode()
+            info = zipfile.ZipInfo(name)
+            info.extra = struct.pack("<HH", 0x7075, len(payload)) + payload
+            z.writestr(info, b"CC0")
+            z.writestr("Kit/tall.png", png(8, 8, 32192))
+        for width in (2, 3):
+            with wave.open(str(folder/("bell.wav" if width == 2 else "whistle.wav")), "wb") as audio:
+                audio.setparams((2, width, 22050, 0, "NONE", ""))
+                # Out-of-phase channels must not cancel. Peaks alternate sides.
+                scale = 1 << (8 * width - 2)
+                audio.writeframes(b"".join(
+                    v.to_bytes(width, "little", signed=True) for i in range(2048)
+                    for v in ((scale, -scale) if i % 16 < 8 else (0, -scale // 2))))
         decoded = {}
         for i, binary in enumerate(binaries):
             home = base/str(i)
@@ -55,13 +73,18 @@ def test(binaries):
             subprocess.check_output([*cli, "add", folder])
             report = json.loads(subprocess.check_output([*cli, "scan", "-j", "2"]))
             db = sqlite3.connect(home/"catalog.sqlite")
-            rows = db.execute("SELECT path,width,height,thumb FROM files JOIN blobs USING(hash) ORDER BY path").fetchall()
+            assert db.execute("SELECT 1 FROM files WHERE path='legacy.zip!/Kit/注意.txt'").fetchone()
+            assert db.execute("SELECT width,height,thumb FROM blobs WHERE height=32192").fetchone() == (8, 32192, 1)
+            assert db.execute("SELECT count(*) FROM blobs WHERE ext='wav' AND thumb=1").fetchone() == (2,)
+            rows = db.execute("""SELECT path,width,height,thumb FROM files JOIN blobs USING(hash)
+                               WHERE blobs.kind='image' AND height<32192 ORDER BY path""").fetchall()
             if sys.platform != "win32":
                 from PIL import Image
                 db.execute("attach database ? as cache", (str(home/"thumbs.sqlite"),))
                 for path, data in db.execute("select path, data from files join cache.thumbs using(hash)"):
                     im = Image.open(io.BytesIO(data)).convert("RGBA")
-                    assert im.size == ((256, 130) if path == "landscape.png" else (4, 4)), im.size
+                    sizes = {"landscape.png": (256, 130), "legacy.zip!/Kit/tall.png": (1, 256)}
+                    assert im.size == ((256, 128) if path.endswith(".wav") else sizes.get(path, (4, 4))), path
                     expected = decoded.setdefault(path, im.tobytes())
                     assert im.tobytes() == expected, path
             db.close()

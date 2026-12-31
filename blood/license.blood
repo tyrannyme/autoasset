@@ -24,7 +24,7 @@ pub fn plain(raw: [u8], ext: str) -> str {
     } else if ext == "rtf" {
         s = std.text.join([p.clone() for p in s.replace("}", "{").split("{") if !p.starts_with("\\")], " ")
     }
-    std.text.join(std.text.split_whitespace(s), " ")
+    std.text.join(std.text.split_whitespace(s.replace(" "," ")), " ")
 }
 
 fn has(t: str, words: [str]) -> bool { autoasset.classify.has_any(t, words) }

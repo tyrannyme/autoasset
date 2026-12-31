@@ -8,7 +8,7 @@
 #define DR_MP3_IMPLEMENTATION
 #define DR_MP3_NO_STDIO
 #include "vendor/dr_mp3.h"
-#define STB_VORBIS_HEADER_ONLY
+// Compile the pinned decoder here so we can distinguish a clean final page from truncation.
 #include "vendor/stb_vorbis.c"
 
 // Decode a bounded mono preview into a Blood-owned buffer.
@@ -148,9 +148,16 @@ int studio_wave(int codec, const unsigned char *src, size_t len, uint64_t *info,
       }
     }
   }
-  if (ogg)
+  if (ogg) {
+    // A final granule may include encoder padding. Accept at most one
+    // decoder block of shortfall, after a complete EOS page and clean EOF.
+    if (cap && n && n < info[2] && ogg->eof && ogg->next_seg == -1 &&
+        (ogg->page_flag & PAGEFLAG_last_page) && ogg->last_seg &&
+        info[2] - n <= (uint64_t)stb_vorbis_get_info(ogg).max_frame_size &&
+        stb_vorbis_get_error(ogg) == VORBIS__no_error)
+      info[2] = n;
     stb_vorbis_close(ogg);
-  else
+  } else
     drmp3_uninit(&mp);
   return valid && (!cap || n == info[2]);
 }

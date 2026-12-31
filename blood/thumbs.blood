@@ -22,24 +22,34 @@ fn waveform(samples: [f32]) -> image.Image fails { Failed } {
     image.Image { w:256,h:128,pixels }
 }
 
-struct Job { hash: Vec<u8>, path: str, root: str, kind: str, ext: str, pack: u64, size: u64 }
+struct Job { hash: Vec<u8>, path: str, root: str, kind: str, ext: str, pack: u64, size: u64, triangles: u64=0, zip: Member = Member {}, heavy: bool=false }
 struct Thumbnail { w: u32=0,h: u32=0, data: Vec<u8> =[], seconds: f64=0.0 }
 
-fn picture(job: Job, paths: Vec<str>) -> image.Image
+fn job_data(job: Job) -> Vec<u8> needs { std.sys.Fs } fails { Failed } {
+    let input=entry(job.path,job.size,0)
+    input.zip=job.zip.clone()
+    try { contents(job.root,input)? } catch { _ => { fail bad("cannot read thumbnail input") } }
+}
+
+fn geometry(job: Job,paths: PackPaths) -> auto.formats.Scene
+needs { std.sys.Fs,auto.formats.Reader } fails { Failed,auto.formats.Error } {
+    let data=job_data(job)?
+    let codec=mesh(job.ext)
+    let refs=try { external(codec,data,job.root,job.path,paths)? } catch {
+        _ => {
+            if job.ext!="gltf" { fail bad("invalid model") }
+            data=finite_scene(data) ?? []
+            external(codec,data,job.root,job.path,paths)?
+        }
+    }
+    auto.formats.render_scene(codec,data,refs,1000000)?
+}
+
+fn picture(job: Job) -> image.Image
 needs { std.sys.Process,std.sys.Fs,auto.formats.Reader } fails { Failed,image.Error,auto.formats.Error } {
-    // The catalog already has the input size. Avoid a separate path lookup
-    // for every loose image. A changed file will be retried on the next scan.
-    let data=if job.path.contains("!/") { load(job.root,job.path)? } else {
-        try { contents(job.root,entry(job.path,job.size,0))? } catch { _ => { fail bad("cannot read thumbnail input") } }
-    }
-    if job.kind=="model" {
-        let codec=mesh(job.ext)
-        let refs=external(codec,data,job.root,job.path,paths)?
-        let scene=auto.formats.render_scene(codec,data,refs,1000000)?
-        let mats=surfaces(scene,job.root,job.path,paths,codec is .Gltf)
-        return render(scene,mats)?
-    }
+    let data=job_data(job)?
     if job.kind=="audio" {
+        if job.ext=="wav" && pcm_peaks(data) is .Some(peaks) { return waveform(peaks)? }
         return waveform(auto.formats.waveform(audio_codec(job.ext),data,16000000)?)?
     }
     let img=decode_image(data,job.ext,image.Caps { max_pixels:67108864 })?
@@ -50,12 +60,17 @@ needs { std.sys.Process,std.sys.Fs,auto.formats.Reader } fails { Failed,image.Er
     shrink(img,w,h)
 }
 
-fn make(job: Job, paths: Vec<str>) -> Thumbnail needs { std.sys.Process,std.sys.Fs,std.sys.Clock,auto.formats.Reader } {
+struct Prepared { mesh: Option<auto.formats.Scene>, elapsed: u64 }
+fn make(job: Job,paths: PackPaths,images: Images,model: Prepared) -> Thumbnail
+needs { std.sys.Clock,std.sys.Process,std.sys.Fs,auto.formats.Reader } {
     let start=std.sys.Clock.now()
     try {
-        let img=picture(job,paths)?
+        let img=if model.mesh is .Some(scene) {
+            let mats=surfaces(scene,job,paths,images,mesh(job.ext) is .Gltf)
+            render(scene,mats,images)?
+        } else if job.kind=="model" { return Thumbnail {} } else { picture(job)? }
         let data=image.webp_encode(img)?
-        Thumbnail { w:img.w,h:img.h,data,seconds:(std.sys.Clock.now()-start).to_f64()/1e9 }
+        Thumbnail { w:img.w,h:img.h,data,seconds:(std.sys.Clock.now()-start+model.elapsed).to_f64()/1e9 }
     } catch { _ => Thumbnail {} }
 }
 
@@ -63,11 +78,39 @@ struct ThumbReport {
     made: u64=0, failed: u64=0, by_kind: Map<str,(u64,f64)> = Map.new(), bytes_written: u64=0, seconds: f64=0.0
 }
 
-fn make_batch(jobs: Vec<Job>,paths: Vec<Vec<str>>,base: u64,workers: u64) -> Vec<Thumbnail>
+fn make_batch(jobs: Vec<Job>,paths: Vec<PackPaths>,base: u64,workers: u64) -> Vec<Thumbnail>
 needs { std.sys.Process,std.tasks.Tasks,std.sys.Fs,std.sys.Clock,auto.formats.Reader } {
-    let n=std.num.min(512u64,jobs.len()-base)
-    std.tasks.for_n_bounded(n,workers) { i =>
-        make(jobs[base+i],paths[jobs[base+i].pack])
+    if base>=jobs.len() { return [] }
+    let model=jobs[base].kind=="model"
+    let lanes=if jobs[base].heavy { std.num.min(workers,if model { 2u64 } else { 3u64 }) } else { workers }
+    // Bound expanded triangles and embedded data as well as the job count.
+    let n=0u64
+    let bytes=0u64
+    while n<512 && base+n<jobs.len() {
+        let next=jobs[base+n]
+        if next.heavy!=jobs[base].heavy || next.kind!=jobs[base].kind { break }
+        if model {
+            if n>=32 && next.pack!=jobs[base+n-1].pack { break }
+            bytes+=next.size+next.triangles*148
+            if n>0 && bytes>50331648 { break }
+        }
+        n+=1
+    }
+    if !model {
+        return std.tasks.for_n_bounded(n,lanes) { i =>
+            make(jobs[base+i],paths[0],Images {},Prepared { mesh:.None,elapsed:0 })
+        }
+    }
+    let scenes=std.tasks.for_n_bounded(n,lanes) { i =>
+        let begin=std.sys.Clock.now()
+        let scene: Option<auto.formats.Scene> = try geometry(jobs[base+i],paths[jobs[base+i].pack])
+        Prepared { mesh:scene,elapsed:std.sys.Clock.now()-begin }
+    }
+    let images=shared_images(jobs,paths,base,scenes)
+    // Large atlases can coexist with several full-size private textures.
+    if images.pixels>=16777216 { lanes=std.num.min(lanes,4u64) }
+    std.tasks.for_n_bounded(n,lanes) { i =>
+        make(jobs[base+i],paths[jobs[base+i].pack],images,scenes[i])
     }
 }
 
@@ -77,12 +120,14 @@ needs { std.sys.Process,Sqlite,std.tasks.Tasks,std.sys.Fs,std.sys.Clock,auto.for
     let q=db.prepare(r#"WITH wanted(hash,pri) AS (
         SELECT preview_hash,0 FROM packs WHERE preview_hash IS NOT NULL UNION ALL
         SELECT thumb_hash,CASE kind WHEN 'image' THEN 1 WHEN 'model' THEN 2 ELSE 3 END FROM assets WHERE thumb_hash IS NOT NULL)
-        SELECT b.hash,b.kind,b.ext,f.path,s.path,s.id,f.pack_id,f.size FROM wanted w CROSS JOIN blobs b ON b.hash=w.hash
+        SELECT b.hash,b.kind,b.ext,f.path,s.path,s.id,f.pack_id,f.size,b.width*b.height,b.triangles FROM wanted w CROSS JOIN blobs b ON b.hash=w.hash
         JOIN files f ON f.id=(SELECT id FROM files WHERE hash=b.hash AND error IS NULL LIMIT 1)
         JOIN sources s ON s.id=f.source_id WHERE b.thumb=0 GROUP BY b.hash ORDER BY min(w.pri),f.pack_id,f.path"#)?
     let jobs: Vec<Job> = []
-    let paths: Vec<Vec<str>> = [[]]
+    let paths: Vec<PackPaths> = [PackPaths {}]
     let last=""
+    let archives=Map.new<str,Map<str,Member>>()
+    let heavy: Vec<Job> = []
     let kinds: Vec<str> = []
     for k in r.kinds {
         if classify.Kind.parse(k) is .Some(kind) { kinds.push(kind.name()) }
@@ -95,13 +140,36 @@ needs { std.sys.Process,Sqlite,std.tasks.Tasks,std.sys.Fs,std.sys.Clock,auto.for
         if kind=="model" {
             let key="${q.get_int(5)}/${q.get_text(6)}"
             if key!=last {
-                paths.push(db.list("SELECT path FROM files WHERE source_id=? AND pack_id=?",[Val.Int(q.get_int(5)),txt(q.get_text(6))])?)
+                paths.push(pack_paths(db.list("SELECT path FROM files WHERE source_id=? AND pack_id=?",[Val.Int(q.get_int(5)),txt(q.get_text(6))])?))
                 last=key
             }
             pack=paths.len()-1
         }
-        jobs.push(Job { hash:q.get_blob(0),kind,ext:q.get_text(2),path:q.get_text(3),root:q.get_text(4),pack,size:q.get_int(7).to_u64() })
+        let path=q.get_text(3)
+        let root=q.get_text(4)
+        let zip=Member {}
+        if path.contains("!/") {
+            let file=path.split("!/")[0].clone()
+            let disk=disk_path(root,file)
+            if !archives.contains(disk) {
+                let offsets=Map.new<str,Member>()
+                let stats=Walk {}
+                let size=try { std.sys.Fs.lstat(disk)?.len } catch { _ => 0u64 }
+                let members=zip_list(disk,file,size,0,mut stats) ?? []
+                for e in members { offsets.insert(e.path.clone(),e.zip.clone()) }
+                archives.insert(disk.clone(),offsets)
+            }
+            if archives.get_view(disk) is .Some(table) { zip=table.get(path) ?? Member {} }
+        }
+        let large=q.get_int(8)>2000000 || q.get_int(9)>50000 || q.get_int(7)>16777216
+        let job=Job { triangles:q.get_int(9).to_u64(),hash:q.get_blob(0),kind,ext:q.get_text(2),path,root,pack,size:q.get_int(7).to_u64(),zip,heavy:large }
+        if large { heavy.push(move job) } else { jobs.push(move job) }
     }
+    jobs.append_move(move heavy)
+    // The indexer's temporary path maps and the ZIP offsets are now dead.
+    // Return their pages before the decoders allocate full-size pictures.
+    archives=Map.new()
+    if jobs.len()>512 { let _=std.mem.trim_heap() }
     progress.files_total.store(jobs.len(),.Relaxed)
     progress.files_done.store(0,.Relaxed)
     progress.set("thumbnails")
@@ -118,38 +186,18 @@ needs { std.sys.Process,Sqlite,std.tasks.Tasks,std.sys.Fs,std.sys.Clock,auto.for
     defer { store.close() }
     let base=0u64
     while base<jobs.len() {
-        if base!=0 { batch=make_batch(jobs,paths,base,r.workers()) }
         let n=batch.len()
-        store.exec("BEGIN IMMEDIATE")?
-        errdefer { let _=try store.exec("ROLLBACK") }
-        for i in 0..n {
-            let kind=jobs[base+i].kind.clone()
-            let pair=report.by_kind.get(kind) ?? (0u64,0.0)
-            if batch[i].data.is_empty() { report.failed+=1 }
-            else {
-                report.made+=1
-                report.bytes_written+=batch[i].data.len()
-                pair=(pair.0+1,pair.1+batch[i].seconds)
-                let put=store.prepare("INSERT OR REPLACE INTO thumbs VALUES(?,?,?,?)")?
-                put.blob(1,jobs[base+i].hash)
-                put.int(2,batch[i].w.to_i64())
-                put.int(3,batch[i].h.to_i64())
-                put.blob(4,batch[i].data)
-                put.run()?
-            }
-            report.by_kind.insert(kind,pair)
+        let next=base+n
+        let count=r.workers()
+        // Compute the following batch while the one writer commits this
+        // batch. The task cannot access either SQLite connection.
+        batch=scope {
+            let work=fork { make_batch(jobs,paths,next,count) }
+            let saved=try write_batch(mut db,mut store,jobs,base,batch,mut report)
+            let done=std.tasks.Task.join_ok(move work)
+            saved?
+            done
         }
-        // The cache is durable before any catalog row can point at it.
-        store.exec("COMMIT")?
-        db.exec("BEGIN IMMEDIATE")?
-        errdefer { let _=try db.exec("ROLLBACK") }
-        for i in 0..n {
-            let mark=db.prepare("UPDATE blobs SET thumb=? WHERE hash=?")?
-            mark.int(1,if batch[i].data.is_empty() { 2 } else { 1 })
-            mark.blob(2,jobs[base+i].hash)
-            mark.run()?
-        }
-        db.exec("COMMIT")?
         base+=n
         progress.files_done.store(base,.Relaxed)
     }
@@ -159,6 +207,43 @@ needs { std.sys.Process,Sqlite,std.tasks.Tasks,std.sys.Fs,std.sys.Clock,auto.for
         if report.by_kind.lookup(k) is .Some(pair) { summary.push("\"$k\":[${pair.0},${std.json.encode(pair.1)}]") }
     }
     "{\"made\":${report.made},\"failed\":${report.failed},\"by_kind\":{${std.text.join(summary,",")}},\"bytes_written\":${report.bytes_written},\"seconds\":${std.json.encode(report.seconds)}}"
+}
+fn write_batch(mut db: Db,mut store: Db,jobs: Vec<Job>,base: u64,batch: Vec<Thumbnail>,mut report: ThumbReport)
+needs { Sqlite } fails { Failed } {
+    let n=batch.len()
+    store.exec("BEGIN IMMEDIATE")?
+    errdefer { let _=try store.exec("ROLLBACK") }
+    for i in 0..n {
+        let kind=jobs[base+i].kind.clone()
+        let pair=report.by_kind.get(kind) ?? (0u64,0.0)
+        if batch[i].data.is_empty() { report.failed+=1 }
+        else {
+            report.made+=1
+            report.bytes_written+=batch[i].data.len()
+            pair=(pair.0+1,pair.1+batch[i].seconds)
+            let put=store.prepare("INSERT OR REPLACE INTO thumbs VALUES(?,?,?,?)")?
+            put.blob(1,jobs[base+i].hash)
+            put.int(2,batch[i].w.to_i64())
+            put.int(3,batch[i].h.to_i64())
+            put.blob(4,batch[i].data)
+            put.run()?
+        }
+        report.by_kind.insert(kind,pair)
+    }
+    // The cache is durable before any catalog row can point at it.
+    store.exec("COMMIT")?
+    db.exec("BEGIN IMMEDIATE")?
+    errdefer { let _=try db.exec("ROLLBACK") }
+    for i in 0..n {
+        let mark=db.prepare("UPDATE blobs SET thumb=? WHERE hash=?")?
+        mark.int(1,if batch[i].data.is_empty() { 2 } else { 1 })
+        mark.blob(2,jobs[base+i].hash)
+        mark.run()?
+    }
+    db.exec("COMMIT")?
+    if jobs[base].heavy || (jobs[base].kind=="model" && base/2048!=(base+n)/2048) {
+        let _=std.mem.trim_heap()
+    }
 }
 fn get_thumb(mut store: Db, hash: [u8]) -> Vec<u8> needs { Sqlite } fails { Failed } {
     if hash.len()!=32 { return [] }

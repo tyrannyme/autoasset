@@ -115,10 +115,10 @@ pub fn scene_info(codec: Mesh,src: [u8],files: [External]) -> SceneInfo needs { 
     measure(key)?
 }
 
-priv fn texture_list(key: u64) -> Vec<str> needs { Reader } fails { Error } {
+priv fn texture_list(key: u64,field: i32) -> Vec<str> needs { Reader } fails { Error } {
     let textures: Vec<str> = []
-    for i in 0..Reader.resources(key,1) {
-        let name=text_at(key,1,i)?
+    for i in 0..Reader.resources(key,field) {
+        let name=text_at(key,field,i)?
         if name!="" { textures.push(move name) }
     }
     move textures
@@ -129,7 +129,16 @@ pub fn textures(codec: Mesh,src: [u8],files: [External]) -> Vec<str> needs { Rea
     let key=if codec is .Gltf { Reader.open_scene(0,src,b"") } else { open_data(codec,src,files)? }
     if key==0 { fail .Invalid }
     defer Reader.release(key)
-    texture_list(key)?
+    texture_list(key,1)?
+}
+
+/// File texture paths in FBX scene order, including embedded and repeated references.
+/// Prefer the stored relative filename, falling back to the absolute filename.
+pub fn fbx_texture_refs(src: [u8]) -> Vec<str> needs { Reader } fails { Error } {
+    let key=Reader.open_scene(3,src,b"")
+    if key==0 { fail .Invalid }
+    defer Reader.release(key)
+    texture_list(key,4)?
 }
 
 /// World-space triangle soup in the active scene's default pose. One material index per triangle.
@@ -156,9 +165,23 @@ priv fn expand_scene(codec: Mesh,src: [u8],files: [External],max_triangles: u64,
             if Reader.expand_attributes(key,mut xyz,mut ids,mut attrs)!=1 { fail .Invalid }
         } else if Reader.expand(key,mut xyz,mut ids)!=1 { fail .Invalid }
     }
+    let palette=read_materials(key,info.materials.to_u64(),attributes)?
+    Scene { info,attributes:attrs,xyz:move xyz,material_ids:move ids,palette:move palette,textures:texture_list(key,1)? }
+}
+
+/// FBX material names and base color texture hints in palette order.
+/// No geometry, animation curves, embedded bytes or external files are loaded.
+pub fn fbx_materials(src: [u8]) -> Vec<Material> needs { Reader } fails { Error } {
+    let key=Reader.open_scene(3,src,b"")
+    if key==0 { fail .Invalid }
+    defer Reader.release(key)
+    read_materials(key,Reader.resources(key,2),false)?
+}
+
+priv fn read_materials(key: u64,count: u64,attributes: bool) -> Vec<Material> needs { Reader } fails { Error } {
     let remaining=67108864u64
     let palette: Vec<Material> = []
-    for i in 0..info.materials.to_u64() {
+    for i in 0..count {
         let rgba=[1.0f32,1.0f32,1.0f32,1.0f32]
         if Reader.color(key,i,mut rgba)==0 { fail .Invalid }
         let embedded: Vec<u8> = []
@@ -177,5 +200,5 @@ priv fn expand_scene(codec: Mesh,src: [u8],files: [External],max_triangles: u64,
         }
         palette.push(Material { embedded, name:text_at(key,2,i)?,texture:text_at(key,3,i)?,rgba })
     }
-    Scene { info,attributes:attrs,xyz:move xyz,material_ids:move ids,palette:move palette,textures:texture_list(key)? }
+    move palette
 }
