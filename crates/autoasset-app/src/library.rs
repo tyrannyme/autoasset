@@ -177,6 +177,42 @@ impl LocalLibrary {
         })
     }
 
+    /// Resolve whole-pack shortcuts saved before the first corrected scan.
+    pub fn repair_shortlists(&self, state: &mut crate::state::AppState) -> Result<()> {
+        self.with_catalog(|c| {
+            let mut q = c.prepare(
+                "SELECT p.id,p.name FROM meta m,json_each(m.value) j JOIN packs p ON p.id=j.value
+                 WHERE m.key='windows_pack/' || ?1 AND p.state='ready'",
+            )?;
+            for list in &mut state.shortlists {
+                let mut items = Vec::new();
+                for item in list.items.drain(..) {
+                    if item.kind == "pack" {
+                        let replacements = q
+                            .query_map([&item.asset], |r| {
+                                let mut new = item.clone();
+                                new.asset = r.get(0)?;
+                                new.pack = new.asset.clone();
+                                new.name = r.get(1)?;
+                                new.thumb = None;
+                                Ok(new)
+                            })?
+                            .collect::<Result<Vec<_>, _>>()?;
+                        if !replacements.is_empty() {
+                            items.extend(replacements);
+                            continue;
+                        }
+                    }
+                    items.push(item);
+                }
+                let mut seen = HashSet::new();
+                items.retain(|i| seen.insert(i.asset.clone()));
+                list.items = items;
+            }
+            Ok(())
+        })
+    }
+
     fn with_catalog<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
         let c = match self.catalog.lock().pop() {
             Some(c) => c,
@@ -348,4 +384,44 @@ impl gpui_kit::Global for Current {}
 
 pub fn global(cx: &gpui_kit::App) -> std::sync::Arc<dyn Library> {
     cx.global::<Current>().0.clone()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::AppState;
+
+    #[test]
+    fn split_pack_shortcut_expands_once() -> Result<()> {
+        let home = std::env::temp_dir().join(format!("autoasset-list-{}", std::process::id()));
+        let lib = LocalLibrary::open(home.clone())?;
+        lib.with_catalog(|c| {
+            c.execute_batch(
+                r#"
+                INSERT INTO meta VALUES('windows_pack/old', '["a","b"]');
+                INSERT INTO packs(id,name,state,added_at,updated_at)
+                VALUES('a','First','ready',0,0),('b','Second','ready',0,0);
+            "#,
+            )?;
+            Ok(())
+        })?;
+        let mut state: AppState = serde_json::from_str(
+            r#"{"shortlists":[{"name":"Test","items":[
+            {"asset":"old","pack":"old","name":"Merged","kind":"pack"},
+            {"asset":"b","pack":"b","name":"Second","kind":"pack"}
+        ]}]}"#,
+        )?;
+        lib.repair_shortlists(&mut state)?;
+        lib.repair_shortlists(&mut state)?;
+        let mut ids: Vec<_> = state.shortlists[0]
+            .items
+            .iter()
+            .map(|i| i.asset.as_str())
+            .collect();
+        ids.sort();
+        assert_eq!(ids, ["a", "b"]);
+        drop(lib);
+        std::fs::remove_dir_all(home)?;
+        Ok(())
+    }
 }

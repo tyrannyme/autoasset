@@ -45,6 +45,9 @@ jobs:
       - name: Build
         run: cargo build --release --locked -p autoasset -p autoasset-app
 
+      - name: Check catalog paths and upgrades
+        run: python tests/catalog_paths.py target/release/autoasset
+
       - name: Package
         shell: bash
         run: |

@@ -86,6 +86,11 @@ Settled while building v0. Newest at the bottom of each section.
 - **Sound plays through rodio, on by default (the `sound` feature).** Building it on Linux needs the ALSA headers (`alsa-lib-devel`), chosen over a pure-Rust PulseAudio backend. The output device opens on the first sound and closes after 30 s of silence. `--no-default-features` builds a silent player.
 - **The 3D preview renders on a second wgpu device and reads each frame back as an image.** GPUI has no hook to draw into its own frame. The device runs on its own thread, keeps only the newest request, and draws `autoasset-render`'s scene (the same loaders as the thumbnails, so glTF, OBJ and FBX with textures) with the thumbnail's lighting and opening angle. About 0.3 ms per 612×496 frame with 4× MSAA on a desktop GPU. Drag orbits, scrolling zooms, a double-click resets.
 
+## Windows catalogs from 0.1.0
+
+- Store relative paths with forward slashes. Only Windows translates native backslashes. Keep absolute source paths native and treat ZIP member names separately.
+- The next scan matches the old rows by corrected path, regroups the files and inspects models again because missing sidecars affected their metadata and thumbnails. Asset notes follow content IDs. Each part of a split pack inherits tags and descriptions, and whole-pack shortlist entries expand on launch. A license assessment for a merged pack stays in history with no effect on the separate licenses.
+
 ## Releases and the site
 
 - **The catalog lives in `%LOCALAPPDATA%\autoasset` on Windows**, `$XDG_DATA_HOME/autoasset` or `~/.local/share/autoasset` elsewhere; `$AUTOASSET_HOME` overrides both. File times come from `Metadata::modified()`, which gives the same nanoseconds as the Unix fields, so catalogs from before the change don't rescan.

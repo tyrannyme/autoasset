@@ -52,13 +52,22 @@ pub struct WalkStats {
 
 type Cs = ((), Option<(u64, i64)>);
 
+/// Only native separators change. On Unix a backslash belongs to the filename.
+pub(crate) fn catalog_path(path: &str) -> String {
+    if cfg!(windows) {
+        path.replace('\\', "/")
+    } else {
+        path.to_owned()
+    }
+}
+
 /// Walk `root`, returning every non-hidden file (sorted by path) and statistics.
 /// `exclude` holds relative paths to skip (folders or files).
 pub fn walk(root: &Path, exclude: &[String], threads: usize) -> Result<(Vec<Entry>, WalkStats)> {
     let root_owned = root.to_path_buf();
     let excl: Vec<String> = exclude
         .iter()
-        .map(|e| e.trim_matches('/').to_string())
+        .map(|e| catalog_path(e).trim_matches('/').to_string())
         .collect();
     let walker = WalkDirGeneric::<Cs>::new(root)
         .skip_hidden(false)
@@ -69,7 +78,8 @@ pub fn walk(root: &Path, exclude: &[String], threads: usize) -> Result<(Vec<Entr
             let rel_dir = dir
                 .strip_prefix(&root_owned)
                 .ok()
-                .map(|p| p.to_string_lossy().into_owned());
+                .and_then(Path::to_str)
+                .map(catalog_path);
             children.retain(|c| {
                 let Ok(c) = c else { return true };
                 let name = c.file_name.to_string_lossy();
@@ -136,7 +146,7 @@ pub fn walk(root: &Path, exclude: &[String], threads: usize) -> Result<(Vec<Entr
             continue;
         };
         out.push(Entry {
-            path: rel.to_string(),
+            path: catalog_path(rel),
             size,
             mtime,
         });
@@ -147,7 +157,7 @@ pub fn walk(root: &Path, exclude: &[String], threads: usize) -> Result<(Vec<Entr
 
 pub fn is_zip(path: &str) -> bool {
     path.len() > 4
-        && path[path.len() - 4..].eq_ignore_ascii_case(".zip")
+        && path.as_bytes()[path.len() - 4..].eq_ignore_ascii_case(b".zip")
         && !path.contains(ARCHIVE_SEP)
 }
 

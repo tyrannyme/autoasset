@@ -229,6 +229,7 @@ pub fn scan(home: &Path, src: &Source, opts: &ScanOptions) -> Result<ScanReport>
 
     // 2. What the catalog already knows about this source.
     let t = Instant::now();
+    let mut repair_paths = false;
     let mut known: BTreeMap<String, DbRow> = BTreeMap::new();
     {
         let mut st = c.prepare("SELECT id, path, size, mtime, hash IS NOT NULL, role, pack_id FROM files WHERE source_id = ?1")?;
@@ -247,6 +248,14 @@ pub fn scan(home: &Path, src: &Source, opts: &ScanOptions) -> Result<ScanReport>
         })?;
         for row in rows {
             let (p, r) = row?;
+            // 0.1.0 used native separators. Match the same files before diffing so
+            // their IDs, hashes and asset links survive the repair.
+            let p = if cfg!(windows) && p.contains('\\') {
+                repair_paths = true;
+                walk::catalog_path(&p)
+            } else {
+                p
+            };
             known.insert(p, r);
         }
     }
@@ -339,7 +348,7 @@ pub fn scan(home: &Path, src: &Source, opts: &ScanOptions) -> Result<ScanReport>
         .optional()?
         .and_then(|v| v.parse().ok())
         .unwrap_or(0);
-    let regroup = grouped_with < GROUPING_VERSION && !known.is_empty();
+    let regroup = repair_paths || (grouped_with < GROUPING_VERSION && !known.is_empty());
     rep.seconds.insert("diff".into(), t.elapsed().as_secs_f64());
     if !regroup
         && rep.new_files == 0
@@ -421,6 +430,24 @@ pub fn scan(home: &Path, src: &Source, opts: &ScanOptions) -> Result<ScanReport>
     {
         let tx = c.transaction()?;
         {
+            if repair_paths {
+                tx.execute(
+                    "UPDATE files SET path=replace(path, char(92), '/') WHERE source_id=?1 AND instr(path,char(92))>0",
+                    [src.id],
+                )?;
+                // Model metadata and thumbnails depend on sidecars. Even an
+                // unchanged OBJ may have been inspected without its material.
+                tx.execute(
+                    "DELETE FROM blobs WHERE hash IN
+                     (SELECT hash FROM files WHERE source_id=?1 AND kind='model')",
+                    [src.id],
+                )?;
+                tx.execute(
+                    "UPDATE files SET hash=NULL WHERE source_id=?1 AND kind='model'",
+                    [src.id],
+                )?;
+                repair_pack_notes(&tx, &drafts, &entries, &known)?;
+            }
             let mut del_af = tx.prepare_cached("DELETE FROM asset_files WHERE file_id = ?1")?;
             let mut del_f = tx.prepare_cached("DELETE FROM files WHERE id = ?1")?;
             for id in &deleted {
@@ -509,7 +536,8 @@ pub fn scan(home: &Path, src: &Source, opts: &ScanOptions) -> Result<ScanReport>
                 };
                 ins_pack.execute(params![p.id, p.name, added, now])?;
                 // Same folder, new contents: carry the pack's descriptions and tags over.
-                if let Some(old) = old_roots.get(&p.root)
+                if !repair_paths
+                    && let Some(old) = old_roots.get(&p.root)
                     && *old != p.id
                 {
                     move_notes.execute(params![format!("p:{old}"), format!("p:{}", p.id)])?;
@@ -1167,7 +1195,9 @@ fn finalize_pack(
     tx.execute(
         "UPDATE packs SET name=?2, state='ready', file_count=?3, bytes=?4, asset_count=?5, models=?6, images=?7, audio=?8,
            fonts=?9, videos=?10, license=?11, license_file=?12, license_excerpt=?13, license_inherited=?14,
-           readme_file=?15, origin_url=?16, preview_hash=?17, sample_assets=?18, updated_at=?19
+           readme_file=?15, origin_url=?16, preview_hash=?17, sample_assets=?18, updated_at=?19,
+           license_note=(SELECT value FROM notes WHERE target='p:' || ?1 AND field='license'
+                         AND reverted_at IS NULL ORDER BY id DESC LIMIT 1)
          WHERE id=?1",
         params![
             d.id,
@@ -1309,6 +1339,53 @@ pub fn write_pack_fts(c: &Connection, pack_id: &str) -> Result<()> {
         "INSERT INTO packs_fts(pack_id, name, words, tags, description) VALUES(?1, ?2, ?3, ?4, ?5)",
         params![pack_id, name, words.join(" "), tags, desc],
     )?;
+    Ok(())
+}
+
+/// A single Windows pack could contain several unrelated folders. Match by
+/// surviving files, since even a root that kept its name may now be smaller.
+fn repair_pack_notes(
+    c: &Connection,
+    drafts: &[PackDraft],
+    entries: &[Entry],
+    known: &BTreeMap<String, DbRow>,
+) -> Result<()> {
+    let mut successors = BTreeMap::<&str, std::collections::BTreeSet<&str>>::new();
+    for pack in drafts {
+        for &i in &pack.files {
+            if let Some(old) = known
+                .get(&entries[i].path)
+                .and_then(|r| r.pack_id.as_deref())
+            {
+                successors.entry(old).or_default().insert(&pack.id);
+            }
+        }
+    }
+    for (old, ids) in successors {
+        if ids.len() == 1 && ids.contains(old) {
+            continue;
+        }
+        // The desktop app may have saved a whole pack in a shortlist.
+        c.execute(
+            "INSERT OR REPLACE INTO meta(key,value) VALUES(?1,?2)",
+            params![format!("windows_pack/{old}"), serde_json::to_string(&ids)?],
+        )?;
+        for &id in &ids {
+            if old == id {
+                continue;
+            }
+            // Keep ambiguous license calls as history only. Never let one
+            // merged pack override the license of every folder in it.
+            c.execute(
+                "INSERT INTO notes(target,field,value,origin,author,created_at,reverted_at)
+                 SELECT ?2,field,value,origin,author,created_at,
+                    CASE WHEN field='license' AND ?3 THEN coalesce(reverted_at,?4) ELSE reverted_at END
+                 FROM notes n WHERE target=?1 AND NOT EXISTS
+                    (SELECT 1 FROM notes WHERE target=?2 AND field=n.field) ORDER BY id",
+                params![format!("p:{old}"), format!("p:{id}"), ids.len()>1, db::now()],
+            )?;
+        }
+    }
     Ok(())
 }
 
