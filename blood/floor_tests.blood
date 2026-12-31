@@ -1,0 +1,34 @@
+namespace autoasset
+
+fn quad(mut xyz: Vec<f32>,x: f32,y: f32,z: f32,w: f32,d: f32) {
+    for p in [[x,y,z],[x+w,y,z],[x+w,y,z+d],[x,y,z],[x+w,y,z+d],[x,y,z+d]] { for v in p { xyz.push(v) } }
+}
+fn steps(mut xyz: Vec<f32>,n: u64,size: f32) {
+    for i in 0..n { let h=i.to_f32()/n.to_f32()*size; quad(mut xyz,h,h,0.0,size*0.1,size) }
+}
+fn made(move xyz: Vec<f32>) -> auto.formats.Scene {
+    let n=xyz.len()/9
+    let ids: Vec<u32> = []
+    for i in 0..n { ids.push(i.to_u32()) }
+    auto.formats.Scene { info: auto.formats.SceneInfo { triangles:n,vertices:n*3,meshes:1,materials:0,animations:0,bones:0 },attributes:Vec.filled(27*n,0.5f32),xyz:move xyz,material_ids:move ids,palette:[],textures:[] }
+}
+test "a floor left in the file is taken away, and nothing else" {
+    let xyz: Vec<f32> = []
+    quad(mut xyz,-20.0,0.0,-20.0,40.0,40.0)
+    steps(mut xyz,12,1.0)
+    quad(mut xyz,-20.0,-0.1,-20.0,40.0,40.0)
+    let (s,size)=unfloored(made(move xyz))
+    assert size==[40.0,40.0] && s.material_ids.len()==24 && s.xyz.len()==216 && s.attributes.len()==648
+    assert s.material_ids[0]==2 && s.material_ids[23]==25
+    for v in s.xyz { assert std.f32.abs(v)<=1.2 }
+}
+test "a model that is flat stays whole" {
+    // a tile with a small stone, a road, a floor under a house of a fair size, two triangles
+    let tile: Vec<f32> = []; quad(mut tile,0.0,0.0,0.0,1.0,1.0); quad(mut tile,0.4,0.1,0.4,0.1,0.1)
+    let road: Vec<f32> = []; for i in 0..8u64 { quad(mut road,i.to_f32(),0.0,0.0,1.0,1.0) }
+    let house: Vec<f32> = []; quad(mut house,0.0,0.0,0.0,40.0,40.0); steps(mut house,12,10.0)
+    // with little beside it, ten times is not enough
+    let strip: Vec<f32> = []; quad(mut strip,0.0,0.0,0.0,4.0,2.0); quad(mut strip,0.0,0.0,2.0,0.3,0.3)
+    let two: Vec<f32> = []; quad(mut two,0.0,0.0,0.0,1.0,1.0)
+    for x in [tile,road,house,strip,two] { let n=x.len(); let (s,size)=unfloored(made(x.clone())); assert size==[0.0,0.0] && s.xyz.len()==n }
+}

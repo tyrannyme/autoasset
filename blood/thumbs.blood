@@ -104,7 +104,7 @@ needs { std.sys.Process,std.tasks.Tasks,std.sys.Fs,std.sys.Clock,auto.formats.Re
     }
     let scenes=std.tasks.for_n_bounded(n,lanes) { i =>
         let begin=std.sys.Clock.now()
-        let scene: Option<auto.formats.Scene> = if progress.cancelled() { .None } else { try geometry(jobs[base+i],paths[jobs[base+i].pack]) }
+        let scene: Option<auto.formats.Scene> = if progress.cancelled() { .None } else { try { framed(jobs[base+i],paths[jobs[base+i].pack])?.0 } }
         Prepared { mesh:scene,elapsed:std.sys.Clock.now()-begin }
     }
     if progress.cancelled() { return [] }
