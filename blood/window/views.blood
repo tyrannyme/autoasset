@@ -182,12 +182,12 @@ fn Auto.tools(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
         v.col("tools",ui.Box { h: .Fill, justify: .End, pad: ui.Insets { left: auto.look.gap.AWAY, right: auto.look.gap.AWAY, bottom: UNDER } }) { mut v =>
             v.row("in",ui.Box { h: .Hug, align: .End }) { mut v =>
                 auto.look.tiles(mut v,k,"left",l,true)
-                if t.solid() { v.spacer("space",.Fill,.Fixed(1.0)); auto.space.cube(mut v,k,"cube",CUBE,t.stage) }
+                if t.solid() { v.spacer("space",.Fill,.Fixed(1.0)); auto.space.cube(mut v,k,"cube",CUBE,t.stage) } else if t.sounds() { v.spacer("space",.Fill,.Fixed(1.0)); t.player(k,mut v) }
             }
         }
         return
     }
-    auto.look.tools(mut v,k,"tools",auto.look.Tools { left: l, middle: if t.sounds() { t.row_w } else { 0.0 } }) { mut v => if t.solid() { auto.space.cube(mut v,k,"cube",CUBE,t.stage) } }
+    auto.look.tools(mut v,k,"tools",auto.look.Tools { left: l }) { mut v => if t.solid() { auto.space.cube(mut v,k,"cube",CUBE,t.stage) } else if t.sounds() { t.player(k,mut v) } }
 }
 /// How big a picture is shown on a stage: whole steps up, so dots stay sharp; anything down.
 fn framed(w: f32, h: f32, real_w: u64, real_h: u64) -> (f32,f32) {
@@ -207,28 +207,6 @@ fn Auto.hung_at(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: f32
     let there = v.style(ui.Style { opacity: k.lands(spot_id()) })
     lands(mut v,std.f32.round((w-z)*0.5),top,z) { mut v => auto.look.at(mut v,"p",std.f32.round((z-a)*0.5),std.f32.round((z-b)*0.5)) { mut v => v.image_styled("i",ui.Size { w: a, h: b },picture,there) } }
     v.stack("over",ui.Box { h: .Fill }) { mut v => v.spacer("all",.Fill,.Fill) }; auto.look.touched(mut v,k,PLAIN_STAGE)
-}
-/// The answers stand in the tape's own row where they leave the button free, and over the tape in a narrow window.
-const ROW_WIDE: f32 = 880.0
-/// A sound: what is heard, over its tape.
-fn Auto.heard(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: f32, h: f32) {
-    let loud = if t.time.playing && t.time.waves.len() > 0 { t.time.waves[0].high(t.time.now-0.03,t.time.now+0.03) } else { 0.0 }
-    let work = h-t.time.tall(k)
-    let room = work-(if w >= ROW_WIDE { 0.0 } else if t.above_answers(k) { UNDER+auto.look.size.TILES+auto.look.gap.EDGE } else { UNDER })
-    let size = std.f32.round(std.f32.min(120.0+80.0*loud,room))
-    v.col("one",ui.Box { h: .Fill }) { mut v =>
-        v.stack("work",ui.Box { h: .Fixed(work) }) { mut v =>
-            v.stack("stage",ui.Box { h: .Fill }) { mut v => ground(mut v); v.col("middle",ui.Box { h: .Fixed(room), align: .Center, justify: .Center }) { mut v => auto.look.icon(mut v,"loud",auto.look.icon.SOUND,size,if t.time.playing { auto.look.color.text() } else { auto.look.color.soft() }) } }
-            auto.look.touched(mut v,k,PLAIN_STAGE); t.tools(k,mut v); if w < ROW_WIDE { t.docked(k,mut v,true) { mut v => t.answers(k,mut v) } }
-        }
-        if w < ROW_WIDE { auto.time.tape(mut v,k,"time",TAPE,TIME,t.time) } else { auto.time.answered(mut v,k,"time",TAPE,TIME,t.time,t.goes_where()) { mut v => t.answers(k,mut v) } }
-    }
-}
-/// Where a copy goes, or where it is already.
-fn Auto.goes_where(t: Auto) -> str {
-    if t.own.project == "" { return "" }
-    if t.its_copy() is .Some(i) { if t.back[i] is .Copy { to, .. } { return "In ${short(to)} already" } }
-    "Copies into ${short(t.own.project)}"
 }
 fn short_name(s: str) -> str { if s.char_count() <= 22 { return s.clone() }; let out = ""; let n: u64 = 0; for c in s.chars() { if n >= 20 { break }; out.push_char(c); n += 1 }; "${out.trim()}…" }
 fn ground(mut v: ui.View<auto.look.Do>) { let st = v.style(ui.Style { bg: .Some(auto.look.color.work()) }); v.rect("ground",ui.Box { h: .Fill, style: st }) }

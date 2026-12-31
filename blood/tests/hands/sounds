@@ -1,6 +1,6 @@
-# hear a sound where it hangs, open it, go on to the next, drag its tape; then its facts
+# hear a sound where it hangs, open it, go on to the next, pull its needle and let go, click where to hear it; then its facts
 say wood; hand w700 k108 w200 k108 w200 k57 w300; see c0
 hand k28 w500; see c1; hand k106 w300 k106 w300; see c2
-hand 500,650 w100 down w80 450,650 w60 400,650 w60 up w200; see c3
-hand k57 w200; see c4
+hand 500,340 w100 down w80 450,340 w60 400,340 w60 up w200; see c3
+hand 300,340 w60 down w40 up w80; see c4
 hand k23 w500; see c5

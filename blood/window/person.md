@@ -52,7 +52,7 @@ The main job: find the thing I own, see or hear it, get it into my project.
 | --- | --- | --- |
 | T1. See a model in 3D: turn, zoom, back to the start | - | a click on it. Drag turns it, Shift and the middle button move it, the wheel zooms. Blender’s keys: 1, 3, 7 look from the front, right and top (with Ctrl, on a Mac ⌘, the other side), 2, 4, 6, 8 turn, 5 is flat, Home or . fits it, Z is the wireframe. The cube in the corner does the sides with the mouse |
 | T2. See a picture large | - | a click on it |
-| T3. Hear a sound, see its wave, play and stop with Space | - | a click on it plays it; Space or its button; drag its tape to go anywhere in it, Shift ← → for a little, Repeat in its menu |
+| T3. Hear a sound, see its wave, play and stop with Space | - | a click on it plays it; Space or its button. All of it stands there: a click plays from that spot, and the needle can be pulled, which sounds like what is under it. Shift ← → for a little, Repeat in its menu |
 | T4. See a font's letters | - | a click on it |
 | T5. Hear sounds by resting on them, or by arrow keys | - | arrow keys on the open sound; see "Left out" for hovering |
 | T6. Name, path, formats, triangles, materials, size, length, license | - | Facts, at the bottom left; its pack stands beside its name, a click leads there |

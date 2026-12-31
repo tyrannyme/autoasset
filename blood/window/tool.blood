@@ -12,7 +12,7 @@ const PANEL: u32 = 50; const NEWEST: u32 = 51; const BIGGEST: u32 = 52; const BY
 const ADD_FOLDER: u32 = 60; const SCAN: u32 = 61; const UNDO: u32 = 70; const REDO: u32 = 71
 // What only this window's own parts send.
 const STOP_SCAN: u32 = 63
-const HUNG: u32 = 100; const WORDS: u32 = 101; const STAGE: u32 = 102; const TAPE: u32 = 103; const BIG: u32 = 104; const NAMING: u32 = 105; const NAMED: u32 = 106; const CANCEL: u32 = 107
+const HUNG: u32 = 100; const WORDS: u32 = 101; const STAGE: u32 = 102; const WAVE: u32 = 103; const BIG: u32 = 104; const NAMING: u32 = 105; const NAMED: u32 = 106; const CANCEL: u32 = 107
 const KIND: u32 = 108; const LICENSE: u32 = 109; const TO_LIST: u32 = 110; const TO_FOLDER: u32 = 111; const FOUND_PACK: u32 = 112; const ONE_LIST: u32 = 113; const LOSE: u32 = 114; const READ: u32 = 116; const WHOLE: u32 = 117; const PLAIN_STAGE: u32 = 118; const PATH: u32 = 119; const PATHED: u32 = 120; const TAKE_FIRST: u32 = 121; const SET_FOLDER: u32 = 122; const CHANGE: u32 = 123; const COPY_PACK: u32 = 124; const STOP_COPY: u32 = 125; const TAKE_BACK: u32 = 127; const SURE: u32 = 128; const CUBE: u32 = 131; const FOUND_THING: u32 = 132; const FOUND_LIST: u32 = 133
 // Menus.
 const M_FILE: u32 = 200; const M_SIDES: u32 = 240; const M_TIME: u32 = 241; const M_EDIT: u32 = 201; const M_VIEW: u32 = 202; const M_THING: u32 = 203; const M_ORDER: u32 = 204; const M_LISTS: u32 = 205; const M_ONES: u32 = 206; const M_WALL: u32 = 207; const M_FOLDERS: u32 = 208; const M_FOLDER: u32 = 1000; const SHOW_FOLDER: u32 = 126; const M_MINE: u32 = 209; const M_STAGE: u32 = 210; const M_TO: u32 = 211; const M_CHANGE: u32 = 212; const M_MOVE: u32 = 213
@@ -133,7 +133,7 @@ struct Auto {
     fit_w: f32 = 0.0
     fit_h: f32 = 0.0
     time: auto.time.Time = auto.time.Time {}   // of the sound that is open, or that plays where it hangs
-    row_w: f32 = 0.0                      // how wide the answers over its tape are
+    wave: Wave = Wave {}
     moved: bool = false                   // someone put it somewhere else: the sound goes on from there
     // saved
     kept: Kept = Kept {}
@@ -535,7 +535,7 @@ fn Auto.open_at(mut t: Auto, mut k: auto.look.Look, order: Vec<u64>, at: u64) {
 }
 fn Auto.close(mut t: Auto) { if t.open is .None { return }; t.open = .None; t.look_seq += 1; t.quiet(); t.dress_at = Seen {} }
 /// Nothing plays any more.
-fn Auto.quiet(mut t: Auto) { t.time = auto.time.Time { loops: t.time.loops } }
+fn Auto.quiet(mut t: Auto) { t.time = auto.time.Time { loops: t.time.loops }; t.wave = Wave {} }
 /// A small picture is as wide as the model it shows, and this much round it: see `render`.
 const FILLS: f32 = 0.88
 /// Where the small picture lies right over the model, as that stands now.
@@ -545,9 +545,9 @@ fn Auto.measure(mut t: Auto) {
     let z = std.num.max<f32>(hi[0]-lo[0],hi[1]-lo[1])/FILLS; t.lands = if z > 1.0 && z < 1.0e5 { .Some(ui.Rect.new((lo[0]+hi[0]-z)*0.5,(lo[1]+hi[1]-z)*0.5,z,z)) } else { .None }
 }
 /// A sound came: it plays at once.
-fn Auto.hears(mut t: Auto, seconds: f64, peaks: [u8]) {
-    let w = auto.time.Wave { rate: peaks.len().to_f64()/std.f64.max(0.001,seconds) }; w.more(peaks)
-    t.time = auto.time.Time { long: seconds, frame: 0.01, lead: .Wave, runs: false, foot: 60.0, loops: t.time.loops, playing: true }; t.time.waves = [move w]; t.time.changed(); t.moved = true
+fn Auto.hears(mut t: Auto, seconds: f64, slots: Vec<Slot>) {
+    t.time = auto.time.Time { long: std.f64.max(0.001,seconds), frame: 0.01, lead: .Wave, runs: false, loops: t.time.loops, playing: true }; t.moved = true
+    t.wave = Wave { slots: slots.clone(), seconds, rise: auto.look.goes(0.0) }
 }
 /// Which panel stood there last.
 fn Auto.stood(mut t: Auto) { if t.is_open() { if t.facts { t.beside = true } } else if t.panel { t.beside = false } }
@@ -754,7 +754,7 @@ impl auto.look.Tool for Auto {
                 PLAIN_STAGE => if touch.hand is .Down && touch.right { k.open_at(M_STAGE,touch.left+touch.x,touch.top+touch.y) }
                 STAGE => { let q = k.clone(); if touch.hand is .Down && touch.clicks == 2 { t.stage.fit(q) } else { if touch.hand is .Drag || touch.hand is .Wheel { t.turned = true }; if t.stage.touch(q,touch) is .Menu { left, top, .. } { k.open_at(M_STAGE,left,top) } } }
                 CUBE => if t.stage.touch_cube(touch) is .Some(s) { let q = k.clone(); t.stage.side(q,s); t.turned = true }
-                TAPE => match t.time.touch(mut k,touch) { .Went => t.moved = true, .Menu { left, top, .. } => k.open_at(M_STAGE,left,top), _ => () }
+                WAVE => t.on_wave(mut k,touch)
                 _ => ()
             }
             .Back => t.step_back(mut k)

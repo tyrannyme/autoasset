@@ -106,6 +106,9 @@ struct Live {
     sounding: bool = false
     began: u64 = 0                   // when a sound began and where, for a window that makes none
     began_at: f64 = 0.0
+    rounds: bool = false             // what sounds now is the sound several times over
+    moment: bool = false             // a moment sounds, under a needle that is pulled
+    moment_at: u64 = 0
     dropped: Vec<u8> = []
     copy_from: u64 = 0
     busy: u64 = 0                    // someone does something, until this time
@@ -154,7 +157,7 @@ fn Live.hear(mut l: Live, mut w: auto.look.Opened<Auto>, move g: Got) needs { ui
         }
         .Model { seq, mesh } => { if seq == w.app.tool.look_seq { l.model(mut w,seq,move mesh) }; w.changed() }
         .Image { seq, w: a, h: b, real_w, real_h, px } => { if seq == w.app.tool.look_seq { l.big = w.sh.replace_image(l.big,px,a,b); w.app.tool.show_as(seq,.Image { picture: l.big, w: a, h: b, real_w, real_h }) }; w.changed() }
-        .Sound { seq, pcm, sides, rate, peaks, seconds } => { if seq == w.app.tool.look_seq { w.app.tool.pcm = move pcm; w.app.tool.sides = sides; w.app.tool.rate = rate; w.app.tool.hears(seconds,peaks); w.app.tool.show_as(seq,.Sound) }; w.changed() }
+        .Sound { seq, pcm, sides, rate, slots, seconds } => { if seq == w.app.tool.look_seq { w.app.tool.pcm = move pcm; w.app.tool.sides = sides; w.app.tool.rate = rate; w.app.tool.hears(seconds,slots); w.app.tool.show_as(seq,.Sound) }; w.changed() }
         .Font { seq, bytes } => {
             if seq == w.app.tool.look_seq {
                 // a file name where the system wants one, else the font itself
@@ -195,13 +198,24 @@ fn Live.clear(mut l: Live, mut t: Auto) needs { auto.stage.Card } {
 /// Starts and stops what is heard: it goes on wherever the hand left the tape, and the tape follows the sound. True when
 /// that is to be drawn.
 fn Live.plays(mut l: Live, mut t: Auto, mut look: auto.look.Look) -> bool needs { auto.audio.Device } {
-    let wants = t.time.playing && !t.time.held(); let was = l.sounding; let moved = std.mem.replace(mut t.moved,false)
+    let was = l.sounding; let rate = t.rate.to_f64()
+    if t.pulls() {
+        if l.sounding { l.sounding = false; if !l.mute { auto.audio.Device.stop() } }
+        // so many moments a second and no more: each one opens the sound card
+        if t.moved && look.now >= l.moment_at+70000000 { t.moved = false; l.moment_at = look.now; l.moment = !l.mute && auto.audio.play_once(grain(t.pcm,t.sides.to_u64(),t.rate,t.time.now),t.sides,0,t.rate) }
+        else if l.moment && auto.audio.ended() { auto.audio.Device.stop(); l.moment = false }
+        if t.moved || l.moment { look.again(16) }; return true
+    }
+    if l.moment { l.moment = false; auto.audio.Device.stop() }
+    let wants = t.time.playing; let moved = std.mem.replace(mut t.moved,false)
     if l.sounding && (!wants || moved) { l.sounding = false; if !l.mute { auto.audio.Device.stop() } }
     if l.sounding {
-        let at = if l.mute { l.began_at+(look.now-l.began).to_f64()/1000000000.0 } else if auto.audio.ended() { t.time.long } else { auto.audio.Device.clock().to_f64()/t.rate.to_f64() }
-        if at >= t.time.long { l.sounding = false; if !l.mute { auto.audio.Device.stop() }; t.time.go(0.0); t.time.playing = t.time.loops } else { t.time.go(at) }
+        let over = !l.mute && auto.audio.ended(); let at = l.began_at+(if l.mute { (look.now-l.began).to_f64()/1000000000.0 } else if over { t.time.long } else { auto.audio.Device.clock().to_f64()/rate })
+        if over || (at >= t.time.long && !l.rounds) { l.sounding = false; if !l.mute { auto.audio.Device.stop() }; t.time.go(0.0); t.time.playing = t.time.loops } else { t.time.go(at%t.time.long) }
     } else if wants {
-        l.began = look.now; l.began_at = t.time.now; l.sounding = l.mute || auto.audio.play_once(t.pcm,t.sides,(t.time.now*t.rate.to_f64()).to_u64(),t.rate)
+        l.began = look.now; l.began_at = t.time.now; let from = (t.time.now*rate).to_u64(); l.rounds = t.time.loops && t.time.long < 60.0
+        l.sounding = l.mute || (if l.rounds { auto.audio.play_once(rounds(t.pcm,t.sides.to_u64(),t.rate,from),t.sides,0,t.rate) } else { auto.audio.play_once(t.pcm,t.sides,from,t.rate) })
+        if l.rounds == false && !l.mute { l.began_at = 0.0 }
         if !l.sounding { t.time.playing = false; t.trouble = "Sound can’t be played on this computer now." }
     }
     if l.sounding || t.time.playing { look.again(16) }
@@ -246,7 +260,7 @@ fn Live.round(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channel
     if w.app.tool.page.is < 1.0 || w.app.tool.way is .Some(_) { let at: Option<ui.Rect> = .None; if w.app.tool.way is .Some(q) { at = w.place(q.spot) }; if w.app.tool.turned_to(mut w.app.look,at) { w.changed() } }
     for p in w.app.tool.too_many() { w.sh.release_image(p); w.changed() }
     let on = w.app.tool.pictured(); if w.app.look.on_picture != on { w.app.look.on_picture = on; w.changed() }
-    let t0 = w.app.look.now; if l.plays(mut w.app.tool,mut w.app.look) { w.changed() }; if w.app.tool.sounds() { let wide = w.app.look.w-w.app.look.panel_shows(w.app.tool.facts); w.app.tool.time.foot = if wide < ROW_WIDE { 48.0 } else { 60.0 }; let row = if w.place(auto.look.work().child("one").child("work").child("dock").child("answers")) is .Some(r) { r.w } else { 0.0 }; if row != w.app.tool.row_w { w.app.tool.row_w = row; w.changed() }; if w.app.tool.time.tick(mut w.app.look,wide) { w.changed() } }; w.app.tool.stood(); l.scan(mut w,signal); if l.copies(mut w.app.tool,mut w.app.look,t0,copy) { w.changed() }
+    let t0 = w.app.look.now; if l.plays(mut w.app.tool,mut w.app.look) { w.changed() }; if w.app.tool.sounds() { let wide = w.app.look.w-w.app.look.panel_shows(w.app.tool.facts); if w.app.tool.waves(mut w.app.look,wide) { w.changed() } }; w.app.tool.stood(); l.scan(mut w,signal); if l.copies(mut w.app.tool,mut w.app.look,t0,copy) { w.changed() }
     if w.app.tool.solid() { w.app.tool.stage.pads.bottom = if w.app.tool.above_answers(k) { UNDER+auto.look.size.TILES } else { UNDER-26.0 } }
     if w.app.tool.solid() { let r = w.place(stage_id()); if w.app.tool.stage.draw(mut w.sh,k,r) { w.changed() }; let a = w.app.tool.stage.w; let b = w.app.tool.stage.h; if a != w.app.tool.fit_w || b != w.app.tool.fit_h { if w.app.tool.fit_w > 0.0 && !w.app.tool.turned { w.app.tool.stage.fit(k); w.app.tool.lands = .None; w.changed() }; w.app.tool.fit_w = a; w.app.tool.fit_h = b }; if w.app.tool.lands is .None && !w.app.tool.stage.is_moving() { w.app.tool.measure(); if w.app.tool.lands is .Some(_) { w.changed() } } }
     else if w.app.tool.stage.meshes.len() > 0 && !w.app.tool.is_open() { l.clear(mut w.app.tool) }
