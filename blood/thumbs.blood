@@ -74,6 +74,12 @@ needs { std.sys.Clock,std.sys.Process,std.sys.Fs,auto.formats.Reader } {
     } catch { _ => Thumbnail {} }
 }
 
+/// A model as its small picture shows it, larger.
+fn model_picture(job: Job,paths: PackPaths,side: u64) -> image.Image needs { std.sys.Process,std.sys.Fs,auto.formats.Reader } fails { Failed,auto.formats.Error } {
+    let scene=framed(job,paths)?.0
+    render(scene,surfaces(scene,job,paths,Images {},mesh(job.ext) is .Gltf),Images {},side)?
+}
+
 struct ThumbReport {
     made: u64=0, failed: u64=0, by_kind: Map<str,(u64,f64)> = Map.new(), bytes_written: u64=0, seconds: f64=0.0
 }

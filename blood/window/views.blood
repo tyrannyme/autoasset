@@ -119,7 +119,7 @@ fn Auto.show_panel(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: 
             }
         }
     }
-    auto.look.foot(mut v,k,"size",BIG,"Size",(t.wall.size-84.0)/196.0,w)
+    auto.look.foot(mut v,k,"size",BIG,"Size",t.wall.share(),w)
 }
 fn Auto.list_rows(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: f32) {
     let l = t.kept.shortlists; let sum: u64 = 0; for x in l { sum += x.items.len() }
@@ -170,12 +170,12 @@ fn Auto.one(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
         .Image { picture, w: _, h: _, real_w, real_h } => t.hung_at(k,mut v,w,h,framed(w,h,real_w,real_h),picture)
         .Sound => { t.heard(k,mut v,w,h); return }
         .Font => t.letters(k,mut v,w,h)
-        .Shut { why } => { v.stack("stage",ui.Box { h: .Fill }) { mut v => ground(mut v); v.col("why",ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top: std.f32.round(h*0.4) } }) { mut v => auto.look.words(mut v,"t","$why${if why.ends_with(".") || why.ends_with("?") { "" } else { "." }}",auto.look.type.HINT,auto.look.color.text()) } }; auto.look.touched(mut v,k,PLAIN_STAGE) }
+        .Shut { why } => { v.stack("stage",ui.Box { h: .Fill }) { mut v => ground(mut v); v.col("why",ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top: std.f32.round(h*0.4) } }) { mut v => auto.look.words(mut v,"t","$why${if why.ends_with(".") || why.ends_with("?") { "" } else { "." }}",auto.look.type.HINT,auto.look.color.text()) } }; auto.look.touched(mut v,k,PLAIN_STAGE,false) }
         .Waits => {
             // until it is read, its picture from the wall stands there, as big as the thing will be
             let small = if pictured(o.thing.kind) { t.pictures.get_cloned(o.small) ?? ui.ImageId.none() } else { ui.ImageId.none() }
             if !small.is_none() { t.hung_at(k,mut v,w,h,if o.thing.kind == .Picture && o.thing.w > 0 { framed(w,h,o.thing.w,o.thing.h) } else { (0.0,0.0) },small) }
-            else { v.stack("stage",ui.Box { h: .Fill }) { mut v => ground(mut v); if k.now > o.since+400000000 { v.col("why",ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top: std.f32.round(h*0.4) } }) { mut v => auto.look.words(mut v,"t","Opening…",auto.look.type.HINT,auto.look.color.soft()) } } }; auto.look.touched(mut v,k,PLAIN_STAGE) }
+            else { v.stack("stage",ui.Box { h: .Fill }) { mut v => ground(mut v); if k.now > o.since+400000000 { v.col("why",ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top: std.f32.round(h*0.4) } }) { mut v => auto.look.words(mut v,"t","Opening…",auto.look.type.HINT,auto.look.color.soft()) } } }; auto.look.touched(mut v,k,PLAIN_STAGE,false) }
         }
     }
     t.tools(k,mut v)
@@ -217,7 +217,7 @@ fn Auto.hung_at(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: f32
     v.stack("stage",ui.Box { h: .Fill }) { mut v => ground(mut v) }
     let there = v.style(ui.Style { opacity: k.lands(spot_id()) })
     lands(mut v,std.f32.round((w-z)*0.5),top,z) { mut v => auto.look.at(mut v,"p",std.f32.round((z-a)*0.5),std.f32.round((z-b)*0.5)) { mut v => v.image_styled("i",ui.Size { w: a, h: b },picture,there) } }
-    v.stack("over",ui.Box { h: .Fill }) { mut v => v.spacer("all",.Fill,.Fill) }; auto.look.touched(mut v,k,PLAIN_STAGE)
+    v.stack("over",ui.Box { h: .Fill }) { mut v => v.spacer("all",.Fill,.Fill) }; auto.look.touched(mut v,k,PLAIN_STAGE,false)
 }
 fn short_name(s: str) -> str { clipped(s,22) }
 fn ground(mut v: ui.View<auto.look.Do>) { let st = v.style(ui.Style { bg: .Some(auto.look.color.work()) }); v.rect("ground",ui.Box { h: .Fill, style: st }) }
@@ -232,7 +232,7 @@ fn Auto.letters(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: f32
             }
         }
     }
-    auto.look.touched(mut v,k,PLAIN_STAGE)
+    auto.look.touched(mut v,k,PLAIN_STAGE,false)
 }
 fn Auto.fact_panel(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: f32) {
     let .Some(o) = t.open else { return }; let x = o.thing; let files = rows_of(o.detail,"files_detail")

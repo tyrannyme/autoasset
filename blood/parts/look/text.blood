@@ -174,7 +174,7 @@ pub fn area(mut v: ui.View<Do>, k: Look, key: str, id: u32, t: Text, hint: str, 
     let (here,last,skip) = t.seen(at,show)
     let ft = font(f); let more: u64 = if fixed { 1 } else { 0 }
     v.stack(key,ui.Box.fixed(w,show.to_f32()*f.line)) { mut v =>
-        if t.text.len() == 0 { paint_words(mut v,hint,f,auto.look.color.dim(),0.0,0.0,w) }
+        if t.text.len() == 0 { paint_words(mut v,hint,f,auto.look.color.soft(),0.0,0.0,w) }
         for i in skip..n {
             if i-skip >= show+more { break }
             let (a,b) = at[i]; let y = (i-skip).to_f32()*f.line

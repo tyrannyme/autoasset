@@ -41,7 +41,7 @@ fn go(args: Vec<str>, mut renewal: Renewal, spot: str, note: str) -> u8 needs { 
     let opens = Vec.filled(65536,0u8)
     // Two windows on one library would each write its lists, so the one that is open comes to the front instead.
     if script.len() == 0 && note == "" && auto.desktop.launch(profile(home),"") is .Delivered { std.sys.Stdio.eprintln("Autoasset is open already."); return 0 }
-    let t = Auto { home: home.clone(), own: Own.read("$home/window.json"), now: std.sys.Clock.wall().ns/1000000000 }; t.wall.size = std.num.clamp(t.own.size.to_f32(),84.0,280.0); t.panel = t.own.panel
+    let t = Auto { home: home.clone(), own: Own.read("$home/window.json"), now: std.sys.Clock.wall().ns/1000000000 }; t.wall.size = std.num.clamp(t.own.size.to_f32(),auto.wall.LEAST,auto.wall.MOST); t.wall.usual = Own {}.size.to_f32(); t.panel = t.own.panel
     if Kept.read("$home/app.json") is .Some(x) { t.kept = x } else { t.keeps = false; t.trouble = "Your lists can’t be read: $home/app.json is damaged. It is left as it is." }
     t.stage.pads = auto.stage.Pads { top: TOP+16.0, bottom: UNDER-26.0 }; t.asks.push(.Packs)
     t.go_to(spot); if note != "" { t.trouble = note.clone() }
@@ -151,8 +151,8 @@ fn Live.hear(mut l: Live, mut w: auto.look.Opened<Auto>, move g: Got) needs { ui
         _ => less(mut l.worked)
     }
     match move g {
-        .Picture { key, px } => {
-            let id = w.sh.upload_image(px,SMALL,SMALL); let _ = w.app.tool.wanted.remove(key); if w.app.tool.pictures.remove(key) is .Some(old) { w.sh.release_image(old) }; w.app.tool.fresh.insert(key.clone()); w.app.tool.pictures.insert(key,id)
+        .Picture { key, px, side, wide } => {
+            w.app.tool.wides.insert(key.clone(),wide); let id = w.sh.upload_image(px,side,side); let _ = w.app.tool.wanted.remove(key); if w.app.tool.pictures.remove(key) is .Some(old) { w.sh.release_image(old) }; w.app.tool.fresh.insert(key.clone()); w.app.tool.pictures.insert(key,id)
             w.app.tool.turn += 1; l.wall_painted = true
         }
         .Model { seq, mesh } => { if seq == w.app.tool.look_seq { l.model(mut w,seq,move mesh) }; w.changed() }
@@ -252,12 +252,14 @@ fn Live.save(mut l: Live, mut t: Auto, now: u64) {
 fn Live.round(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channel<Ask>, jobs: std.sync.Channel<Job>, chores: std.sync.Channel<Chore>, got: std.sync.Channel<Got>, signal: autoasset.Progress, copy: autoasset.Progress) needs { auto.stage.Card, auto.audio.Device, auto.desktop.Desktop, ui.WindowHost, auto.look.Fonts } {
     let n: u64 = 0; while n < 48 { let .Ok(g) = got.try_recv() else { break }; l.hear(mut w,move g); n += 1 }
     if n == 48 { w.changed() }
-    if w.app.tool.wall.stands(w.place(wall_id())) { w.changed() }
+    let at = w.place(wall_id()); if w.app.tool.wall.tick(mut w.app.look,wall_id(),at) { w.changed() }
+    let size = w.app.tool.wall.size.to_f64(); if size != w.app.tool.own.size { w.app.tool.own.size = size; w.app.tool.dirty = true }
     if w.app.tool.returns(mut w.app.look) { w.changed() }
     let k = w.app.look.clone(); if w.app.tool.dress(k) || l.wall_painted { l.wall_painted = false; w.changed() }
     if w.app.tool.unlend(k) { w.changed() }
     if w.app.tool.looks(k) { w.changed() }
     if w.app.tool.page.is < 1.0 || w.app.tool.way is .Some(_) { let at: Option<ui.Rect> = .None; if w.app.tool.way is .Some(q) { at = w.place(q.spot) }; if w.app.tool.turned_to(mut w.app.look,at) { w.changed() } }
+    w.app.tool.sharpens(mut w.app.look)
     for p in w.app.tool.too_many() { w.sh.release_image(p); w.changed() }
     let on = w.app.tool.pictured(); if w.app.look.on_picture != on { w.app.look.on_picture = on; w.changed() }
     let t0 = w.app.look.now; if l.plays(mut w.app.tool,mut w.app.look) { w.changed() }; if w.app.tool.sounds() { let wide = w.app.look.w-w.app.look.panel_shows(w.app.tool.facts); if w.app.tool.waves(mut w.app.look,wide) { w.changed() } }; w.app.tool.stood(); l.scan(mut w,signal); if l.copies(mut w.app.tool,mut w.app.look,t0,copy) { w.changed() }

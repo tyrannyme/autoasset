@@ -173,7 +173,34 @@ test "two things that went wrong are both heard, one after the other" {
     k.settled("boat"); let .Some(b) = k.news() else { assert false; return }; assert b.text == "The disk is still full."
     k.settled(); assert k.news() is .None
 }
-
+test "a picture turns into another one on its way, whole at any moment, and back into the first when it turns round" {
+    let k = Look { w: 960.0, h: 600.0, now: 1000000000 }; let a = ui.key("a"); let b = ui.key("b"); let cover = ui.ImageId { raw: 1 }; let frame = ui.ImageId { raw: 2 }; let place = ui.Rect.new(0.0,0.0,100.0,100.0)
+    assert k.fly(cover,a,b); k.moves.flights[0].from = .Some(place); k.moves.flights[0].to = .Some(place); k.fly_into(frame,16.0,9.0)
+    for _ in 0..8u64 { k.now += 16666667; let _ = k.moves.flights[0].moves(k.now,false) }
+    let .Some(q) = k.moves.flights[0].into else { assert false; return }; let far = q.g.is; assert far > 0.1 && far < 0.95 && q.shape > 1.7
+    assert k.fly(frame,b,a); k.fly_into(cover,1.0,1.0); let .Some(r) = k.moves.flights[0].into else { assert false; return }
+    assert k.moves.flights[0].picture == frame && r.picture == cover && r.shape == 1.0 && std.f32.abs(r.g.is-(1.0-far)) < 0.001
+    for i in 0..11u64 { let (x,y) = turn_of(i.to_f32()*0.1); assert x >= 0.999 || y >= 0.999 }          // one of them is always whole
+}
+test "a picture that is still being made is waited for where the first one landed" {
+    let k = Look { w: 960.0, h: 600.0, now: 1000000000 }; let a = ui.key("a"); let b = ui.key("b"); let place = ui.Rect.new(0.0,0.0,100.0,100.0)
+    assert k.fly(ui.ImageId { raw: 1 },a,b); k.moves.flights[0].from = .Some(place); k.moves.flights[0].to = .Some(place); k.fly_into(ui.ImageId.none(),0.0,0.0)
+    for i in 0..200u64 { k.now += 16666667; let (stay,moves) = k.moves.flights[0].moves(k.now,false); assert stay && (i < 100 || !moves) }
+    k.fly_into(ui.ImageId { raw: 2 },2.0,1.0); let n: u64 = 0; loop { k.now += 16666667; let (stay,_) = k.moves.flights[0].moves(k.now,false); if !stay { break }; n += 1; assert n < 60 }
+    assert n >= 15 && k.moves.flights[0].l.is == 1.0
+}
+test "a picture keeps its own shape inside its place" {
+    let r = shaped(ui.Rect.new(10.0,20.0,100.0,100.0),2.0); assert r.x == 10.0 && r.y == 45.0 && r.w == 100.0 && r.h == 50.0
+    let q = shaped(ui.Rect.new(0.0,0.0,100.0,50.0),0.5); assert q.w == 25.0 && q.h == 50.0 && q.x == 37.5
+}
+fn stands_out(c: ui.Color, g: ui.Color) -> f32 { let a = bright(c)+0.05; let b = bright(g)+0.05; std.num.max<f32>(a,b)/std.num.min<f32>(a,b) }
+test "words that are painted can be read on every ground they stand on" {
+    for g in [auto.look.color.work(),auto.look.color.ground(),auto.look.color.plate(),auto.look.color.head(),auto.look.color.field(),auto.look.color.tile()] {
+        assert stands_out(auto.look.color.text(),g) >= 11.0 && stands_out(auto.look.color.soft(),g) >= 5.0          // empty fields are soft, on a field and on a box
+    }
+    assert stands_out(auto.look.color.tip_soft(),auto.look.color.tip()) >= 5.0 && stands_out(auto.look.color.on_answer(),auto.look.color.down(auto.look.color.answer())) >= 7.0
+    for g in [auto.look.color.button(),auto.look.color.button_over(),auto.look.color.down(auto.look.color.button()),auto.look.color.picked()] { assert stands_out(auto.look.color.text(),g) >= 5.0 }
+}
 test "travel shortcuts use exactly the modifiers of their system" {
     let e = ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 4, a: 63234, b: 0, t_ns: 0 }
     assert travel_key(e,false) == -1 && travel_key(e,true) == 0

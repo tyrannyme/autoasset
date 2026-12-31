@@ -75,11 +75,13 @@ pub enum Do {
     pub alt: bool = false
     pub clicks: u32 = 0
     pub keyed: Keyed = .No
+    of: ui.Id = ui.NO_KEY       // the thing it came to, which goes down under it
 }
 @derive(Copy, Eq) pub enum Side { Below, Above, Right, Left }
 pub enum Act {
     Over { id: ui.Id, tip: str, side: Side, at: ui.Rect }
     Out { id: ui.Id }
+    Off { id: ui.Id, tip: str, side: Side }
     Open { menu: u32, from: ui.Id, side: Side }
     Window { what: u32 }
     Find { text: str }

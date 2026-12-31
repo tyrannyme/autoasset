@@ -26,7 +26,7 @@ pub fn main() -> u8 {
         let tiles: Vec<auto.wall.Tile> = []; for n in 0..20u64 { tiles.push(auto.wall.Tile { n, name: "Picture ${n+1}", sign: auto.look.icon.PICTURE, words: "Empty" }) }
         let t = Hang { wall: auto.wall.Wall { groups: [auto.wall.Group { name: "Waiting", tiles: move tiles }] } }
         let .Some(w) = auto.look.open("Wall",960.0,600.0,move t,[]) else { return 1 }
-        while w.next() { if w.app.tool.wall.stands(w.place(here())) { w.changed() }; w.show() }
+        while w.next() { let at = w.place(here()); if w.app.tool.wall.tick(mut w.app.look,here(),at) { w.changed() }; w.show() }
         0
     }
 }
@@ -40,11 +40,13 @@ In your package: `Dep { name: "auto.wall", allow_ffi: true }`, and the three of 
 
 ## Good to know
 
-- `n` in a `Tile` is your own number for the thing. The wall hands it back in everything it says.
+- `n` in a `Tile` is your own number for the thing, and stays its own. The wall hands it back in everything it says, and by it keeps what one looks at in place.
 - **Your pictures:** `w.sh.replace_image(ui.ImageId.none(),pixels,w,h)` takes RGBA and gives what `picture` wants. While a picture is on its way or can't be made, say
   so with `sign` and `words`.
+- **Sizes:** Ctrl with the wheel and a pinch work by themselves. `commands` and `run` add the keys for it. `wants` says which pictures should be drawn larger, once the size stands:
+  give `wide` with each picture. Keep `size` in your settings.
 - `touch` says what the person did: `.Open`, `.Chosen`, `.Menu`, `.Carry` and `.Drop`. For carrying, call `k.carry` with the places that take pictures, and
-  `k.drop()` says which one it was.
+  `k.drop()` says which one it was. If something that was carried went away meanwhile, it is none.
 - After you changed `groups`, call `tidy`, so that nothing stays picked that is gone.
 - `strip` is the row above with the search field and the button for the folders.
 - Only what is in sight is drawn, so a wall of thousands scrolls like a small one. Making the pictures is up to you: do it a few at a time.

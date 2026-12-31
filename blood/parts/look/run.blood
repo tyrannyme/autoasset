@@ -179,7 +179,7 @@ fn based<T: Tool>(mut a: Both<T>, move act: Act) {
         .Take { n } => { a.look.at = n; take(mut a) }
         .Word => { let id = a.look.heard(); if id != 0 { run(mut a,id) } }
         .Writing { id, on } => { if on { a.look.writing = id; a.look.wrote = id; a.look.blink = a.look.now } else if a.look.writing == id { a.look.writing = ui.NO_KEY } }
-        .Nothing => ()
+        .Nothing | .Off { .. } => ()
         .Cursor { id, to } => { a.look.cursor_of = id; a.look.cursor = to }
         .Grip { hand, x, fold } => {
             let edge = a.look.w-a.look.panel_wide(); let hand = held_now(a.look,Touch { hand }).hand
@@ -250,7 +250,8 @@ fn row_of(items: Vec<Item>, n: u64) -> Option<Item> { let r: u64 = 0; for i in i
 fn rows_of(items: Vec<Item>) -> u64 { let r: u64 = 0; for i in items { if !i.line { r += 1 } }; r }
 
 // The list in a box that the wheel turns: the innermost one under the mouse that still has somewhere to go that way. Beside
-// its list, as on the search field, it is the box's own.
+// its list, as on the search field, it is the box's own. A box that stands in a list itself, as a note in a panel does, leaves
+// what it doesn't need to that list.
 fn Opened.list_in<T: Tool>(o: Opened<T>, box: ui.Id, y: f32) -> Option<ui.Id> {
     let n = o.scene.slab.v.decl.kind.len(); let found: Option<ui.Id> = .None; let other: Option<ui.Id> = .None; let on = false
     for i in 0..n {
@@ -261,7 +262,14 @@ fn Opened.list_in<T: Tool>(o: Opened<T>, box: ui.Id, y: f32) -> Option<ui.Id> {
         let off = o.scene.scroll_of(id); let goes = if y > 0.0 { off < way.most } else { off > 0.0 }
         if r.contains(o.x,o.y) { on = true; if goes { found = .Some(id) } } else if goes { other = .Some(id) }
     }
-    if on { found } else { other }
+    let own = if on { found } else { other }; if own is .Some(_) { return own }
+    let .Some(at) = o.scene.slab.v.decl.id.find_index { id => id == box } else { return .None }; let j = at
+    while j > 0 {
+        j = o.scene.slab.v.decl.parent[j].to_u64(); if !(o.scene.slab.v.decl.kind[j] is .Scroll) { continue }
+        let id = o.scene.slab.v.decl.id[j]; let .Some(way) = o.scene.scroll_range_of(id) else { continue }; let off = o.scene.scroll_of(id)
+        if if y > 0.0 { off < way.most } else { off > 0.0 } { return .Some(id) }
+    }
+    .None
 }
 // As the wheel turns every other list: a notch softly, the fingers at once.
 fn Opened.roll<T: Tool>(mut o: Opened<T>, id: ui.Id, y: f32, fine: bool) {
@@ -328,6 +336,7 @@ fn Opened.before<T: Tool>(mut o: Opened<T>, ev: ui.engine.HostEvent) -> bool nee
     if kind == ui.engine.EV_MOVE && (ev.a.to_f32()/16.0 != o.x || ev.b.to_f32()/16.0 != o.y) { o.app.look.keys = false }
     if kind == ui.engine.EV_MOVE || kind == ui.engine.EV_DOWN || kind == ui.engine.EV_UP {
         o.x = ev.a.to_f32()/16.0; o.y = ev.b.to_f32()/16.0; o.app.look.x = o.x; o.app.look.y = o.y
+        if kind == ui.engine.EV_MOVE && o.app.look.reader { o.off_tip() }
         if o.app.look.load is .Some(l) {
             let onto = ui.NO_KEY; for p in l.places { if o.scene.rect_of(p) is .Some(r) { if r.contains(o.x,o.y) { onto = p } } }
             o.app.look.onto = onto; o.fresh = true
@@ -361,13 +370,14 @@ fn Opened.before<T: Tool>(mut o: Opened<T>, ev: ui.engine.HostEvent) -> bool nee
         if left { o.app.look.held = true } else { o.app.look.held_other = true }
         untip(mut o.app.look)
         if o.app.look.menus.len() > 0 {
-            if o.under(o.x,o.y) is .Some((l,_)) {
+            if o.under(o.x,o.y) is .Some((l,at)) {
+                if left && at is .Some(n) { o.app.look.sink(row_id(o.app.look.menus[l].menu,n)); o.fresh = true }
                 if o.scene.rect_of(menu_list(l)) is .Some(r) && o.x >= r.x+r.w-auto.look.size.WAY { o.menu_drag = left; return false }
                 return true
             }
             let from = o.app.look.from; o.app.look.menus.clear(); o.fresh = true
             // a second press on what opened it only closes it
-            if o.scene.rect_of(from) is .Some(r) { if r.contains(o.x,o.y) { return true } }
+            if o.scene.rect_of(from) is .Some(r) { if r.contains(o.x,o.y) { if left { o.app.look.sink(from) }; return true } }
         }
         if o.app.look.finding { if o.scene.rect_of(ui.key("window").child("find at").child("find")) is .Some(r) { if !r.contains(o.x,o.y) { o.app.look.finding = false; o.app.look.asked = .Some(ui.NO_KEY) } } }
         return false
@@ -542,14 +552,14 @@ fn Opened.key<T: Tool>(mut o: Opened<T>, key: ui.KeyIn, mods: ui.Mods) -> bool n
     // on a slider the arrows are its own
     if !o.app.look.focus.is_none() && (key is .Left || key is .Right || key is .Up || key is .Down || key is .Home || key is .End) { if o.scene.rect_of(o.app.look.focus.child("slides")) is .Some(_) { return false } }
     // Enter and Space belong to what the keyboard is on
-    if o.app.look.ring && !chord && !o.app.look.focus.is_none() && (key is .Enter || key is .Space) { return false }
+    if o.app.look.ring && !chord && !o.app.look.focus.is_none() && (key is .Enter || key is .Space) { o.app.look.sink(o.app.look.focus); o.fresh = true; return false }
     let why: u32 = 0
     for c in o.app.look.commands {
         if !is_key(c.key,key,mods) && !is_key(c.also,key,mods) { continue }
         if (field || writing) && (c.group == "Edit" || c.action != 0) { return false }      // undo and the like belong to the words
         if c.off || c.away.len() > 0 { if c.first.len() > 0 { why = c.id }; continue }
         let id = c.id; if c.hold { if id == last { return true }; o.app.look.holding = id }
-        o.app.look.by_key = true; run(mut o.app,id); o.app.look.by_key = false
+        o.app.look.by_key = true; run(mut o.app,id); o.app.look.by_key = false; o.app.look.sink(ui.NO_KEY,id)
         o.app.look.commands = commands(o.app.tool); o.fresh = true
         return true
     }
@@ -620,6 +630,7 @@ fn Opened.sized<T: Tool>(mut o: Opened<T>, w: f32, h: f32) needs { ui.WindowHost
 }
 // What was asked for while handling something, now that the parts can be looked up.
 fn Opened.settle<T: Tool>(mut o: Opened<T>) needs { ui.WindowHost, auto.desktop.Desktop } {
+    o.sinks()
     while o.app.look.want.len() > 0 {
         let all = std.mem.replace(mut o.app.look.want,[])
         for q in all {
@@ -692,7 +703,7 @@ fn Opened.clock<T: Tool>(mut o: Opened<T>) -> u64 {
             if o.under(o.x,o.y) is .Some((l,.Some(n))) && l == a.level && o.app.look.menus[l].at != .Some(n) { o.sub(l,n,false); o.fresh = true }
         }
     }
-    if !o.app.look.over.is_none() && !o.app.look.shown {
+    if !o.app.look.over.is_none() && !o.app.look.shown && o.app.look.tip.len() > 0 {
         let wait = (if o.app.look.warm > 0 && o.app.look.since-o.app.look.warm < auto.look.time.TIP_WARM*1000000 { auto.look.time.TIP_NEXT } else { auto.look.time.TIP })*1000000
         if o.app.look.now >= o.app.look.since+wait { o.app.look.shown = true; o.fresh = true } else { next = std.num.min<u64>(next,(o.app.look.since+wait-o.app.look.now)/1000000+1) }
     }
@@ -784,6 +795,16 @@ pub fn Opened.icons<T: Tool>(mut o: Opened<T>, font: [u8], face: u64 = 20) -> bo
 }
 /// Where the thing `id` stands in the window: `auto.look.id("stage")`.
 pub fn Opened.place<T: Tool>(o: Opened<T>, id: ui.Id) -> Option<ui.Rect> { o.scene.rect_of(id) }
+// The mouse goes through what is described as disabled. This finds the one under it, for the tip that says why.
+fn Opened.off_tip<T: Tool>(mut o: Opened<T>) {
+    if o.app.look.asking != 0 { return }
+    let .Some(b) = o.scene.routing.displayed.block else { return }; let was = false; let now: Option<(ui.Id,str,Side,ui.Rect)> = .None
+    for m in o.scene.bindings[b].msgs { if m is .Base { act: .Off { id, tip, side } } {
+        if id == o.app.look.over { was = true }
+        if o.scene.rect_of(id) is .Some(r) { if r.contains(o.x,o.y) { now = .Some((id,tip.clone(),side,r)) } }
+    } }
+    if now is .Some((id,tip,side,r)) { if id != o.app.look.over { o.app.look.tip(id,tip,side,r); o.fresh = true } } else if was { untip(mut o.app.look); o.fresh = true }
+}
 /// Something in the tool changed by itself: draw it.
 pub fn Opened.changed<T: Tool>(mut o: Opened<T>) { o.app.look.commands = commands(o.app.tool); o.fresh = true }
 // How far every list is scrolled, for the thin bar beside it.
@@ -830,7 +851,7 @@ fn Opened.act<T: Tool>(mut o: Opened<T>, s: str) needs { ui.WindowHost, auto.des
     let hx = (o.x*16.0).to_i32(); let hy = (o.y*16.0).to_i32()
     for e in o.queue { if e.kind == ui.engine.EV_MOVE || e.kind == ui.engine.EV_DOWN { hx = e.a; hy = e.b } }
     match word {
-        "probe" => { o.probe(); o.step += 1 }
+        "probe" => { o.probe(rest); o.step += 1 }
         "blur" => { o.host(ui.engine.EV_BLUR,0,0,0); o.step += 1 }
         "move" => { o.host(ui.engine.EV_MOVE,0,x,y); o.step += 1 }
         "back" | "forward" => { o.host(TRAVEL,0,if word == "back" { -1 } else { 1 },0); o.step += 1 }

@@ -80,6 +80,7 @@ static inline void letters_shape(Letters *l, FT_Library library, unsigned size,
 
     if (!l->run) l->run = hb_buffer_create();
     if (!hb_buffer_allocation_successful(l->run)) return;
+    bool rtl = hb_buffer_get_direction(buf) == HB_DIRECTION_RTL;
     hb_buffer_clear_contents(buf);
     hb_buffer_set_content_type(buf, HB_BUFFER_CONTENT_TYPE_GLYPHS);
     unsigned start = 0, slot = 0;
@@ -96,8 +97,10 @@ static inline void letters_shape(Letters *l, FT_Library library, unsigned size,
             ui_hb_shape_utf8(e ? e->hb : font, e ? e->ft : face, l->run, s + start, at - start);
             info = hb_buffer_get_glyph_infos(l->run, &count);
             hb_glyph_position_t *pos = hb_buffer_get_glyph_positions(l->run, NULL);
+            bool spaces = true;
             for (i = 0; i < count; ++i) {
                 info[i].cluster += start;
+                if (s[info[i].cluster] != ' ') spaces = false;
                 unsigned which = slot;
                 // No family covered this scalar. Prefer an explicit replacement mark.
                 if (!info[i].codepoint && s[info[i].cluster] >= 32) {
@@ -112,6 +115,9 @@ static inline void letters_shape(Letters *l, FT_Library library, unsigned size,
                 // in the high byte until the draw path splits them again.
                 info[i].codepoint |= which << 24;
             }
+            // The primary face can split Arabic words at spaces. Undo the final
+            // reversal inside each shaped run, except spaces which inherit the line direction.
+            if (rtl && count > 1 && !spaces) hb_buffer_reverse(l->run);
             hb_buffer_append(buf, l->run, 0, count);
             start = at;
         }
@@ -119,4 +125,5 @@ static inline void letters_shape(Letters *l, FT_Library library, unsigned size,
         slot = next;
         do { ++at; } while (at < len && (s[at] & 0xc0) == 0x80);
     }
+    if (rtl) hb_buffer_reverse(buf);
 }

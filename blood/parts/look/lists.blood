@@ -25,7 +25,7 @@ pub struct Thing {
 pub fn thing(mut v: ui.View<Do>, k: Look, key: str, ids: Things, n: u64, t: Thing, w: f32) {
     let me = v.scope_id().child(key); let face = style_of(lane(t.on),false); let on = v.hover_within(me); let q = light(mut v,k,"$key light",on)
     if q > 0.0 && !on && !t.on { let c = auto.look.color.over(auto.look.color.ground()); face.bg = .Some(c.with_alpha(c.a*q)) }
-    let st = v.style(face); let group = t.open is .Some(_)
+    let st = v.style(k.sinks_in(face,me.child("name"),lane(t.on),0,w)); let group = t.open is .Some(_)
     v.row(key,ui.Box { h: .Fixed(auto.look.size.ROW), style: st }) { mut v =>
         let over = is_over(mut v,k)
         if t.open is .Some(open) {
@@ -37,9 +37,9 @@ pub fn thing(mut v: ui.View<Do>, k: Look, key: str, ids: Things, n: u64, t: Thin
             let face = if group { auto.look.type.STRONG } else { auto.look.type.BODY }; let small = auto.look.type.KEY
             let s = cut(mut v,t.name,face,room-pad); words(mut v,"t",s,face,if t.hidden { if t.on { auto.look.color.soft() } else { auto.look.color.dim() } } else { auto.look.color.text() })
             // a name that was cut leaves no room for its number
-            if t.detail.len() > 0 && v.measure_text(t.name,font(face))+6.0+v.measure_text(t.detail,font(small)) <= room-pad { words(mut v,"d",t.detail,small,if t.on { auto.look.color.soft() } else { auto.look.color.dim() }) }
+            if t.detail.len() > 0 && v.measure_text(t.name,font(face))+6.0+v.measure_text(t.detail,font(small)) <= room-pad { words(mut v,"d",t.detail,small,auto.look.color.soft()) }
         }
-        hears(mut v,k,ids.pick,n,false)
+        hears(mut v,k,ids.pick,n,false,me.child("name"))
         for (name,id,set,yes,no,tip) in [("lock",ids.lock,t.locked,auto.look.icon.LOCK,auto.look.icon.UNLOCK,if t.locked { "Unlock" } else { "Lock" }),("hide",ids.hide,t.hidden,auto.look.icon.EYEOFF,auto.look.icon.EYE,if t.hidden { "Show" } else { "Hide" })] {
             let mine = k.ring && k.focus == me.child(name); let what = Does { what: .Nth { id, n }, tip: tip.clone() }
             press(mut v,k,name,ui.Box { w: .Fixed(24.0), h: .Fixed(auto.look.size.ROW), justify: .Center },Face {},what) { mut v =>
@@ -53,7 +53,7 @@ fn hears(mut v: ui.View<Do>, k: Look, id: u32, n: u64, carries: bool, me: ui.Id 
     let tip = tip.clone()        // one handler for both: a thing has only one
     v.on_input_masked(ui.InputMask.pointer().with(.Key),|move e| {
         if e.kind is .Key { key, repeat: _ } { return if key is .Enter || key is .Space { let t = touch_of(k,e); t.hand = .Up; t.clicks = 1; .Send(Do.Row { id, n, touch: t }) } else { .Pass } }
-        let t = touch_of(k,e)
+        let t = touch_of(k,e); t.of = me
         match t.hand {
             .Move | .Leave => return if tip.len() > 0 { tipping(e,me,tip,.Below,k) } else { .Pass }
             .Wheel => return .Pass
@@ -71,8 +71,8 @@ pub const PULL: f32 = 4.0
 fn Look.pull(mut k: Look, touch: Touch) -> Option<Touch> {
     let t = touch; let (x,y) = t.at()
     match t.hand {
-        .Down => k.pull = if t.right || t.middle { .None } else { .From(x,y) }
-        .Drag => match k.pull { .None => return .None, .From(a,b) => { if std.f32.hypot(x-a,y-b) < PULL { return .None }; k.pull = .Pulls }, .Pulls => () }
+        .Down => k.pull = if t.right || t.middle { .None } else { k.sink(t.of); .From(x,y) }
+        .Drag => match k.pull { .None => return .None, .From(a,b) => { if std.f32.hypot(x-a,y-b) < PULL { return .None }; k.pull = .Pulls; k.lift(t.of) }, .Pulls => () }
         .Up => if !t.right && !t.middle { if k.pull is .Pulls { t.clicks = 0 }; k.pull = .None }
         _ => ()
     }
@@ -111,7 +111,7 @@ pub fn minis(mut v: ui.View<Do>, k: Look, key: str, at: ui.Id, above: f32, id: u
 }
 fn mini(mut v: ui.View<Do>, k: Look, key: str, id: u32, n: u64, m: Mini, w: f32, h: f32) {
     let me = v.scope_id().child(key); let q = if k.pose == .Live { let on = v.hover_within(me); light(mut v,k,"$key light",on) } else { 0.0f32 }
-    let st = v.style(ui.Style { bg: .Some(ui.Color.mix_srgb(auto.look.color.tile(),auto.look.color.tile_on(),q)), hover_bg: if k.pose == .Live { .Some(auto.look.color.tile_on()) } else { .None }, clip_children: true, focus_for: ui.key("no ring") })
+    let st = v.style(k.sinks_in(ui.Style { bg: .Some(ui.Color.mix_srgb(auto.look.color.tile(),auto.look.color.tile_on(),q)), hover_bg: if k.pose == .Live { .Some(auto.look.color.tile_on()) } else { .None }, clip_children: true, focus_for: ui.key("no ring") },me,Face { ground: .Some(auto.look.color.tile()) }))
     v.stack(key,ui.Box { w: .Fixed(w), h: .Fixed(h), style: st }) { mut v =>
         let over = is_over(mut v,k)
         if over && k.pose != .Live { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,0.0,w,h), fill: auto.look.color.tile_on() }) }

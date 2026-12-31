@@ -77,16 +77,16 @@ fn coord(t: f32,n: u32) -> u64 {
     if !std.f32.is_finite(t) { return 0 }
     std.num.min(n.to_u64()-1,((t-std.f32.floor(t))*n.to_f32()).to_u64())
 }
-fn raster(screen: [Point], view: [Point], attrs: [f32], m: Surface, texture: image.Image, dist: f32, mut z: Vec<f32>, mut rgba: Vec<u32>) {
+fn raster(screen: [Point], view: [Point], attrs: [f32], m: Surface, texture: image.Image, dist: f32, mut z: Vec<f32>, mut rgba: Vec<u32>, wide: u64) {
     let a=screen[0]
     let b=screen[1]
     let c=screen[2]
     let area=edge(a,b,c.x,c.y)
     if std.f32.abs(area)<1e-12 || !std.f32.is_finite(area) { return }
-    let x0=std.num.clamp(std.num.min(a.x,std.num.min(b.x,c.x)),0.0,511.0).to_u64()
-    let x1=std.num.clamp(std.num.max(a.x,std.num.max(b.x,c.x)),0.0,511.0).to_u64()
-    let y0=std.num.clamp(std.num.min(a.y,std.num.min(b.y,c.y)),0.0,511.0).to_u64()
-    let y1=std.num.clamp(std.num.max(a.y,std.num.max(b.y,c.y)),0.0,511.0).to_u64()
+    let x0=std.num.clamp(std.num.min(a.x,std.num.min(b.x,c.x)),0.0,(wide-1).to_f32()).to_u64()
+    let x1=std.num.clamp(std.num.max(a.x,std.num.max(b.x,c.x)),0.0,(wide-1).to_f32()).to_u64()
+    let y0=std.num.clamp(std.num.min(a.y,std.num.min(b.y,c.y)),0.0,(wide-1).to_f32()).to_u64()
+    let y1=std.num.clamp(std.num.max(a.y,std.num.max(b.y,c.y)),0.0,(wide-1).to_f32()).to_u64()
     let face=normal(view[0],view[1],view[2],dist)
     let flat=light(face)
     let normals=[unit(camera(attrs[0],attrs[1],attrs[2])),
@@ -148,7 +148,7 @@ fn raster(screen: [Point], view: [Point], attrs: [f32], m: Surface, texture: ima
                 continue
             }
             inside=true
-            let i=y*512+x
+            let i=y*wide+x
             let u=e0*za
             let t=e1*zb
             let r=e2*zc
@@ -190,7 +190,7 @@ fn raster(screen: [Point], view: [Point], attrs: [f32], m: Surface, texture: ima
     }
 }
 
-fn render(scene: auto.formats.Scene, materials: Vec<Surface>, images: Images) -> image.Image fails { Failed } {
+fn render(scene: auto.formats.Scene, materials: Vec<Surface>, images: Images, side: u64=256) -> image.Image fails { Failed } {
     let xyz=scene.xyz.view_of()
     if xyz.is_empty() { fail bad("empty mesh") }
     let lo=[xyz[0],xyz[1],xyz[2]]
@@ -223,29 +223,30 @@ fn render(scene: auto.formats.Scene, materials: Vec<Surface>, images: Images) ->
         top=std.num.max(top,p.y*z)
         screen.push(Point { x:p.x*z,y:p.y*z,z })
     }
-    let scale=450.56f32/std.num.max(1e-12f32,std.num.max(right-left,top-bottom))
+    let wide=side*2; let middle=side.to_f32()
+    let scale=450.56f32*(middle/256.0)/std.num.max(1e-12f32,std.num.max(right-left,top-bottom))
     for p in mut screen {
-        p.x=256.0+(p.x-(left+right)*0.5)*scale
-        p.y=256.0-(p.y-(bottom+top)*0.5)*scale
+        p.x=middle+(p.x-(left+right)*0.5)*scale
+        p.y=middle-(p.y-(bottom+top)*0.5)*scale
     }
-    let z=Vec.filled(512*512,0.0f32)
-    let rgba=Vec.filled(512*512,0u32)
+    let z=Vec.filled(wide*wide,0.0f32)
+    let rgba=Vec.filled(wide*wide,0u32)
     for i in 0..scene.material_ids.len() {
         let m=std.num.min(scene.material_ids[i].to_u64(),materials.len()-1)
         let shared=materials[m].shared
         if shared<images.atlases.len() {
-            raster(screen[3*i..3*i+3],view[3*i..3*i+3],scene.attributes[27*i..27*i+27],materials[m],images.atlases[shared],dist,mut z,mut rgba)
+            raster(screen[3*i..3*i+3],view[3*i..3*i+3],scene.attributes[27*i..27*i+27],materials[m],images.atlases[shared],dist,mut z,mut rgba,wide)
         } else {
-            raster(screen[3*i..3*i+3],view[3*i..3*i+3],scene.attributes[27*i..27*i+27],materials[m],materials[m].texture,dist,mut z,mut rgba)
+            raster(screen[3*i..3*i+3],view[3*i..3*i+3],scene.attributes[27*i..27*i+27],materials[m],materials[m].texture,dist,mut z,mut rgba,wide)
         }
     }
-    let out=Vec.filled(256*256*4,0u8)
-    for i in 0..65536u64 {
-        let p=(i/256)*1024+2*(i%256)
+    let out=Vec.filled(side*side*4,0u8)
+    for i in 0..side*side {
+        let p=(i/side)*2*wide+2*(i%side)
         let a=rgba[p]
         let b=rgba[p+1]
-        let c=rgba[p+512]
-        let d=rgba[p+513]
+        let c=rgba[p+wide]
+        let d=rgba[p+wide+1]
         if (a|b|c|d)==0 { continue }
         if a==b && a==c && a==d {
             out[4*i]=(a&255).to_u8()
@@ -264,5 +265,5 @@ fn render(scene: auto.formats.Scene, materials: Vec<Surface>, images: Images) ->
         }
         out[4*i+3]=(count*255/4).to_u8()
     }
-    image.Image { w:256,h:256,pixels:out }
+    image.Image { w:side.to_u32(),h:side.to_u32(),pixels:out }
 }

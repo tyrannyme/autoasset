@@ -195,7 +195,12 @@ fn Time.steps(s: Time) -> (f64,f64) {
         .Frames => [(f,f),(f*2.0,f),(f*4.0,f),(f*8.0,f*2.0),(f*12.0,f*4.0),(f*24.0,f*6.0),(f*48.0,f*12.0),(f*120.0,f*24.0),(f*240.0,f*48.0),(f*480.0,f*120.0),(f*1200.0,f*240.0),(f*2400.0,f*480.0),(f*4800.0,f*1200.0)]
         .Bars { long, beats } => { let b = long/beats.to_f64(); [(long,b),(long*2.0,b),(long*4.0,long),(long*8.0,long),(long*16.0,long*4.0),(long*32.0,long*8.0),(long*64.0,long*16.0),(long*128.0,long*32.0),(long*512.0,long*128.0)] }
     }
-    for q in l { if q.0*p >= 46.0 { return q } }
+    for q in l {
+        let step = q.0; let sub = q.1        // a film of few frames a second has nothing to show between two of them
+        if s.count is .Clock && step < f-1.0e-9 { continue }
+        if sub < f-1.0e-9 && s.count is .Clock { if !close(step/f,std.f64.round(step/f)) { continue }; sub = f }
+        if step*p >= 46.0 { return (step,sub) }
+    }
     l[l.len()-1]
 }
 

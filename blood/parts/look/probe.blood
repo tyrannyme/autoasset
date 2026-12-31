@@ -1,12 +1,15 @@
 namespace auto.look
 // One frame in a window script. Only the words and button bounds used by tools/feel.
 fn report(s: str) needs { auto.desktop.Desktop } { let bytes = ui.engine.shell_bytes(s); auto.desktop.Desktop.report(bytes.view_of()) }
-fn Opened.probe<T: Tool>(o: Opened<T>) needs { auto.desktop.Desktop } {
+fn Opened.probe<T: Tool>(o: Opened<T>, only: str) needs { auto.desktop.Desktop } {
     let k = o.app.look; let d = o.scene.slab.v.decl
     report("@frame ${k.ms()} ${k.menus.len()} ${k.shown} ${o.scene.hovered().bits}")
     if o.app.tool.bar(k).done > 0.0 { report("@busy") }
     if k.news() is .Some(t) { report("@notice ${t.until} ${std.text.replace(t.text,"\n"," ")}") }
+    report("@focus ${k.focus.bits} ${k.ring} ${k.is_writing()} ${k.finding} ${k.asking}")
+    if only == "lists" { for i in 0..d.id.len() { if d.kind[i] is .Scroll { o.used(i) } }; return }
     for i in 0..d.id.len() {
+        o.used(i)
         let bg = d.styles[d.style[i].to_u64()].bg
         if bg == .Some(auto.look.color.tile()) || bg == .Some(auto.look.color.tile_on()) {
             if o.place(d.id[i]) is .Some(r) && r.w >= 48.0 && r.h >= 48.0 && r.y+r.h > 0.0 && r.y < k.h {
@@ -15,6 +18,7 @@ fn Opened.probe<T: Tool>(o: Opened<T>) needs { auto.desktop.Desktop } {
             }
         }
         if d.text_len[i] == 0 { continue }
+        if only == "ink" { o.read(i) }
         let a = d.text_at[i].to_u64()
         let word = try { std.bytes.to_str(d.bytes[a..a+d.text_len[i].to_u64()])? } catch { _ => "" }
         let j = i
@@ -24,4 +28,28 @@ fn Opened.probe<T: Tool>(o: Opened<T>) needs { auto.desktop.Desktop } {
             report("@word ${d.id[id].bits} ${r.x.to_i32()} ${r.y.to_i32()} ${r.w.to_i32()} ${r.h.to_i32()} ${j != 0} ${std.text.replace(word,"\n"," ")}")
         }
     }
+}
+// How well a word can be read: its colour against the grounds it stands on, as a contrast of so much to 1.
+fn Opened.read<T: Tool>(o: Opened<T>, i: u64) needs { auto.desktop.Desktop } {
+    let d = o.scene.slab.v.decl; let up: Vec<u64> = []; let j = i; while j > 0 { j = d.parent[j].to_u64(); up.push(j) }
+    let g = auto.look.color.work(); let clear: f32 = 1.0
+    for n in 0..up.len() { let s = d.styles[d.style[up[up.len()-1-n]].to_u64()]; clear *= s.opacity; if s.bg is .Some(c) { g = ui.Color.over_srgb(g,c.with_alpha(1.0),c.a) } }
+    let c = d.styles[d.style[i].to_u64()].color ?? auto.look.color.text(); let on = ui.Color.over_srgb(g,c.with_alpha(1.0),c.a*clear)
+    let a = bright(on); let b = bright(g); report("@ink ${((std.num.max<f32>(a,b)+0.05)/(std.num.min<f32>(a,b)+0.05)*100.0).to_i32()} ${d.styles[d.style[i].to_u64()].font.face}")
+}
+fn bright(c: ui.Color) -> f32 { 0.2126*c.r+0.7152*c.g+0.0722*c.b }
+// What a hand can use, for tests/hands: lists that scroll, what is pressed, and what hears the mouse by itself. Only what is in sight.
+fn Opened.used<T: Tool>(o: Opened<T>, i: u64) needs { auto.desktop.Desktop } {
+    let d = o.scene.slab.v.decl; let id = d.id[i]; let list = d.kind[i] is .Scroll; let field = o.scene.field_route(id) is .Some(_); let mask: u16 = 0
+    for m in d.marks { if m.node == i.to_u32() { mask = m.input_mask } }
+    if !list && !field && d.msg[i] is .None && mask&ui.InputMask.of(.Down).bits() == 0 { return }
+    let .Some(r) = o.place(id) else { return }; let a = r.x; let b = r.y; let c = r.x+r.w; let e = r.y+r.h; let j = i; let box = "-"
+    loop {
+        if j == 0 { break }; j = d.parent[j].to_u64()
+        if o.place(d.id[j]) is .Some(q) { if d.kind[j] is .Scroll { a = std.num.max<f32>(a,q.x); b = std.num.max<f32>(b,q.y); c = std.num.min<f32>(c,q.x+q.w); e = std.num.min<f32>(e,q.y+q.h); if box == "-" { box = "${d.id[j].bits}" } } }
+    }
+    a = std.num.max<f32>(a,0.0); b = std.num.max<f32>(b,0.0); c = std.num.min<f32>(c,o.app.look.w); e = std.num.min<f32>(e,o.app.look.h); if c-a < 1.0 || e-b < 1.0 { return }
+    let at = "${a.to_i32()} ${b.to_i32()} ${(c-a).to_i32()} ${(e-b).to_i32()}"
+    if list { report("@list ${id.bits} $at ${o.scene.scroll_of(id).to_i32()} ${if o.scene.scroll_range_of(id) is .Some(s) { s.most.to_i32() } else { 0 }} $box"); return }
+    report("@hand ${id.bits} $at ${if field { "field" } else if d.msg[i] is .Some(_) { "press" } else if mask&ui.InputMask.of(.Up).bits() != 0 { "drag" } else { "down" }} ${mask&ui.InputMask.of(.Key).bits() != 0} $box")
 }

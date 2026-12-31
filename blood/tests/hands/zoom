@@ -1,0 +1,7 @@
+# Ctrl and the wheel make the pictures larger under the mouse, and sharper once they stand; Ctrl 0 goes back
+hand 420,420 w200 ctrl1 wheel-2/200 ctrl0 w60; see b0; hand w1500; see a0
+hand ctrl1 wheel-3/300 ctrl0 w1800; see a1
+hand ctrl1 k11 ctrl0 w900; see a2
+hand ctrl1 k12 w60 k12 w60 k12 ctrl0 w900; see a3
+hand 30,190 w200 down w60 up w900 420,420 ctrl1 wheel-4/300 ctrl0 w1800; see a4
+hand k1 w900 420,300 wheel6/300 w900; see a5

@@ -71,3 +71,67 @@ test "carry and drop keep the group as it was on press" {
     let .Drop { all: dropped } = s.touch(mut k,ui.NO_KEY,t) else { assert false; return }
     assert dropped == all
 }
+fn long(many: u64) -> Wall { let s = Wall { size: 100.0, usual: 100.0, w: 1210.0, h: 700.0 }; for g in 0..3u64 { let l: Vec<Tile> = []; for i in 0..many { l.push(Tile { n: g*1000+i, name: "t" }) }; s.groups.push(Group { name: "g", tiles: move l }) }; s }
+// The window as the base keeps it: where the list is, and the clock.
+fn seen(off: f32) -> auto.look.Look { auto.look.Look { w: 1210.0, h: 700.0, now: 1000000000, scrolls: [auto.look.Scrolled { id: ui.key("wall").child("list"), off, tall: 700.0, most: 100000.0 }] } }
+fn at(w: f32) -> ui.Rect { ui.Rect.new(0.0,0.0,w,700.0) }
+fn turn(mut s: Wall, mut k: auto.look.Look, wheel: f32, fine: bool, x: f32, y: f32) { let _ = s.touch(mut k,ui.key("wall"),auto.look.Touch { hand: .Wheel, ctrl: true, fine, wheel, x, y, w: 1210.0, h: 700.0 }) }
+// Round after round until it stands, 60 in a second. The list goes where the wall sends it.
+fn stand(mut s: Wall, mut k: auto.look.Look) { for _ in 0..200u64 { k.now += 16666667; let _ = s.tick(mut k,ui.key("wall"),.Some(ui.Rect.new(0.0,0.0,1210.0,700.0))); if s.moves is .Some(m) { k.scrolls[0].off = m.lays[nearest_stop(m,m.to)].off } else { return } }; assert false }
+test "the picture under the mouse stays under it at every size, whichever way the wheel turns" {
+    for (x,y) in [(300.0f32,350.0f32),(1190.0,90.0),(20.0,640.0)] { for back in [false,true] {
+        let s = long(4000); let k = seen(20321.0); let _ = s.tick(mut k,ui.key("wall"),.None); let .Some((n,_,_)) = s.at(x,y+20321.0) else { assert false; return }
+        for i in 0..6u64 {
+            turn(mut s,mut k,if (i < 3) == back { 120.0 } else { -120.0 },false,x,y); stand(mut s,mut k)
+            let .Some((m,_,_)) = s.at(x,y+k.scrolls[0].off) else { assert false; return }; assert m == n
+        }
+        assert std.f32.abs(k.scrolls[0].off-20321.0) < 2.0          // as many back as forth: it hangs as it did
+    } }
+}
+test "two fingers hold it anywhere, and it goes to a whole number in a row once they rest" {
+    let s = long(400); let k = seen(4321.0); let _ = s.tick(mut k,ui.key("wall"),.None); let was = s.lay().z
+    turn(mut s,mut k,-9.0,true,300.0,350.0); assert s.sizing() && s.wants(k,ui.key("wall")).len() == 0
+    let .Some(m) = s.moves else { assert false; return }; let b = s.between(m,m.p); assert std.f32.abs(b.z-was*std.f32.exp(0.09)) < 0.5
+    stand(mut s,mut k); let l = s.lay(); assert !s.sizing() && std.f32.abs(l.z*l.cols.to_f32()-s.room()) < 0.1
+}
+test "pictures are asked for once the size stands, those in sight only, and never twice" {
+    let s = long(400); let k = seen(0.0); let me = ui.key("wall"); let _ = s.tick(mut k,me,.None); let first = s.wants(k,me); assert first.len() == s.visible(k,me).len() && first[0].1 == 96
+    for g in 0..3u64 { for i in 0..400u64 { s.groups[g].tiles[i].wide = 96; s.groups[g].tiles[i].picture = ui.ImageId { raw: 9 } } }
+    assert s.wants(k,me).len() == 0
+    for _ in 0..4u64 { turn(mut s,mut k,-120.0,false,300.0,350.0); assert s.wants(k,me).len() == 0 }
+    stand(mut s,mut k); let more = s.wants(k,me); let sight = s.visible(k,me); assert more.len() == sight.len() && more[0].1 >= 192; for (n,_) in more { assert sight.contains(n) }
+}
+test "what one looks at stays where it is when others arrive or go above it, and when the window gets another width" {
+    let s = long(400); let k = seen(4321.0); let me = ui.key("wall"); let _ = s.tick(mut k,me,.Some(at(1210.0)))
+    let .Some(at_first) = s.eye else { assert false; return }; let e = at_first.clone(); let y = e.top-k.scrolls[0].off
+    for i in 0..70u64 { let l = s.groups[0].tiles.clone(); s.groups[0].tiles = [Tile { n: 9000+i, name: "new" }]; for q in l { s.groups[0].tiles.push(q.clone()) }; k.now += 16666667; let _ = s.tick(mut k,me,.Some(at(1210.0))); let .Some(top) = s.top_of(e.n) else { assert false; return }; assert std.f32.abs(top-k.scrolls[0].off-y) < 2.0 }
+    let gone: Vec<Tile> = []; for i in 40..s.groups[0].tiles.len() { gone.push(s.groups[0].tiles[i].clone()) }; s.groups[0].tiles = move gone; let _ = s.tick(mut k,me,.Some(at(1210.0)))
+    for w in [1100.0f32,900.0,500.0,1400.0,1210.0] {
+        let .Some(now) = s.eye else { assert false; return }; let q = now.clone(); let was = q.top-k.scrolls[0].off
+        let _ = s.tick(mut k,me,.Some(at(w))); let .Some(top) = s.top_of(q.n) else { assert false; return }; assert std.f32.abs(top-k.scrolls[0].off-was) < 2.0
+    }
+    // and when that very picture goes, its neighbour stays
+    let .Some(last) = s.eye else { assert false; return }; let q = last.clone(); let (m,top) = q.next[0]; let was = top-k.scrolls[0].off; let g = q.g; s.groups[g].tiles = s.groups[g].tiles.filter { t => t.n != q.n }
+    let _ = s.tick(mut k,me,.Some(at(1210.0))); let .Some(now) = s.top_of(m) else { assert false; return }; assert std.f32.abs(now-k.scrolls[0].off-was) < 2.0
+    // at the very top one sees what is new
+    k.scrolls[0].off = 0.0; let _ = s.tick(mut k,me,.Some(at(1210.0))); s.groups[0].tiles = [Tile { n: 9999, name: "new" }]; let _ = s.tick(mut k,me,.Some(at(1210.0))); assert k.scrolls[0].off == 0.0
+}
+test "a group can go while the size still moves" {
+    let s = long(400); let k = seen(20000.0); let me = ui.key("wall"); let _ = s.tick(mut k,me,.None); turn(mut s,mut k,120.0,false,300.0,350.0); s.groups = [s.groups[0].clone()]; let _ = s.tick(mut k,me,.None); assert !s.sizing() || s.groups.len() > 0
+}
+test "the keys work round the picture they are on, and Ctrl 0 comes home" {
+    let s = long(400); let k = seen(3700.0); let me = ui.key("wall"); let _ = s.tick(mut k,me,.None); s.from = .Some(1060)
+    for id in [SMALLER,SMALLER,LARGER,LARGER,LARGER,LARGER,USUAL] { assert s.run(50,50+id); stand(mut s,mut k); let .Some(top) = s.top_of(1060) else { assert false; return }; let y = top-k.scrolls[0].off; assert y >= HEAD-1.0 && y+s.lay().z <= 701.0 }
+    assert s.lay().cols == cols(100.0,s.room()) && !s.run(50,53)
+}
+test "what goes away under the finger opens nothing, and nothing that takes its place either" {
+    let me = ui.key("wall"); let at = auto.look.Touch { hand: .Down, x: 155.0, y: HEAD+50.0 }
+    for how in 0..3u64 {
+        let s = hung(); let k = auto.look.Look { w: 460.0, h: 300.0, now: 1 }; let t = at; let _ = s.touch(mut k,me,t); t.hand = .Up
+        if how == 1 { s.groups[0].tiles = s.groups[0].tiles.filter { q => q.n != 1 } }                 // it is gone
+        if how == 2 { s.groups[0].tiles = [Tile { n: 77, name: "new" },Tile { n: 78, name: "new" }] }     // others hang there
+        let h = s.touch(mut k,me,t); assert (h is .Open { n } && n == 1) == (how == 0)
+    }
+    let s = hung(); let k = auto.look.Look { w: 460.0, h: 300.0, now: 1 }; s.chosen = [1,4]; let t = at; let _ = s.touch(mut k,me,t); t.hand = .Drag; t.x += 50.0; let _ = s.touch(mut k,me,t)
+    s.groups[1].tiles = s.groups[1].tiles.filter { q => q.n != 4 }; t.hand = .Up; let .Drop { all } = s.touch(mut k,me,t) else { assert false; return }; assert all.len() == 0 && k.drop() is .None
+}

@@ -132,14 +132,14 @@ fn Auto.heard(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: f32, 
         }
         let nx = std.f32.round(x)-1.0; dot(mut v,nx,OVER,2.0,foot+8.0-OVER,auto.look.color.answer()); dot(mut v,nx-4.0,OVER-5.0,10.0,10.0,auto.look.color.answer(),5.0)
     }
-    auto.look.touched(mut v,k,WAVE); t.tools(k,mut v); t.docked(k,mut v,true) { mut v => t.answers(k,mut v) }
+    auto.look.touched(mut v,k,WAVE,true); t.tools(k,mut v); t.docked(k,mut v,true) { mut v => t.answers(k,mut v) }
 }
 /// How far it is and how long, and the button: where a model has its cube.
 fn Auto.player(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
     v.row("player",ui.Box { w: .Hug, h: .Fixed(auto.look.size.ANSWER), align: .Center, gap: 12.0 }) { mut v =>
         v.col("time",ui.Box { w: .Hug, h: .Hug, align: .End }) { mut v => auto.look.words(mut v,"now",moment(t.time.now,t.time.long),auto.look.type.ANSWER,auto.look.color.text()); auto.look.words(mut v,"long","of ${moment(t.time.long,t.time.long)}",auto.look.type.SMALL,auto.look.color.soft()) }
         let d = a(k,PLAY); d.side = .Above
-        auto.look.press(mut v,k,"play",ui.Box { w: .Fixed(auto.look.size.ANSWER), h: .Fixed(auto.look.size.ANSWER), justify: .Center },auto.look.Face { ground: .Some(auto.look.color.answer()), over: .Some(auto.look.color.answer_over()), down: .Some(auto.look.color.answer_down()), radii: auto.look.round(auto.look.corner.BIG) },d) { mut v =>
+        auto.look.press(mut v,k,"play",ui.Box { w: .Fixed(auto.look.size.ANSWER), h: .Fixed(auto.look.size.ANSWER), justify: .Center },auto.look.Face { ground: .Some(auto.look.color.answer()), over: .Some(auto.look.color.answer_over()), radii: auto.look.round(auto.look.corner.BIG) },d) { mut v =>
             auto.look.icon(mut v,"i",if t.time.playing && !t.pulls() { auto.look.icon.PAUSE } else { auto.look.icon.PLAY },auto.look.size.ICON_ANSWER,auto.look.color.on_answer()) }
     }
 }

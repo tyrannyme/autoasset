@@ -62,6 +62,8 @@ enum Ask {
 enum Job {
     /// Small pictures, by the hash of their file. `kind` says how to tint them.
     Thumbs { all: Vec<(str,Kind)> }
+    /// The same picture for a larger tile, `times` as wide. From the file itself, since the small ones that are kept end at 256.
+    Sharper { key: str, id: str, kind: Kind, preview: str, faces: Vec<str>, times: u64, wide: u32 }
     /// A few letters of a font, by its ID.
     Letters { id: str }
     /// The picture of a pack: its own, or four of its things.
@@ -111,7 +113,9 @@ enum Got {
     /// What stood in a list, and what it is now.
     Followed { now: Vec<(str,Item)>, lost: Vec<str>, packs: Vec<(str,str)> }
     Pointed { item: Item, now: Vec<(str,Item)>, why: str }
-    Picture { key: str, px: Vec<u8> }
+    Picture { key: str, px: Vec<u8>, side: u64 = 192, wide: u32 = 192 }
+    /// The one that is there is as good as it gets.
+    NoSharper { key: str }
     /// `key` has no picture, and won't get one until its file changes.
     /// Or `soon`: a scan has yet to make it.
     NoPicture { key: str, soon: bool = false }
@@ -150,6 +154,7 @@ struct Part { first: u64, count: u64, r: f32, g: f32, b: f32, cut: bool, paint: 
 struct Shape { corners: Vec<f32>, order: Vec<u32>, parts: Vec<Part>, paints: Vec<Paint>, floor: [f32; 2] = [0.0,0.0] }
 
 const SMALL: u64 = 192            // a small picture is this wide and high
+const SHARPER: u64 = 4            // and up to so many times that where the tiles are large
 /// So many come at once; the rest follows when nobody types on.
 const FIRST_FOUND: u64 = 1000
 const MOST_FOUND: u64 = 1000000    // all of it, in any library so far
@@ -378,8 +383,9 @@ fn hand(home: str, host: u64, gate: std.sync.Atomic<u64>, copy: autoasset.Progre
             .Thumbs { all } => for (hash,kind) in all {
                 let _ = got.send(if small(mut store,hash) is .Some(i) { .Picture { key: hash.clone(), px: squared(tinted(i,kind),SMALL,kind == .Picture) } } else { .NoPicture { key: hash.clone(), soon: (db.first("SELECT thumb FROM blobs WHERE hash=?",[.Blob(std.enc.hex_decode_vec(hash) ?? [])]) ?? "") == "0" } }); Wake.wake(host)
             }
+            .Sharper { key, id, kind, preview, faces, times, wide } => { let _ = got.send(if (try { sharper(mut db,mut store,key,id,kind,preview,faces,times)? } catch { _ => .None }) is .Some((px,side)) { .Picture { key, px, side, wide } } else { .NoSharper { key } }); Wake.wake(host) }
             .Letters { id } => { let px = try { let f = autoasset.asset_file(mut db,id)?; letters(autoasset.load(f.root,f.path)?,SMALL) } catch { _ => .None }; let _ = got.send(if px is .Some(p) { .Picture { key: "font $id", px: p } } else { .NoPicture { key: "font $id" } }); Wake.wake(host) }
-            .Face { pack, preview, faces } => { let _ = got.send(if face(mut db,mut store,preview,faces) is .Some(px) { .Picture { key: "pack $pack", px } } else { .NoPicture { key: "pack $pack", soon: (db.first("SELECT 1 FROM assets a JOIN blobs b ON b.hash=a.thumb_hash WHERE a.pack_id=? AND b.thumb=0 LIMIT 1",[autoasset.txt(pack)]) ?? "") != "" } }); Wake.wake(host) }
+            .Face { pack, preview, faces } => { let _ = got.send(if face(mut db,mut store,preview,faces,1) is .Some(px) { .Picture { key: "pack $pack", px } } else { .NoPicture { key: "pack $pack", soon: (db.first("SELECT 1 FROM assets a JOIN blobs b ON b.hash=a.thumb_hash WHERE a.pack_id=? AND b.thumb=0 LIMIT 1",[autoasset.txt(pack)]) ?? "") != "" } }); Wake.wake(host) }
             .Open { seq, id, kind } => {
                 let g = try { opened(mut db,seq,id,kind)? } catch { autoasset.Failed { message, .. } => Got.Shut { seq, why: message } }
                 if kind == .Model { warm() }; let _ = got.send(move g); Wake.wake(host)
@@ -455,10 +461,11 @@ fn filled(i: image.Image) -> (u64,u64,u64,u64) {
 }
 /// A picture in the middle of a clear square, as big as fits. Small ones grow by whole steps, so their
 /// dots stay sharp; big ones take the mean of what falls on each dot.
-fn squared(i: image.Image, side: u64, lit: bool) -> Vec<u8> { let out = Vec.filled(side*side*4,0u8); let (a,b,c,d) = filled(i); laid(mut out,side,0,0,side,i,a,b,c,d); if lit && dark(i,a,b,c,d) { under(mut out,side,0,0,side,side) }; out }
-fn laid(mut out: Vec<u8>, wide: u64, left: u64, top: u64, side: u64, i: image.Image, x0: u64, y0: u64, x1: u64, y1: u64) {
+/// `times`: it fills as much of the larger square as it does of the small one, so that nothing jumps when a sharper one comes.
+fn squared(i: image.Image, side: u64, lit: bool, times: u64 = 1) -> Vec<u8> { let out = Vec.filled(side*side*4,0u8); let (a,b,c,d) = filled(i); laid(mut out,side,0,0,side,i,a,b,c,d,times); if lit && dark(i,a,b,c,d) { under(mut out,side,0,0,side,side) }; out }
+fn laid(mut out: Vec<u8>, wide: u64, left: u64, top: u64, side: u64, i: image.Image, x0: u64, y0: u64, x1: u64, y1: u64, times: u64 = 1) {
     let w = x1-x0; let h = y1-y0; let big = std.num.max<u64>(w,h); if big == 0 { return }
-    let (tw,th) = if big <= side { let n = side/big; (w*n,h*n) } else { (std.num.max<u64>(1,w*side/big),std.num.max<u64>(1,h*side/big)) }
+    let (tw,th) = if big <= side/times { let n = side/times/big*times; (w*n,h*n) } else { (std.num.max<u64>(1,w*side/big),std.num.max<u64>(1,h*side/big)) }
     let dx = left+(side-tw)/2; let dy = top+(side-th)/2; let all = i.w.to_u64()
     for y in 0..th { for x in 0..tw {
         let ya = y*h/th; let yb = std.num.max<u64>(ya+1,(y+1)*h/th); let xa = x*w/tw; let xb = std.num.max<u64>(xa+1,(x+1)*w/tw)
@@ -478,24 +485,47 @@ fn under(mut px: Vec<u8>, wide: u64, left: u64, top: u64, w: u64, h: u64) {
     let c: [u32; 3] = [0xc8,0xc8,0xcc]
     for y in top..top+h { for x in left..left+w { let p = (y*wide+x)*4; let a = px[p+3].to_u32(); for k in 0..3u64 { px[p+k] = ((px[p+k].to_u32()*a+c[k]*(255-a))/255).to_u8() }; px[p+3] = 255 } }
 }
-fn face(mut db: autoasset.Db, mut store: autoasset.Db, preview: str, faces: Vec<str>) -> Option<Vec<u8>> needs { autoasset.Sqlite, std.sys.Fs } {
+fn face(mut db: autoasset.Db, mut store: autoasset.Db, preview: str, faces: Vec<str>, times: u64) -> Option<Vec<u8>> needs { autoasset.Sqlite, std.sys.Fs } {
     // a pack of models is known by its models: neither the strip of colours they share nor a preview as small as one says what it is
-    let models: Vec<str> = []; for id in faces { if (db.first("SELECT kind FROM assets WHERE id=?",[autoasset.txt(id)]) ?? "") == "model" { models.push(id.clone()) } }
+    let side = SMALL*times; let models: Vec<str> = []; for id in faces { if (db.first("SELECT kind FROM assets WHERE id=?",[autoasset.txt(id)]) ?? "") == "model" { models.push(id.clone()) } }
     let faces = if models.len() > 0 { models.clone() } else { faces.clone() }
-    if preview != "" { if small(mut store,preview) is .Some(i) { if models.len() == 0 || std.num.max(i.w,i.h) >= 96 { return .Some(squared(i,SMALL,true)) } } }
+    if preview != "" { if small(mut store,preview) is .Some(i) { if models.len() == 0 || std.num.max(i.w,i.h) >= 96 { return .Some(squared(i,side,true,times)) } } }
     let all: Vec<image.Image> = []; let lit: Vec<bool> = []
     for id in faces {
         let row = db.first("SELECT kind||' '||coalesce(lower(hex(thumb_hash)),'') FROM assets WHERE id=?",[autoasset.txt(id)]) ?? ""
-        if row.starts_with("font ") { if (try { let f = autoasset.asset_file(mut db,id)?; letters(autoasset.load(f.root,f.path)?,SMALL) } catch { _ => .None }) is .Some(px) { all.push(image.Image { w: SMALL.to_u32(), h: SMALL.to_u32(), pixels: px }); lit.push(false) }; continue }
+        if row.starts_with("font ") { if (try { let f = autoasset.asset_file(mut db,id)?; letters(autoasset.load(f.root,f.path)?,side) } catch { _ => .None }) is .Some(px) { all.push(image.Image { w: side.to_u32(), h: side.to_u32(), pixels: px }); lit.push(false) }; continue }
         if row == "" || row.ends_with(" ") { continue }
         let l = row.split(" "); if small(mut store,l[1]) is .Some(i) { all.push(tinted(i,kind_of(l[0],0.0))); lit.push(l[0] == "image") }
     }
     if all.len() == 0 { return .None }
-    if all.len() < 4 { return .Some(squared(all[0],SMALL,lit[0])) }
-    let out = Vec.filled(SMALL*SMALL*4,0u8); let half = SMALL/2-4
-    for n in 0..4u64 { let (a,b,c,d) = filled(all[n]); laid(mut out,SMALL,(n%2)*(half+8),(n/2)*(half+8),half,all[n],a,b,c,d); if lit[n] && dark(all[n],a,b,c,d) { under(mut out,SMALL,(n%2)*(half+8),(n/2)*(half+8),half,half) } }
+    if all.len() < 4 { return .Some(squared(all[0],side,lit[0],times)) }
+    let out = Vec.filled(side*side*4,0u8); let gap = 8*times; let half = (side-gap)/2
+    for n in 0..4u64 { let (a,b,c,d) = filled(all[n]); laid(mut out,side,(n%2)*(half+gap),(n/2)*(half+gap),half,all[n],a,b,c,d,times); if lit[n] && dark(all[n],a,b,c,d) { under(mut out,side,(n%2)*(half+gap),(n/2)*(half+gap),half,half) } }
     .Some(out)
 }
+
+/// One picture for a large tile, and how wide it is.
+fn sharper(mut db: autoasset.Db, mut store: autoasset.Db, key: str, id: str, kind: Kind, preview: str, faces: Vec<str>, times: u64) -> Option<(Vec<u8>,u64)> needs { std.sys.Process, autoasset.Sqlite, std.sys.Fs, auto.formats.Reader } fails { autoasset.Failed, auto.formats.Error } {
+    let side = SMALL*times
+    if key.starts_with("pack ") { let .Some(px) = face(mut db,mut store,preview,faces,times) else { return .None }; return .Some((px,side)) }
+    let f = autoasset.asset_file(mut db,id)?
+    if key.starts_with("font ") { let .Some(px) = letters(autoasset.load(f.root,f.path)?,side) else { return .None }; return .Some((px,side)) }
+    let i = match kind {
+        .Model => {
+            let paths = autoasset.pack_paths(db.list("SELECT path FROM files WHERE source_id=? AND pack_id=?",[.Int(f.source),autoasset.txt(f.pack)])?)
+            // a model leaves an eighth of its picture clear, and that is cut off
+            autoasset.model_picture(autoasset.Job { hash: [], root: f.root, path: f.path, ext: f.ext, size: f.size, kind: "model", pack: 0, zip: f.zip.clone() },paths,side*8/7)?
+        }
+        .Picture => try { autoasset.decode_image(autoasset.load(f.root,f.path)?,f.ext,image.Caps { max_pixels: MOST_DOTS })? } catch { _ => return .None }
+        _ => { let .Some(i) = small(mut store,key) else { return .None }; tinted(i,kind) }
+    }
+    let (a,b,c,d) = filled(i); let big = std.num.max<u64>(c-a,d-b); let lit = kind == .Picture
+    // what is smaller than that comes as it is, dot for dot
+    if big > SMALL && big < side { return .Some((squared(i,big,lit),big)) }
+    .Some((squared(i,side,lit,times),side))
+}
+const MOST_DOTS: u64 = 16777216   // a larger one takes too long for a tile
+const MOST_FACES: u64 = 300000    // and so does a model with more triangles
 
 // ---- opening one thing
 fn opened(mut db: autoasset.Db, seq: u64, id: str, kind: Kind) -> Got needs { std.sys.Process, autoasset.Sqlite, std.sys.Fs, auto.formats.Reader } fails { autoasset.Failed } {

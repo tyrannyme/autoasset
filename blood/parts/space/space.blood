@@ -435,7 +435,7 @@ pub fn stage(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, id: u32,
         let tall = std.num.max<f32>(8.0,s.h-s.pads.top-s.pads.bottom); let z = tall*s.room/auto.stage.FIT
         v.col("spot at",ui.Box { w: .Fixed(s.w), h: .Hug, align: .Center, pad: ui.Insets { top: s.pads.top } }) { mut v => v.row("mid",ui.Box { w: .Fixed(z), h: .Fixed(tall), align: .Center }) { mut v => v.spacer("spot",.Fixed(z),.Fixed(z)) } }
     }
-    auto.look.touched(mut v,k,id)
+    auto.look.touched(mut v,k,id,true)
 }
 /// The work's small picture travels here from what is called `from`, such as a tile of a wall. The floor and its light are there meanwhile;
 /// once the picture stands exactly where the work does, it gives way to it. `stage` is the stage's own id. Call it when the stage comes, after `aim_at`.

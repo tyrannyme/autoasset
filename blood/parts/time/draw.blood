@@ -51,7 +51,7 @@ fn tape_of(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, id: u32, f
             if s.caught is .Some((t,_)) { let x = rnd(s.x(t)); pane(mut v,"caught",x,20.0,1.0,foot-20.0) { mut v => fill(mut v,0.0,0.0,1.0,foot,auto.look.color.answer()) } }
             s.held_words(mut v,W); more(mut v)
         }
-        auto.look.touched(mut v,k,id)      // it belongs to the box that was closed last: nothing may stand between
+        auto.look.touched(mut v,k,id,true)      // it belongs to the box that was closed last: nothing may stand between
         let part = ""; for p in s.parts { if s.now >= p.from && s.now < p.to { part = ", ${p.name} from ${s.said(p.from)} to ${s.said(p.to)}" } }
         v.describe_label("Time"); v.describe(ui.READ_ONLY,"${s.said(s.now)}$part")     // for someone who hears it, and for a script that reads it
     }
@@ -143,7 +143,7 @@ fn Time.items(s: Time, o: Eye, mut v: ui.View<auto.look.Do>, x0: f32, x1: f32, c
     let rh = s.row(); let h = rh-2.0
     for r in 0..s.rows.len() {
         let y = r.to_f32()*rh-s.up; if y > H || y+rh < 0.0 { continue }
-        for i in s.rows[r] { let q = s.things[i]
+        for i in s.rows[r] { if i >= s.things.len() { break }; let q = s.things[i]      // the tool took one away and hasn't said so yet
             if s.old(q.id) is .Some(z) { if z.from < q.from || z.to > q.to { fill(mut v,o.x(z.from),y,o.x(z.to)-o.x(z.from)-1.0,h,auto.look.color.thing().with_alpha(0.35),3.0) } }      // what is being cut off
             let l = rnd(o.x(q.from)); let e = std.num.max<f32>(l+3.0,rnd(o.x(q.to))-1.0); if e <= 0.0 || l >= W { continue }
             s.item(o,mut v,q,l,e,y,h,x0,x1,cx)
@@ -211,7 +211,7 @@ fn Time.whole_of(s: Time, mut v: ui.View<auto.look.Do>, k: auto.look.Look, first
     }
     auto.look.at(mut v,"play at",cx-19.0,rnd(mid-18.0-up)) { mut v =>
         let d = auto.look.does(k,first+PLAY); d.side = .Above
-        auto.look.press(mut v,k,"play",ui.Box { w: .Fixed(38.0), h: .Fixed(36.0), justify: .Center },auto.look.Face { ground: .Some(auto.look.color.answer()), over: .Some(auto.look.color.answer_over()), down: .Some(auto.look.color.answer_down()), radii: auto.look.round(auto.look.corner.TOOL) },d) { mut v =>
+        auto.look.press(mut v,k,"play",ui.Box { w: .Fixed(38.0), h: .Fixed(36.0), justify: .Center },auto.look.Face { ground: .Some(auto.look.color.answer()), over: .Some(auto.look.color.answer_over()), radii: auto.look.round(auto.look.corner.TOOL) },d) { mut v =>
             auto.look.icon(mut v,"i",if s.playing { auto.look.icon.PAUSE } else { auto.look.icon.PLAY },auto.look.size.ICON_TOOL,auto.look.color.on_answer()) }
     }
 }

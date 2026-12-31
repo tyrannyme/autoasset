@@ -27,14 +27,13 @@ pub fn rim() -> ui.Color { hex(0x000000) }         // round what floats
 pub fn text() -> ui.Color { hex(0xf1f1f2) }
 pub fn soft() -> ui.Color { hex(0xa4a4a7) }        // second to the text
 pub fn thumb(ground: ui.Color) -> ui.Color { ui.Color.over_srgb(ground,hex(0x7b7b80),0.4) }   // what a list scrolls with
-pub fn dim() -> ui.Color { hex(0x717175) }         // off, or an empty field
+pub fn dim() -> ui.Color { hex(0x717175) }         // off
 pub fn tip_soft() -> ui.Color { hex(0xbdbdc0) }
 // Buttons
 pub fn button() -> ui.Color { hex(0x464648) }
 pub fn button_over() -> ui.Color { hex(0x545456) }
 pub fn answer() -> ui.Color { hex(0xececee) }      // the big answers, a menu's chosen row, a tick
 pub fn answer_over() -> ui.Color { hex(0xffffff) }
-pub fn answer_down() -> ui.Color { hex(0xcfcfd4) }
 pub fn on_answer() -> ui.Color { hex(0x101014) }   // text on it
 pub fn picked() -> ui.Color { hex(0x55555a) }      // the place you are in, a tool that is on
 pub fn chosen() -> ui.Color { hex(0x3b5f8f) }       // words picked in a field
@@ -51,9 +50,10 @@ pub fn cube_side(lit: f32) -> ui.Color { ui.Color.mix_srgb(hex(0x3a3a3d),hex(0x8
 pub fn cube_line() -> ui.Color { hex(0x101012) }
 pub fn cube_over() -> ui.Color { hex(0xf0f0f2) }
 
-/// White laid over a ground: under the pointer, held down, or as the light edge.
+/// White laid over a ground: under the pointer, or as the light edge.
 pub fn over(ground: ui.Color) -> ui.Color { ui.Color.over_srgb(ground,hex(0xffffff),0.078) }
-pub fn down(ground: ui.Color) -> ui.Color { ui.Color.over_srgb(ground,hex(0xffffff),0.141) }
+/// What is pressed, light or dark: darker than it is at rest.
+pub fn down(ground: ui.Color) -> ui.Color { ui.Color.over_srgb(ground,hex(0x000000),if ground.g > 0.3 { 0.24 } else { 0.36 }).with_alpha(ground.a) }
 pub fn edge(ground: ui.Color) -> ui.Color { ui.Color.over_srgb(ground,hex(0xffffff),0.071) }
 /// `top` at `share` over `ground`, the way a browser mixes them.
 pub fn part(ground: ui.Color,top: ui.Color,share: f32) -> ui.Color { ui.Color.over_srgb(ground,top,share) }
@@ -185,7 +185,9 @@ pub const COME: motion.Token = motion.Token { enter: motion.Spring { duration: 0
 pub const GO: motion.Token = motion.Token { enter: motion.Spring { duration: 0.36, bounce: 0.0 }, exit: motion.Spring { duration: 0.3, bounce: 0.0 } }        // what travels: the panel, a picture, the camera
 pub const NOW: motion.Token = motion.Token { enter: motion.Spring { duration: 0.01, bounce: 0.0 }, exit: motion.Spring { duration: 0.01, bounce: 0.0 } }      // under the hand
 pub const LIGHT: motion.Token = motion.Token { enter: motion.Spring { duration: 0.01, bounce: 0.0 }, exit: motion.Spring { duration: 0.16, bounce: 0.0 } }   // under the pointer: there at once, and gone softly
+pub const PRESS: motion.Token = motion.Token { enter: motion.Spring { duration: 0.01, bounce: 0.0 }, exit: motion.Spring { duration: 0.24, bounce: 0.0 } }   // under the finger: down at once, and up again softly
 // In milliseconds
+pub const DOWN: u64 = 90           // how long a press shows at least, however quick the click
 pub const TIP: u64 = 500           // before the first tip
 pub const TIP_NEXT: u64 = 0       // before the next one
 pub const TIP_WARM: u64 = 250      // how long "the next one" lasts

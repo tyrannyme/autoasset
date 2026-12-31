@@ -1,0 +1,274 @@
+// How large the pictures are, and the way from one size to another. At rest a whole number of them stands in a row.
+// On the way there is one grid that grows under the mouse. A picture that keeps its place in it just grows with it; where another
+// one will hang, the two dissolve. So nothing flies about, and it can turn round at any moment.
+namespace auto.wall
+
+/// The smallest and the largest a picture can be made.
+pub const LEAST: f32 = 48.0
+pub const MOST: f32 = 960.0
+const UNNAMED: f32 = 62.0        // up to here a tile has no room for a name one can read
+const NAMED: f32 = 78.0          // from here on it is there in full
+const REST: u64 = 140000000      // so long after the last turn the hand is through
+// So many in a row: each step is seen, and none is a leap.
+const STEPS: [u64; 19] = [1,2,3,4,5,6,7,8,10,12,14,17,20,24,28,33,40,50,60]
+
+// One way the wall hangs. The pictures of group `g` begin `lead` places in: that is how the one under the mouse stays under it
+// when the rows get longer or shorter. Where the group begins is out of sight then.
+@derive(Copy) struct Lay { cols: u64, z: f32, g: u64 = 0, lead: u64 = 0, off: f32 = 0.0 }
+// The picture everything grows around: number `i` of group `g`, with `v` of its height above the spot, which is at x, y in the wall.
+struct Move {
+    stops: Vec<u64>              // how many in a row, at each stop
+    lays: Vec<Lay>
+    size: f32                    // what `size` was before, for whoever comes back
+    home: u64
+    p: f32                       // where the hand is, between the stops
+    to: f32                      // where it goes by itself
+    goes: auto.look.Goes
+    free: bool = false           // the fingers hold it: it may stand between two stops
+    when: u64 = 0                // of the last turn
+    tries: u32 = 0
+    g: u64, i: u64
+}
+// One picture on the way: `q` is how much of it shows.
+struct Cell { g: u64, i: u64, x: f32, y: f32, q: f32 }
+struct Between { z: f32, f: f32, a: f32, b: f32, heads: Vec<(u64,f32)> = [], cells: Vec<Cell> = [] }
+
+fn mix(a: f32, b: f32, f: f32) -> f32 { a+(b-a)*f }
+fn clamp(x: f32, a: f32, b: f32) -> f32 { std.num.max<f32>(a,std.num.min<f32>(b,x)) }
+// How much of the names shows at this size.
+fn named(z: f32) -> f32 { clamp((z-UNNAMED)/(NAMED-UNNAMED),0.0,1.0) }
+// The size that gives so many in a row, also when the window gets a little wider or narrower.
+fn sized(c: u64, w: f32) -> f32 { w/(c.to_f32()+0.5) }
+
+// How it hangs now, or will once it stands.
+fn Wall.lay(s: Wall) -> Lay {
+    let w = s.room(); let q = if s.shown > 0.0 { s.shown } else { s.size }; let c = cols(q,w)
+    Lay { cols: c, z: w/c.to_f32(), g: s.lead_of, lead: if s.lead < c { s.lead } else { 0 } }
+}
+fn Lay.before(l: Lay, g: u64) -> u64 { if l.g == g { l.lead } else { 0 } }
+fn Lay.rows(l: Lay, s: Wall, g: u64) -> u64 { let n = s.groups[g].tiles.len(); if n == 0 { 0 } else { rows(n+l.before(g),l.cols) } }
+fn Lay.tall(l: Lay, s: Wall, g: u64) -> f32 { l.rows(s,g).to_f32()*l.z }
+// The top of a group's head, from the top of the wall.
+fn Lay.top(l: Lay, s: Wall, g: u64) -> f32 { let y: f32 = 0.0; for i in 0..g { y += HEAD+l.tall(s,i) }; y }
+fn Lay.most(l: Lay, s: Wall) -> f32 { std.num.max<f32>(0.0,l.top(s,s.groups.len())+UNDER-s.h) }
+// Where the group begins is in sight, or further down.
+fn Lay.starts(l: Lay, s: Wall, g: u64) -> bool { l.top(s,g)+l.z > l.off+0.5 }
+// The picture nearest to a spot in sight, and where on it the spot is.
+fn Wall.nearest(s: Wall, off: f32, x: f32, y: f32) -> Option<(u64,u64,f32)> {
+    let l = s.lay(); let top: f32 = 0.0; let best: Option<(u64,u64,f32)> = .None; let want = y+off
+    for g in 0..s.groups.len() {
+        let n = s.groups[g].tiles.len(); let tall = l.tall(s,g); top += HEAD
+        if n > 0 && (best is .None || want >= top-HEAD) {
+            let r = clamp((want-top)/l.z,0.0,l.rows(s,g).to_f32()-0.001); let c = clamp(x/l.z,0.0,l.cols.to_f32()-0.001).to_u64()
+            let k = r.to_u64()*l.cols+c; let b = l.before(g); let i = std.num.min<u64>(n-1,if k < b { 0 } else { k-b })
+            best = .Some((g,i,r-std.f32.floor(r)))
+        }
+        top += tall
+    }
+    best
+}
+// So many in a row, with this picture where it is now: its column under `x` and the same height of it at `y`. `whole`: a key asked, and there is
+// no mouse to keep it under. All of it stays in sight, and the group keeps its beginning at the left.
+fn Wall.laid(s: Wall, c: u64, g: u64, i: u64, v: f32, x: f32, y: f32, whole: bool) -> Lay {
+    let w = s.room(); let l = Lay { cols: c, z: w/c.to_f32(), g }
+    let j = clamp(x/l.z,0.0,c.to_f32()-1.0).to_u64(); l.lead = if whole { 0 } else { (j+c-i%c)%c }
+    for _ in 0..2u64 {
+        let top = l.top(s,g)+HEAD+((i+l.before(g))/c).to_f32()*l.z
+        l.off = top+v*l.z-y; if whole { l.off = clamp(l.off,top+l.z-s.h,top-HEAD) }
+        l.off = clamp(l.off,0.0,l.most(s))
+        // a group whose beginning is in sight begins at the left
+        if l.lead == 0 || !l.starts(s,g) { break }; l.lead = 0
+    }
+    l
+}
+// How many may stand in a row here: from as many as can be told apart up to one that is just in sight as a whole.
+fn Wall.stops(s: Wall, now: u64) -> Vec<u64> {
+    let w = s.room(); let few = std.num.max<u64>(1,std.f32.ceil(w/std.num.max<f32>(LEAST,std.num.min<f32>(MOST,s.h-HEAD))-0.01).to_u64()); let many = std.num.max<u64>(few,(w/LEAST).to_u64())
+    let l: Vec<u64> = []; let q = now.to_f32()
+    for c in STEPS { let n = c.to_f32(); if c == now || (c >= few && c <= many && std.num.max<f32>(n/q,q/n) >= 1.1) { l.push(c) } }
+    if !l.contains(few) { l.push(few) }; if !l.contains(now) { l.push(now) }
+    l.sort(); l
+}
+/// Whether the pictures are on their way to another size.
+pub fn Wall.sizing(s: Wall) -> bool { s.moves is .Some(_) }
+/// How far the size is from the smallest to the largest, 0 to 1, for a slider. `sized_at` is the way back: write what it says to `size`.
+pub fn Wall.share(s: Wall) -> f32 { clamp(std.f32.ln(s.size/LEAST)/std.f32.ln(MOST/LEAST),0.0,1.0) }
+pub fn sized_at(share: f32) -> f32 { LEAST*std.f32.exp(clamp(share,0.0,1.0)*std.f32.ln(MOST/LEAST)) }
+
+// Begin at the spot x, y of the wall.
+fn Wall.begin(mut s: Wall, off: f32, x: f32, y: f32, whole: bool) -> bool {
+    if s.w <= 0.0 || s.h <= 0.0 { return false }
+    let .Some((g,i,v)) = s.nearest(off,x,y) else { return false }
+    let now = s.lay(); now.off = off; let stops = s.stops(now.cols); let home: u64 = 0; let lays: Vec<Lay> = []
+    for n in 0..stops.len() { if stops[n] == now.cols { home = n; lays.push(now) } else { lays.push(s.laid(stops[n],g,i,v,x,y,whole)) } }
+    let p = home.to_f32(); s.moves = .Some(Move { stops: move stops, lays: move lays, size: s.size, home, p, to: p, goes: auto.look.goes(p), g, i }); true
+}
+// From here on the wall hangs as it will at stop `n`.
+fn Wall.settle_at(mut s: Wall, n: u64) {
+    let .Some(m) = s.moves else { return }; let l = m.lays[n]
+    s.size = if n == m.home { m.size } else { sized(l.cols,s.room()) }; s.shown = s.size; s.lead = l.lead; s.lead_of = l.g
+}
+fn nearest_stop(m: Move, p: f32) -> u64 { clamp(std.f32.round(p),0.0,(m.stops.len()-1).to_f32()).to_u64() }
+// The wheel with Ctrl held, or two fingers that go apart.
+fn Wall.turned(mut s: Wall, k: auto.look.Look, me: ui.Id, t: auto.look.Touch) {
+    if t.rolls || s.press is .Some(_) { return }
+    if t.ends { if s.moves is .Some(q) { let m = q.clone(); m.when = 0; s.moves = .Some(move m) }; return }
+    if t.wheel == 0.0 || (s.moves is .None && !s.begin(k.scroll_of(me.child("list")),t.x,t.y,false)) { return }
+    let .Some(q) = s.moves else { return }; let m = q.clone(); let last = (m.stops.len()-1).to_f32(); m.when = k.now
+    if t.fine {
+        // the picture grows exactly as the fingers go
+        let from = if m.free { m.p } else { m.goes.is }; let a = clamp(std.f32.floor(from),0.0,last).to_u64(); let b = std.num.min<u64>(a+1,m.stops.len()-1)
+        let z = mix(m.lays[a].z,m.lays[b].z,from-a.to_f32())*std.f32.exp(-clamp(t.wheel,-240.0,240.0)*0.01)
+        m.p = if z >= m.lays[0].z { 0.0 } else { last }
+        for i in 1..m.stops.len() { let u = m.lays[i-1].z; let w = m.lays[i].z; if z < u && z >= w { m.p = (i-1).to_f32()+(u-z)/(u-w) } }
+        m.free = true
+    } else {
+        // a notch is one step, however far this system says it is
+        let far = std.f32.abs(t.wheel); let steps = if far >= 30.0 { std.num.max<f32>(1.0,std.f32.round(far/120.0)) } else { far/120.0 }
+        m.free = false; m.to = clamp((if far >= 30.0 { std.f32.round(m.to) } else { m.to })+(if t.wheel > 0.0 { steps } else { -steps }),0.0,last)
+    }
+    let to = nearest_stop(m,if m.free { m.p } else { m.to }); s.moves = .Some(move m); s.settle_at(to)
+}
+// By a key, a button or a slider: around the picture the keyboard is on, else around the middle.
+fn Wall.stepped(mut s: Wall, k: auto.look.Look, me: ui.Id, by: Option<f32>, size: f32) {
+    if s.moves is .None {
+        let off = k.scroll_of(me.child("list")); let l = s.lay(); let x = s.room()*0.5; let y = (s.h+HEAD)*0.5; let whole = false
+        let on = if s.from is .Some(_) { s.from } else { s.last }
+        if on is .Some(n) { if s.top_of(n) is .Some(top) { let a = top-off; if a+l.z > HEAD && a < s.h { if s.place_of(n) is .Some((g,i)) { x = (((i+l.before(g))%l.cols).to_f32()+0.5)*l.z; y = a+l.z*0.5; whole = true } } } }
+        if !s.begin(off,x,y,whole) { return }
+    }
+    let .Some(q) = s.moves else { return }; let m = q.clone(); let last = (m.stops.len()-1).to_f32()
+    let to = if by is .Some(d) { std.f32.round(m.to)+d } else {
+        let c = cols(size,s.room()); let best: u64 = 0
+        for i in 0..m.stops.len() { let far = std.f32.abs(m.stops[i].to_f32()-c.to_f32()); if far < std.f32.abs(m.stops[best].to_f32()-c.to_f32()) { best = i } }; best.to_f32() }
+    if m.free { m.goes = auto.look.goes(m.p) }; m.free = false; m.to = clamp(to,0.0,last); m.when = k.now
+    let n = m.to.to_u64(); s.moves = .Some(move m); s.settle_at(n)
+}
+fn Wall.place_of(s: Wall, n: u64) -> Option<(u64,u64)> { for g in 0..s.groups.len() { for i in 0..s.groups[g].tiles.len() { if s.groups[g].tiles[i].n == n { return .Some((g,i)) } } }; .None }
+// How far the wall is scrolled, or will be once it stands.
+fn Wall.off(s: Wall, k: auto.look.Look, me: ui.Id) -> f32 { if s.moves is .Some(m) { m.lays[nearest_stop(m,if m.free { m.p } else { m.to })].off } else { k.scroll_of(me.child("list")) } }
+
+/// Call it each time round, with the place the wall stands in: `w.place(ID)`. It moves the pictures to their size. True: draw again.
+pub fn Wall.tick(mut s: Wall, mut k: auto.look.Look, me: ui.Id, at: Option<ui.Rect>) -> bool {
+    let news = false
+    if at is .Some(r) { if r.w != s.w || r.h != s.h { s.w = r.w; s.h = r.h; s.moves = .None; s.lead = 0; news = true } }
+    if s.w <= 0.0 { return news }
+    if s.shown <= 0.0 { s.shown = s.size }
+    if s.moves is .Some(m) { if m.g >= s.groups.len() { s.moves = .None } }
+    if s.moves is .None && s.keeps(mut k,me) { news = true }
+    if s.asked != 0 {
+        let what = std.mem.replace(mut s.asked,0); news = true
+        if what == 3 { s.stepped(k,me,.None,s.usual); if s.moves is .None { s.size = s.usual; s.shown = s.size } } else { s.stepped(k,me,.Some(if what == 1 { -1.0 } else { 1.0 }),0.0) }
+    } else if s.size != s.shown {
+        // someone wrote another size: a slider, or what was kept from last time
+        let to = s.size; news = true; s.size = s.shown
+        if cols(to,s.room()) != s.lay().cols { s.stepped(k,me,.None,to) }
+        if s.moves is .Some(m) { if m.lays[nearest_stop(m,m.to)].cols == cols(to,s.room()) { s.size = to } } else { s.size = to }; s.shown = s.size
+    }
+    let .Some(q) = s.moves else { return s.heals(mut k,me) || news }; let m = q.clone()
+    if m.free && k.now >= m.when+REST { m.free = false; m.to = nearest_stop(m,m.p).to_f32() }
+    let on = true
+    if m.free { m.goes = auto.look.goes(m.p); k.again((m.when+REST-k.now)/1000000+1) } else { on = m.goes.to(mut k,std.f32.round(m.to),auto.look.time.COME) }
+    // under the picture that moves the list goes to where it will be
+    let list = me.child("list"); let off = m.lays[nearest_stop(m,if m.free { m.p } else { m.to })].off; let there = std.f32.abs(k.scroll_of(list)-off) < 1.0
+    if !there { k.scroll_to(list,off) }
+    if !on { m.tries += 1; k.again(0) }
+    s.moves = if on || (!there && m.tries < 5) { .Some(move m) } else { .None }; s.eye = .None
+    true
+}
+// Where picture number `i` of group `g` hangs, from the top of the wall.
+fn Wall.top_at(s: Wall, l: Lay, g: u64, i: u64) -> f32 { l.top(s,g)+HEAD+((i+l.before(g))/l.cols).to_f32()*l.z }
+// What one looks at stays where it is, whatever comes or goes above it and however wide the window gets. At the very top one looks at what is new.
+fn Wall.keeps(mut s: Wall, mut k: auto.look.Look, me: ui.Id) -> bool {
+    let list = me.child("list"); let off = k.scroll_of(list); let l = s.lay(); let moved = false
+    if s.eye is .Some(q) && off > 0.5 {
+        let e = q.clone()
+        let by: Option<f32> = if e.g < s.groups.len() && e.i < s.groups[e.g].tiles.len() && s.groups[e.g].tiles[e.i].n == e.n { .Some(s.top_at(l,e.g,e.i)-e.top) } else if s.top_of(e.n) is .Some(top) { .Some(top-e.top) } else {
+            let other: Option<f32> = .None; for (n,was) in e.next { if s.top_of(n) is .Some(top) { other = .Some(top-was); break } }; other }
+        if by is .Some(d) { if std.f32.abs(d) > 0.5 { k.scroll_along(list,d); off = std.num.max<f32>(0.0,off+d); moved = true } }
+    }
+    let .Some((g,i,_)) = s.nearest(off,1.0,HEAD+l.z*0.5) else { s.eye = .None; return moved }
+    let n = s.groups[g].tiles[i].n; let top = s.top_at(l,g,i); if s.eye is .Some(e) { if e.n == n && e.g == g && e.i == i && e.top == top { return moved } }
+    let next: Vec<(u64,f32)> = []; for j in i+1..std.num.min<u64>(s.groups[g].tiles.len(),i+60) { next.push((s.groups[g].tiles[j].n,s.top_at(l,g,j))) }
+    s.eye = .Some(Eye { n, g, i, top, next: move next })
+    moved
+}
+// Someone scrolled up to where a group begins, and it begins further in: it goes back to the left.
+fn Wall.heals(mut s: Wall, mut k: auto.look.Look, me: ui.Id) -> bool {
+    if s.lead == 0 || s.lead_of >= s.groups.len() { return false }
+    let l = s.lay(); let off = k.scroll_of(me.child("list")); l.off = off; if !l.starts(s,s.lead_of) { return false }
+    if off != s.rested { s.rested = off; s.since = k.now }
+    if k.now < s.since+REST { k.again((s.since+REST-k.now)/1000000+1); return false }
+    let to = Lay { cols: l.cols, z: l.z, g: l.g, off: l.off }
+    s.moves = .Some(Move { stops: [l.cols,l.cols], lays: [l,to], size: s.size, home: 0, p: 0.0, to: 1.0, goes: auto.look.goes(0.0), g: l.g, i: 0 }); s.lead = 0
+    k.again(0); true
+}
+
+// Everything in sight at `p`, between two stops.
+fn Wall.between(s: Wall, m: Move, p: f32) -> Between {
+    let last = m.stops.len()-1; let i = std.num.min<u64>(last,clamp(p,0.0,last.to_f32()).to_u64()); let f = p-i.to_f32(); let a = m.lays[i]; let b = m.lays[std.num.min<u64>(i+1,last)]
+    let z = mix(a.z,b.z,f); let out = Between { z, f, a: a.z, b: b.z }
+    // where the grid is held: at the beginning of the group while that is in sight, else at the picture itself
+    let ca = m.i+a.before(m.g); let cb = m.i+b.before(m.g); if a.starts(s,m.g) && b.starts(s,m.g) { ca = 0; cb = 0 }
+    let ja = ca%a.cols; let ra = ca/a.cols; let jb = cb%b.cols; let rb = cb/b.cols
+    let x = mix(ja.to_f32()*a.z,jb.to_f32()*b.z,f); let y = mix(a.top(s,m.g)+HEAD+ra.to_f32()*a.z-a.off,b.top(s,m.g)+HEAD+rb.to_f32()*b.z-b.off,f)
+    let head = y-HEAD-mix(ra.to_f32(),rb.to_f32(),f)*z
+    let foot = y+mix(a.rows(s,m.g).to_f32()-ra.to_f32(),b.rows(s,m.g).to_f32()-rb.to_f32(),f)*z
+    out.heads.push((m.g,head)); s.grid(mut out,a,b,m.g,x,y,(ja,ra),(jb,rb),head+HEAD,foot)
+    let top = foot
+    for g in m.g+1..s.groups.len() {
+        if top >= s.h { break }
+        let end = top+HEAD+mix(a.rows(s,g).to_f32(),b.rows(s,g).to_f32(),f)*z
+        out.heads.push((g,top)); s.grid(mut out,a,b,g,0.0,top+HEAD,(0,0),(0,0),top+HEAD,end); top = end
+    }
+    // the groups above hang from their last row
+    let end = head; let g = m.g
+    while g > 0 && end > 0.0 {
+        g -= 1; let qa = a.rows(s,g); let qb = b.rows(s,g); let top = end-HEAD-mix(qa.to_f32(),qb.to_f32(),f)*z
+        out.heads.push((g,top)); s.grid(mut out,a,b,g,0.0,end,(0,qa),(0,qb),top+HEAD,end); end = top
+    }
+    out
+}
+fn which(l: Lay, g: u64, n: u64, col: i64, row: i64) -> Option<u64> {
+    if col < 0 || row < 0 || col >= l.cols.to_i64() { return .None }
+    let i = row*l.cols.to_i64()+col-l.before(g).to_i64(); if i < 0 || i >= n.to_i64() { .None } else { .Some(i.to_u64()) }
+}
+// The part of a group between `top` and `end`. The place at x, y is column and row `pa` of the one way it hangs and `pb` of the other.
+fn Wall.grid(s: Wall, mut out: Between, a: Lay, b: Lay, g: u64, x: f32, y: f32, pa: (u64,u64), pb: (u64,u64), top: f32, end: f32) {
+    let z = out.z; let n = s.groups[g].tiles.len(); let w = s.room(); let up = std.num.max<f32>(top,0.0); let down = std.num.min<f32>(end,s.h); if down <= up || n == 0 { return }
+    // what dissolves does so in the middle of the way: near a stop everything is clear
+    let q = clamp((out.f-0.2)/0.6,0.0,1.0); q = q*q*(3.0-2.0*q)
+    let over: Vec<Cell> = []
+    for r in std.f32.floor((up-y)/z).to_i64()..std.f32.ceil((down-y)/z).to_i64() { for c in std.f32.floor(-x/z+0.001).to_i64()..std.f32.ceil((w-x)/z-0.001).to_i64() {
+        let px = x+c.to_f32()*z; let py = y+r.to_f32()*z; if py+z <= up+0.5 || py >= down-0.5 { continue }
+        let one = which(a,g,n,pa.0.to_i64()+c,pa.1.to_i64()+r); let two = which(b,g,n,pb.0.to_i64()+c,pb.1.to_i64()+r)
+        if one is .Some(i) { if one == two { out.cells.push(Cell { g, i, x: px, y: py, q: 1.0 }); continue }; let see = if two is .Some(_) { if q >= 1.0 { 0.0 } else { 1.0 } } else { 1.0-q }; if see > 0.0 { out.cells.push(Cell { g, i, x: px, y: py, q: see }) } }
+        if two is .Some(i) { if q > 0.0 { over.push(Cell { g, i, x: px, y: py, q }) } }
+    } }
+    for c in over { out.cells.push(c.clone()) }
+}
+
+/// The pictures it would like now, with how many pixels wide: what is in sight and has none, or one that is too small or far too large for
+/// how it shows. Nothing while the size still moves, so what you have stays until then. Give each `Tile.wide` as it was asked for,
+/// also if yours came out smaller, and it isn't asked for again.
+pub fn Wall.wants(s: Wall, k: auto.look.Look, me: ui.Id) -> Vec<(u64,u32)> {
+    let out: Vec<(u64,u32)> = []; if s.sizing() || s.w <= 0.0 { return out }
+    let side = s.lay().z*0.84*k.scale; let want: u32 = 96; for q in [128u32,192,256,384,512,768,1024,1536,2048] { if want.to_f32() < side-1.0 { want = q } }
+    let seen = s.visible(k,me)
+    for g in s.groups { for t in g.tiles { if (t.picture.is_none() || t.wide < want || t.wide > want*3) && t.wide != want && seen.contains(t.n) { out.push((t.n,want)) } } }
+    out
+}
+
+// ---- what every wall can do, as commands. `first` is the number of the first of them
+pub const LARGER: u32 = 0; pub const SMALLER: u32 = 1; pub const USUAL: u32 = 2
+pub const MANY: u32 = 3          // so many numbers it takes
+pub fn Wall.commands(s: Wall, first: u32) -> Vec<auto.look.Command> {
+    let c = s.lay().cols; let l = s.stops(c); let here = s.w > 0.0
+    [
+        auto.look.Command { id: first+LARGER, name: "Larger pictures", key: "Ctrl +", also: "Ctrl =", icon: auto.look.icon.CLOSER, group: "View", local: true, off: here && c == l[0], first: "They are as large as they get." }
+        auto.look.Command { id: first+SMALLER, name: "Smaller pictures", key: "Ctrl -", icon: auto.look.icon.FURTHER, group: "View", local: true, off: here && c == l[l.len()-1], first: "They are as small as they get." }
+        auto.look.Command { id: first+USUAL, name: "Usual size", key: "Ctrl 0", group: "View", local: true }
+    ]
+}
+/// Carries out one of them. False when `id` isn't one.
+pub fn Wall.run(mut s: Wall, first: u32, id: u32) -> bool { if id < first || id >= first+MANY { return false }; s.asked = id-first+1; true }

@@ -44,7 +44,7 @@ pub fn Space.touch_cube(mut s: Space, t: auto.look.Touch) -> Option<auto.stage.S
 pub fn cube(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, id: u32, s: Space) {
     let d = auto.look.size.CUBE
     v.col(key,ui.Box { w: .Fixed(d), h: .Fixed(d), align: .Center, justify: .Center }) { mut v => if !s.cube_picture.is_none() { v.image("picture",ui.Size { w: d+OUT*2.0, h: d+OUT*2.0 },s.cube_picture) } }
-    auto.look.touched(mut v,k,id)
+    auto.look.touched(mut v,k,id,false)
 }
 fn Space.draw_cube(mut s: Space, mut sh: ui.Window) -> bool needs { ui.WindowHost } {
     let .Some((pixels,n)) = s.cube_pixels() else { return false }

@@ -1,3 +1,5 @@
-# a search that nothing has all the words of says so over the wall; one that something has doesn't
+# a search that nothing has all the words of says so over the wall; one that something has doesn't.
+# And "oak" finds what is called wood, and says so on the tile
 hand 120,90 w100 down w60 up w200; say "barrel heroes"; hand w900; see a0
 hand k14 k14 k14 k14 k14 k14 k14 w900; see a1
+hand k14 k14 k14 k14 k14 k14 w300; say oak; hand w900; see a2

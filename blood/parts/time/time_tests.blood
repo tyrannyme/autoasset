@@ -125,3 +125,9 @@ test "a renamed part with a stable id follows its new slot and a deleted part ca
     assert h is .Drag { what: .Part { n: 0 }, at: _, layer: _, stage: .Begins }
     t.parts.clear(); assert t.touch(mut k,hand(.Up,x+40.0,4.0)) is .Nothing && !t.held()
 }
+test "a film of a picture or two a second has a scale too, as close as one can look" {
+    for rate in [1.0f64,2.0,4.0,5.0,24.0] { for count in [Count.Clock,Count.Frames] {
+        let t = Time { long: 12.0, frame: 1.0/rate, w: 960.0, count }; t.changed()
+        for near in [1.0f64,0.1,0.001,0.0000001] { t.zoom(near); let (step,sub) = t.steps(); assert sub > 0.0 && step >= sub && std.f64.round(step/sub) >= 1.0 && step >= t.frame*0.999 }
+    } }
+}

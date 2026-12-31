@@ -44,8 +44,13 @@ pub fn lit_ink(mut v: ui.View<Do>, k: Look, rest: ui.Color, over: ui.Color) -> u
 // What the base moves by itself.
 struct Left { l: Level, items: Vec<Item>, g: Goes }
 // `g` is the way there. Once it stands, `l` is the change from the picture to the thing itself, under it.
-// `wide`: how many times as wide as its place the picture is, round the same middle.
-struct Flight { picture: ui.ImageId, start: ui.Id, end: ui.Id, wide: f32 = 1.0, from: Option<ui.Rect> = .None, to: Option<ui.Rect> = .None, g: Goes = Goes {}, l: Goes = Goes {} }
+// `wide`: how many times as wide as its place the picture is, round the same middle. `shape`: its width by its height, 0 for that of the place.
+struct Flight { picture: ui.ImageId, start: ui.Id, end: ui.Id, wide: f32 = 1.0, shape: f32 = 0.0, into: Option<Into> = .None, from: Option<ui.Rect> = .None, to: Option<ui.Rect> = .None, g: Goes = Goes {}, l: Goes = Goes {} }
+// The picture a flight turns into. Without one it is still to come, and the first one stays until then.
+struct Into { picture: ui.ImageId = ui.ImageId.none(), shape: f32 = 0.0, g: Goes = Goes {} }
+// Something that went down under the finger: `id` is what is pressed, or `run` the command whose key was. `held`: the finger is still on it.
+// `on`: it is down now, for who slides off lets it up. `was`: its ground before, which it comes back from when the press changed it.
+struct Sink { id: ui.Id = ui.NO_KEY, run: u32 = 0, at: u64 = 0, held: bool = false, on: bool = true, wide: f32 = 0.0, was: Option<ui.Color> = .None, g: Goes = Goes {} }
 // What the last place leaves behind the new one, which comes over it: how much of each shows, and where they stand.
 struct Behind { all: Vec<(ui.ImageId,f32)>, of: ui.Id, at: Option<ui.Rect> = .None }
 struct Moves {
@@ -62,6 +67,8 @@ struct Moves {
     left: Vec<Left> = []                                    // closed, and on their way out
     flights: Vec<Flight> = []
     behind: Option<Behind> = .None
+    sinks: Vec<Sink> = []
+    along: Vec<(ui.Id,f32)> = []                            // lists that go along with what came in over their sight
     key: bool = false                                       // the last thing that happened was a key
     from_x: f32 = -1.0, from_y: f32 = -1.0                  // where the mouse was last pressed
 }
@@ -87,14 +94,33 @@ pub fn Look.while_sliding(k: Look, w: f32) -> (f32,f32) {
 /// changes under it: from a wall to another wall. To a stage and back, `Space.arrive` and `Space.leave` do it, with the ground too.
 /// There is one picture at any moment: what it goes to is empty until it stands there. Called again on the way, it turns round where it is.
 /// False: nothing travels, because nothing moves now or the keyboard asked for it.
-pub fn Look.fly(mut k: Look, picture: ui.ImageId, from: ui.Id, to: ui.Id, wide: f32 = 1.0) -> bool {
-    let was = std.mem.replace(mut k.moves.flights,[]); if k.cuts || k.still || k.by_keys() || picture.is_none() { return false }
-    let f = Flight { picture, start: from, end: to, wide }
+/// Someone who wants less motion sees it fade where it goes. `shape` is the picture's width by its height, where its place has another one.
+pub fn Look.fly(mut k: Look, picture: ui.ImageId, from: ui.Id, to: ui.Id, wide: f32 = 1.0, shape: f32 = 0.0) -> bool {
+    let was = std.mem.replace(mut k.moves.flights,[]); if k.cuts || k.by_keys() || picture.is_none() { return false }
+    let f = Flight { picture, start: from, end: to, wide, shape }
     if was.len() > 0 && was[0].start == to && was[0].end == from && was[0].to is .Some(_) {      // back again: the same way, with the speed it has
-        let p = was[0].g.track.sample(k.now); f.from = was[0].to; f.to = was[0].from
-        f.g.track.start_from(motion.Pose { x: 1.0-was[0].g.is, v: if was[0].g.track.is_active(k.now) { -p.v } else { 0.0 } },1.0,.Spring(auto.look.time.GO.enter),k.now); f.g.is = 1.0-was[0].g.is
+        let old = was[0].clone(); f.from = old.to; f.to = old.from; f.g = old.g.turned(k.now)
+        // and what it was turning into turns back into what it was
+        if old.into is .Some(q) && !q.picture.is_none() && (picture == old.picture || picture == q.picture) { f.picture = q.picture; f.shape = q.shape; f.into = .Some(Into { picture: old.picture, shape: old.shape, g: q.g.turned(k.now) }) }
+        else if f.picture != old.picture && old.into is .Some(_) { f.into = .Some(Into { picture: old.picture, shape: old.shape, g: goes(1.0) }) }      // it never came
     }
-    k.moves.flights = [f]; true
+    if k.still { f.g = goes(1.0) }
+    k.moves.flights = [f]; !k.still
+}
+// The way back from where it is now, with the speed it has.
+fn Goes.turned(g: Goes, now: u64) -> Goes {
+    let q = Goes { is: 1.0-g.is }; q.track.start_from(motion.Pose { x: q.is, v: if g.track.is_active(now) { -g.track.sample(now).v } else { 0.0 } },1.0,.Spring(auto.look.time.GO.enter),now); q
+}
+/// The picture that `fly` sent turns into this one, `w` by `h` in size, for something that looks different where it lands: the picture of a film
+/// into the moment it stands at. Say it whenever it is there. On the way it fades on the way, later it fades where it landed.
+/// For one that is still being made say it at once with `ui.ImageId.none()`: then the first picture stays until it comes, or until its place is gone.
+pub fn Look.fly_into(mut k: Look, picture: ui.ImageId, w: f32, h: f32) {
+    if k.moves.flights.len() == 0 { return }; let f = k.moves.flights[0].clone(); let shape = if h > 0.0 { w/h } else { 0.0 }
+    if picture.is_none() { if f.into is .None { f.into = .Some(Into {}) } }
+    else if picture == f.picture { f.shape = shape; f.into = .None }
+    else if f.into is .Some(q) && (q.picture == picture || (!q.picture.is_none() || q.g.is > 0.0)) { f.into = .Some(Into { picture, shape, g: q.g }) }
+    else { f.into = .Some(Into { picture, shape }) }
+    k.moves.flights = [f]; k.again(0)
 }
 /// How much of what is called `id` shows, 0 to 1: nothing while a picture still travels to it. Then it comes, under the picture, which goes at the end.
 pub fn Look.lands(k: Look, id: ui.Id) -> f32 { for f in k.moves.flights { if f.end == id { return f.l.is } }; 1.0 }
@@ -114,12 +140,43 @@ pub fn Look.leave_behind(mut k: Look, move all: Vec<(ui.ImageId,f32)>, of: ui.Id
 pub fn Look.page(k: Look) -> f32 { if k.cuts || k.moves.place == 0 { 1.0 } else { k.moves.page.is } }
 /// A box that stands over the work comes up out of it, and fades when it goes.
 fn comes(s: ui.Style) -> ui.Style { ui.Style { fade_exit: true, enter_dy: 6.0, ..s } }
+/// How far down something is under the finger, 0 to 1, for what draws itself: all of it in the very next picture, and up again softly.
+/// The base knows what was pressed; `run` is the command it runs, for its key.
+pub fn Look.sunk(k: Look, id: ui.Id, run: u32 = 0) -> f32 { for s in k.moves.sinks { if (!s.id.is_none() && s.id == id) || (run != 0 && s.run == run) { return s.g.is } }; 0.0 }
+/// This went down, for a part that hears the mouse for many things at once, as the wall does for its tiles. `id` is what it calls this one.
+pub fn Look.sink(mut k: Look, id: ui.Id, run: u32 = 0) {
+    k.moves.sinks = k.moves.sinks.filter { s => s.id != id || s.run != run }
+    k.moves.sinks.push(Sink { id, run, at: k.now, held: k.held && run == 0, g: goes(1.0) }); k.again(0)
+}
+/// It is let up again, because what it began is no click any more: it is carried away.
+pub fn Look.lift(mut k: Look, id: ui.Id) { for i in 0..k.moves.sinks.len() { if k.moves.sinks[i].id == id { k.moves.sinks[i].held = false } }; k.again(0) }
+/// What stands over what is in sight grew by so much, because something new came or the window has another width: the list goes along
+/// before it is drawn, and nobody sees anything move. Call it before `show`.
+pub fn Look.scroll_along(mut k: Look, id: ui.Id, by: f32) { for i in 0..k.scrolls.len() { if k.scrolls[i].id == id { k.scrolls[i].off = std.num.max<f32>(0.0,k.scrolls[i].off+by) } }; k.moves.along.push((id,by)); k.again(0) }
+// The style of a thing that is pressed: darker, and a point and a half smaller at each side. What has no ground of its own gets paler.
+fn Look.sinks_in(k: Look, s: ui.Style, id: ui.Id, f: Face, run: u32 = 0, w: f32 = 0.0) -> ui.Style {
+    let q = if k.pose == .Down { 1.0f32 } else { 0.0 }; let wide = w; let was = f.ground
+    for p in k.moves.sinks { if (!p.id.is_none() && p.id == id) || (run != 0 && p.run == run) { q = p.g.is; if p.wide > 0.0 { wide = p.wide }; if p.was is .Some(_) { was = p.was } } }
+    let pressed = s; let held = false; for p in k.moves.sinks { if p.id == id && p.held && !p.on { held = true } }
+    // slid off it with the finger still down: it looks as it does at rest
+    if held { pressed.hover_bg = .Some(f.ground ?? ui.Color.clear()) }
+    if q <= 0.0 { return pressed }
+    if was is .Some(a) { pressed.bg = .Some(ui.Color.mix_srgb(s.bg ?? a,auto.look.color.down(a),q)); pressed.hover_bg = pressed.bg }
+    else if f.over is .Some(_) { pressed.bg = .Some(ui.Color.from_rgb(0,0.34*q)); pressed.hover_bg = pressed.bg }
+    else { pressed.opacity = s.opacity*(1.0-0.45*q) }
+    if !k.still { pressed.scale = s.scale*(1.0-q*std.num.max<f32>(0.012,std.num.min<f32>(0.1,3.0/std.num.max<f32>(1.0,if wide > 0.0 { wide } else { 90.0 })))) }
+    pressed
+}
 /// Whether what stands in a list may slide to its place now: not while a hand drags or someone writes.
 fn Look.slides(k: Look) -> bool { !k.cuts && !k.still && !k.held && !k.held_other && !k.is_writing() }
 
-// The last bit of the way takes long and can't be seen: the change begins there already.
-fn Flight.moves(mut f: Flight, now: u64, cuts: bool) -> bool {
-    let on = f.g.go(now,cuts,1.0,auto.look.time.GO); if f.g.is < 0.997 { return on }; let more = f.l.go(now,cuts,1.0,auto.look.time.QUICK); on || more
+// The last bit of the way takes long and can't be seen: the change begins there already. Whether it is still needed, and whether it moves.
+fn Flight.moves(mut f: Flight, now: u64, cuts: bool) -> (bool,bool) {
+    let on = f.g.go(now,cuts,1.0,auto.look.time.GO); let turns = false
+    if f.into is .Some(q) { let i = q.clone(); if i.picture.is_none() { if cuts { f.into = .None } else { return (true,on) } } else { turns = i.g.go(now,cuts,1.0,auto.look.time.COME); f.into = .Some(i) } }
+    if f.g.is < 0.997 { return (on || turns,on || turns) }
+    if turns { return (true,true) }
+    let more = f.l.go(now,cuts,1.0,auto.look.time.QUICK); (on || more,on || more)
 }
 fn stays(a: Level, b: Level) -> bool { a.menu == b.menu && a.x == b.x && a.y == b.y }
 /// Step the window's motion on the host clock. Mark the picture dirty while it moves.
@@ -153,9 +210,44 @@ pub fn Both.glides<T: Tool>(mut a: Both<T>, mut scene: ui.Scene<Do>, mut fresh: 
     if a.look.moves.flights.len() > 0 {
         let f = a.look.moves.flights[0].clone(); fresh = true
         if f.from is .None { f.from = scene.rect_of(f.start); if f.from is .Some(_) { on = true; a.look.moves.flights = [f] } else { a.look.moves.flights = [] } }
-        else { if scene.rect_of(f.end) is .Some(r) { f.to = .Some(r) }; if f.to is .Some(_) && f.moves(k,cuts) { on = true; a.look.moves.flights = [f] } else { a.look.moves.flights = [] } }
+        else {
+            let there = scene.rect_of(f.end); if there is .Some(r) { f.to = .Some(r) } else if f.into is .Some(q) && q.picture.is_none() && f.g.is >= 1.0 { f.to = .None }
+            a.look.moves.flights = []; if f.to is .Some(_) { let (stay,moves) = f.moves(k,cuts); if stay { a.look.moves.flights = [f] }; if moves { on = true } }
+        }
+    }
+    for (id,by) in std.mem.replace(mut a.look.moves.along,[]) { if scene.scroll_range_of(id) is .Some(r) { let off = scene.scroll_of(id); let _ = scene.eph.scroll_by(id,std.num.max<f32>(by,-off),std.num.max<f32>(r.most,off+by),k); fresh = true } }
+    if a.look.moves.sinks.len() > 0 {
+        let all = std.mem.replace(mut a.look.moves.sinks,[]); let stay: Vec<Sink> = []
+        for s in all {
+            let q = s; let down = if q.held { q.on } else { !cuts_all && k < q.at+auto.look.time.DOWN*1000000 }
+            if down { q.g = goes(1.0); if !q.held { a.look.again((q.at+auto.look.time.DOWN*1000000-k)/1000000+1) } }
+            else if q.g.go(k,cuts_all,0.0,auto.look.time.PRESS) { on = true }
+            if q.held || down || q.g.is > 0.004 { stay.push(q) } else { fresh = true }
+        }
+        a.look.moves.sinks = move stay
     }
     if on { fresh = true; a.look.again(0) }
+}
+// What the finger is on. Asked after each event, so that a click which is over before the next picture still counts.
+fn Opened.sinks<T: Tool>(mut o: Opened<T>) {
+    let id = if o.app.look.held { o.scene.pressed() } else { ui.NO_KEY }; let known = id.is_none()
+    for i in 0..o.app.look.moves.sinks.len() {
+        let s = o.app.look.moves.sinks[i]; if !s.held { continue }
+        if !o.app.look.held { s.held = false; o.fresh = true }
+        else {
+            if s.id == id { known = true }
+            let on = if o.scene.rect_of(s.id) is .Some(r) { r.contains(o.x,o.y) } else { s.on }
+            if on != s.on { s.on = on; o.fresh = true }
+        }
+        o.app.look.moves.sinks[i] = s
+    }
+    if known { return }
+    let q = Sink { id, at: o.app.look.now, held: true, g: goes(1.0) }
+    if o.scene.rect_of(id) is .Some(r) { q.wide = std.num.max<f32>(r.w,r.h) }
+    for s in o.app.look.moves.sinks { if s.id == id { q.was = s.was } }
+    o.app.look.moves.sinks = o.app.look.moves.sinks.filter { s => s.id != id }
+    if q.was is .None { if o.scene.slab.v.decl.find(id) is .Some(n) { q.was = o.scene.slab.v.decl.style_of(n.to_u64()).bg } }
+    o.app.look.moves.sinks.push(q); o.fresh = true
 }
 // What the picture says about the panel. True: it is another way now.
 fn Opened.learns<T: Tool>(mut o: Opened<T>) {
@@ -179,11 +271,19 @@ fn Opened.learns<T: Tool>(mut o: Opened<T>) {
     if o.app.look.moves.shows is .None || (o.app.look.moves.shows != .Some(open) && o.app.look.moves.page.is < 1.0) { o.app.look.moves.panel = goes(if open { 1.0 } else { 0.0 }) }
     if o.app.look.moves.shows != .Some(open) { o.app.look.moves.shows = .Some(open); o.fresh = true; o.app.look.again(0) }
 }
-// The picture on its way. It is whole from beginning to end, so that there is one of it at any moment.
+// The picture on its way. It is whole from beginning to end, so that there is one of it at any moment. The one it turns into comes over it, and only
+// once that is whole the first one goes from under it: two halves over each other would let the ground through.
 fn flying(mut v: ui.View<Do>, f: Flight) {
     let .Some(a) = f.from else { return }; let q = f.g.is; let b = f.to ?? a; let x = a.x+(b.x-a.x)*q; let y = a.y+(b.y-a.y)*q; let w = a.w+(b.w-a.w)*q; let h = a.h+(b.h-a.h)*q
-    x -= w*(f.wide-1.0)*0.5; y -= h*(f.wide-1.0)*0.5; w *= f.wide; h *= f.wide
-    v.col("flies",ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x, top: y } }) { mut v => v.image("i",ui.Size { w, h },f.picture) }
+    x -= w*(f.wide-1.0)*0.5; y -= h*(f.wide-1.0)*0.5; let r = ui.Rect.new(x,y,w*f.wide,h*f.wide); let (first,second) = if f.into is .Some(i) && !i.picture.is_none() { turn_of(i.g.is) } else { (1.0f32,0.0f32) }
+    flies(mut v,"flies",f.picture,shaped(r,f.shape),first); if f.into is .Some(i) { if second > 0.0 { flies(mut v,"flies into",i.picture,shaped(r,i.shape),second) } }
+}
+fn turn_of(q: f32) -> (f32,f32) { (std.num.max<f32>(0.0,std.num.min<f32>(1.0,(0.95-q)/0.35)),std.num.min<f32>(1.0,q/0.6)) }        // a spring takes long over its last bit
+// As large as it can be in `r`, in its own shape.
+fn shaped(r: ui.Rect, shape: f32) -> ui.Rect { if shape <= 0.0 || r.h <= 0.0 { return r }; let w = std.num.min<f32>(r.w,r.h*shape); let h = w/shape; ui.Rect.new(r.x+(r.w-w)*0.5,r.y+(r.h-h)*0.5,w,h) }
+fn flies(mut v: ui.View<Do>, key: str, picture: ui.ImageId, r: ui.Rect, shows: f32) {
+    if shows <= 0.0 { return }; let st = v.style(ui.Style { opacity: shows })
+    v.col(key,ui.Box { w: .Fixed(std.num.max<f32>(0.0,r.x+r.w)), h: .Fixed(std.num.max<f32>(0.0,r.y+r.h)), align: .End, justify: .End }) { mut v => v.image_styled("i",ui.Size { w: r.w, h: r.h },picture,st) }
 }
 // Never quite nothing: what can't be seen at all doesn't get the keyboard either, and what someone types at once would be lost.
 fn seen(m: f32) -> f32 { std.num.max<f32>(0.02,std.num.min<f32>(1.0,m)) }

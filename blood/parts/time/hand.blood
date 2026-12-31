@@ -9,9 +9,11 @@ fn Time.sight(s: Time) -> (f32,f32) {
     let l = std.num.max<f32>(0.0,std.num.min<f32>(W-SIGHT,rnd((s.now*q).to_f32()-SIGHT*0.5))); (l,l+SIGHT)
 }
 // What is under a spot of the tape.
+// How near the mouse comes to the line at the foot before it rises: the line itself is 4 high.
+const REACH: f32 = 18.0
 fn Time.under(s: Time, k: auto.look.Look, x: f32, y: f32) -> What {
     let foot = s.foot_top(k)
-    if y >= foot { return if y >= foot+s.foot-14.0 { .Slide } else { .Foot } }
+    if y >= foot { return if y >= foot+s.foot-REACH { .Slide } else { .Foot } }
     let n = s.remarks.len(); let top = s.mark_top()
     while n > 0 { n -= 1; if y >= top-4.0 && y < top+20.0 && std.f32.abs(x-s.x(s.remarks[n].at)) <= 12.0 { return .Remark { n } } }
     if y < TOP-2.0 && s.cuts_move { for i in 0..s.parts.len() { if s.parts[i].from > 0.0 && std.f32.abs(x-s.x(s.parts[i].from)) <= 4.0 { return .Part { n: i } } } }
@@ -19,7 +21,7 @@ fn Time.under(s: Time, k: auto.look.Look, x: f32, y: f32) -> What {
     let r = ((y-first+s.up)/s.row()).to_u64(); if r >= s.rows.len() { return .Nothing }
     if s.all && s.sorts && r < s.layers.len() { if x < s.layers[r].name.len().to_f32()*6.0+14.0 { return .Layer { n: r } } }
     for i in s.rows[r] {
-        let q = s.things[i]; let l = s.x(q.from); let e = std.num.max<f32>(l+3.0,s.x(q.to)-1.0); if x < l || x >= e { continue }
+        if i >= s.things.len() { break }; let q = s.things[i]; let l = s.x(q.from); let e = std.num.max<f32>(l+3.0,s.x(q.to)-1.0); if x < l || x >= e { continue }
         if !q.held && e-l >= 24.0 { if x < l+GRIP { return .Start { id: q.id } }; if x >= e-GRIP { return .End { id: q.id } } }
         return .Thing { id: q.id }
     }

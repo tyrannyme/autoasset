@@ -15,7 +15,7 @@ const STOP_SCAN: u32 = 63
 const HUNG: u32 = 100; const WORDS: u32 = 101; const STAGE: u32 = 102; const WAVE: u32 = 103; const BIG: u32 = 104; const NAMING: u32 = 105; const NAMED: u32 = 106; const CANCEL: u32 = 107
 const KIND: u32 = 108; const LICENSE: u32 = 109; const TO_LIST: u32 = 110; const TO_FOLDER: u32 = 111; const FOUND_PACK: u32 = 112; const ONE_LIST: u32 = 113; const LOSE: u32 = 114; const READ: u32 = 116; const WHOLE: u32 = 117; const PLAIN_STAGE: u32 = 118; const PATH: u32 = 119; const PATHED: u32 = 120; const TAKE_FIRST: u32 = 121; const SET_FOLDER: u32 = 122; const CHANGE: u32 = 123; const COPY_PACK: u32 = 124; const STOP_COPY: u32 = 125; const TAKE_BACK: u32 = 127; const SURE: u32 = 128; const CUBE: u32 = 131; const FOUND_THING: u32 = 132; const FOUND_LIST: u32 = 133
 // Menus.
-const M_FILE: u32 = 200; const M_SIDES: u32 = 240; const M_TIME: u32 = 241; const M_EDIT: u32 = 201; const M_VIEW: u32 = 202; const M_THING: u32 = 203; const M_ORDER: u32 = 204; const M_LISTS: u32 = 205; const M_ONES: u32 = 206; const M_WALL: u32 = 207; const M_FOLDERS: u32 = 208; const M_FOLDER: u32 = 1000; const SHOW_FOLDER: u32 = 126; const M_MINE: u32 = 209; const M_STAGE: u32 = 210; const M_TO: u32 = 211; const M_CHANGE: u32 = 212; const M_MOVE: u32 = 213
+const M_FILE: u32 = 200; const M_SIDES: u32 = 240; const M_ZOOM: u32 = 242; const M_TIME: u32 = 241; const M_EDIT: u32 = 201; const M_VIEW: u32 = 202; const M_THING: u32 = 203; const M_ORDER: u32 = 204; const M_LISTS: u32 = 205; const M_ONES: u32 = 206; const M_WALL: u32 = 207; const M_FOLDERS: u32 = 208; const M_FOLDER: u32 = 1000; const SHOW_FOLDER: u32 = 126; const M_MINE: u32 = 209; const M_STAGE: u32 = 210; const M_TO: u32 = 211; const M_CHANGE: u32 = 212; const M_MOVE: u32 = 213
 
 /// On the wall, what comes from here on is a pack.
 const PACK: u64 = 1099511627776
@@ -56,13 +56,13 @@ const RUN: u64 = 700000000               // so soon after the last one a letter 
 const BROWSE: u32 = 134; const ADD_AROUND: u32 = 135; const ONLY_FOLDERS: u32 = 136; const PICTURES: u32 = 137; const RETRY: u32 = 138
 // Forward opens these again, each by a number that stays its own: see `mark_of`
 const AGAIN_FOUND: u32 = 139; const AGAIN_PACK: u32 = 140; const AGAIN_BOTH: u32 = 141; const AGAIN_THING: u32 = 142
-const POINT: u32 = 143
+const POINT: u32 = 143; const ZOOM: u32 = 144          // and the two after it
 /// A wall as it was before a pack on it was opened.
 /// A number for a page that no new order of the wall gives to another.
 fn mark_of(id: str) -> u64 { let h: u64 = 0xcbf29ce484222325; for b in std.bytes.of_str(id) { h = (h^b.to_u64()).wrapping_mul(0x100000001b3) }; h }
 struct Came { words: str = "", kind: Option<Kind> = .None, order: Order = .Usual, id: str = "", stood: Stood = Stood {} }
 /// How far a wall was scrolled, and its shape then: in another shape the same place shows something else.
-struct Stood { off: f32 = -1.0, w: f32 = 0.0, h: f32 = 0.0, size: f32 = 0.0 }
+struct Stood { off: f32 = -1.0, w: f32 = 0.0, h: f32 = 0.0, size: f32 = 0.0, lead: u64 = 0, lead_of: u64 = 0 }
 
 /// The way into a pack, or out of it: its picture grows from its tile to the page, or shrinks back.
 struct Way { key: str, spot: ui.Id, into: bool, at: Option<ui.Rect> = .None, g: auto.look.Goes = auto.look.Goes {} }
@@ -134,6 +134,9 @@ struct Auto {
     none: Set<str> = Set.new<str>()
     wanted: Set<str> = Set.new<str>()
     dressed: Vec<(u64,u64)> = []
+    wides: Map<str,u32> = Map.new()       // how wide a picture was asked for
+    looked_at: Seen = Seen {}             // the wall as it was when the sharper ones were asked for, or since when it stands
+    stood_at: u64 = 0
     note: str = ""                        // nothing has all the words that were searched for
     ran: bool = false                     // the wall went by faster than a screen at a time
     dress_at: Seen = Seen {}
@@ -261,7 +264,7 @@ fn Auto.ask(mut t: Auto) {
 fn Auto.tally(mut t: Auto) { t.asks.push(.Count { seq: t.seq, query: Query { license: t.license.clone() } }) }
 /// What is asked of the wall changed: hang what is known, ask for the rest.
 fn Auto.again(mut t: Auto, mut k: auto.look.Look) {
-    k.scroll_to(list_id(),0.0); t.wall.choose_none(); t.wall.last = .None; t.wall.from = .None; t.back_at = .None; t.goes = .None; k.hush()
+    k.scroll_to(list_id(),0.0); t.wall.lead = 0; t.wall.eye = .None; t.wall.choose_none(); t.wall.last = .None; t.wall.from = .None; t.back_at = .None; t.goes = .None; k.hush()
     if t.place == LIBRARY && t.at_rest() { t.things.clear() }
     if t.place == LISTS || t.at_rest() { t.seq += 1; t.answered = t.seq; t.hang() }
     if t.place == LIBRARY { if !t.at_rest() || t.few() { t.ask() } else { t.tally() } }
@@ -307,7 +310,7 @@ fn Auto.hang(mut t: Auto) {
         for n in 0..t.things.len() {
             let a = t.things[n]; let g = if t.other != "" { a.of.clone() } else if way { folder(a.path) } else { name_of(a.kind) }
             let i = at.get(g) ?? std.u64.MAX; if i == std.u64.MAX { i = names.len(); at.insert(g.clone(),i); names.push(g); all.push([]) }
-            all[i].push(auto.wall.Tile { n, name: a.name.clone(), about: about(a,t.pack == ""), news: if a.seconds > 0.0 { length(a.seconds) } else { "" } })
+            all[i].push(auto.wall.Tile { n, name: a.name.clone(), about: about(a,t.pack == ""), above: if a.by == "" { "" } else { "Found as “${a.by}”" }, news: if a.seconds > 0.0 { length(a.seconds) } else { "" } })
         }
         // by folder as they come; by kind always the same way round
         let turn = [i for i in 0..names.len()]
@@ -415,14 +418,19 @@ fn Auto.hang_lists(mut t: Auto) -> Vec<auto.wall.Group> {
 
 /// Other things hang now, as after a scan: what is picked and what is open are still the same ones.
 fn Auto.moved(mut t: Auto, was: [Asset]) {
+    // what one looks at stays where it is: the wall knows it by its number, and that is another one now
+    if t.wall.eye is .Some(q) { let e = q.clone(); let there = stays_at(t,was,e.n); if there is .Some(n) { e.n = n } else { e.n = NOBODY }; let next: Vec<(u64,f32)> = []; if there is .None { for (n,top) in e.next { if stays_at(t,was,n) is .Some(i) { next.push((i,top)); break } } }; e.next = next; e.g = std.u64.MAX; t.wall.eye = .Some(e) }
     if t.open is .None && t.wall.chosen.len() == 0 && t.wall.last is .None && t.wall.press is .None { t.wall.from = .None; return }
     let at = Map.new<str,u64>(); for i in 0..t.things.len() { at.insert(t.things[i].id.clone(),i) }
     let l: Vec<u64> = []; for n in t.wall.chosen { if now_at(at,was,n) is .Some(i) { l.push(i) } }; t.wall.chosen = l
     if t.wall.last is .Some(n) { t.wall.last = now_at(at,was,n) }; if t.wall.from is .Some(n) { t.wall.from = now_at(at,was,n) }; if t.wall.press is .Some(n) { t.wall.press = now_at(at,was,n) }
     if t.open is .Some(o) { let order: Vec<u64> = []; let me = 0u64; for i in 0..o.order.len() { if now_at(at,was,o.order[i]) is .Some(n) { if i == o.at { me = order.len() }; order.push(n) } }; if o.at >= o.order.len() || now_at(at,was,o.order[o.at]) is .None { order = [] }; t.open = .Some(Opened { order, at: me, ..o.clone() }) }
 }
+const NOBODY: u64 = std.u64.MAX
+fn stays_at(t: Auto, was: [Asset], n: u64) -> Option<u64> { if n >= PACK || n >= was.len() { return .Some(n) }; let id = was[n].id.clone(); t.things.find_index { a => a.id == id } }
 fn now_at(at: Map<str,u64>, was: [Asset], n: u64) -> Option<u64> { if n >= PACK { .Some(n) } else if n < was.len() { at.get_cloned(was[n].id) } else { .None } }
 fn Auto.packs_moved(mut t: Auto, was: [str]) {
+    if t.wall.eye is .Some(q) { if q.n >= PACK && q.n-PACK < was.len() { let e = q.clone(); e.n = if t.pack_at(was[q.n-PACK]) is .Some(i) { PACK+i } else { NOBODY }; e.next = []; e.g = std.u64.MAX; t.wall.eye = .Some(e) } }
     let l: Vec<u64> = []; for n in t.wall.chosen { if n < PACK { l.push(n) } else if t.pack_at(was[n-PACK]) is .Some(i) { l.push(PACK+i) } }; t.wall.chosen = l
     if t.wall.last is .Some(n) { if n >= PACK { t.wall.last = if t.pack_at(was[n-PACK]) is .Some(i) { .Some(PACK+i) } else { .None } } }
     if t.wall.press is .Some(n) { if n >= PACK { t.wall.press = if t.pack_at(was[n-PACK]) is .Some(i) { .Some(PACK+i) } else { .None } } }
@@ -440,23 +448,23 @@ fn sign(a: Asset) -> (auto.look.icon.Icon,str) {
 /// Give the tiles in sight their pictures, and ask for those that aren't there. True when that changed the wall.
 fn Auto.dress(mut t: Auto, k: auto.look.Look) -> bool {
     if t.wall.w <= 0.0 || t.is_open() { return false }
-    let off = k.scroll_of(list_id()); let here = Seen { off, w: t.wall.w, h: t.wall.h, size: t.wall.size, turn: t.turn }; if here == t.dress_at { return false }
+    let off = t.wall.off(k,wall_id()); let here = Seen { off, w: t.wall.w, h: t.wall.h, size: t.wall.size, turn: t.turn }; if here == t.dress_at { return false }
     // Dragged through faster than anyone can look, nothing is drawn. The first jump asks at once, and so does the end.
     let far = std.f32.abs(off-t.dress_at.off) > t.wall.h && t.dress_at.w > 0.0; let runs = far && t.ran; t.ran = far
     t.dress_at = if runs { Seen { off, w: 0.5 } } else { here }
     for (g,i) in t.dressed { if g < t.wall.groups.len() && i < t.wall.groups[g].tiles.len() { t.wall.groups[g].tiles[i].picture = ui.ImageId.none() } }
-    t.dressed.clear(); let c = auto.wall.cols(t.wall.size,t.wall.room()); let z = auto.wall.cell(t.wall.size,t.wall.room()); let y: f32 = 0.0; let low = off-z*3.0; let high = off+t.wall.h+z*3.0; let asks: [Vec<(str,u64)>; 2] = [[],[]]
+    t.dressed.clear(); let l = t.wall.lay(); let c = l.cols; let z = l.z; let y: f32 = 0.0; let low = off-z*3.0; let high = off+t.wall.h+z*3.0; let asks: [Vec<(str,u64)>; 2] = [[],[]]
     for g in 0..t.wall.groups.len() {
-        y += auto.look.size.HEAD; let n = t.wall.groups[g].tiles.len(); let rows = auto.wall.rows(n,c); let tall = rows.to_f32()*z
+        y += auto.look.size.HEAD; let n = t.wall.groups[g].tiles.len(); let b4 = l.before(g); let tall = l.tall(t.wall,g)
         if y+tall >= low && y <= high {
-            let a = std.num.max<f32>(0.0,(low-y)/z).to_u64()*c; let b = std.num.min<u64>(n,(std.num.max<f32>(0.0,(high-y)/z).to_u64()+1)*c)
+            let a = std.num.max<f32>(0.0,(low-y)/z).to_u64()*c; a = if a > b4 { a-b4 } else { 0 }; let b = std.num.min<u64>(n,(std.num.max<f32>(0.0,(high-y)/z).to_u64()+1)*c)
             for i in a..b {
                 let m = t.wall.groups[g].tiles[i].n; let key = t.key_of(m)
                 if t.is_lost(m) { t.wall.groups[g].tiles[i].sign = auto.look.icon.SEARCH; t.wall.groups[g].tiles[i].words = "Moved or renamed"; continue }
                 if key == "" || t.none.contains(key) { if !t.scanning { let (icon,why) = if t.soon.contains(key) { (auto.look.icon.NONE,"No picture yet") } else if m < PACK { sign(t.things[m]) } else { let c = t.packs[m-PACK].counts; (auto.look.icon.EYEOFF,if c[0]+c[1] > 0 { "Can’t be read" } else { "No pictures in it" }) }; t.wall.groups[g].tiles[i].sign = icon; t.wall.groups[g].tiles[i].words = why }; continue }
-                if t.pictures.get_cloned(key) is .Some(p) { t.wall.groups[g].tiles[i].picture = p; t.dressed.push((g,i)); t.used.insert(key.clone(),t.turn) }
+                if t.pictures.get_cloned(key) is .Some(p) { t.wall.groups[g].tiles[i].picture = p; t.wall.groups[g].tiles[i].wide = t.wides.get(key) ?? 192; t.dressed.push((g,i)); t.used.insert(key.clone(),t.turn) }
                 // one from before a scan stays until the new one is here
-                if (!t.fresh.contains(key) || t.pictures.get_cloned(key) is .None) && !t.wanted.contains(key) && !runs { let top = y+(i/c).to_f32()*z; asks[if top+z > off && top < off+t.wall.h { 0u64 } else { 1 }].push((key,m)) }
+                if (!t.fresh.contains(key) || t.pictures.get_cloned(key) is .None) && !t.wanted.contains(key) && !runs { let top = y+((i+b4)/c).to_f32()*z; asks[if top+z > off && top < off+t.wall.h { 0u64 } else { 1 }].push((key,m)) }
             }
         }
         y += tall
@@ -465,27 +473,53 @@ fn Auto.dress(mut t: Auto, k: auto.look.Look) -> bool {
     let batch: Vec<(str,Kind)> = []
     for l in asks { for (key,m) in l {
         if t.wanted.len() >= 96 || !t.wanted.insert(key.clone()) { continue }
-        if key.starts_with("pack ") { if t.pack_at(key[5..].clone()) is .Some(p) { t.jobs.push(.Face { pack: t.packs[p].id.clone(), preview: t.packs[p].preview.clone(), faces: t.packs[p].faces.clone() }) } }
-        else if key.starts_with("font ") { t.jobs.push(.Letters { id: key[5..].clone() }) }
+        if key.starts_with("pack ") || key.starts_with("font ") { t.fresh_small(key,m) }
         else { batch.push((key.clone(),t.things[m].kind)); if batch.len() == 8 { t.jobs.push(.Thumbs { all: std.mem.replace(mut batch,[]) }) } }
     } }
     if batch.len() > 0 { t.jobs.push(.Thumbs { all: batch }) }
     true
 }
+fn Auto.weighs(t: Auto, key: str) -> u64 { heavy(t.wides.get(key) ?? 192) }
+fn heavy(n: u32) -> u64 { if n <= 256 { 1 } else if n <= 384 { 4 } else { 16 } }
+/// Once the wall stands: a sharper picture for each tile in sight that is larger than its picture. The one it has stays until then.
+fn Auto.sharpens(mut t: Auto, mut k: auto.look.Look) {
+    if t.is_open() || t.wall.w <= 0.0 || t.wall.sizing() || t.scanning { return }
+    let here = Seen { off: k.scroll_of(list_id()), w: t.wall.w, h: t.wall.h, size: t.wall.size, turn: t.turn }
+    if here != t.looked_at { t.looked_at = here; t.stood_at = k.now; k.again(150); return }
+    if t.stood_at == 0 || k.now < t.stood_at+140000000 { return }; t.stood_at = 0
+    for (n,wide) in t.wall.wants(k,wall_id()) {
+        // on the way out of a pack its tiles still hang, and its things are gone
+        if n >= PACK && n-PACK >= t.packs.len() || n < PACK && n >= t.things.len() { continue }
+        let key = t.key_of(n); if key == "" || t.wanted.contains(key) || t.pictures.get_cloned(key) is .None { continue }
+        if wide <= 192 { t.wanted.insert(key.clone()); let _ = t.wides.remove(key); t.fresh_small(key,n); continue }
+        t.wides.insert(key.clone(),wide); let times: u64 = if wide <= 384 { 2 } else { SHARPER }
+        if n >= PACK { let p = t.packs[n-PACK]; t.jobs.push(.Sharper { key: key.clone(), id: "", kind: .Other, preview: p.preview.clone(), faces: p.faces.clone(), times: 2, wide }) }
+        else { let a = t.things[n]; if key.starts_with("pack ") || a.kind == .Model && a.triangles > MOST_FACES || a.kind == .Picture && a.w*a.h > MOST_DOTS { continue }; t.jobs.push(.Sharper { key: key.clone(), id: a.id.clone(), kind: a.kind, preview: "", faces: [], times, wide }) }
+        t.wanted.insert(key)
+    }
+}
+fn Auto.fresh_small(mut t: Auto, key: str, n: u64) {
+    if key.starts_with("pack ") { if t.pack_at(key[5..].clone()) is .Some(p) { t.jobs.push(.Face { pack: t.packs[p].id.clone(), preview: t.packs[p].preview.clone(), faces: t.packs[p].faces.clone() }) } }
+    else if key.starts_with("font ") { t.jobs.push(.Letters { id: key[5..].clone() }) }
+    else { t.jobs.push(.Thumbs { all: [(key.clone(),t.things[n].kind)] }) }
+}
 /// The pictures that were out of sight the longest, once there are too many: twice what is in sight, and 200.
 /// So those of the wall that a pack was opened from are still there on the way back.
 fn Auto.too_many(mut t: Auto) -> Vec<ui.ImageId> {
-    let out: Vec<ui.ImageId> = []; let most = t.dressed.len()*2+200; if t.pictures.len() <= most { return out }
+    let out: Vec<ui.ImageId> = []
+    // a sharper one counts for as many as fit in it
+    let sum: u64 = 0; for key in t.pictures.keys_view() { sum += t.weighs(key) }
+    let most: u64 = 200; for (g,i) in t.dressed { if g < t.wall.groups.len() && i < t.wall.groups[g].tiles.len() { most += 2*heavy(t.wall.groups[g].tiles[i].wide) } }; if sum <= most { return out }
     let l: Vec<(u64,str)> = []; for key in t.pictures.keys_view() { l.push((t.used.get(key) ?? 0,key.clone())) }
     l.sort_by { a, b => a.0.cmp(b.0) }
-    for i in 0..l.len()-most { let key = l[i].1.clone(); if l[i].0 == t.turn { break }; if t.pictures.remove(key) is .Some(p) { out.push(p) }; let _ = t.used.remove(key) }
+    for i in 0..l.len() { let key = l[i].1.clone(); if l[i].0 == t.turn || sum <= most { break }; sum -= t.weighs(key); let _ = t.wides.remove(key); if t.pictures.remove(key) is .Some(p) { out.push(p) }; let _ = t.used.remove(key) }
     t.dress_at.w = 0.5; out               // it is dressed once more, from where it stands
 }
 
-fn Auto.stands(t: Auto, k: auto.look.Look) -> Stood { Stood { off: k.scroll_of(list_id()), w: t.wall.w, h: t.wall.h, size: t.wall.size } }
+fn Auto.stands(t: Auto, k: auto.look.Look) -> Stood { Stood { off: k.scroll_of(list_id()), w: t.wall.w, h: t.wall.h, size: t.wall.size, lead: t.wall.lead, lead_of: t.wall.lead_of } }
 /// Back on a wall: where the person left it, or else where picture `n` is in sight.
 fn Auto.stand(mut t: Auto, mut k: auto.look.Look, n: u64, s: Stood) {
-    if s.off >= 0.0 && s.w == t.wall.w && s.h == t.wall.h && s.size == t.wall.size { t.goes = .Some((s.off,k.now+500000000)); let _ = t.returns(mut k) } else { t.wall.show(mut k,wall_id(),n) }
+    if s.off >= 0.0 && s.w == t.wall.w && s.h == t.wall.h && s.size == t.wall.size { t.wall.lead = s.lead; t.wall.lead_of = s.lead_of; t.wall.eye = .None; t.goes = .Some((s.off,k.now+500000000)); let _ = t.returns(mut k) } else { t.wall.show(mut k,wall_id(),n) }
 }
 /// A list scrolls no further than what hung in it a frame ago, and that can be a small pack.
 fn Auto.returns(mut t: Auto, mut k: auto.look.Look) -> bool {
@@ -759,6 +793,7 @@ fn Auto.take(mut t: Auto, mut k: auto.look.Look, move g: Got) {
         }
         .Loose { folders, around, files } => t.loose.push(Loose { folders, around, files })
         .Detail { id, value } => if t.pack == id && !t.is_open() { t.about = value } else if t.other == id && !t.is_open() { t.about_two = value } else if t.open is .Some(o) { if o.thing.id == id { t.open = .Some(Opened { detail: value, ..o.clone() }) } }
+        .NoSharper { key } => { let _ = t.wanted.remove(key) }
         .NoPicture { key, soon } => { let _ = t.wanted.remove(key); t.none.insert(key.clone()); if soon { t.soon.insert(key) }; t.turn += 1 }
         .Shut { seq, why } => t.show_as(seq,.Shut { why })
         .Copied { seq, what, ids, to, files, there, missing, failed, why, aside, stopped, left } => {
@@ -892,7 +927,7 @@ impl auto.look.Tool for Auto {
             .Enter { id } => t.run(mut k,if id == PATH { PATHED } else if id == NAMING { NAMED } else { TAKE_FIRST })
             .Touch { id, touch } => match id {
                 HUNG => t.on_wall(mut k,touch)
-                BIG => if touch.hand is .Down || touch.hand is .Drag { t.wall.size = std.f32.round(84.0+touch.share()*196.0); t.own.size = t.wall.size.to_f64(); t.dirty = true }
+                BIG => if touch.hand is .Down || touch.hand is .Drag { t.wall.size = auto.wall.sized_at(touch.share()) }
                 PLAIN_STAGE => if touch.hand is .Down && touch.right { k.open_at(M_STAGE,touch.left+touch.x,touch.top+touch.y) }
                 STAGE => { let q = k.clone(); if touch.hand is .Down && touch.clicks == 2 { t.stage.fit(q) } else { if touch.hand is .Drag || touch.hand is .Wheel { t.turned = true }; if t.stage.touch(q,touch) is .Menu { left, top, .. } { k.open_at(M_STAGE,left,top) } } }
                 CUBE => if t.stage.touch_cube(touch) is .Some(s) { let q = k.clone(); t.stage.side(q,s); t.turned = true }
@@ -1008,6 +1043,7 @@ fn Auto.licenses(t: Auto) -> Vec<(str,u64)> {
     out.sort_by { a, b => b.1.cmp(a.1) }; if out.len() > 8 { out.truncate(8) }; out
 }
 fn Auto.run(mut t: Auto, mut k: auto.look.Look, id: u32) {
+    if t.wall.run(ZOOM,id) { return }
     match id {
         LIBRARY => {
             // always every pack; one step out is Back

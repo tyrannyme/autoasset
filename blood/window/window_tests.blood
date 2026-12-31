@@ -97,7 +97,7 @@ test "in Ctrl K the name that fits best is first, and its kind counts only among
 test "every row of every menu has a picture before it, and the smallest window has room for all of them" {
     let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; k.commands = all_commands(t); t.kept.shortlists = [List { name: "One", items: [] }]; t.own.recent = ["/a"]
     let seen: u64 = 0; let bare: Vec<str> = []
-    for m in [1u32,M_FILE,M_EDIT,M_MOVE,M_VIEW,M_THING,M_ORDER,M_MINE,M_LISTS,M_ONES,M_WALL,M_STAGE,M_FOLDERS,M_TO,M_CHANGE,M_FOLDER] { let l = menus(t,k,m); let tall: f32 = 8.0; for i in l { tall += if i.line { 9.0 } else { 31.0 } }; if tall > 472.0 { bare.push("$m is $tall tall") }; for i in l { if !i.line { seen += 1; if i.icon.ink == 0 { bare.push("$m ${i.name}") } } } }
+    for m in [1u32,M_ZOOM,M_FILE,M_EDIT,M_MOVE,M_VIEW,M_THING,M_ORDER,M_MINE,M_LISTS,M_ONES,M_WALL,M_STAGE,M_FOLDERS,M_TO,M_CHANGE,M_FOLDER] { let l = menus(t,k,m); let tall: f32 = 8.0; for i in l { tall += if i.line { 9.0 } else { 31.0 } }; if tall > 472.0 { bare.push("$m is $tall tall") }; for i in l { if !i.line { seen += 1; if i.icon.ink == 0 { bare.push("$m ${i.name}") } } } }
     let none: Vec<str> = []; assert bare == none && seen > 60
 }
 test "a long path keeps the file's own name" {
@@ -329,7 +329,7 @@ test "a wall dragged by at once asks for what is in sight when it stands, and th
     let _ = t.dress(scrolled(9000.0)); assert t.jobs.len() > 0; t.wanted.clear(); t.jobs.clear()
     for y in [18000.0f32,27000.0,36000.0] { let _ = t.dress(scrolled(y)); assert t.jobs.len() == 0; let _ = t.too_many() }
     assert t.dress(scrolled(36000.0)) && t.jobs.len() > 0 && !t.dress(scrolled(36000.0))
-    let c = auto.wall.cols(t.wall.size,t.wall.room()); let z = auto.wall.cell(t.wall.size,t.wall.room())
+    let l = t.wall.lay(); let c = l.cols; let z = l.z
     assert t.jobs[0] is .Thumbs { all } && (std.num.parse_u64(all[0].0) ?? 0) == ((36000.0-auto.look.size.HEAD)/z).to_u64()*c
 }
 test "what has another word for the one searched for hangs behind the exact ones, and before what has only some" {
@@ -337,4 +337,20 @@ test "what has another word for the one searched for hangs behind the exact ones
     for (id,name,by) in [("1","Oak Crate","oak"),("2","Wood Wall",""),("3","Wood Crate","")] { t.things.push(Asset { id: id.clone(), name: name.clone(), kind: .Model, by: by.clone(), thumb: "x" }) }
     t.hang(); assert [x.n for x in t.wall.groups[0].tiles] == [2,0,1]
     t.note = "Nothing has both words. These have one."; assert t.says() != ""; t.words = ""; assert t.says() == ""
+}
+test "what one looks at is still the same thing when a scan puts others before it" {
+    let t = Auto { place: LIBRARY, words: "x" }; for n in 0..5u64 { t.things.push(Asset { id: "$n", name: "$n", kind: .Picture }) }
+    t.wall.eye = .Some(auto.wall.Eye { n: 3, g: 0, i: 3, top: 0.0, next: [(4,0.0)] })
+    let was = t.things.clone(); t.things = [Asset { id: "new", name: "new", kind: .Picture }]; for a in was { t.things.push(a.clone()) }
+    t.moved(was); assert t.wall.eye is .Some(e) && e.n == 4
+    // it is gone: the next one stays in its place
+    t.wall.eye = .Some(auto.wall.Eye { n: 4, g: 0, i: 4, top: 0.0, next: [(5,0.0)] }); was = t.things.clone(); t.things = [was[0].clone(),was[5].clone()]; t.moved(was); assert t.wall.eye is .Some(e) && e.n == NOBODY && e.next[0].0 == 1
+}
+test "a large tile gets a sharper picture once the wall stands, and it counts for more" {
+    let t = Auto {}; t.wall.w = 700.0; t.wall.h = 500.0; t.wall.size = 340.0; let tiles: Vec<auto.wall.Tile> = []
+    for n in 0..4u64 { t.things.push(Asset { id: "$n", name: "$n", kind: .Picture, thumb: "$n", w: 900, h: 900 }); tiles.push(auto.wall.Tile { n, name: "$n" }); t.pictures.insert("$n",ui.ImageId { raw: (n+1).to_u32() }); t.fresh.insert("$n") }
+    t.wall.groups = [auto.wall.Group { name: "", dot: false, tiles }]; let k = scrolled(0.0); let _ = t.dress(k); t.jobs.clear()
+    k.now = 1000000000; t.sharpens(mut k); assert t.jobs.len() == 0; k.now += 200000000; t.sharpens(mut k)
+    assert t.jobs.len() > 0 && t.jobs[0] is .Sharper { id, times, .. } && id == "0" && times == 2 && t.weighs("0") == 4
+    t.jobs.clear(); t.sharpens(mut k); assert t.jobs.len() == 0
 }

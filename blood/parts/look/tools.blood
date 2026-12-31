@@ -48,7 +48,7 @@ fn wide_as(mut v: ui.View<Do>, k: Look, groups: Vec<Vec<Handle>>, how: Tiled) ->
 pub fn tiles(mut v: ui.View<Do>, k: Look, key: str, groups: Vec<Vec<Handle>>, bare: bool = false) { tiles_as(mut v,k,key,groups,if bare { .Bare } else { .Roomy }) }
 fn tiles_as(mut v: ui.View<Do>, k: Look, key: str, groups: Vec<Vec<Handle>>, how: Tiled) {
     let h = auto.look.size.TILES
-    floats(mut v,key,.Hug,.Fixed(h),auto.look.corner.BIG,auto.look.color.rim(),auto.look.color.ground(),auto.look.shade.ANSWER) { mut v =>
+    floats_on(mut v,key,.Hug,.Fixed(h),auto.look.corner.BIG,auto.look.color.rim(),auto.look.color.ground(),auto.look.shade.ANSWER,ui.NO_KEY,false,true,1.0) { mut v =>
         v.row("in",ui.Box { w: .Hug, h: .Fixed(h) }) { mut v =>
             let any = false; let left: u64 = 0; for g in groups { left += g.len() }; let first = true
             for i in 0..groups.len() {
@@ -67,7 +67,7 @@ fn one_tile(mut v: ui.View<Do>, k: Look, t: Handle, w: f32, bare: bool, corners:
     let off = t.menu == 0 && (c.off || c.away.len() > 0); let tip = tip_of(say,if c.name.len() > 0 { c.name } else { name })
     let d = if t.menu != 0 { opens(t.menu,.Above,tip) } else { Does { what: .Run { id: t.id }, tip, side: .Above, off } }
     let ground = auto.look.color.ground(); let on = t.on || (k.from == v.scope_id().child(key) && k.menus.len() > 0)
-    let f = Face { ground: if on { .Some(auto.look.color.picked()) } else { .None }, over: .Some(if on { auto.look.color.over(auto.look.color.picked()) } else { ui.Color.mix_srgb(ground,T,0.12) }), down: .Some(auto.look.color.picked()), radii: ui.CornerRadii.new(bend(corners.0),bend(corners.1),bend(corners.2),bend(corners.3)) }
+    let f = Face { ground: if on { .Some(auto.look.color.picked()) } else { .None }, over: .Some(if on { auto.look.color.over(auto.look.color.picked()) } else { ui.Color.mix_srgb(ground,T,0.12) }), radii: ui.CornerRadii.new(bend(corners.0),bend(corners.1),bend(corners.2),bend(corners.3)) }
     press(mut v,k,key,ui.Box { w: .Fixed(w), h: .Fixed(h), justify: .Center },f,d) { mut v =>
         if t.menu != 0 { for j in 0..5u64 { let x = j.to_f32(); let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(std.f32.round(w*0.5)+15.0-x,(if bare { 27.0 } else { 19.0 })+x,1.0+x,1.0), fill: soft }) } }
         let ink = if off { auto.look.color.dim() } else { T }; let i = if t.icon.ink != 0 { t.icon } else { c.icon }
@@ -113,7 +113,7 @@ pub fn tools(mut v: ui.View<Do>, k: Look, key: str, t: Tools, over: |mut ui.View
         let w = std.f32.round(own-2.0+(full-own+2.0)*m); let z = std.f32.round(h+(tall-h)*m)
         v.col("right",ui.Box { h: .Fill, align: .End, justify: .End, gap: auto.look.gap.NOTE, pad: ui.Insets { right: away, bottom: auto.look.gap.DOCK+up } }) { mut v =>
             over(mut v)
-            floats(mut v,"box",.Fixed(w),.Fixed(z),auto.look.corner.BIG,auto.look.color.rim(),auto.look.color.ground(),auto.look.shade.ANSWER) { mut v =>
+            floats_on(mut v,"box",.Fixed(w),.Fixed(z),auto.look.corner.BIG,auto.look.color.rim(),auto.look.color.ground(),auto.look.shade.ANSWER,ui.NO_KEY,false,true,1.0) { mut v =>
                 // it stands at its full size from the start, held at the corner it grows out of
                 v.col("a",ui.Box { w: .Fixed(w), h: .Fixed(z), align: .End }) { mut v => v.row("b",ui.Box { w: .Fixed(full), h: .Fixed(z), align: .End }) { mut v =>
                     v.col("c",ui.Box { w: .Fixed(full), h: .Fixed(if m > 0.0 { tall } else { h }), align: .End }) { mut v =>
