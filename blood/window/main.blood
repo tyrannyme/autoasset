@@ -97,7 +97,7 @@ fn Live.hear(mut l: Live, mut w: auto.look.Opened<Auto>, move g: Got) needs { ui
         .Added { why: _ } | .Removed { path: _, why: _ } => less(mut l.chored)
         .Scanned { why: _, gone: _ } => { less(mut l.chored); less(mut l.scans) }
         .Trouble { why: _ } => { l.asked = 0 }
-        .Reframed => { w.app.tool.fresh.clear(); w.changed(); return }
+        .Reframed => { w.app.tool.fresh.clear(); w.app.tool.turn += 1; w.changed(); return }
         _ => less(mut l.worked)
     }
     match move g {

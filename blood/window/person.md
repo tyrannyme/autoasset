@@ -81,6 +81,7 @@ The main job: find the thing I own, see or hear it, get it into my project.
 ## When something is wrong
 
 - A folder that isn't there: its packs stay, and a line says which folder is missing. The rest of the library goes on.
+- A floor that the maker left in a model's file, many times larger than the model: it isn't drawn, and Facts says how large it is. The copied file keeps it.
 - A file that can't be read, or has no picture: a plain sign and why, in a few words. It can still be copied, unless it can't be read at all.
 - A copy where other files of the same name are: it goes in a folder beside them, and the line says so. Nothing is overwritten.
 - A scan that was stopped: the library is as it was. A folder never read to the end says so, and offers to look through it.

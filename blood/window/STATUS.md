@@ -60,6 +60,10 @@ On a real library of 210,468 things in 1,615 packs, the window stands after 250 
 
 `build/autoasset-window --home FOLDER --check 0/1` opens no window. It hangs every pack and twelve searches with the window's own code, and compares the number on the tile, the total, what hangs on the wall and each kind in the panel. On the real library: 1,615 packs, no differences. `--check 1/4` does a quarter, so four can run at once.
 
+## Forgotten floors
+
+`--floors 0/1` lists the models with a floor their maker left behind, and `--pictures FOLDER` writes their small pictures as they become. On the real library that is 69 of 18,099 models, all in one pack, and each became what its name says. Pictures from before are made new while nobody does anything: from 8 s after the start, and after 5 s of quiet. A scan, a copy or a search stops it, and it goes on later.
+
 ## Tried by hand
 
 - **Linux, real mouse and keyboard:** adding a folder in the computer's dialog and by dropping it, reading and stopping, searching, opening, playing sounds, copying one thing and several, dragging three things out into a file manager, lists, comparing two packs, and a window of 720 × 480.
