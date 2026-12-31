@@ -1,0 +1,17 @@
+namespace auto.newer
+test "restart waits, stays visible in the bar, and can be withdrawn" {
+    provide { auto.update.Transfer } {
+        let c = Controller { updates: auto.update.Updates { status: .Ready, version: "1.4.3", installed: "1.4.2" } }
+        let k = auto.look.Look { w: 900.0, h: 600.0 }
+        assert !c.hears(20,.Run { id: 19 })
+        assert c.hears(20,.Run { id: 20 }) && c.asking
+        assert c.hears(20,.Run { id: 22 })
+        assert c.tick(mut k,false,"unfinished") is .Same
+        assert c.notice() == "Waiting to restart"
+        assert c.hears(20,.Run { id: 21 }) && !c.asking && c.updates.waiting
+        assert c.hears(20,.Run { id: 20 })
+        assert c.hears(20,.Run { id: 23 }) && !c.updates.waiting
+        assert c.notice() == "Ready to restart"
+        assert c.tick(mut k,true,"saved") is .Same
+    }
+}

@@ -44,6 +44,8 @@ Dep { name: "auto.look", allow_ffi: true }
 
 ## Good to know
 
+A command with `away` belongs on another page. It never runs here. Its `first` message still explains the missing step if no available command takes the shortcut. Leave `first` empty when the key should stay quiet.
+
 - **A tool says what it can do once,** in `commands`. The buttons, menus, tips, keys and the search with Ctrl K all come from there.
 - **Only `on` changes something.** `draw` reads what the tool remembers and draws it, from scratch each time.
 - `faults` finds a command that is in no menu, a menu row without a command, a key used twice, a letter alone that approves, sends, deletes or exports, and a Menu in another order. Make it a test, as [the starter](../../examples/start/main.blood) does.

@@ -139,8 +139,7 @@ pub fn Updates.tick(mut u: Updates, ns: u64) needs { Transfer } {
 }
 
 pub fn Updates.download(mut u: Updates) -> bool needs { Transfer } {
-    if !(u.issue is .None) || u.checking || u.url=="" { return false }
-    match u.status { .Available => {}, .Failed => {}, _ => return false }
+    if !u.can_download() { return false }
     u.progress = 0
     if Transfer.start(bytes(u.url),u.size,bytes(u.hash))==0 { u.status = .Failed; return false }
     u.status = .Downloading
@@ -175,4 +174,15 @@ pub fn Updates.apply(mut u: Updates, bookmark: str, restart: bool) -> bool needs
     }
     u.status = .Failed
     false
+}
+
+/// Milliseconds to the next check or progress poll. None means no timer.
+pub fn Updates.wake_in(u: Updates, ns: u64) -> Option<u64> {
+    if u.installed == "" || !(u.issue is .None) || u.status is .Ready { return .None }
+    if u.checking || u.status is .Downloading { return .Some(100) }
+    if u.next <= ns { return .Some(0) }
+    .Some((u.next-ns+999999)/1000000)
+}
+pub fn Updates.can_download(u: Updates) -> bool {
+    u.issue is .None && !u.checking && u.url != "" && (u.status is .Available || u.status is .Failed)
 }

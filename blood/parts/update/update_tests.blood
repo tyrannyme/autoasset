@@ -72,3 +72,17 @@ test "a restart waits for permission and can be withdrawn without dropping the d
         assert !u.restart_when_safe(true,"latest") && !u.waiting && u.status is .Failed
     }
 }
+
+test "idle, in flight and finished updates schedule only the wake they need" {
+    let u = Updates {}
+    assert u.wake_in(0) is .None
+    u.installed = "1.2.3"; u.next = 3600000000000
+    assert u.wake_in(1) == .Some(3600000)
+    assert u.wake_in(u.next) == .Some(0)
+    u.checking = true
+    assert u.wake_in(1) == .Some(100)
+    u.checking = false; u.status = .Downloading
+    assert u.wake_in(1) == .Some(100)
+    u.status = .Ready
+    assert u.wake_in(1) is .None
+}

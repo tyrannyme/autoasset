@@ -1,0 +1,104 @@
+namespace auto.newer
+
+// Use four consecutive command numbers. The app can keep its own menus and shortcuts.
+const SHOW: u32 = 0
+const HIDE: u32 = 1
+const ACCEPT: u32 = 2
+const STOP: u32 = 3
+pub struct Controller {
+    pub updates: auto.update.Updates = auto.update.Updates {}
+    pub asking: bool = false
+    pending: u32 = 0
+    stopping: bool = false
+    due: u64 = 0
+}
+pub fn open() -> Controller needs { auto.update.Transfer } {
+    Controller { updates: auto.update.open() }
+}
+pub fn Controller.notice(c: Controller) -> str {
+    let u = c.updates
+    if u.waiting { return "Waiting to restart" }
+    match u.status {
+        .None => ""
+        .Available => "Update to ${u.version}"
+        .Downloading => if c.stopping { "Stopping download" } else { "Downloading ${u.progress}%" }
+        .Ready => "Ready to restart"
+        .Failed => if u.issue is .None { "Update failed" } else { "Update installed" }
+    }
+}
+pub fn Controller.bar(c: Controller, first: u32, mut b: auto.look.Bar) {
+    let label = c.notice()
+    if label != "" { b.news = label; b.show = first+SHOW }
+    if c.asking { b.asks = first+HIDE }
+}
+/// Remember the click. The window loop owns all effects, including the restart veto.
+pub fn Controller.hears(mut c: Controller, first: u32, d: auto.look.Do) -> bool {
+    let .Run { id } = d else { return false }
+    if id < first || id-first > STOP { return false }
+    match id-first {
+        SHOW => c.asking = c.notice() != ""
+        HIDE => c.asking = false
+        ACCEPT => if c.asking {
+            if c.updates.status is .Ready { c.updates.request_restart() }
+            else if c.updates.can_download() { c.pending = ACCEPT }
+        }
+        STOP => if c.asking {
+            if c.updates.waiting { c.updates.cancel_restart() }
+            else if c.updates.status is .Downloading { c.pending = STOP }
+        }
+        _ => ()
+    }
+    true
+}
+pub enum Change { Same, Draw, Exit }
+pub fn Controller.tick(mut c: Controller, mut k: auto.look.Look, safe: bool, bookmark: str) -> Change needs { auto.update.Transfer } {
+    let ns = std.perf.now_ns()
+    if c.pending == 0 && !c.updates.waiting && ns < c.due {
+        if c.due != std.u64.MAX { k.again((c.due-ns+999999)/1000000) }
+        return .Same
+    }
+    let before = c.notice()
+    let can = c.updates.can_download()
+    if c.pending == ACCEPT { let _ = c.updates.download() }
+    if c.pending == STOP { c.updates.cancel(); c.stopping = true }
+    c.pending = 0
+    c.updates.tick(ns)
+    if c.stopping && !(c.updates.status is .Downloading) {
+        if c.updates.status is .Failed { c.updates.status = .Available }
+        c.stopping = false
+    }
+    if c.updates.restart_when_safe(safe,bookmark) { return .Exit }
+    if c.updates.wake_in(ns) is .Some(ms) { c.due = ns + ms*1000000; k.again(ms) } else { c.due = std.u64.MAX }
+    let after = c.notice()
+    if after == "" { c.asking = false }
+    if before != after || can != c.updates.can_download() { return .Draw }
+    .Same
+}
+fn question(c: Controller) -> (str,str,u32) {
+    let u = c.updates
+    if u.waiting { return ("Waiting for work to finish.","Cancel restart",STOP) }
+    if u.issue is .InstalledRestart { return ("The update is installed. Close and reopen the app.","",HIDE) }
+    if u.issue is .InstalledSync { return ("The update is installed, but the folder change could not be saved.","",HIDE) }
+    match u.status {
+        .None => ("","",HIDE)
+        .Available => (u.notes.clone(),if u.can_download() { "Download" } else { "" },ACCEPT)
+        .Downloading => ("You can keep working while the update downloads.",if c.stopping { "" } else { "Stop download" },STOP)
+        .Ready => ("Restart to use version ${u.version}.","Restart",ACCEPT)
+        .Failed => ("The update could not be completed.",if u.can_download() { "Try again" } else { "" },ACCEPT)
+    }
+}
+pub fn Controller.ask(c: Controller, k: auto.look.Look, first: u32, mut v: ui.View<auto.look.Do>) {
+    if !c.asking { return }
+    let (text,label,action) = question(c)
+    let close = first+HIDE
+    auto.look.dialog(mut v,k,c.notice(),close) { mut v =>
+        if text != "" {
+            let w = std.num.min<f32>(auto.look.size.DIALOG,k.w-16.0)-32.0
+            let _ = auto.look.lines(mut v,"about",text,auto.look.type.NOTE,auto.look.color.text(),w,10)
+        }
+        let buttons: Vec<(str,auto.look.Does)> = []
+        if label != "" { buttons.push((label.clone(),auto.look.does(k,first+action))) }
+        buttons.push(("Close",auto.look.does(k,close)))
+        auto.look.dialog_foot(mut v,k,buttons)
+    }
+}

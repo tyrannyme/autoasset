@@ -91,12 +91,19 @@ see Copies into Floppy
 tap Change
 wait 600
 see Another folder
-see Anchor
-key Down
-key Down
-key Enter
+tap Anchor
 wait 600
-see Copies into Anchor"""
+see Copies into Anchor
+tap Change
+wait 600
+tap Another folder
+wait 300
+file OTHER
+wait 600
+see Which project is it?
+tap Use it
+wait 600
+see Copies into harbor"""
 
 def play(home, steps, name):
     file = home.parent/f"{name}.txt"; file.write_text(START+steps+"\n")
@@ -125,13 +132,13 @@ with tempfile.TemporaryDirectory() as temp:
         p = play(home, RENAMED, "renamed"); kept = json.loads((home/"app.json").read_text())["shortlists"][0]["items"][0]
         return "renamed", p.returncode or int(kept["name"] != "HARBOR PROPS" or kept["asset"] != id), p.stderr.strip()[-300:], None
     def project():
-        home = base/"project/home"; home.parent.mkdir(); game = base/"project/floppy/assets"; anchor = base/"project/anchor"; anchor.mkdir()
+        home = base/"project/home"; home.parent.mkdir(); game = base/"project/floppy/assets"; anchor = base/"project/anchor"; anchor.mkdir(); harbor = base/"project/harbor"; harbor.mkdir()
         book = base/"projects.json"; row = {"id": "p1", "name": "Anchor", "made": 1, "by": "person", "folders": [str(anchor)], "aliases": []}
         book.write_text(json.dumps({"version": 1, "projects": [row]}), encoding="utf-8")
         for a in (["add", library], ["scan"]): subprocess.run([binary, "--home", home, *a, "--json"], check=True, capture_output=True)
-        p = play(home, PROJECT.replace("FOLDER", str(game)), "project"); rows = json.loads(book.read_text(encoding="utf-8"))["projects"]
+        p = play(home, PROJECT.replace("FOLDER", str(game)).replace("OTHER", str(harbor)), "project"); rows = json.loads(book.read_text(encoding="utf-8"))["projects"]
         own = json.loads((home/"window.json").read_text(encoding="utf-8")) if (home/"window.json").exists() else {"project": ""}; copied = [f for f in game.rglob("*") if f.is_file()] if game.exists() else []
-        right = [(r["name"], [Path(f) for f in r["folders"]]) for r in rows] == [("Anchor", [anchor]), ("Floppy", [game])] and Path(own["project"]) == anchor and copied
+        right = [(r["name"], [Path(f) for f in r["folders"]]) for r in rows] == [("Anchor", [anchor]), ("Floppy", [game]), ("harbor", [harbor])] and Path(own["project"]) == harbor and copied
         return "project", p.returncode or int(not right), p.stderr.strip()[-300:] or f"{rows} {own} {copied}", None
     more = {"renamed": renamed, "project": project}
     with ThreadPoolExecutor(4) as pool: done = list(pool.map(lambda n: more[n]() if n in more else walk(n), names or [*WALKS, *more]))

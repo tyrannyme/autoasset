@@ -3,6 +3,11 @@ pub extern service Desktop {
     fn stamp(host: u64) -> u64 = "studio_stamp"
     fn forms(host: u64, stamp: u64, text: [u8], svg: [u8], png: [u8]) -> i32 = "studio_forms"
     fn report(line: [u8]) = "studio_report"
+    fn script_mode(on: i32) = "studio_script_mode"
+    fn scripted() -> i32 = "studio_scripted"
+    fn script_choose() -> i32 = "studio_script_choose"
+    fn script_file(paths: [u8]) -> i32 = "studio_script_file"
+    fn script_take(picker: i32, many: i32, mut out: [u8]) -> i32 = "studio_script_take"
     fn script_failed() = "studio_script_failed"
     fn script_pause() = "studio_script_pause"
     fn day_of(ms: i64) -> i64 = "studio_day_of"
@@ -24,23 +29,26 @@ pub extern service Desktop {
     fn window(host: u64, action: i32) -> i32 = "studio_window"
 }
 /// A file is held over this window. Ask alongside receive. This never takes the path.
-pub fn file_over(sh: ui.Window) -> bool needs { Desktop } { Desktop.file_over(sh.host_handle()) == 1 }
+pub fn file_over(sh: ui.Window) -> bool needs { Desktop } { Desktop.scripted() == 0 && Desktop.file_over(sh.host_handle()) == 1 }
 pub fn receive(sh: ui.Window,mut buffer: [u8]) -> Option<str> needs { Desktop } {
-    let n = Desktop.take(sh.host_handle(),mut buffer)
+    let n = if Desktop.scripted() != 0 { Desktop.script_take(0,0,mut buffer) } else { Desktop.take(sh.host_handle(),mut buffer) }
     if n<=0 { return .None }
     try { .Some(std.bytes.to_str(buffer[0..n.to_u64()])?) } catch { _ => .None }
 }
 /// Zero while the source is still preparing the list. file_over remains true.
-pub fn files_over(sh: ui.Window) -> i32 needs { Desktop } { Desktop.files_over(sh.host_handle()) }
+pub fn files_over(sh: ui.Window) -> i32 needs { Desktop } { if Desktop.scripted() != 0 { 0 } else { Desktop.files_over(sh.host_handle()) } }
 
+fn group(host: u64, mut buffer: [u8]) -> i32 needs { Desktop } {
+    if Desktop.scripted() != 0 { Desktop.script_take(0,1,mut buffer) } else { Desktop.take_many(host,mut buffer) }
+}
 /// The oldest whole drop in source order, or an empty list. Poll once per frame.
 pub fn receive_many(sh: ui.Window) -> Vec<str> needs { Desktop } {
     let host = sh.host_handle()
     let empty: Vec<u8> = []
-    let size = Desktop.take_many(host,mut empty)
+    let size = group(host,mut empty)
     if size>=0 || size< -256000 { return [] }
     let bytes = Vec.filled((-size).to_u64(),0u8)
-    if Desktop.take_many(host,mut bytes)!= -size { return [] }
+    if group(host,mut bytes)!= -size { return [] }
     let paths: Vec<str> = []
     let begin = 0u64
     for i in 0..bytes.len() {
@@ -72,15 +80,17 @@ pub fn send_many(sh: ui.Window, paths: [str]) -> bool needs { Desktop } {
 
 pub enum Choice { Waiting, Cancelled, Path(str), Failed }
 pub fn choose(save: bool, name: str) -> bool needs { Desktop } {
+    if Desktop.scripted() != 0 { return Desktop.script_choose() == 1 }
     let bytes = ui.engine.shell_bytes(name)
     Desktop.portal(if save { 1 } else { 0 },bytes.view_of())==1
 }
 /// Select one local directory. Read the answer with poll, as for choose.
 pub fn choose_folder() -> bool needs { Desktop } {
+    if Desktop.scripted() != 0 { return Desktop.script_choose() == 1 }
     Desktop.portal(2,[])==1
 }
 pub fn poll(mut bytes: [u8]) -> Choice needs { Desktop } {
-    let n = Desktop.result(mut bytes)
+    let n = if Desktop.scripted() != 0 { Desktop.script_take(1,0,mut bytes) } else { Desktop.result(mut bytes) }
     if n==0 { return .Waiting }
     if n== -1 { return .Cancelled }
     if n<0 { return .Failed }

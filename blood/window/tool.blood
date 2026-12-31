@@ -75,7 +75,7 @@ struct Auto {
     old: bool = false                     // the catalog of 0.1 is being copied and opened
     waiting: str = ""                     // how far that is, or that the disk is slow
     shut: bool = false                    // the catalog can't be opened
-    newer: Newer = Newer {}
+    news: auto.newer.Controller = auto.newer.Controller {}
     // the library
     ready: bool = false
     packs: Vec<PackRow> = []
@@ -882,7 +882,7 @@ fn Auto.also_called(t: Auto, move l: Vec<str>) -> Vec<str> {
 impl auto.look.Tool for Auto {
     fn commands(t: Auto) -> Vec<auto.look.Command> { all_commands(t) }
     fn bar(t: Auto, k: auto.look.Look) -> auto.look.Bar {
-        let b = auto.look.Bar { things: "Things", mark: auto.look.icon.MARK_AUTOASSET, color: auto.look.color.tool("autoasset"), places: [LIBRARY,LISTS], undo: UNDO, redo: REDO, news: t.newer.calls(), show: UPDATES, asks: if t.newer.open && !(t.newer.state is .None) { LATER } else if t.boxed() { CANCEL } else { 0 } }
+        let b = auto.look.Bar { things: "Things", mark: auto.look.icon.MARK_AUTOASSET, color: auto.look.color.tool("autoasset"), places: [LIBRARY,LISTS], undo: UNDO, redo: REDO, asks: if t.boxed() { CANCEL } else { 0 } }
         // one step out is the way back that stands in the work, or the bar's own. Forward goes to the same page again
         let one = t.is_open(); if one || t.pack != "" && t.place == LIBRARY { b.home = HOME; if t.leads() != "" { b.back = OUT } }
         if t.open is .Some(o) { b.reopen = AGAIN_THING; b.item = .Some(mark_of(o.thing.id)) }
@@ -901,6 +901,7 @@ impl auto.look.Tool for Auto {
         b.types = strip_id(); b.types_in = WORDS
         if t.copying && t.copy_said { b.done = t.copy_done }
         if t.scanning { if t.open is .None { b.detail = t.scan_line.clone() }; b.done = std.num.max<f32>(0.02,t.scan_done) }
+        t.news.bar(NEWS,mut b)
         b
     }
     fn draw(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
@@ -910,7 +911,7 @@ impl auto.look.Tool for Auto {
         auto.look.beside(mut v,k,side,if t.is_open() { FACTS } else { PANEL },{ mut v => if t.is_open() { t.one(k,mut v) } else { t.many(k,mut v) } },{ mut v, w => if facts { t.fact_panel(k,mut v,w) } else { t.show_panel(k,mut v,w) } },true)
     }
     fn ask(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
-        if t.newer.open && !(t.newer.state is .None) { t.ask_newer(k,mut v); return }
+        if t.news.asking { t.news.ask(k,NEWS,mut v); return }
         if t.asking is .Some(w) {
             if w.called is .Some(n) { t.ask_called(k,mut v,w,n); return }
             let add = w.what == ADD_FOLDER; let change = w.what == CHANGE; let point = w.what == POINT; let one = t.pointing ?? Item { asset: "", name: "", pack: "", kind: "" }
@@ -942,6 +943,7 @@ impl auto.look.Tool for Auto {
         }
     }
     fn on(mut t: Auto, mut k: auto.look.Look, move d: auto.look.Do) {
+        if t.news.hears(NEWS,d) { return }
         if d is .Edit { id: WORDS, edit } { if edit is .Put { text } { t.begins(mut k,text) }; return }
         // Blender's keys on an open model. Fit is ours: it leaves room for the bars, also when the window changes.
         if t.solid() && !(d is .Run { id: FIT }) && t.stage.control(mut k,d) is .Some(_) { t.turned = true; return }
@@ -1020,7 +1022,7 @@ fn Auto.on_wall(mut t: Auto, mut k: auto.look.Look, touch: auto.look.Touch) {
             t.out.clear(); let ids: Vec<str> = []; for n in all { if n < PACK && ids.len() < 200 { if t.row(n) is .Some(i) { ids.push(t.things[i].id.clone()) } } }; if ids.len() > 0 { t.outs += 1; t.out_to = "${t.home}/drag/${t.outs}"; t.jobs.push(.Stage { ids, to: t.out_to.clone() }) }
             let key = t.key_of(all[0]); k.carry(t.pictures.get(key) ?? ui.ImageId.none(),all.len(),[auto.look.place(LISTS)]) }
         .Drop { all: _ } => { let l = std.mem.replace(mut t.carried,[]); if k.drop() is .Some(_) && l.len() > 0 { t.about_these = l; t.about_seen = false; k.open_at(M_LISTS,touch.left+touch.x,touch.top+touch.y) } }
-        .Nothing | .Above { n: _ } => ()
+        .Nothing | .Above { n: _ } | .Beside { n: _ } => ()
     }
 }
 /// A thing that only a right click picked is let go again once its menu is gone.
@@ -1118,7 +1120,6 @@ fn Auto.run(mut t: Auto, mut k: auto.look.Look, id: u32) {
         SCAN => if !t.scanning { t.chores.push(.Scan) }
         PICTURES | RETRY => if !t.scanning { t.chores.push(.Pictures { retry: id == RETRY }) }
         TAKE_BACK => if t.its_copy() is .Some(i) { t.unstep(mut k,true,.Some(i)) }
-        UPDATES | UPDATE | LATER => t.run_newer(mut k,id)
         UNDO => t.unstep(mut k,true), REDO => t.unstep(mut k,false)
         _ => if t.sounds() && t.time.run(TIME,id) { t.moved = true }
     }

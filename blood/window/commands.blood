@@ -53,7 +53,7 @@ fn all_commands(t: Auto) -> Vec<auto.look.Command> {
         auto.look.Command { id: RETRY, name: "Try failed pictures again", tip: "For files that gave none", group: "Folders", off: t.broke == 0 || t.scanning, first: if t.scanning { "That is going on now." } else { "None failed." } }
         auto.look.Command { id: STOP_SCAN, name: "Stop looking", group: "Folders", off: !t.scanning, first: "Nothing is going on." }
         auto.look.Command { id: auto.look.SEARCH, name: "Search", key: "Ctrl K", also: "Ctrl F", tip: "Every command, pack and thing", icon: auto.look.icon.SEARCH, group: "Help" }
-        auto.look.Command { id: UPDATES, name: "Update Autoasset…", tip: "This is ${autoasset.VERSION}", group: "Help", away: there(!(t.newer.state is .None),"when a new version is out") }
+        auto.look.Command { id: NEWS, name: "Update Autoasset…", tip: "This is ${autoasset.VERSION}", group: "Help", away: there(t.news.notice() != "","when a new version is out") }
         auto.look.Command { id: UNDO, name: "Undo", key: "Ctrl Z", tip: if t.back.len() > 0 { said(t.back[t.back.len()-1]) } else { "" }, icon: auto.look.icon.UNDO, group: "Edit", off: t.back.len() == 0, first: "Nothing to undo." }
         auto.look.Command { id: TAKE_BACK, name: "Take back its copy", tip: "Deletes what was copied into your project", group: "Use", off: t.its_copy() is .None, first: "It wasn’t copied since the start." }
         auto.look.Command { id: REDO, name: "Redo", key: "Ctrl Shift Z", also: "Ctrl Y", icon: auto.look.icon.REDO, group: "Edit", off: t.forth.len() == 0, first: "Nothing to redo." }
@@ -72,6 +72,8 @@ fn all_commands(t: Auto) -> Vec<auto.look.Command> {
         list = [c.clone() for c in list if c.id != auto.space.FRAME]
         for i in 0..list.len() { if list[i].id == FIT { list[i].also = "." } }
     }
+    // what it needs first is only true where it belongs: Enter on an open thing doesn't ask to pick something
+    for i in 0..list.len() { if list[i].away != "" { list[i].first = "" } }
     list
 }
 fn sub(name: str, menu: u32, off: bool = false) -> auto.look.Item { auto.look.Item { name: name.clone(), sub: menu, off } }
@@ -99,7 +101,7 @@ fn before(k: auto.look.Look, i: auto.look.Item) -> auto.look.icon.Icon {
         LEFT => auto.look.icon.LEFT
         RIGHT => auto.look.icon.RIGHT
         UP | auto.space.TOP | auto.space.UP => auto.look.icon.UP
-        DOWN | auto.space.BOTTOM | auto.space.DOWN | UPDATES => auto.look.icon.DOWN
+        DOWN | auto.space.BOTTOM | auto.space.DOWN | NEWS => auto.look.icon.DOWN
         HOME | CLEAR | BEST => auto.look.icon.MODELS
         OPEN => auto.look.icon.SIZE
         ALL => auto.look.icon.ALL
@@ -131,7 +133,7 @@ fn menus(t: Auto, k: auto.look.Look, which: u32) -> Vec<auto.look.Item> {
 fn rows(t: Auto, k: auto.look.Look, which: u32) -> Vec<auto.look.Item> {
     let line = auto.look.line()
     match which {
-        1 => [k.item(auto.look.SEARCH), line.clone(), sub("File",M_FILE), sub("Edit",M_EDIT), sub("View",M_VIEW), sub("Pack or thing",M_THING), sub("Lists",M_MINE), line, k.item(UPDATES)]
+        1 => [k.item(auto.look.SEARCH), line.clone(), sub("File",M_FILE), sub("Edit",M_EDIT), sub("View",M_VIEW), sub("Pack or thing",M_THING), sub("Lists",M_MINE), line, k.item(NEWS)]
         M_FILE => [k.item(ADD_FOLDER), k.item(SCAN), k.item(PICTURES), k.item(RETRY), k.item(STOP_SCAN), sub("Remove a folder",M_FOLDERS,t.sources.len() == 0 || t.scanning)]
         M_EDIT => [k.item(UNDO), k.item(REDO), line.clone(), k.item(ALL), k.item(NONE), sub("Move",M_MOVE), line, k.item(FIND)]
         M_MOVE => [k.item(LEFT), k.item(RIGHT), k.item(UP), k.item(DOWN)]

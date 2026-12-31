@@ -380,3 +380,17 @@ test "a large tile gets a sharper picture once the wall stands, and it counts fo
     assert t.jobs.len() > 0 && t.jobs[0] is .Sharper { id, times, .. } && id == "0" && times == 2 && t.weighs("0") == 4
     t.jobs.clear(); t.sharpens(mut k); assert t.jobs.len() == 0
 }
+test "an update waits for a copy, a scan and a change of folders, and the new one comes back to the same place" {
+    let t = Auto { words: "crate", place: LISTS }; assert !t.may_go(0)
+    t.news.updates.waiting = true; assert t.may_go(0) && !t.may_go(1)
+    t.copying = true; assert !t.may_go(0); t.copying = false; t.scanning = true; assert !t.may_go(0)
+    let s = t.spot("/a library"); let n = Auto {}; n.go_to(s); assert n.words == "crate" && n.place == LISTS && home_at(s) == "/a library"
+    for _ in 0..10u64 { t.words = "${t.words} ${t.words}" }; let far = t.spot("/a library"); assert home_at(far) == "/a library" && far.len() < 200
+    t.news.updates.waiting = false; t.news.updates.status = .Available; t.news.updates.version = "9.0.0"; let b = t.bar(scrolled(0.0)); assert b.news.contains("9.0.0")
+    assert home_at("") == "" && home_at("nonsense") == ""
+}
+test "what a command needs first is said only where the command belongs" {
+    let t = sample(); t.wall.chosen = []
+    for c in all_commands(t) { if c.id == OPEN { assert c.first == "Pick something first." } }; t.open = .Some(Opened { thing: t.things[0].clone(), shown: .Model })
+    for c in all_commands(t) { if c.id == OPEN { assert c.first == "" && c.away != "" } }
+}

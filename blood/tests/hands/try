@@ -43,8 +43,16 @@ pick() {
 into() { wl-copy "$1"; sleep .3; hand ctrl1 k47 ctrl0 w200 k28 w400 k28 w300; }
 see() { tools/picture "$OUT/$1.png" >/dev/null; }
 files() { ( if [[ $x11 == x11 ]]; then unset WAYLAND_DISPLAY; export QT_QPA_PLATFORM=xcb; fi; exec dolphin --new-window "$TO" ) >/dev/null 2>&1 & fm=$!; }
-( if [[ $x11 == x11 ]]; then unset WAYLAND_DISPLAY; fi; exec build/autoasset --home "$AT" --mute ) > "$OUT/window.log" 2>&1 & app=$!
-trap 'kill "$app" ${fm:-} 2>/dev/null || true; wait || true' EXIT
+# a feed for an update, there before the window asks
+if [[ -n ${FEED:-} ]]; then
+    ( cd "$FEED" && exec python3 -c '
+import http.server, os
+class Feed(http.server.SimpleHTTPRequestHandler):
+    def translate_path(self, path): return os.path.join(os.getcwd(), os.path.basename(path))
+http.server.ThreadingHTTPServer(("127.0.0.1", 39721), Feed).serve_forever()' ) > "$OUT/feed.log" 2>&1 & feed=$!; sleep .4
+fi
+( if [[ $x11 == x11 ]]; then unset WAYLAND_DISPLAY; fi; exec ${APP:-build/autoasset} --home "$AT" --mute ) > "$OUT/window.log" 2>&1 & app=$!
+trap 'kill "$app" ${fm:-} ${feed:-} 2>/dev/null || true; wait || true' EXIT
 lit 200,80; sleep .8
 . "$script"
 sleep .3; kill -0 "$app" && echo "window still runs"

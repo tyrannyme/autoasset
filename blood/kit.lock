@@ -1,14 +1,15 @@
 [
   {
-    "version": "0.4.27",
-    "archive": "auto-blood-0.4.27-9b495ce.tar.gz",
-    "sha256": "aebfc213efe5683a9a890060fe2e487543995892bfd6e5ff981ef3df7a97c3d2",
+    "version": "0.4.28",
+    "archive": "auto-blood-0.4.28-6ecc28f.tar.gz",
+    "sha256": "7ed5050995503ec0be6b98abac47485f4417edcb5543b3f6bd93377ca7b755e5",
     "copy": {
       "pkg/audio": "parts/audio",
       "pkg/command": "parts/command",
       "pkg/desktop": "parts/desktop",
       "pkg/formats": "parts/formats",
       "pkg/look": "parts/look",
+      "pkg/newer": "parts/newer",
       "pkg/projects": "parts/projects",
       "pkg/space": "parts/space",
       "pkg/stage": "parts/stage",

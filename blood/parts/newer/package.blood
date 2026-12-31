@@ -1,0 +1,9 @@
+Package {
+    name: "auto.newer"
+    caps: []
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "auto.look", allow_ffi: true }
+        Dep { name: "auto.update", allow_ffi: true }
+    ]
+}

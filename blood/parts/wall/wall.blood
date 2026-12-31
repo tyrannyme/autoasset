@@ -9,6 +9,7 @@ pub struct Tile {
     pub sign: auto.look.icon.Icon = auto.look.icon.NONE, pub words: str = ""   // in its middle while it has no picture: why it has none
     pub about: str = ""          // the second line of its tip
     pub above: str = ""          // a quiet line over its name: the folder it is in
+    pub beside: str = ""         // a quiet word at the right of its name that can be pressed, like "+3 older": `Heard.Beside`. Small pictures leave it out
     pub news: str = ""           // in the corner: "V2 new"
     pub kind: auto.look.icon.Icon = auto.look.icon.NONE     // before that, for what isn't a picture: a film, a sound. It stays where the words have no room
     pub wide: u32 = 0            // how many pixels wide `picture` is, for `wants`
@@ -24,6 +25,8 @@ pub enum Heard {
     Open { n: u64 }
     /// A click on the quiet line over its name, `Tile.above`, when `leads` is set: go to that folder or project.
     Above { n: u64 }
+    /// A click on the word beside its name, `Tile.beside`.
+    Beside { n: u64 }
     /// `chosen` is another one now.
     Chosen
     /// A click with the right button, on what is chosen or on the empty wall. The spot is in the window.
@@ -52,9 +55,9 @@ pub struct Wall {
     carries: bool = false
     /// The line over a name can be pressed.
     pub leads: bool = false
-    above: bool = false                      // the mouse is on it
+    part: u32 = 0                            // what the mouse is on: 1, the line over a name; 2, the word beside it
+    pressed: u32 = 0                         // and what was pressed
     led: bool = false                        // a name here has a line over it: then all the names are bright
-    to_above: bool = false                   // and it was pressed
     tick: bool = false                       // the mouse is on the box to tick
     shown: f32 = 0.0                         // the size it hangs with. `size` is another one after someone wrote it
     lead: u64 = 0                            // group `lead_of` begins so many places in
@@ -122,12 +125,12 @@ fn Wall.under(s: Wall, k: auto.look.Look, me: ui.Id, t: auto.look.Touch) -> Opti
 // Input callbacks outlive the draw. Keep only the visible rows, never the wall or its selection.
 const NOBODY: u64 = 18446744073709551615      // the place before a group begins
 struct Band { top: f32, first: u64, tips: Vec<(u64,str)> }
-struct Sight { off: f32, w: f32, z: f32, cols: u64, tick: bool, above: bool = false, moves: bool = false, bands: Vec<Band> = [], lines: Vec<(u64,f32,f32)> = [] }     // `lines`: how wide the line over a name is, and how high
-// Whether this spot of a tile is on the line over its name.
-fn Sight.on_above(s: Sight, n: u64, x: f32, y: f32) -> bool { for (q,w,top) in s.lines { if q == n { return x >= 3.0 && x < w+11.0 && y >= top-1.0 && y < top+15.0 } }; false }
+struct Sight { off: f32, w: f32, z: f32, cols: u64, tick: bool, part: u32 = 0, moves: bool = false, bands: Vec<Band> = [], words: Vec<(u64,u32,ui.Rect)> = [] }     // `words`: where the ones are that can be pressed, in their tile
+// Which of its words this spot of a tile is on, or 0.
+fn Sight.on_word(s: Sight, n: u64, x: f32, y: f32) -> u32 { for (q,part,r) in s.words { if q == n && r.contains(x,y) { return part } }; 0 }
 fn Wall.sight(s: Wall, off: f32) -> Sight {
     let w = s.room(); let l = s.lay(); let c = l.cols; let z = l.z
-    let visible = Sight { off, w, z, cols: c, tick: s.tick, above: s.above, moves: s.sizing() }
+    let visible = Sight { off, w, z, cols: c, tick: s.tick, part: s.part, moves: s.sizing() }
     let y = 0.0f32
     for q in 0..s.groups.len() {
         let g = s.groups[q]; let b4 = l.before(q); let top = y+HEAD
@@ -165,10 +168,10 @@ fn Sight.hear(s: Sight, k: auto.look.Look, me: ui.Id, id: u32, e: ui.InputEvent)
     if t.hand is .Leave { return .Send(auto.look.Do.Base { act: .Out { id: k.over } }) }
     if t.hand is .Wheel && !t.ctrl && !s.moves { return .Pass }
     if s.moves && t.hand is .Move { return .Pass }
-    if s.at(t.x,t.y) is .Some((n,x,y,_)) { if s.on_above(n,x,y) { t.part = 1 } }
+    if s.at(t.x,t.y) is .Some((n,x,y,_)) { t.part = s.on_word(n,x,y) }
     if !(t.hand is .Move) { return .Send(auto.look.Do.Touch { id, touch: t }) }
     let .Some((n,x,y,tip)) = s.at(t.x,t.y) else { return .Send(auto.look.Do.Base { act: .Out { id: k.over } }) }
-    let it = me.child("t$n"); if k.over == it { return if s.tick == on_tick(x,y) && s.above == (t.part == 1) { .Pass } else { .Send(auto.look.Do.Touch { id, touch: t }) } }
+    let it = me.child("t$n"); if k.over == it { return if s.tick == on_tick(x,y) && s.part == t.part { .Pass } else { .Send(auto.look.Do.Touch { id, touch: t }) } }
     .Send(auto.look.Do.Base { act: .Over { id: it, tip, side: .Below, at: ui.Rect.new(t.left+t.x-x,t.top+t.y-y,s.z,s.z) } })
 }
 /// Where a picture hangs, for `k.fly`. `me` is the wall's own id.
@@ -244,7 +247,7 @@ pub fn Wall.touch(mut s: Wall, mut k: auto.look.Look, me: ui.Id, t: auto.look.To
             let tick = on_tick(x,z)
             if t.shift || t.ctrl || tick { s.choose(n,t.shift,t.ctrl || tick); return .Chosen }
             s.bundle = if s.chosen.contains(n) { s.all_chosen() } else { [n] }
-            s.to_above = t.part == 1 && !s.picking; if !s.to_above { k.sink(me.child("t$n")) }; s.press = .Some(n); s.px = t.x; s.py = t.y; .Nothing
+            s.pressed = if s.picking { 0 } else { t.part }; if s.pressed == 0 { k.sink(me.child("t$n")) }; s.press = .Some(n); s.px = t.x; s.py = t.y; .Nothing
         }
         .Drag => {
             if s.press is .None { return .Nothing }
@@ -258,9 +261,9 @@ pub fn Wall.touch(mut s: Wall, mut k: auto.look.Look, me: ui.Id, t: auto.look.To
             if s.carries { for q in s.bundle { if !all.contains(q) { s.bundle.clear(); let _ = k.drop(); break } } }
             else if !all.contains(n) || (if spot is .Some((q,_,_)) { q != n } else { false }) { return .Nothing }
             if s.carries { s.carries = false; return .Drop { all: std.mem.replace(mut s.bundle,[]) } }
-            if s.picking { s.choose(n,false,true); .Chosen } else if s.to_above { if t.part == 1 { .Above { n } } else { .Nothing } } else { .Open { n } }
+            if s.picking { s.choose(n,false,true); .Chosen } else if s.pressed != 0 { if t.part != s.pressed { .Nothing } else if t.part == 1 { .Above { n } } else { .Beside { n } } } else { .Open { n } }
         }
-        .Move => { s.tick = if spot is .Some((_,x,y)) { on_tick(x,y) } else { false }; s.above = t.part == 1; .Nothing }
+        .Move => { s.tick = if spot is .Some((_,x,y)) { on_tick(x,y) } else { false }; s.part = t.part; .Nothing }
         _ => .Nothing
     }
 }
@@ -317,9 +320,14 @@ pub fn wall(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, id: u32, 
     }
     let me = v.scope_id().child(key); let visible = s.sight(k.scroll_of(me.child("list")))
     // a tip only says what the tile doesn't
-    for b in 0..visible.bands.len() { for i in 0..visible.bands[b].tips.len() { let (n,tip) = visible.bands[b].tips[i].clone(); if tip.ends_with("||") && visible.z >= NAMED { let name = tip.split("|")[0].clone(); let (one,two,_) = lines(mut v,name,visible.z); if !one.contains("…") && !two.contains("…") && one.len() > 0 { visible.bands[b].tips[i] = (n,"") } } } }
-    if s.leads && visible.z >= NAMED { for g in s.groups { for q in g.tiles { if q.above.len() == 0 { continue }; let seen = false; for b in visible.bands { for (n,_) in b.tips { if n == q.n { seen = true } } }; if !seen { continue }
-        let (_,_,up) = lines(mut v,q.name,visible.z); let a = auto.look.cut(mut v,q.above,auto.look.type.CAPTION,visible.z-15.0); visible.lines.push((q.n,v.measure_text(a,auto.look.font(auto.look.type.CAPTION)),visible.z-20.0-up-auto.look.type.CAPTION.line)) } } }
+    for b in 0..visible.bands.len() { for i in 0..visible.bands[b].tips.len() { let (n,tip) = visible.bands[b].tips[i].clone(); if tip.ends_with("||") && visible.z >= NAMED { let name = tip.split("|")[0].clone(); let less: f32 = 0.0; for (q,part,r) in visible.words { if q == n && part == 2 { less = r.w-4.0 } }; let (one,two,_) = lines(mut v,name,less,visible.z); if !one.contains("…") && !two.contains("…") && one.len() > 0 { visible.bands[b].tips[i] = (n,"") } } } }
+    if visible.z >= NAMED { for g in s.groups { for q in g.tiles {
+        let leads = s.leads && q.above.len() > 0; let word = visible.z >= TWO && q.beside.len() > 0; if !leads && !word { continue }
+        let seen = false; for b in visible.bands { for (n,_) in b.tips { if n == q.n { seen = true } } }; if !seen { continue }
+        let f = auto.look.font(auto.look.type.CAPTION); let line = auto.look.type.CAPTION.line
+        if leads { let (_,_,up) = lines(mut v,q.name,besides(mut v,q),visible.z); let a = auto.look.cut(mut v,q.above,auto.look.type.CAPTION,visible.z-15.0); visible.words.push((q.n,1,ui.Rect.new(3.0,visible.z-21.0-up-line,v.measure_text(a,f)+8.0,16.0))) }
+        if word { let w = v.measure_text(q.beside,f); visible.words.push((q.n,2,ui.Rect.new(visible.z-12.0-w,visible.z-24.0,w+12.0,24.0))) }
+    } } }
     let all = s.order(); if all.len() == 0 { return }
     let on = s.stood(); let said = ""; for g in s.groups { for i in 0..g.tiles.len() { let q = g.tiles[i]; if on == .Some(q.n) { said = "${q.name}, ${g.name}, ${i+1} of ${g.tiles.len()}${if s.chosen.contains(q.n) { ", picked" } else { "" }}" } } }
     v.describe_label("Pictures"); v.describe(ui.READ_ONLY,said)
@@ -357,10 +365,12 @@ fn moving(mut v: ui.View<auto.look.Do>, k: auto.look.Look, s: Wall, m: Move, w: 
         }
     }
 }
+// What the word beside a name takes from it, where names have two lines.
+fn besides(mut v: ui.View<auto.look.Do>, t: Tile) -> f32 { if t.beside.len() > 0 { v.measure_text(t.beside,auto.look.font(auto.look.type.CAPTION))+8.0 } else { 0.0 } }
 // A name in one line or two, and how high the second one is.
-fn lines(mut v: ui.View<auto.look.Do>, name: str, z: f32) -> (str,str,f32) {
+fn lines(mut v: ui.View<auto.look.Do>, name: str, less: f32, z: f32) -> (str,str,f32) {
     if z < TWO { return (auto.look.cut(mut v,name,auto.look.type.CAPTION,z-15.0),"",0.0) }
-    let (one,two) = auto.look.two(mut v,name,auto.look.type.CAPTION,z-15.0); let up = if two.len() > 0 { auto.look.type.CAPTION.line } else { 0.0 }; (one,two,up)
+    let (one,two) = auto.look.two(mut v,name,auto.look.type.CAPTION,z-15.0-less); let up = if two.len() > 0 { auto.look.type.CAPTION.line } else { 0.0 }; (one,two,up)
 }
 /// One picture as it hangs on the wall, by itself.
 pub fn tile(mut v: ui.View<auto.look.Do>, k: auto.look.Look, s: Wall, t: Tile, over: bool, tick: bool, w: f32, h: f32) { let me = v.scope_id(); tile_as(mut v,k,s,"t${t.n}",me,t,over,tick,w,h,.None) }
@@ -379,9 +389,10 @@ fn tile_as(mut v: ui.View<auto.look.Do>, k: auto.look.Look, s: Wall, key: str, m
         else if q > 0.0 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,0.0,W,H), fill: ui.Color.clear(), border_w: 2.0, border_color: auto.look.color.soft().with_alpha(q) }) }
         let says = if between is .Some((a,b,f)) { mix(named(a),named(b),f) } else { named(w) }; let name = ""; let more = ""; let up: f32 = 0.0
         if says > 0.0 {
+            let less = besides(mut v,t)
             if between is .Some((a,b,f)) {
-                let (one,two,u) = lines(mut v,t.name,std.num.max<f32>(a,NAMED)); let (three,four,q) = lines(mut v,t.name,std.num.max<f32>(b,NAMED)); up = mix(u,q,f); if f < 0.5 { name = one; more = two } else { name = three; more = four }
-            } else { let (one,two,u) = lines(mut v,t.name,w); name = one; more = two; up = u }
+                let (one,two,u) = lines(mut v,t.name,less,std.num.max<f32>(a,NAMED)); let (three,four,q) = lines(mut v,t.name,less,std.num.max<f32>(b,NAMED)); up = mix(u,q,f); if f < 0.5 { name = one; more = two } else { name = three; more = four }
+            } else { let (one,two,u) = lines(mut v,t.name,less,w); name = one; more = two; up = u }
             if t.above.len() > 0 { up += auto.look.type.CAPTION.line }
         }
         // a name takes its room from the picture, one in two lines a little more
@@ -397,7 +408,11 @@ fn tile_as(mut v: ui.View<auto.look.Do>, k: auto.look.Look, s: Wall, key: str, m
             if fits { auto.look.at(mut v,"w",10.0,y+top) { mut v => let _ = auto.look.middle(mut v,"t",t.words,small,auto.look.color.soft(),room,most) } }
         }
         let ink = if on || s.led || t.above.len() > 0 { auto.look.color.text() } else { ui.Color.mix_srgb(auto.look.color.soft(),auto.look.color.text(),q) }
-        if says > 0.0 { let clear = v.style(ui.Style { opacity: says }); v.col("n",ui.Box { w: .Hug, h: .Hug, style: clear, pad: ui.Insets { left: 7.0, top: H-19.0-up } }) { mut v => if t.above.len() > 0 { let of = auto.look.cut(mut v,t.above,auto.look.type.CAPTION,w-15.0); let lit = over && s.leads && s.above; if lit { let wide = v.measure_text(of,auto.look.font(auto.look.type.CAPTION)); let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(7.0,H-7.0-up,wide,1.0), fill: auto.look.color.text() }) }; auto.look.words(mut v,"a",of,auto.look.type.CAPTION,if lit { auto.look.color.text() } else { auto.look.color.soft() }) }; auto.look.words(mut v,"t",name,auto.look.type.CAPTION,ink); if more.len() > 0 { auto.look.words(mut v,"m",more,auto.look.type.CAPTION,ink) } } }
+        if says > 0.0 { let clear = v.style(ui.Style { opacity: says }); v.col("n",ui.Box { w: .Hug, h: .Hug, style: clear, pad: ui.Insets { left: 7.0, top: H-19.0-up } }) { mut v => if t.above.len() > 0 { let of = auto.look.cut(mut v,t.above,auto.look.type.CAPTION,w-15.0); let lit = over && s.leads && s.part == 1; if lit { let wide = v.measure_text(of,auto.look.font(auto.look.type.CAPTION)); let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(7.0,H-7.0-up,wide,1.0), fill: auto.look.color.text() }) }; auto.look.words(mut v,"a",of,auto.look.type.CAPTION,if lit { auto.look.color.text() } else { auto.look.color.soft() }) }; auto.look.words(mut v,"t",name,auto.look.type.CAPTION,ink); if more.len() > 0 { auto.look.words(mut v,"m",more,auto.look.type.CAPTION,ink) } } }
+        if t.beside.len() > 0 && says > 0.0 && w >= TWO {
+            let c = auto.look.type.CAPTION; let lit = over && s.part == 2 && between is .None; let wide = std.f32.ceil(v.measure_text(t.beside,auto.look.font(c))); let ink = if lit { auto.look.color.text() } else { auto.look.color.soft() }; let clear = v.style(ui.Style { opacity: says })
+            v.col("b",ui.Box { w: .Hug, h: .Hug, style: clear, pad: ui.Insets { left: W-7.0-wide, top: H-19.0 } }) { mut v => if lit { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(W-7.0-wide,H-7.0,wide,1.0), fill: ink }) }; auto.look.words(mut v,"t",t.beside,c,ink) }
+        }
         let signed = t.kind.ink != 0
         if signed || (t.news.len() > 0 && says > 0.0) {
             let edge = auto.look.gap.ANSWERS; let pad = auto.look.gap.MENU; let face = auto.look.type.TINY

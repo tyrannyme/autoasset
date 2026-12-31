@@ -104,3 +104,25 @@ test "files without folder attribution keep personal choices and root folders ar
     assert decode(s)?.list()[0].folder_by[0] == "person"
     assert too_wide(folder_key(root),"")
 }
+
+test "removal saves the authoritative row first and never replaces earlier history" {
+    provide { std.sys.Host } { provide { std.sys.MemFs } {
+        let f = "two/projects.json"; let path = "two/removed.json"
+        let a = set(f,"First","","person")?
+        let b = set(f,"Second","","person")?
+        let _ = merge(f,a.id,b.id)?
+        let _ = rename(f,b.id,"Third","person")?
+        assert try { let _ = remove_saved(f,a.id,"absent/record")?; false } catch { e => e is .Io }
+        assert try { let _ = remove_saved(f,a.id,f)?; false } catch { e => e is .Taken }
+        assert read(f)?.resolve(a.id).get()?.name == "Third"
+        let done = remove_saved(f,a.id,path)?
+        assert read(f)?.list().is_empty()
+        let text = std.sys.Fs.read_text(path)?
+        assert text == std.json.encode(done)
+        let saved = std.json.decode<Removal>(text)?
+        assert saved.project.id == b.id && saved.project.name == "Third"
+        let _ = undo(f,saved.undo)?
+        assert try { let _ = remove_saved(f,b.id,path)?; false } catch { e => e is .Taken }
+        assert std.sys.Fs.read_text(path)? == text && read(f)?.resolve(a.id).get()?.id == b.id
+    } }
+}

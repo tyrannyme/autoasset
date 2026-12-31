@@ -19,4 +19,11 @@ if ! git -C "$OLDPWD" diff --quiet --no-index "$OLDPWD/package.lock" package.loc
 nice -n 19 blood check
 tools/build start
 cd "$OLDPWD"
+# Retire only our older local products, once a replacement builds.
+for old in build/auto-blood-*.tar.gz; do
+    [[ $old =~ ^build/auto-blood-[0-9]+\.[0-9]+\.[0-9]+-[0-9a-f]{7,40}\.tar\.gz$ ]] || continue
+    if [[ $old -ot "build/$name.tar.gz" && -f $old.sha256 ]]; then
+        rm -f -- "$old" "$old.sha256"
+    fi
+done
 stat -c '%n %s bytes' "build/$name.tar.gz"

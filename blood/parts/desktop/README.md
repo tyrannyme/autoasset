@@ -41,6 +41,7 @@ A tool made with [`auto.look`](../look) already has the window buttons, the clip
   Up to eight drops wait per window. A ninth never displaces an earlier one. A list can use 256,000 bytes including separators
   (on Linux this also bounds the encoded URI list). While hovering, `files_over(sh)` gives the count. Show a generic hint while the count is still zero.
 - **Dragged out:** `send` with one path, or `send_many`, while the button is down. Other programs get copies.
+- **Window scripts** use the same `choose`, `choose_folder`, `poll`, `receive` and `receive_many` calls. In a scripted [auto.look](../look) window the [file step](../../docs/start.md) supplies the answer without opening a system dialog. Use one scripted window per UI thread. Consume each drop before the next one. The step simulates release only, with no hover.
 - **Open and save:** `choose(false,"")` opens a file, `choose(true,"Name.txt")` saves one, `choose_folder()` picks a folder. Then ask `poll` each time round until
   it says `.Path`, `.Cancelled` or `.Failed`. Open it once your window is there, or the window can take the keyboard from it.
 

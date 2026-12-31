@@ -17,6 +17,8 @@ struct File { version: u64, projects: Vec<Project> }
 pub struct Book { pub stamp: u64 = 0, rows: Vec<Project> = [] }
 @derive(std.Json)
 pub struct Undo { before: str, after: str }
+@derive(std.Json)
+pub struct Removal { pub project: Project, pub undo: Undo }
 
 pub fn path() -> str needs { std.sys.Env } {
     let custom = std.sys.Env.var("AUTO_PROJECTS_FILE") ?? ""
@@ -211,7 +213,7 @@ pub fn rename(file: str, id: str, name: str, by: str) -> Project needs { std.sys
     move p
 }
 
-fn change(file: str, id: str, into: str) -> Undo needs { std.sys.Fs } fails { Error } {
+fn change(file: str, id: str, into: str, record: str) -> Removal needs { std.sys.Fs } fails { Error } {
     let lock = writing(file)?
     defer std.sys.Fs.Lock.release(move lock)
     let b = read(file)?
@@ -226,16 +228,29 @@ fn change(file: str, id: str, into: str) -> Undo needs { std.sys.Fs } fails { Er
         for by in old.folder_by { b.rows[to].folder_by.push(by.clone()) }
         for f in old.folders { b.rows[to].folders.push(f.clone()) }
     }
+    let project = b.rows[at].clone()
     let _ = b.rows.try_remove(at)
-    let after = encode(b)
-    save(file,after)?
-    Undo { before: move before, after: move after }
+    let result = Removal { project: move project, undo: Undo { before: move before, after: encode(b) } }
+    if record != "" {
+        // The book lock also serializes writers of removal records for this book.
+        if try { std.sys.Fs.exists(record)? } catch { _ => fail Error.Io } { fail Error.Taken }
+        // Fs.write syncs the contents and replacement before we touch the book.
+        try { std.sys.Fs.write(record,std.bytes.of_str(std.json.encode(result)))? } catch { _ => fail Error.Io }
+    }
+    save(file,result.undo.after)?
+    move result
 }
 pub fn merge(file: str, from: str, into: str) -> Undo needs { std.sys.Fs } fails { Error } {
     if into == "" { fail Error.Invalid }
-    change(file,from,into)?
+    let r = change(file,from,into,"")?; r.undo
 }
-pub fn remove(file: str, id: str) -> Undo needs { std.sys.Fs } fails { Error } { change(file,id,"")? }
+pub fn remove(file: str, id: str) -> Undo needs { std.sys.Fs } fails { Error } {
+    let r = change(file,id,"","")?; r.undo
+}
+pub fn remove_saved(file: str, id: str, path: str) -> Removal needs { std.sys.Fs } fails { Error } {
+    if path == "" { fail Error.Invalid }
+    change(file,id,"",path)?
+}
 // Compare primary IDs only. Aliases deliberately resolve to another row after a merge.
 fn row(b: Book, id: str) -> str {
     for p in b.rows { if p.id == id { return std.json.encode(p) } }

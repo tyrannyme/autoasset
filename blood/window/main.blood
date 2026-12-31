@@ -12,7 +12,7 @@ pub fn main() -> u8 {
         let r = Renewal {}; let code = go(args,mut r,std.sys.Env.var("AUTO_REOPEN") ?? "","")
         // once all is saved and shut, the new one takes this one's place
         while r.goes {
-            if r.u.apply(r.spot,true) { return code }
+            if r.news.updates.apply(r.spot,true) { return code }
             // A failed swap leaves the original updater ready to retry. Only one can open per process.
             let spot = r.spot.clone(); r.goes = false
             code = go(args,mut r,spot,"The new version couldn’t be put in place. This is still the old one.")
@@ -35,7 +35,7 @@ fn go(args: Vec<str>, mut renewal: Renewal, spot: str, note: str) -> u8 needs { 
     let given = ""; let file = ""; let part = ""; let out = ""; let floor = false; let mute = false; let i: u64 = 0
     while i < args.len() { if args[i] == "--script" && i+1 < args.len() { file = args[i+1].clone(); i += 1 } else if args[i] == "--check" && i+1 < args.len() { part = args[i+1].clone(); i += 1 } else if args[i] == "--pictures" && i+1 < args.len() { out = args[i+1].clone(); i += 1 } else if args[i] == "--floors" && i+1 < args.len() { part = args[i+1].clone(); floor = true; i += 1 } else if args[i] == "--home" && i+1 < args.len() { given = args[i+1].clone(); i += 1 } else if args[i].starts_with("--home=") { given = args[i][7..].clone() } else if args[i] == "--mute" { mute = true }; i += 1 }
     let script: Vec<str> = if file == "" { [] } else { try { std.sys.Fs.read_text(file)?.lines() } catch { _ => return 3 } }
-    let home = autoasset.home_of(given); let _ = try std.sys.Fs.make_dir_all(home)
+    let home = autoasset.home_of(if given == "" { home_at(spot) } else { given }); let _ = try std.sys.Fs.make_dir_all(home)
     if part != "" { let l = part.split("/"); if l.len() != 2 { return 2 }; let a = std.num.parse_u64(l[0]) ?? 0; let b = std.num.max<u64>(1,std.num.parse_u64(l[1]) ?? 1); return try { if floor { floors(home,a,b,out)? } else { check(home,a,b)? }; 0u8 } catch { autoasset.Failed { message, .. } => { std.sys.Stdio.eprintln(message); 1u8 } } }
     let opens = Vec.filled(65536,0u8)
     // Two windows on one library would each write its lists, so the one that is open comes to the front instead.
@@ -49,7 +49,7 @@ fn go(args: Vec<str>, mut renewal: Renewal, spot: str, note: str) -> u8 needs { 
     let gate = std.sync.Atomic.new(0u64); let seen = autoasset.Progress {}
     if script.len() > 0 { let g = made(home,seen); gate.store(if g is .Brought { why: "", .. } { 1 } else { 2 },.SeqCst); if g is .Brought { why, .. } { if why != "" { t.shut = true; t.trouble = "The catalog can’t be opened: $why." } } }
     let .Some(w) = auto.look.open("Autoasset",1280.0,800.0,move t,script) else { std.sys.Stdio.eprintln("No window can be opened here. `autoasset help` lists what you can do without one."); return 2 }
-    if script.len() == 0 && note == "" { renewal.u = auto.update.open() }
+    if script.len() == 0 { if note == "" { renewal.news = auto.newer.open() }; w.app.tool.news = renewal.news.clone() }
     w.app.look.focus_on(auto.wall.strip_words(auto.look.work().child("all").child("strip")))
     let asks = std.sync.Channel.new<Ask>(4096); let jobs = std.sync.Channel.new<Job>(4096); let chores = std.sync.Channel.new<Chore>(64); let got = std.sync.Channel.new<Got>(64)
     let host = if script.len() > 0 { 0 } else { w.sh.host_handle() }; let signal = autoasset.Progress {}; let copy = autoasset.Progress {}; let closing = std.sync.Atomic.new(false); let frame = autoasset.Progress {}; let hold = std.sync.Atomic.new(true)
@@ -59,9 +59,10 @@ fn go(args: Vec<str>, mut renewal: Renewal, spot: str, note: str) -> u8 needs { 
         while true {
             if live.off { live.settle(mut w,asks,jobs,chores,got) }
             if !w.next() { break }
-            live.round(mut w,asks,jobs,chores,got,signal,copy); live.rests(mut w,frame,hold); if !live.off { live.waits(mut w,seen); if auto.desktop.next_open(mut opens) is .Some(_) { let _ = auto.desktop.raise(w.sh) } }; if !live.off && renewal.step(mut w) { break }
+            live.round(mut w,asks,jobs,chores,got,signal,copy); live.rests(mut w,frame,hold); if !live.off { live.waits(mut w,seen); if auto.desktop.next_open(mut opens) is .Some(_) { let _ = auto.desktop.raise(w.sh) } }; if !live.off && live.renews(mut w,mut renewal) { break }
             w.show()
         }
+        renewal.news = w.app.tool.news.clone(); renewal.news.asking = false
         // an opening that is cut short begins again next time
         if !live.off && !renewal.goes && gate.load(.SeqCst) == 0 { w.sh.close(); if w.app.tool.dirty { live.saved_at = 1; live.save(mut w.app.tool,2) }; save_now(w.app.tool); std.sys.Process.exit(0) }
         auto.audio.Device.stop(); closing.store(true,.SeqCst); signal.cancel(); frame.cancel(); live.leave(mut w,asks,jobs,chores,got); copy.cancel()
@@ -268,10 +269,10 @@ fn Live.round(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channel
     if w.app.tool.open is .Some(o) { if o.shown is .Waits { if o.thing.kind == .Model { let top = auto.look.size.BAR; w.app.tool.stage.stands(k,ui.Rect.new(0.0,top,k.work_wide(w.app.tool.facts),k.h-top)) }; w.app.look.again(100); if k.now > o.since+300000000 { w.changed() } } }
     if w.app.tool.trouble != "" { let s = std.mem.replace(mut w.app.tool.trouble,""); w.app.look.keep(s,"OK",0,if w.app.tool.scan_failed { "scan" } else { "" }); w.changed() }
     l.folder(mut w)
+    // what this window drags out itself can come back over it, and is no news
+    let paths: Vec<str> = []; let all = auto.desktop.receive_many(w.sh); for p in all { if !autoasset.inside(p,"${w.app.tool.home}/drag") { paths.push(p.clone()) } }
+    if all.len() > 0 && l.over >= 0 { w.app.look.hush() }; if paths.len() > 0 { w.app.tool.given(mut w.app.look,paths) }; if all.len() > 0 { w.changed() }
     if !l.off {
-        // what this window drags out itself can come back over it, and is no news
-        let paths: Vec<str> = []; let all = auto.desktop.receive_many(w.sh); for p in all { if !autoasset.inside(p,"${w.app.tool.home}/drag") { paths.push(p.clone()) } }
-        if all.len() > 0 && l.over >= 0 { w.app.look.hush() }; if paths.len() > 0 { w.app.tool.given(mut w.app.look,paths) }; if all.len() > 0 { w.changed() }
         let over = if auto.desktop.file_over(w.sh) { if l.sent { 0-1 } else { auto.desktop.files_over(w.sh) } } else { if w.app.look.x >= 0.0 { l.sent = false }; 0-1 }
         if over >= 0 { if over != l.over || w.app.look.told is .None { let s = w.app.tool.hint(over.to_u64()); w.app.look.tell(s,"",0); w.changed() } } else if l.over >= 0 && all.len() == 0 { w.app.look.hush(); w.changed() }
         l.over = over
@@ -287,7 +288,7 @@ fn Live.folder(mut l: Live, mut w: auto.look.Opened<Auto>) needs { auto.desktop.
     let what = w.app.tool.choose; defer { w.app.tool.choosing = l.choosing != 0 && l.choosing != BROWSE }
     if what != 0 {
         w.app.tool.choose = 0; w.changed(); if l.choosing != 0 { return }
-        if !l.off && auto.desktop.choose_folder() { l.choosing = what } else if what == BROWSE { w.app.tool.no_window = true } else { w.app.tool.asking = .Some(Where { what }); w.app.look.focus_on(path_id()) }
+        if auto.desktop.choose_folder() { l.choosing = what } else if what == BROWSE { w.app.tool.no_window = true } else { w.app.tool.asking = .Some(Where { what }); w.app.look.focus_on(path_id()) }
     }
     if l.choosing == 0 { return }
     w.app.look.again(60); let bytes = Vec.filled(131072,0u8)

@@ -63,6 +63,7 @@ pub fn open<T: Tool>(title: str, w: f32, h: f32, move tool: T, script: Vec<str>)
     if !off { k.still = auto.desktop.Desktop.still() != 0 }
     scene.prefer(prefers(k))
     k.commands = commands(tool)
+    auto.desktop.Desktop.script_mode(if off { 1 } else { 0 })
     .Some(Opened<T> { sh: move sh, scene: move scene, app: Both<T> { tool: move tool, look: move k }, off, steps: script.clone() })
 }
 fn prefers(k: Look) -> ui.MotionPref { if k.cuts { .Instant } else if k.still { .Reduced } else { .Full } }
@@ -294,6 +295,11 @@ fn menu_box(level: u64) -> ui.Id { ui.key("window").child("at$level").child("men
 fn menu_list(level: u64, field: bool = false) -> ui.Id { let b = menu_box(level).child("in"); (if field { b.child("under") } else { b }).child("rows").child("list") }
 fn menu_field(level: u64) -> ui.Id { menu_box(level).child("in").child("field").child("look at").child("box").child("look") }
 fn Opened.rows_in<T: Tool>(o: Opened<T>, level: u64) -> ui.Id { menu_list(level,has_field(o.items(level))) }
+// What holds the rows: a list where there are too many or a field, and in one that unfolds upwards the box that stays at its foot.
+fn Opened.lanes<T: Tool>(o: Opened<T>, level: u64) -> ui.Id {
+    let list = o.rows_in(level); if o.scene.rect_of(list) is .Some(_) { return list }
+    let in = menu_box(level).child("in"); let up = in.child("up").child("all"); if o.scene.rect_of(up) is .Some(_) { up } else { in }
+}
 // A menu has just opened: one with a field has the keyboard there, and nothing in it yet.
 fn Opened.menu_opened<T: Tool>(mut o: Opened<T>, level: u64) {
     if o.app.look.menu_text != "" { o.app.look.menu_text = "" }
@@ -314,7 +320,7 @@ fn Opened.under<T: Tool>(o: Opened<T>, x: f32, y: f32) -> Option<(u64,Option<u64
         let .Some(r) = o.scene.rect_of(menu_box(i)) else { continue }
         if !r.contains(x,y) { continue }
         let list = o.rows_in(i)
-        let rows = if o.scene.rect_of(list) is .Some(_) { list } else { menu_box(i).child("in") }
+        let rows = o.lanes(i)
         if rows == list && x >= r.x+r.w-auto.look.size.WAY-1.0 { return .Some((i,.None)) }
         let n = rows_of(o.items(i))
         for j in 0..n { if o.scene.rect_of(rows.child("lane$j")) is .Some(q) { if q.contains(x,y) { return .Some((i,.Some(j))) } } }
@@ -326,8 +332,7 @@ fn Opened.sub<T: Tool>(mut o: Opened<T>, level: u64, n: u64, first: bool) {
     let items = o.items(level); let .Some(i) = row_of(items,n) else { return }
     o.app.look.menus = o.app.look.menus.slice(0,level+1); o.app.look.menus[level].at = .Some(n)
     if i.sub == 0 || i.off { return }
-    let id = o.rows_in(level)
-    let rows = if o.scene.rect_of(id) is .Some(_) { id } else { menu_box(level).child("in") }
+    let rows = o.lanes(level)
     let .Some(r) = o.scene.rect_of(rows.child("lane$n").child("row")) else { return }
         o.app.look.menus.push(Level { menu: i.sub, at: if first { .Some(0) } else { .None }, x: r.x+r.w-2.0, y: r.y-4.0, sub: true }); o.reset_menu(level+1); o.menu_opened(level+1)
 }
@@ -939,7 +944,7 @@ fn Opened.play<T: Tool>(mut o: Opened<T>) -> bool needs { ui.WindowHost, auto.de
 fn Opened.act<T: Tool>(mut o: Opened<T>, s: str) needs { ui.WindowHost, auto.desktop.Desktop } {
     let many = o.steps[o.step].contains(";"); let step = o.step
     let word = s.split(" ")[0]; let rest = if s.len() > word.len() { s[word.len()+1..].clone() } else { "" }
-    if many && (word == "pause" || word == "film" || word == "see" || word == "gone" || word == "shot" || word == "tap") {
+    if many && (word == "file" || word == "pause" || word == "film" || word == "see" || word == "gone" || word == "shot" || word == "tap") {
         o.fails("This step needs its own line."); return
     }
     if (word == "see" || word == "gone" || word == "tap") && rest == "" { o.fails("Give the words to find."); return }
@@ -954,6 +959,19 @@ fn Opened.act<T: Tool>(mut o: Opened<T>, s: str) needs { ui.WindowHost, auto.des
     match word {
         "" => o.step += 1
         "close" => { o.host(ui.engine.EV_QUIT,0,0,0); o.step += 1 }
+        "file" => {
+            let paths = std.bytes.Bytes.with_capacity(256)
+            if rest != "" {
+                for value in rest.split("|") {
+                    let path = value.trim()
+                    if !std.path.is_abs_in(std.path.host_flavor(),path) { o.fails("Give an absolute file path."); return }
+                    for c in path.chars() { if c == 0 { o.fails("Invalid file path."); return } }
+                    paths.push_str(path); paths.push_byte(0)
+                }
+            }
+            if auto.desktop.Desktop.script_file(paths.view_of()) != 1 { o.fails("Cannot deliver these files. A dialog accepts one path or none to cancel."); return }
+            o.step += 1
+        }
         "pause" => {
             let limit = if rest == "" { 8000u64 } else { try { rest.parse_u64()? } catch { _ => { o.fails("Give the timeout in milliseconds."); return } } }
             let now = std.perf.now_ns()
@@ -1028,7 +1046,7 @@ fn Opened.host<T: Tool>(mut o: Opened<T>, kind: u32, mods: u32, a: i32, b: i32) 
     if o.off && kind != ui.engine.EV_TICK && o.step < o.steps.len() && o.steps[o.step].contains(";") { o.queue.push(ev) } else { o.send(ev) }
 }
 fn Opened.stroke<T: Tool>(mut o: Opened<T>, s: str, up: bool) needs { ui.WindowHost, auto.desktop.Desktop } {
-    let .Some((k,m)) = key_of(s) else { o.fails("Unknown key."); return }
+    let .Some((k,m)) = key_of(s) else { o.fails("Unknown key “$s”. Write it as in a menu: Ctrl Z, Down, Enter."); return }
     let mods: u32 = (if m.cmd { 1 } else { 0 })|(if m.shift { 2 } else { 0 })|(if m.opt { 4 } else { 0 })
     let code: i32 = match k {
         .Tab => 9, .Enter => 13, .Escape => 27, .Space => 32, .Backspace => 127, .Up => 63232, .Down => 63233, .Left => 63234, .Right => 63235, .Delete => 63272, .Home => 63273, .End => 63275

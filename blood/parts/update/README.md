@@ -26,6 +26,10 @@ In your package: `Dep { name: "auto.update", allow_ffi: true }`
 
 ## In a window
 
+Use [auto.newer](../newer) for the bar, dialog, progress, wake timer and restart question. It calls the operations below.
+
+## Without the window controller
+
 1. Call `auto.update.open()` once, when the window opens.
 2. Call `u.tick(std.perf.now_ns())` each time round, also when nothing happens. It asks for news when the tool opens and then once an hour.
 3. Show what `u.status` says:
