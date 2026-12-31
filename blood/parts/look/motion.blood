@@ -69,6 +69,7 @@ struct Moves {
     flights: Vec<Flight> = []
     behind: Option<Behind> = .None
     sinks: Vec<Sink> = []
+    stands: Vec<(ui.Id,f32)> = []                           // lists that are put somewhere before they are drawn
     along: Vec<(ui.Id,f32)> = []                            // lists that go along with what came in over their sight
     key: bool = false                                       // the last thing that happened was a key
     from_x: f32 = -1.0, from_y: f32 = -1.0                  // where the mouse was last pressed
@@ -153,7 +154,7 @@ pub fn Look.sink(mut k: Look, id: ui.Id, run: u32 = 0) {
 pub fn Look.lift(mut k: Look, id: ui.Id) { for i in 0..k.moves.sinks.len() { if k.moves.sinks[i].id == id { k.moves.sinks[i].held = false } }; k.again(0) }
 /// What stands over what is in sight grew by so much, because something new came or the window has another width: the list goes along
 /// before it is drawn, and nobody sees anything move. Call it before `show`.
-pub fn Look.scroll_along(mut k: Look, id: ui.Id, by: f32) { for i in 0..k.scrolls.len() { if k.scrolls[i].id == id { k.scrolls[i].off = std.num.max<f32>(0.0,k.scrolls[i].off+by) } }; k.moves.along.push((id,by)); k.again(0) }
+pub fn Look.scroll_along(mut k: Look, id: ui.Id, by: f32) { for i in 0..k.scrolls.len() { if k.scrolls[i].id == id { k.scrolls[i].off = std.num.max<f32>(0.0,k.scrolls[i].off+by) } }; for i in 0..k.away.len() { if k.away[i].id == id { k.away[i].off = std.num.max<f32>(0.0,k.away[i].off+by) } }; k.moves.along.push((id,by)); k.again(0) }
 // The style of a thing that is pressed: darker, and a point and a half smaller at each side. What has no ground of its own gets paler.
 fn Look.sinks_in(k: Look, s: ui.Style, id: ui.Id, f: Face, run: u32 = 0, w: f32 = 0.0) -> ui.Style {
     let q = if k.pose == .Down { 1.0f32 } else { 0.0 }; let wide = w; let was = f.ground
@@ -217,7 +218,8 @@ pub fn Both.glides<T: Tool>(mut a: Both<T>, mut scene: ui.Scene<Do>, mut fresh: 
             a.look.moves.flights = []; if f.to is .Some(_) { let (stay,moves) = f.moves(k,cuts); if stay { a.look.moves.flights = [f] }; if moves { on = true } }
         }
     }
-    for (id,by) in std.mem.replace(mut a.look.moves.along,[]) { if scene.scroll_range_of(id) is .Some(r) { let off = scene.scroll_of(id); let _ = scene.eph.scroll_by(id,std.num.max<f32>(by,-off),std.num.max<f32>(r.most,off+by),k); fresh = true } }
+    for (id,by) in std.mem.replace(mut a.look.moves.along,[]) { let off = scene.scroll_of(id); let most = if scene.scroll_range_of(id) is .Some(r) { r.most } else if off > 0.0 { 0.0 } else { continue }; let _ = scene.eph.scroll_by(id,std.num.max<f32>(by,-off),std.num.max<f32>(most,off+by),k); fresh = true }
+    for (id,y) in std.mem.replace(mut a.look.moves.stands,[]) { let _ = scene.eph.scroll_by(id,y-scene.eph.scroll_at(id,k).x,y,k); fresh = true }
     if a.look.moves.sinks.len() > 0 {
         let all = std.mem.replace(mut a.look.moves.sinks,[]); let stay: Vec<Sink> = []
         for s in all {

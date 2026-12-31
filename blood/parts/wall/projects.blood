@@ -93,6 +93,8 @@ fn Projects.shown(p: Projects) -> bool { p.any() && (if p.w > 0.0 && p.w <= NARR
 pub fn Projects.any(p: Projects) -> bool { p.waits > 0 || p.here().len() > 0 }
 // The ones in the list. One that someone is in stays there.
 fn Projects.here(p: Projects) -> Vec<Project> { let l: Vec<Project> = []; for q in p.all { if !q.elsewhere || p.at == (At.In { n: q.n }) { l.push(q.clone()) } }; l }
+/// Where one is, for `Wall.place`: the wall finds every project as it was left.
+pub fn Projects.place(p: Projects) -> str { match p.at { .All => "all", .Waits => "waits", .Loose => "loose", .In { n } => "project $n" } }
 pub fn Projects.name(p: Projects, at: At) -> str {
     match at { .All => "All ${p.many}", .Waits => "Waiting for you", .Loose => "No project", .In { n } => { for q in p.all { if q.n == n { return q.name.clone() } }; "" } }
 }

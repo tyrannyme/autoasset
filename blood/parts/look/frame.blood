@@ -385,7 +385,7 @@ fn tip_box(mut v: ui.View<Do>, id: str, tip: str, much: f32) {
 }
 
 /// A field you search with. `send` makes the message from the words.
-fn search_box(mut v: ui.View<Do>, k: Look, key: str, id: u32, hint: str, text: str, w: f32, margin: f32, send: |move str| -> Do) {
+fn search_box(mut v: ui.View<Do>, k: Look, key: str, id: u32, hint: str, text: str, w: f32, margin: f32, send: |move str| -> Do, down: u32 = 0) {
     v.row("$key at",ui.Box { w: .Fixed(w+margin*2.0), h: .Fixed(auto.look.size.FIELD+margin*2.0), pad: ui.Insets.all(margin) }) { mut v =>
         let me = v.scope_id().child("box").child(key)
         let st = v.style(ui.Style { bg: .Some(auto.look.color.field()), radius: auto.look.corner.TOOL, border_w: 1.0, border: .Some(if k.focus == me { auto.look.color.soft() } else { auto.look.color.line() }) })
@@ -394,6 +394,8 @@ fn search_box(mut v: ui.View<Do>, k: Look, key: str, id: u32, hint: str, text: s
             // with words in it, a cross takes them out again. The keyboard stays in the field
             let cross = id != 0 && text.len() > 0
             typed(mut v,k,key,id,hint,text,w-36.0-(if cross { 24.0 } else { 0.0 }),26.0,auto.look.type.BODY,send)
+            // On macOS a single-line field handles Down before any window shortcut.
+            if down != 0 { v.on_key(.Down,ui.Mods {},Do.Run { id: down }) }
             if cross {
                 let f = Face { over: .Some(auto.look.color.over(auto.look.color.field())), radii: round(auto.look.corner.KEY) }
                 press(mut v,k,"empty",ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), justify: .Center },f,Does { what: .Base { act: .Empty { id, words: me } }, tip: "Empty the field" }) { mut v => icon(mut v,"i",auto.look.icon.CLOSE,auto.look.size.ICON_TINY,auto.look.color.soft()) }

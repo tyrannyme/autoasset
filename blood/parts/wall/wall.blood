@@ -45,6 +45,10 @@ pub struct Wall {
     pub chosen: Vec<u64> = []
     pub last: Option<u64> = .None            // the one that was open: it has a thin line
     pub picking: bool = false                // every picture shows its box to tick
+    /// What hangs here now, in a word of your own: "all", "project 7". Each such place comes back as it was left, also after a visit to something else.
+    pub place: str = ""
+    /// What is searched for here now. With every other word it begins at the top, and without one the place is as it was before.
+    pub words: str = ""
     from: Option<u64> = .None                // where choosing with Shift begins
     w: f32 = 0.0
     h: f32 = 0.0
@@ -67,9 +71,14 @@ pub struct Wall {
     rested: f32 = -1.0
     since: u64 = 0
     eye: Option<Eye> = .None                 // what one looks at
+    here: Option<(str,str)> = .None          // the place and the words it stands with
+    off_was: f32 = 0.0                       // how far it was scrolled the last time round
+    left: Vec<Left> = []                     // the places, as they were left
 }
 // The picture at the top left of what is in sight, and where it hung: number `i` of group `g`. `next` are those after it, should it go.
 struct Eye { n: u64, g: u64, i: u64, top: f32, next: Vec<(u64,f32)> = [] }
+// A place that was left: the picture at the top left, where in its group it hung, how far its top was from the list's, and the list's own way.
+struct Left { place: str, n: u64, g: u64, i: u64, by: f32, off: f32 }
 const HEAD: f32 = auto.look.size.HEAD
 const UNDER: f32 = 84.0          // room for the answers under the last row
 
@@ -446,19 +455,22 @@ fn none(mut v: ui.View<auto.look.Do>, k: auto.look.Look, empty: str, clear: auto
         auto.look.button(mut v,k,"b",clear.name,false,clear.does)
     }
 }
+/// The `dock` of a wall: "2 picked" and what can be done with them. The line has a ground, because pictures pass under it.
+pub fn dock(mut v: ui.View<auto.look.Do>, k: auto.look.Look, hint: str, body: |mut ui.View<auto.look.Do>| -> ()) { auto.look.hinted(mut v,k,hint,"",auto.look.Does { what: .Base { act: .Nothing } },body,true,true) }
 /// The strip over the wall: a search at the left, and at the right the tool that opens the panel.
 /// The words arrive as Do.Write with `id`. `w` is the work's width. Inside something, `back` is the command
 /// that leads out and `to` the name of where it leads: "‹ Library" stands before the search. `behind` puts it after the search instead,
 /// for what someone found from the outermost place: there it comes with the first letter, and the field must not move under it.
 /// `list` is the command that shows what stands at the left of the wall: `projects.button(first)`.
-pub fn strip(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, id: u32, hint: str, text: str, w: f32, right: auto.look.Handle, back: u32 = 0, to: str = "", behind: bool = false, list: u32 = 0) {
+/// Set `down` to the command that moves into the results from the search field.
+pub fn strip(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, id: u32, hint: str, text: str, w: f32, right: auto.look.Handle, back: u32 = 0, to: str = "", behind: bool = false, list: u32 = 0, down: u32 = 0) {
     let ground = auto.look.color.ground(); let st = v.style(ui.Style { bg: .Some(ground) })
     v.row(key,ui.Box { h: .Fixed(auto.look.size.STRIP), style: st }) { mut v =>
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,auto.look.size.STRIP-1.0,w,1.0), fill: auto.look.color.line() })
         let b: f32 = (if back != 0 { auto.look.back_wide(mut v,to) } else { 0.0 })+(if list != 0 { 36.0 } else { 0.0 })
         if list != 0 { v.col("list at",ui.Box { w: .Fixed(36.0), h: .Hug, pad: ui.Insets { left: 8.0, top: 9.0 } }) { mut v => auto.look.small(mut v,k,"list",auto.look.icon.SIDE,auto.look.size.ICON,ground,auto.look.does(k,list)) } }
         if back != 0 && !behind { auto.look.back(mut v,k,"back",back,to) }
-        v.col("s",ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { top: 1.0 } }) { mut v => auto.look.search(mut v,k,"look",id,hint,text,std.num.min<f32>(316.0,w-160.0-b)) }; if back != 0 && behind { auto.look.back(mut v,k,"back",back,to) }; v.space(); auto.look.flat(mut v,k,right)
+        v.col("s",ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { top: 1.0 } }) { mut v => auto.look.search(mut v,k,"look",id,hint,text,std.num.min<f32>(316.0,w-160.0-b),down) }; if back != 0 && behind { auto.look.back(mut v,k,"back",back,to) }; v.space(); auto.look.flat(mut v,k,right)
     }
 }
 /// The keyboard's place in the strip's field, when the strip is `at`.

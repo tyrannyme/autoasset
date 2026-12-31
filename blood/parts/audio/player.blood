@@ -1,0 +1,81 @@
+namespace auto.audio
+/// What is heard of one sound: it starts and stops with a window's needle, and the needle goes with the sound card.
+/// While the needle is pulled, one short moment after the other is heard from where it is.
+pub struct Player {
+    pub mute: bool = false       // nothing is heard, and a clock moves the needle: for scripts and tests
+    sounding: bool = false
+    moment: bool = false
+    rounds: bool = false
+    began: u64 = 0
+    from: f64 = 0.0
+    file: bool = false
+    frames: u64 = 0
+    rate: u32 = 0
+    till: u64 = 0                // where the moment that is heard ends, in a file
+    last: f64 = -1.0             // where this put the needle: is it somewhere else, someone moved it
+}
+/// `Goes`: draw again, and come back in 16 ms. `Refused`: nothing here plays sound. `Lost`: it stopped, and with `gone` because the device went.
+pub enum Follows { Still, Goes, Refused, Lost { gone: bool } }
+/// Give another sound, or none, only after this. From memory to a file and back needs no stop.
+pub fn Player.stop(mut p: Player) needs { Device } { if (p.sounding || p.moment) && !p.mute { Device.stop() }; p.sounding = false; p.moment = false; p.last = -1.0 }
+/// Call it each time round. `now`, in seconds, and `playing` belong to the window: it changes them by click and key, and this
+/// moves them along. One or two channels at any rate. `clock` is in nanoseconds, from anywhere.
+pub fn Player.follow(mut p: Player, pcm: [i16], channels: u32, rate: u32, mut now: f64, mut playing: bool, loops: bool, pulled: bool, clock: u64) -> Follows needs { Device } {
+    if channels == 0 || rate == 0 { playing = false; return .Still }
+    p.round([],[],pcm,pcm.len()/channels.to_u64(),channels,rate,mut now,mut playing,loops,pulled,clock)
+}
+/// The same for a long sound in a file, as `Device.stream` wants it: 48,000 pairs a second after a stamp of 64 bytes. You can begin with samples in
+/// memory and go on with the file, or the other way round: it is heard from where it was. With `loops` there's a short pause at its end.
+pub fn Player.follow_file(mut p: Player, path: [u8], stamp: [u8], frames: u64, mut now: f64, mut playing: bool, loops: bool, pulled: bool, clock: u64) -> Follows needs { Device } {
+    p.round(path,stamp,[],if path.len() > 0 { frames } else { 0 },2,48000,mut now,mut playing,loops,pulled,clock)
+}
+// `path` is empty for samples in memory.
+fn Player.round(mut p: Player, path: [u8], stamp: [u8], pcm: [i16], frames: u64, channels: u32, rate: u32, mut now: f64, mut playing: bool, loops: bool, pulled: bool, clock: u64) -> Follows needs { Device } {
+    let file = path.len() > 0; let sides = channels.to_u64(); if frames == 0 { p.stop(); playing = false; return .Still }
+    let long = frames.to_f64()/rate.to_f64(); let was = p.sounding; let moved = now != p.last
+    if file != p.file {      // the same sound from somewhere else: it goes on where the card is now
+        if p.sounding && !moved && !p.mute { let c = Device.clock(); if c != std.u64.MAX && p.rate > 0 { now = std.f64.min(long,(if p.rounds { c%p.frames } else { c }).to_f64()/p.rate.to_f64()) } } else if p.sounding && !moved { now = p.along(clock)%long }
+        if p.moment && !p.mute { Device.stop() }; if p.sounding { p.hush() }; p.moment = false; p.file = file
+    }
+    p.frames = frames; p.rate = rate
+    if pulled {
+        if p.sounding { p.hush() }
+        // a next moment that cuts this one off before it has faded clicks
+        if moved && (!p.moment || p.over()) {
+            let (a,b) = moment(frames,rate,now); p.last = now; p.till = b
+            p.moment = !p.mute && b > a && (if file { Device.stream(path,stamp,frames,a,0) == 1 } else { preview(pcm[a*sides..b*sides],channels,0,rate) })
+        } else if p.moment && p.over() { Device.stop(); p.moment = false }
+        return if p.moment || now != p.last { .Goes } else { .Still }
+    }
+    if p.moment { if !p.over() { return .Goes }; p.moment = false; Device.stop() }
+    if p.sounding && (!playing || moved || (!file && loops != p.rounds)) { p.hush() }
+    if p.sounding {
+        let at = p.along(clock)
+        if !p.mute {
+            let c = Device.clock()
+            if ended() { at = long } else if c == std.u64.MAX {
+                let gone = reason() is .Gone; now = std.f64.min(long,(Device.position()%frames).to_f64()/rate.to_f64()); p.hush(); p.last = now; playing = false; return .Lost { gone }
+            } else { at = c.to_f64()/rate.to_f64() }
+        }
+        if at >= long && !p.rounds { p.hush(); now = 0.0; playing = loops } else { now = at%long }
+        p.last = now
+    } else if playing {
+        let from = std.num.min<u64>(frames-1,sample_at(now,rate))
+        p.rounds = loops && !file; p.began = clock; p.from = now; p.last = now
+        p.sounding = p.mute || (if file { Device.stream(path,stamp,frames,from,0) } else { Device.faded(pcm,channels,from,rate,if loops { 0 } else { 1 }) }) == 1
+        if !p.sounding { playing = false; return .Refused }
+    }
+    if was || p.sounding { .Goes } else { .Still }
+}
+fn Player.along(p: Player, clock: u64) -> f64 { p.from+(clock-p.began).to_f64()/1.0e9 }
+// The moment that is heard is over. A file has no end of its own for it.
+fn Player.over(p: Player) -> bool needs { Device } { ended() || (p.file && past(Device.clock(),p.till)) }
+fn past(c: u64, till: u64) -> bool { c == std.u64.MAX || c >= till }
+fn Player.hush(mut p: Player) needs { Device } { p.sounding = false; if !p.mute { Device.stop() } }
+// A device frame divided by the rate can multiply back to just below that
+// frame. Truncating it makes the playhead step backwards on resume.
+fn sample_at(seconds: f64, rate: u32) -> u64 {
+    std.f64.round(std.f64.max(0.0,seconds)*rate.to_f64()).to_u64()
+}
+/// The frames that are heard at a moment while the needle is pulled: 80 ms from there, inside the sound.
+pub fn moment(frames: u64, rate: u32, at: f64) -> (u64,u64) { let a = std.num.min<u64>(frames,sample_at(at,rate)); (a,std.num.min<u64>(frames,a+rate.to_u64()*8/100)) }

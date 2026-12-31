@@ -37,6 +37,53 @@ gone Pick none
 key Ctrl A
 wait 200
 see Pick none""",
+    # a pack opened from far down in a search, and back to the same place there. Another search begins at the top
+    # What is out of sight can still be found by its words, so a click on one spot says what stands there
+    "places": """size 480 480
+type rock
+wait 900
+move 300 300
+wheel 9000
+wait 300
+click 100 300
+wait 900
+see Find in this pack
+key Backspace
+wait 900
+click 100 300
+wait 900
+see Find in this pack
+key Backspace
+wait 900
+key Ctrl A
+type tree
+wait 900
+key Ctrl A
+type rock
+wait 900
+click 100 200
+wait 900
+gone Find in this pack
+see Add to list
+key Escape
+wait 600
+key F1
+wait 900
+move 300 300
+wheel 235
+wait 300
+click 100 200
+wait 900
+see Wall 01
+key Backspace
+wait 900
+key F2
+wait 500
+key F1
+wait 900
+click 100 200
+wait 900
+see Wall 01""",
     # a word typed on an open thing goes on in the search, also when its later letters come after the field has the keyboard
     "typing": """type barrel
 wait 900

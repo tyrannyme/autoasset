@@ -30,7 +30,7 @@ fn Auto.many(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
     v.col("all",ui.Box { h: .Fill }) { mut v =>
         let hint = if lists { "Find in your lists" } else if t.other != "" { "Find in both packs" } else if t.pack != "" { "Find in this pack" } else { "Find models, pictures, sounds" }
         let found = !lists && t.pack == "" && t.words.trim() != ""     // from all packs: the way back comes with the first letter, behind the field
-        auto.wall.strip(mut v,k,"strip",WORDS,hint,t.words,w,auto.look.Handle { id: PANEL, sub: t.narrowed(), on: t.panel, icon: if lists || t.pack != "" { auto.look.icon.NONE } else { auto.look.icon.FILTER } },if found { HOME } else if t.leads() == "" { 0u32 } else { OUT },if found { "All packs" } else { t.leads() },found); if k.has_focus(strip_id()) { v.key(.Down,ui.Mods {},auto.look.Do.Run { id: DOWN }) }
+        auto.wall.strip(mut v,k,"strip",WORDS,hint,t.words,w,auto.look.Handle { id: PANEL, sub: t.narrowed(), on: t.panel, icon: if lists || t.pack != "" { auto.look.icon.NONE } else { auto.look.icon.FILTER } },if found { HOME } else if t.leads() == "" { 0u32 } else { OUT },if found { "All packs" } else { t.leads() },found,0,DOWN); if k.has_focus(strip_id()) { v.key(.Down,ui.Mods {},auto.look.Do.Run { id: DOWN }) }
         // nothing to press while it looks: there is nothing to go back to yet
         if !lists && t.wall.groups.len() == 0 && (!t.ready || t.answered != t.seq) { v.stack("wall",ui.Box { h: .Fill }) { mut v => ground(mut v); v.col("why",ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top: std.f32.round(k.h*0.3) } }) { mut v => auto.look.words(mut v,"t",if t.shut { "Your library can’t be shown." } else if t.old { "Bringing your library along. This is only once." } else { "Looking…" },auto.look.type.HINT,auto.look.color.soft()); if t.waiting != "" { v.spacer("g",.Fixed(1.0),.Fixed(8.0)); auto.look.words(mut v,"w",t.waiting,auto.look.type.HINT,auto.look.color.soft()) } } }; return }
         if t.says() != "" { let st = v.style(ui.Style { bg: .Some(auto.look.color.head()) }); v.row("some",ui.Box { h: .Fixed(auto.look.size.HEAD), align: .Center, style: st, pad: ui.Insets { left: 10.0, right: 10.0 } }) { mut v => auto.look.words(mut v,"t",t.says(),auto.look.type.BODY,auto.look.color.soft()) } }
@@ -168,7 +168,7 @@ fn Auto.one(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
             let there = v.style(ui.Style { opacity: k.lands(spot_id()) }); v.col("shown",ui.Box { h: .Fill, style: there }) { mut v => auto.space.stage(mut v,k,"stage",STAGE,t.stage) }
         }
         .Image { picture, w: _, h: _, real_w, real_h } => t.hung_at(k,mut v,w,h,framed(w,h,real_w,real_h),picture)
-        .Sound => { t.heard(k,mut v,w,h); return }
+        .Sound => auto.time.sound(mut v,k,"stage",WAVE,t.sound,t.time,w,h,auto.look.room_under(t.above_answers(k)))
         .Font => t.letters(k,mut v,w,h)
         .Shut { why } => { v.stack("stage",ui.Box { h: .Fill }) { mut v => ground(mut v); v.col("why",ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top: std.f32.round(h*0.4) } }) { mut v => auto.look.words(mut v,"t","$why${if why.ends_with(".") || why.ends_with("?") { "" } else { "." }}",auto.look.type.HINT,auto.look.color.text()) } }; auto.look.touched(mut v,k,PLAIN_STAGE,false) }
         .Waits => {
@@ -193,12 +193,12 @@ fn Auto.tools(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
         v.col("tools",ui.Box { h: .Fill, justify: .End, pad: ui.Insets { left: auto.look.gap.AWAY, right: auto.look.gap.AWAY, bottom: auto.look.room_under()+auto.look.gap.EDGE } }) { mut v =>
             v.row("in",ui.Box { h: .Hug, align: .End }) { mut v =>
                 auto.look.tiles(mut v,k,"left",l,true)
-                if t.solid() { v.spacer("space",.Fill,.Fixed(1.0)); auto.space.cube(mut v,k,"cube",CUBE,t.stage) } else if t.sounds() { v.spacer("space",.Fill,.Fixed(1.0)); t.player(k,mut v) }
+                if t.solid() { v.spacer("space",.Fill,.Fixed(1.0)); auto.space.cube(mut v,k,"cube",CUBE,t.stage) } else if t.sounds() { v.spacer("space",.Fill,.Fixed(1.0)); auto.time.player(mut v,k,"player",TIME,t.time,t.sound.pulled()) }
             }
         }
         return
     }
-    auto.look.tools(mut v,k,"tools",auto.look.Tools { left: l }) { mut v => if t.solid() { auto.space.cube(mut v,k,"cube",CUBE,t.stage) } else if t.sounds() { t.player(k,mut v) } }
+    auto.look.tools(mut v,k,"tools",auto.look.Tools { left: l }) { mut v => if t.solid() { auto.space.cube(mut v,k,"cube",CUBE,t.stage) } else if t.sounds() { auto.time.player(mut v,k,"player",TIME,t.time,t.sound.pulled()) } }
 }
 /// How big a picture is shown on a stage: whole steps up, so dots stay sharp; anything down.
 fn framed(w: f32, h: f32, real_w: u64, real_h: u64) -> (f32,f32) {

@@ -11,17 +11,20 @@ pub fn dock(mut v: ui.View<Do>, k: Look, hint: str, body: |mut ui.View<Do>| -> (
 /// `above`: the tools for one thing stand over the answers too.
 pub fn room_under(above: bool = false) -> f32 { auto.look.gap.DOCK+auto.look.size.ANSWER+auto.look.gap.LINE+auto.look.type.HINT.line+(if above { auto.look.size.TILES+auto.look.gap.EDGE } else { 0.0 }) }
 /// A dock whose hint ends with a word to press: "Copies into My Game." and "Change".
-pub fn hinted(mut v: ui.View<Do>, k: Look, hint: str, word: str, d: Does, body: |mut ui.View<Do>| -> (), news: bool = true) {
-    v.col("dock",ui.Box { h: .Fill, align: .Center, justify: .End, gap: if k.news() is .Some(_) || k.on_picture { auto.look.gap.LINE-1.0 } else { auto.look.gap.LINE }, pad: ui.Insets { bottom: auto.look.gap.DOCK } }) { mut v =>
-        if news && k.news() is .Some(t) { line_box(mut v,k,t.text,t.word,true) } else if hint.len() > 0 { line_box(mut v,k,hint,word,false,d) }
+/// `ground`: the line lies over pictures, so it stands on a ground of its own, as with `k.on_picture`.
+pub fn hinted(mut v: ui.View<Do>, k: Look, hint: str, word: str, d: Does, body: |mut ui.View<Do>| -> (), news: bool = true, ground: bool = false) {
+    let ground = ground || k.on_picture
+    v.col("dock",ui.Box { h: .Fill, align: .Center, justify: .End, gap: if k.news() is .Some(_) || ground { auto.look.gap.LINE-1.0 } else { auto.look.gap.LINE }, pad: ui.Insets { bottom: auto.look.gap.DOCK } }) { mut v =>
+        if news && k.news() is .Some(t) { line_box(mut v,k,t.text,t.word,true) } else if hint.len() > 0 { line_box(mut v,k,hint,word,false,d,ground) }
         let st = v.style(ui.Style { animate: k.moves.answers && k.slides() && !k.panel_moves() })
         v.row("answers",ui.Box { w: .Hug, h: .Hug, style: st, gap: auto.look.gap.ANSWERS }) { mut v => body(mut v) }
     }
 }
 /// The line itself: what to do here, or with `told` what just happened, with a word to press.
-pub fn line_box(mut v: ui.View<Do>, k: Look, text: str, word: str, told: bool, d: Does = Does { what: .Base { act: .Word } }) {
-    let c = auto.look.color.text(); let t = if told || k.on_picture { auto.look.type.TOLD } else { auto.look.type.HINT }
-    if !told && !k.on_picture {
+pub fn line_box(mut v: ui.View<Do>, k: Look, text: str, word: str, told: bool, d: Does = Does { what: .Base { act: .Word } }, ground: bool = false) {
+    let ground = told || ground || k.on_picture
+    let c = auto.look.color.text(); let t = if ground { auto.look.type.TOLD } else { auto.look.type.HINT }
+    if !ground {
         if word.len() == 0 { shaded(mut v,"hint",text,t,c); return }
         let f = auto.look.type.Type { face: 17, size: t.size, line: t.line }; let w = std.f32.ceil(v.measure_text(word,font(f)))
         v.row("hint",ui.Box { w: .Hug, h: .Fixed(t.line), gap: 8.0 }) { mut v =>
@@ -383,7 +386,8 @@ pub fn value(mut v: ui.View<Do>, k: Look, key: str, id: u32, letter: str, ink: u
     }
 }
 /// A field you search with, over a list. `w` is the panel's width.
-pub fn search(mut v: ui.View<Do>, k: Look, key: str, id: u32, hint: str, text: str, w: f32) { search_box(mut v,k,key,id,hint,text,w-16.0,8.0,|move s| Do.Write { id, text: s }) }
+/// Give `down` a command number to handle Down while the field has focus.
+pub fn search(mut v: ui.View<Do>, k: Look, key: str, id: u32, hint: str, text: str, w: f32, down: u32 = 0) { search_box(mut v,k,key,id,hint,text,w-16.0,8.0,|move s| Do.Write { id, text: s },down) }
 /// A field that shows a choice and opens a menu of them.
 pub fn choice(mut v: ui.View<Do>, k: Look, key: str, value: str, menu: u32, w: f32) {
     press(mut v,k,key,ui.Box { w: .Fixed(w), h: .Fixed(auto.look.size.VALUE), pad: ui.Insets.xy(7.0,0.0) },Face { ground: .Some(auto.look.color.button()), over: .Some(auto.look.color.button_over()), radii: round(auto.look.corner.TOOL), line: .Some(auto.look.color.line()) },opens(menu,.Below,"")) { mut v =>

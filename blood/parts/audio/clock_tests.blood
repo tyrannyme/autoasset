@@ -24,3 +24,33 @@ test "faded playback checks the same frame boundaries" {
         assert !ended() && Device.clock()==std.u64.MAX
     }
 }
+test "a player goes with the needle, to the end, round and round, and from where it is put" {
+    provide { Device } {
+        let pcm: Vec<i16> = Vec.filled(2000,0i16); let p = Player { mute: true }; let now = 0.0f64; let on = false; let t: u64 = 5000000000
+        assert p.follow(pcm,2,1000,mut now,mut on,false,false,t) is .Still; on = true
+        assert p.follow(pcm,2,1000,mut now,mut on,false,false,t) is .Goes && now == 0.0
+        t += 400000000; assert p.follow(pcm,2,1000,mut now,mut on,false,false,t) is .Goes && std.f64.abs(now-0.4) < 1.0e-9
+        // a click: it goes on from there
+        now = 0.8; let _ = p.follow(pcm,2,1000,mut now,mut on,false,false,t); t += 100000000; let _ = p.follow(pcm,2,1000,mut now,mut on,false,false,t); assert std.f64.abs(now-0.9) < 1.0e-9
+        // while it is pulled nothing moves it
+        now = 0.2; let _ = p.follow(pcm,2,1000,mut now,mut on,false,true,t); t += 500000000; assert p.follow(pcm,2,1000,mut now,mut on,false,true,t) is .Still && now == 0.2 && on
+        let _ = p.follow(pcm,2,1000,mut now,mut on,false,false,t); t += 900000000; let _ = p.follow(pcm,2,1000,mut now,mut on,false,false,t); assert now == 0.0 && !on
+        assert p.follow(pcm,2,1000,mut now,mut on,false,false,t) is .Still
+        // round and round, also when that is said while it plays, and no longer when it is taken back
+        on = true; now = 0.5; let _ = p.follow(pcm,2,1000,mut now,mut on,false,false,t); let _ = p.follow(pcm,2,1000,mut now,mut on,true,false,t)
+        t += 700000000; let _ = p.follow(pcm,2,1000,mut now,mut on,true,false,t); assert on && std.f64.abs(now-0.2) < 1.0e-9
+        let _ = p.follow(pcm,2,1000,mut now,mut on,false,false,t); t += 1000000000; let _ = p.follow(pcm,2,1000,mut now,mut on,false,false,t); assert !on && now == 0.0
+        assert p.follow([],2,1000,mut now,mut on,false,false,t) is .Still
+    }
+    assert moment(1000,1000,0.5) == (500,580) && moment(1000,1000,0.95) == (950,1000) && moment(1000,1000,7.0) == (1000,1000)
+}
+
+test "resume and scrub return to the same device frame" {
+    assert sample_at(1.0922083333333332,48000) == 52426
+    assert moment(96000,48000,1.0922083333333332).0 == 52426
+    for rate in [22050u32,37777u32,44100u32,48000u32] {
+        for n in 0..rate.to_u64()*2 {
+            assert sample_at(n.to_f64()/rate.to_f64(),rate) == n
+        }
+    }
+}

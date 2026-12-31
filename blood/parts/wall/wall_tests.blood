@@ -186,3 +186,23 @@ test "in a small window the list is closed until it is asked for, and goes when 
     let _ = p.hears(mut k,100,none,.Nth { id: 100+GO, n: 3 }); assert !p.shown() && p.at == (At.In { n: 3 }); p.w = 1200.0; assert p.shown()
 }
 test "its rows fill the list, so that none is cut through" { let p = three_projects(); for h in [97.0f32,300.0,497.0,611.0] { let z = p.tall(h); let n = (h-8.0)/z; assert std.f32.abs(n-std.f32.round(n)) < 0.01 && z > 24.0 && z < 38.0 } }
+fn row_of(from: u64, n: u64) -> Vec<Group> { let l: Vec<Tile> = []; for i in from..from+n { l.push(Tile { n: i, name: "m$i" }) }; [Group { name: "All", tiles: l }] }
+test "a place comes back as it was left: after another place, a search, a restart, and with more pictures" {
+    let s = Wall { size: 200.0, place: "all" }; let me = ui.key("wall"); let k = seen(0.0); let at: Option<ui.Rect> = .Some(ui.Rect.new(0.0,0.0,1210.0,700.0))
+    s.groups = row_of(0,200); let _ = s.tick(mut k,me,at); assert k.scrolls[0].off == 0.0
+    k.scrolls[0].off = 900.0; let _ = s.tick(mut k,me,at)
+    // a small project, scrolled to its top. It stands there before anything of it is drawn
+    s.place = "small"; s.groups = row_of(500,2); assert s.tick(mut k,me,at) && k.scroll_of(me.child("list")) == 0.0; k.scrolls = []; let _ = s.tick(mut k,me,at)
+    s.place = "all"; s.groups = row_of(0,200); assert s.tick(mut k,me,at) && k.scroll_of(me.child("list")) == 900.0
+    k.scrolls = [auto.look.Scrolled { id: me.child("list"), off: 900.0, tall: 700.0, most: 100000.0 }]; let _ = s.tick(mut k,me,at)
+    // each word begins at the top, without one it is as before
+    for w in ["m","m1","m"] { s.words = w.clone(); let _ = s.tick(mut k,me,at); assert k.scrolls[0].off == 0.0; k.scrolls[0].off = 300.0; let _ = s.tick(mut k,me,at) }
+    s.words = ""; let _ = s.tick(mut k,me,at); assert k.scrolls[0].off == 900.0
+    // the next day, with two new rows over it
+    let kept = s.left_at(); let t = Wall { size: 200.0, place: "all" }; t.comes_back(kept); t.groups = row_of(300,12); for q in row_of(0,200)[0].tiles { t.groups[0].tiles.push(q.clone()) }
+    let j = seen(0.0); let _ = t.tick(mut j,me,at); assert std.f32.abs(j.scrolls[0].off-900.0-2.0*t.lay().z) < 1.0
+    // what was kept by someone else, or half, does no harm
+    t.comes_back("x\n1\t2\n\t\t\t\t\tall\n1\t99\t99\t0\t1e30\tall"); t.here = .None; let _ = t.tick(mut j,me,at); assert j.scrolls[0].off <= t.lay().most(t)
+    // a tool that names no place is left alone
+    let u = Wall { size: 200.0 }; u.groups = row_of(0,200); let i = seen(700.0); let _ = u.tick(mut i,me,at); assert i.scrolls[0].off == 700.0 && i.moves.stands.len() == 0
+}

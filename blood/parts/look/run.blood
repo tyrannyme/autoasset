@@ -553,6 +553,8 @@ fn Opened.key<T: Tool>(mut o: Opened<T>, key: ui.KeyIn, mods: ui.Mods) -> bool n
         if key is .Escape { run(mut o.app,asks); o.app.look.commands = commands(o.app.tool); o.fresh = true; return true }
         return !(key is .Tab || key is .Enter || key is .Space || field || writing)
     }
+    // a capital letter after a small one begins a word of its own: the letters before it were keys
+    if key is .Char { ch } { if o.word != "" && capital(ch) && !capital(last_of(o.word)) { o.word = ""; o.word_in = false } }
     // An ask may start as a spacer. Keep a burst of text together until
     // its editor can take focus, even when a letter is a command key.
     if !o.opening.is_none() {
@@ -570,7 +572,7 @@ fn Opened.key<T: Tool>(mut o: Opened<T>, key: ui.KeyIn, mods: ui.Mods) -> bool n
         o.app.look.told = .None; o.app.tool.on(mut o.app.look,.Back); o.app.look.commands = commands(o.app.tool); return true
     }
     let chord = mods.cmd || mods.ctrl; let bare = key is .Char { ch: _ } && !chord && !mods.opt
-    // "slower" where S opens the box: too soon after it to be anything but the same word
+    // "slower" where S opens the box: too soon after it to be anything but the same word.
     if o.word_in { let first = std.mem.replace(mut o.word,""); o.word_in = false; if bare && (field || writing) && o.scene.focused() == bar.types && o.app.look.pressed_at-o.word_at < SAME_WORD { o.route_word(first) } }
     if !bare { o.word = "" }
     if (field || writing) && !chord && !(key is .F { n: _ }) { return false }
@@ -619,6 +621,8 @@ fn Opened.key<T: Tool>(mut o: Opened<T>, key: ui.KeyIn, mods: ui.Mods) -> bool n
     }
     false
 }
+fn capital(c: u32) -> bool { let s = ""; std.text.push_scalar(mut s,c); s.lower() != s }
+fn last_of(s: str) -> u32 { let l: u32 = 32; for c in s.chars() { let u: u32 = c; l = u }; l }
 const WORD: u64 = 700000000          // so soon after the last one, in nanoseconds, a letter may belong to the same word
 const SAME_WORD: u64 = 200000000     // so soon after the key that opened the box, it does
 const OPENS: u32 = 8                 // pictures a field has to appear in
@@ -919,6 +923,10 @@ fn Opened.look_at_scrolls<T: Tool>(mut o: Opened<T>) needs { ui.WindowHost, auto
     if rim != 0 { to = if rim == 12 || rim == 13 { .ResizeNS } else { .ResizeEW } }
     let _ = o.sh.set_cursor(to)
     if all != o.app.look.scrolls {
+        // the ones that are gone from the window keep their place
+        let away: Vec<Scrolled> = []
+        for l in [o.app.look.away,o.app.look.scrolls] { for s in l { let id = s.id; if all.find_index({ q => q.id == id }) is .Some(_) { continue }; if away.find_index({ q => q.id == id }) is .Some(i) { away[i] = s.clone() } else { away.push(s.clone()) } } }
+        o.app.look.away = if away.len() > 64 { away.slice(away.len()-64,away.len()) } else { away }
         o.app.look.scrolls = move all; o.fresh = true
         if !o.app.look.capture && !o.app.look.held && !o.app.look.held_other && o.app.look.x >= 0.0 { o.host(ui.engine.EV_MOVE,0,(o.x*16.0).to_i32(),(o.y*16.0).to_i32()) }     // something else is under the mouse now
     }

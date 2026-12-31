@@ -27,10 +27,10 @@ impl auto.look.Tool for Desk {
 pub fn main() -> u8 {
     provide { ui.WindowHost, auto.desktop.Desktop, auto.look.Fonts, auto.update.Transfer } {
         let t = Desk { news: auto.newer.Controller { updates: auto.update.Updates { installed: "1.0.0", version: "1.1.0", status: .Ready } } }
-        let script: Vec<str> = ["tap Show","see Restart to use","tap Restart","see Waiting for work","tap Cancel restart","see Restart to use","key Esc","gone Restart to use"]
+        let script: Vec<str> = ["tap Show","see Restart to use","key Enter","see Cancel restart","see Restarts when the MP4 is done","key Enter","gone Cancel restart","see Restarts when the MP4 is done","tap Show","tap Cancel restart","gone Restarts when","see Restart to use","key Esc","gone Restart to use"]
         let .Some(w) = auto.look.open("Desk",960.0,600.0,move t,script) else { return 2 }
         while w.next() {
-            match w.app.tool.news.tick(mut w.app.look,false,"") {
+            match w.app.tool.news.tick_when(mut w.app.look,"the MP4 is done","") {
                 .Exit => break
                 .Draw => w.changed()
                 .Same => ()
@@ -47,8 +47,8 @@ Run `just try news`. The program plays a request for a restart, waits for work t
 ## Good to know
 
 - For an installed tool, use `auto.newer.open()` once in place of the sample controller and pass an empty script. Give the controller four consecutive action numbers starting at `FIRST`. Keep these free of other commands.
-- Call `bar`, `ask` and `hears` as above. Closing the question leaves the download or restart request in place. Stop download or Cancel restart withdraws the request.
-- Call `tick` each turn with the current permission to restart and the latest bookmark. Keep permission false while work is unsaved or a worker still needs the app. On `.Exit` close the program. On `.Draw` call `w.changed()`. The controller schedules its own wake, including while the person does nothing.
+- Call `bar`, `ask` and `hears` as above. Enter chooses Download, Try again or Restart when offered. During a download or while waiting to restart, Enter closes the question and leaves the work in place. Escape always closes the question. Stop download or Cancel restart withdraws the request.
+- Call `tick_when` each turn with a short reason and the latest bookmark. Write the words after “Restarts when”, without a period. The bar and question show the reason until you pass an empty string to permit restart. Keep a reason while work is unsaved or a worker still needs the app. For a generic message use `tick(mut k,safe,bookmark)` with a boolean instead. On `.Exit` close the program. On `.Draw` call `w.changed()`. The controller schedules its own wake, including while the person does nothing.
 - Restore the bookmark from `AUTO_REOPEN`. See [auto.update](../update) for installation, verification and the bookmark limit. A tool without a window can use `Updates.wake_in(now_ns)` for the delay in milliseconds.
 
 ## On each system

@@ -253,6 +253,7 @@ pub struct Look {
     here: Page = Page {}
     direction: i32 = 0
     scrolls: Vec<Scrolled> = []
+    away: Vec<Scrolled> = []                 // the lists that aren't drawn now, as they were left: that's how they come back
     wake: u64 = 0                    // draw again at this time
     blink: u64 = 0                   // when the caret last moved
     fingers: ui.ScrollPhase = .None  // what the fingers on the trackpad do, as the last turn of the wheel said it
@@ -353,7 +354,15 @@ pub fn Look.scroll_in(mut k: Look, id: ui.Id, y: f32, h: f32) { k.want.push(.See
 pub fn Look.list_wide(k: Look, id: ui.Id, w: f32) -> f32 { let _ = k; let _ = id; std.f32.max(0.0,w-auto.look.size.WAY) }
 /// How high a list is that scrolls, or 0 before it was drawn.
 pub fn Look.tall_of(k: Look, id: ui.Id) -> f32 { for s in k.scrolls { if s.id == id { return s.tall } }; 0.0 }
-pub fn Look.scroll_of(k: Look, id: ui.Id) -> f32 { for s in k.scrolls { if s.id == id { return s.off } }; 0.0 }
+/// How far a list is scrolled. One that isn't drawn now stands where it was left.
+pub fn Look.scroll_of(k: Look, id: ui.Id) -> f32 { for s in k.scrolls { if s.id == id { return s.off } }; for s in k.away { if s.id == id { return s.off } }; 0.0 }
+/// Put a list there before it is drawn again, whatever it holds until then: nobody sees it on the way.
+pub fn Look.stand(mut k: Look, id: ui.Id, y: f32) {
+    let y = std.num.max<f32>(0.0,y); let known = false
+    for i in 0..k.scrolls.len() { if k.scrolls[i].id == id { k.scrolls[i].off = y; known = true } }
+    if !known { k.away = k.away.filter { s => s.id != id }; k.away.push(Scrolled { id, off: y, most: y, tall: 0.0 }) }
+    k.moves.stands.push((id,y)); k.again(0)
+}
 /// The thing whose key is `key`, drawn straight in the tool's own `draw`.
 pub fn id(key: str) -> ui.Id { ui.key("window").child("tool").child(key) }
 

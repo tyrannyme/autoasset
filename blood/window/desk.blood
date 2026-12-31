@@ -123,7 +123,7 @@ enum Got {
     NoPicture { key: str, soon: bool = false }
     Model { seq: u64, mesh: Shape }
     Image { seq: u64, w: u64, h: u64, real_w: u64, real_h: u64, px: Vec<u8> }
-    Sound { seq: u64, pcm: Vec<i16>, sides: u32, rate: u32, slots: Vec<Slot>, seconds: f64 }
+    Sound { seq: u64, pcm: Vec<i16>, sides: u32, rate: u32, slots: Vec<auto.time.Slot>, seconds: f64 }
     Font { seq: u64, bytes: Vec<u8> }
     /// It can't be shown.
     Shut { seq: u64, why: str }
@@ -587,8 +587,8 @@ fn opened(mut db: autoasset.Db, seq: u64, id: str, kind: Kind) -> Got needs { st
             try {
                 let info = auto.formats.probe(codec,data)?; if info.sample_rate == 0 || info.frames > info.sample_rate.to_u64()*1200 { fail auto.formats.Error.Limit }
                 // both sides of a WAV; the readers give the others as one
-                if info.channels == 2 { let b = auto.formats.stereo(codec,data,info.sample_rate.to_u64()*1200)?; if b.samples.is_empty() { fail auto.formats.Error.Invalid }; let n = b.samples.len()/2; .Sound { seq, slots: slots(b.samples,2,info.sample_rate), seconds: n.to_f64()/info.sample_rate.to_f64(), pcm: whole(b.samples), sides: 2, rate: info.sample_rate } }
-                else { let mono = auto.formats.waveform(codec,data,info.sample_rate.to_u64()*1200)?; if mono.is_empty() { fail auto.formats.Error.Invalid }; .Sound { seq, slots: slots(mono,1,info.sample_rate), seconds: mono.len().to_f64()/info.sample_rate.to_f64(), pcm: whole(mono), sides: 1, rate: info.sample_rate } }
+                if info.channels == 2 { let b = auto.formats.stereo(codec,data,info.sample_rate.to_u64()*1200)?; if b.samples.is_empty() { fail auto.formats.Error.Invalid }; let n = b.samples.len()/2; .Sound { seq, slots: auto.time.measure(b.samples,2), seconds: n.to_f64()/info.sample_rate.to_f64(), pcm: whole(b.samples), sides: 2, rate: info.sample_rate } }
+                else { let mono = auto.formats.waveform(codec,data,info.sample_rate.to_u64()*1200)?; if mono.is_empty() { fail auto.formats.Error.Invalid }; .Sound { seq, slots: auto.time.measure(mono,1), seconds: mono.len().to_f64()/info.sample_rate.to_f64(), pcm: whole(mono), sides: 1, rate: info.sample_rate } }
             }
             catch { auto.formats.Error.Limit => fail autoasset.bad("This sound is longer than 20 minutes. You can still copy it."), _ => fail autoasset.bad("This sound can’t be read") }
         }

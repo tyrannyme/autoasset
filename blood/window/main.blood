@@ -55,7 +55,7 @@ fn go(args: Vec<str>, mut renewal: Renewal, spot: str, note: str) -> u8 needs { 
     let host = if script.len() > 0 { 0 } else { w.sh.host_handle() }; let signal = autoasset.Progress {}; let copy = autoasset.Progress {}; let closing = std.sync.Atomic.new(false); let frame = autoasset.Progress {}; let hold = std.sync.Atomic.new(true)
     scope {
         let a = fork { desk(home,host,gate,asks,got) }; let b = fork { reader(home,host,gate,signal,closing,chores,got) }; let c = fork { provide { std.sys.Env.Snapshot } { hand(home,shared,host,gate,copy,jobs,got) } }; let d = fork { provide { std.sys.Env.Snapshot } { hand(home,shared,host,gate,copy,jobs,got) } }; let e = fork { provide { std.sys.Env.Snapshot } { hand(home,shared,host,gate,copy,jobs,got) } }; let f = fork { framer(home,host,gate,frame,hold,closing,got) }; let g = fork { bring(home,host,gate,seen,got) }; let p = fork { if host != 0 { follows(shared,host,known,closing,got) } }
-        let live = Live { off: script.len() > 0, mute: mute || script.len() > 0 }
+        let live = Live { off: script.len() > 0, mute: mute || script.len() > 0, heard: auto.audio.Player { mute: mute || script.len() > 0 } }
         while true {
             if live.off { live.settle(mut w,asks,jobs,chores,got) }
             if !w.next() { break }
@@ -104,11 +104,7 @@ struct Live {
     mesh: Option<auto.stage.Mesh> = .None
     big: ui.ImageId = ui.ImageId.none()
     wall_painted: bool = false
-    sounding: bool = false
-    began: u64 = 0                   // when a sound began and where, for a window that makes none
-    began_at: f64 = 0.0
-    rounds: bool = false             // it goes round and round
-    moment: bool = false             // a moment sounds, under a needle that is pulled
+    heard: auto.audio.Player
     over: i32 = -1                   // how many files are held over the window
     sent: bool = false               // they are its own, on their way out
     copy_from: u64 = 0
@@ -141,7 +137,7 @@ fn Live.waits(mut l: Live, mut w: auto.look.Opened<Auto>, seen: autoasset.Progre
     w.app.look.again(200)
 }
 fn less(mut n: u64) { if n > 0 { n -= 1 } }
-fn Live.hear(mut l: Live, mut w: auto.look.Opened<Auto>, move g: Got) needs { ui.WindowHost, auto.stage.Card, auto.look.Fonts } {
+fn Live.hear(mut l: Live, mut w: auto.look.Opened<Auto>, move g: Got) needs { auto.audio.Device, ui.WindowHost, auto.stage.Card, auto.look.Fonts } {
     match g {
         .Skipped | .Packs { all: _, sources: _, things: _ } | .Found { seq: _, packs: _, all: _, total: _, note: _ } | .Counted { seq: _, counts: _ } | .Looked { seq: _, all: _ } | .Detail { id: _, value: _ } | .Followed { now: _, .. } | .Pointed { why: _, .. } => less(mut l.asked)
         .Added { why: _, .. } | .Loose { files: _, .. } | .Removed { why: _, .. } => less(mut l.chored)
@@ -159,7 +155,7 @@ fn Live.hear(mut l: Live, mut w: auto.look.Opened<Auto>, move g: Got) needs { ui
         }
         .Model { seq, mesh } => { if seq == w.app.tool.look_seq { l.model(mut w,seq,move mesh) }; w.changed() }
         .Image { seq, w: a, h: b, real_w, real_h, px } => { if seq == w.app.tool.look_seq { l.big = w.sh.replace_image(l.big,px,a,b); w.app.tool.show_as(seq,.Image { picture: l.big, w: a, h: b, real_w, real_h }) }; w.changed() }
-        .Sound { seq, pcm, sides, rate, slots, seconds } => { if seq == w.app.tool.look_seq { w.app.tool.pcm = move pcm; w.app.tool.sides = sides; w.app.tool.rate = rate; w.app.tool.hears(seconds,slots); w.app.tool.show_as(seq,.Sound) }; w.changed() }
+        .Sound { seq, pcm, sides, rate, slots, seconds } => { if seq == w.app.tool.look_seq { l.heard.stop(); w.app.tool.pcm = move pcm; w.app.tool.sides = sides; w.app.tool.rate = rate; w.app.tool.hears(seconds,move slots); w.app.tool.show_as(seq,.Sound) }; w.changed() }
         .Font { seq, bytes } => {
             if seq == w.app.tool.look_seq {
                 let good = auto.look.face(mut w.sh,FACE.to_u64(),bytes)
@@ -195,31 +191,16 @@ fn hung(mut t: Auto, seq: u64, move m: auto.stage.Mesh, move paints: Vec<u32>) {
 fn Live.clear(mut l: Live, mut t: Auto) needs { auto.stage.Card } {
     let _ = l; for m in t.stage.meshes { auto.stage.Card.drop_mesh(m.id) }; t.stage.meshes.clear(); t.stage.set.items.clear(); for x in t.paints { if x > 1 { auto.stage.Card.drop_texture(x) } }; t.paints.clear(); t.stage.changed()
 }
-/// Starts and stops what is heard: it goes on wherever the hand left the tape, and the tape follows the sound. True when
-/// that is to be drawn.
+/// What is heard goes with the needle. True when that is to be drawn.
 fn Live.plays(mut l: Live, mut t: Auto, mut look: auto.look.Look) -> bool needs { auto.audio.Device } {
-    let was = l.sounding; let rate = t.rate.to_f64()
-    if t.pulls() {
-        if l.sounding { l.sounding = false; if !l.mute { auto.audio.Device.stop() } }
-        // one moment after the other: a next one that cuts it off before it has faded clicks
-        if t.moved && (!l.moment || auto.audio.ended()) { t.moved = false; let (a,b) = moment_of(t.pcm.len(),t.sides.to_u64(),t.rate,t.time.now); l.moment = !l.mute && b > a && auto.audio.preview(t.pcm[a..b],t.sides,0,t.rate) }
-        else if l.moment && auto.audio.ended() { auto.audio.Device.stop(); l.moment = false }
-        if t.moved || l.moment { look.again(16) }; return true
+    let pulled = t.sound.pulled(); let loops = t.time.loops; let sides = t.sides; let rate = t.rate
+    match l.heard.follow(t.pcm,sides,rate,mut t.time.now,mut t.time.playing,loops,pulled,look.now) {
+        .Goes => look.again(16)
+        .Refused => t.trouble = "Sound can’t be played on this computer now."
+        .Lost { gone } => look.tell(if gone { "Your sound device is gone." } else { "The sound stopped." },"Play",PLAY)
+        .Still => return false
     }
-    if l.moment { if !auto.audio.ended() { look.again(16); return true }; l.moment = false; auto.audio.Device.stop() }
-    let wants = t.time.playing; let moved = std.mem.replace(mut t.moved,false)
-    if l.sounding && (!wants || moved) { l.sounding = false; if !l.mute { auto.audio.Device.stop() } }
-    if l.sounding {
-        let over = !l.mute && auto.audio.ended(); let at = l.began_at+(if l.mute { (look.now-l.began).to_f64()/1000000000.0 } else if over { t.time.long } else { auto.audio.Device.clock().to_f64()/rate })
-        if over || (at >= t.time.long && !l.rounds) { l.sounding = false; if !l.mute { auto.audio.Device.stop() }; t.time.go(0.0); t.time.playing = t.time.loops } else { t.time.go(at%t.time.long) }
-    } else if wants {
-        l.began = look.now; l.began_at = t.time.now; let from = (t.time.now*rate).to_u64(); l.rounds = t.time.loops
-        l.sounding = l.mute || (if l.rounds { if t.sides == 2 { auto.audio.loop_stereo(t.pcm,from,t.rate,true) } else { auto.audio.loop_stereo(both(t.pcm),from,t.rate,true) } } else { auto.audio.play_once(t.pcm,t.sides,from,t.rate,true) })
-        if !l.mute { l.began_at = 0.0 }      // the clock counts from the start of the sound
-        if !l.sounding { t.time.playing = false; t.trouble = "Sound can’t be played on this computer now." }
-    }
-    if l.sounding || t.time.playing { look.again(16) }
-    was || l.sounding
+    true
 }
 const SAY: [str; 9] = ["","Listing files","Looking in ZIP files","Finding packs","Reading files","Writing the list","Tidying","Making pictures",""]
 fn Live.scan(mut l: Live, mut w: auto.look.Opened<Auto>, signal: autoasset.Progress) {
@@ -254,7 +235,6 @@ fn Live.round(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channel
     if n == 48 { w.changed() }
     let at = w.place(wall_id()); if w.app.tool.wall.tick(mut w.app.look,wall_id(),at) { w.changed() }
     let size = w.app.tool.wall.size.to_f64(); if size != w.app.tool.own.size { w.app.tool.own.size = size; w.app.tool.dirty = true }
-    if w.app.tool.returns(mut w.app.look) { w.changed() }
     let k = w.app.look.clone(); if w.app.tool.dress(k) || l.wall_painted { l.wall_painted = false; w.changed() }
     if w.app.tool.unlend(k) { w.changed() }
     if w.app.tool.looks(k) { w.changed() }
@@ -262,7 +242,7 @@ fn Live.round(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channel
     w.app.tool.sharpens(mut w.app.look)
     for p in w.app.tool.too_many() { w.sh.release_image(p); w.changed() }
     let on = w.app.tool.pictured(); if w.app.look.on_picture != on { w.app.look.on_picture = on; w.changed() }
-    let t0 = w.app.look.now; if l.plays(mut w.app.tool,mut w.app.look) { w.changed() }; if w.app.tool.sounds() { let wide = w.app.look.w-w.app.look.panel_shows(w.app.tool.facts); if w.app.tool.waves(mut w.app.look,wide) { w.changed() } }; w.app.tool.stood(); l.scan(mut w,signal); if l.copies(mut w.app.tool,mut w.app.look,t0,copy) { w.changed() }
+    let t0 = w.app.look.now; if l.plays(mut w.app.tool,mut w.app.look) { w.changed() }; if w.app.tool.sounds() { let wide = w.app.look.w-w.app.look.panel_shows(w.app.tool.facts); if w.app.tool.sound.tick(mut w.app.look,w.app.tool.time,wide) { w.changed() } }; w.app.tool.stood(); l.scan(mut w,signal); if l.copies(mut w.app.tool,mut w.app.look,t0,copy) { w.changed() }
     if w.app.tool.solid() { w.app.tool.stage.pads.bottom = auto.look.room_under(w.app.tool.above_answers(k)) }
     if w.app.tool.solid() { let r = w.place(stage_id()); if w.app.tool.stage.draw(mut w.sh,k,r) { w.changed() }; let a = w.app.tool.stage.w; let b = w.app.tool.stage.h; if a != w.app.tool.fit_w || b != w.app.tool.fit_h { if w.app.tool.fit_w > 0.0 && !w.app.tool.turned { w.app.tool.stage.fit(k); w.app.tool.lands = .None; w.changed() }; w.app.tool.fit_w = a; w.app.tool.fit_h = b }; if w.app.tool.lands is .None && !w.app.tool.stage.is_moving() { w.app.tool.measure(); if w.app.tool.lands is .Some(_) { w.changed() } } }
     else if w.app.tool.stage.meshes.len() > 0 && !w.app.tool.is_open() { l.clear(mut w.app.tool) }
@@ -302,7 +282,7 @@ fn Live.folder(mut l: Live, mut w: auto.look.Opened<Auto>) needs { auto.desktop.
     l.choosing = 0; w.changed()
 }
 /// A script goes on when all that was asked for has come.
-fn Live.settle(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channel<Ask>, jobs: std.sync.Channel<Job>, chores: std.sync.Channel<Chore>, got: std.sync.Channel<Got>) needs { auto.stage.Card, auto.look.Fonts, ui.WindowHost, std.sys.Clock } {
+fn Live.settle(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channel<Ask>, jobs: std.sync.Channel<Job>, chores: std.sync.Channel<Chore>, got: std.sync.Channel<Got>) needs { auto.audio.Device, auto.stage.Card, auto.look.Fonts, ui.WindowHost, std.sys.Clock } {
     let until = std.perf.now_ns()+60000000000
     loop {
         l.send(mut w,asks,jobs,chores); let idle = true
@@ -313,7 +293,7 @@ fn Live.settle(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channe
     }
 }
 /// The window closes: what changed is still saved, and what is being copied gets there.
-fn Live.leave(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channel<Ask>, jobs: std.sync.Channel<Job>, chores: std.sync.Channel<Chore>, got: std.sync.Channel<Got>) needs { auto.stage.Card, auto.look.Fonts, ui.WindowHost, std.sys.Clock } {
+fn Live.leave(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channel<Ask>, jobs: std.sync.Channel<Job>, chores: std.sync.Channel<Chore>, got: std.sync.Channel<Got>) needs { auto.audio.Device, auto.stage.Card, auto.look.Fonts, ui.WindowHost, std.sys.Clock } {
     w.app.tool.asks.clear(); w.app.tool.chores.clear(); if w.app.tool.dirty { l.saved_at = 1; l.save(mut w.app.tool,2) }
     let keep: Vec<Job> = []; for j in w.app.tool.jobs { match j { .Save { path: _, text: _ } | .Share { name: _, folder: _ } | .Copy { seq: _, what: _, ids: _, to: _ } | .Weigh { what: _, ids: _, to: _ } | .Uncopy { what: _, files: _, to: _ } => keep.push(j.clone()), _ => () } }; w.app.tool.jobs = keep; l.send(mut w,asks,jobs,chores)
     let until = std.perf.now_ns()+10000000000; while w.app.tool.copying && std.perf.now_ns() < until { while got.try_recv() is .Ok(g) { l.hear(mut w,move g) }; std.sys.Clock.sleep(std.time.millis(4)) }

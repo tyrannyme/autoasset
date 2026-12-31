@@ -31,6 +31,7 @@ In your package: `Dep { name: "auto.audio", allow_ffi: true }`
 - `play_once` plays to the end, one or two channels at any rate. `play` goes round and round: one channel at 48,000 a second.
 - `loop_stereo` loops interleaved left and right samples. Its offset and clock count frames, one per pair of samples.
 - `preview` fades the first and last 5 ms of a single play. Pass a short slice to hear it while dragging. An early stop cuts the device immediately.
+- **For a window with a needle, keep a `Player`.** Call `follow` each time round with your samples, your `now` and `playing`. It starts, stops, repeats, moves `now` with the sound card, and while the needle is pulled lets each moment be heard. `.Refused` means nothing here plays sound, `.Lost` that the device went: say so and offer to try again. Call `stop` before you change the samples. With `mute` a clock moves the needle instead. `follow_file` does it for a long recording in a file, and you can go from samples to the file and back while it plays: it goes on where it was.
 - To start in the middle, give `offset`. To jump, play again from there.
 - For a player with pause and seek, pass a final `true` to `play`, `play_once` or `loop_stereo`, for example `play_once(samples,2,offset,44100,true)`. This fades in over 5 ms at a nonzero offset and fades out when you stop or replace the sound. Stop waits for queued frames and the fade. A start from zero and each loop seam keep the original samples.
 - For a long recording call `Device.stream(path,stamp,frames,offset,check)`. Give a UTF-8 path as bytes, a 64-byte stamp of your
@@ -43,7 +44,7 @@ In your package: `Dep { name: "auto.audio", allow_ffi: true }`
 - Read `reason()` alongside the clock. A `.Reset` can recover while the clock continues. If the clock is unavailable, keep `Device.position()`
   and offer Reconnect for `.Gone` or a stopped reset. `.Failed` means another error. Stop clears the reason.
 - Call it all from one thread.
-- [The sound player](../../examples/player/main.blood) opens a file, plays it and lets you drag through it.
+- [The sound player](../../examples/player/main.blood) opens a file, plays it and lets you pull its needle.
 
 ## On each system
 

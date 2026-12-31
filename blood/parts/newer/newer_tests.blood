@@ -15,3 +15,37 @@ test "restart waits, stays visible in the bar, and can be withdrawn" {
         assert c.tick(mut k,true,"saved") is .Same
     }
 }
+
+test "the restart reason follows the work even when the question is closed" {
+    provide { auto.update.Transfer } {
+        let c = Controller { updates: auto.update.Updates { status: .Ready, version: "1.4.3", installed: "1.4.2" } }
+        let k = auto.look.Look { w: 900.0, h: 600.0 }
+        assert c.hears(20,.Run { id: 20 }) && c.hears(20,.Run { id: 22 })
+        assert c.tick_when(mut k,"the MP4 is done","a") is .Draw
+        assert c.notice() == "Restarts when the MP4 is done"
+        assert question(c).0 == c.notice() && c.updates.waiting
+        assert c.tick_when(mut k,"the MP4 is done","b") is .Same
+        assert c.hears(20,.Run { id: 21 })
+        assert c.tick_when(mut k,"the file is saved","c") is .Draw
+        assert c.notice() == "Restarts when the file is saved"
+        assert c.hears(20,.Run { id: 20 }) && question(c).0 == c.notice()
+        assert c.hears(20,.Run { id: 23 }) && !c.updates.waiting
+        assert c.tick_when(mut k,"","d") is .Same && c.notice() == "Ready to restart"
+    }
+}
+
+test "Enter accepts an offer but never interrupts work" {
+    let k = auto.look.Look { w: 900.0, h: 600.0 }
+    for label in ["Download","Restart","Try again"] {
+        let buttons = answers(k,20,label,ACCEPT)
+        assert buttons[0].0 == "Close" && buttons[1].0 == label
+        assert buttons[1].1.what is .Run { id: 22 }
+    }
+    for label in ["Stop download","Cancel restart"] {
+        let buttons = answers(k,20,label,STOP)
+        assert buttons[0].0 == label && buttons[1].0 == "Close"
+        assert buttons[1].1.what is .Run { id: 21 }
+    }
+    let only = answers(k,20,"",HIDE)
+    assert only.len() == 1 && only[0].0 == "Close"
+}

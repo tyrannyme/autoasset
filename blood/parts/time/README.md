@@ -50,7 +50,8 @@ a film, a song and an animation, with things to drag and undo.
 - It takes `auto.time.MANY` numbers for its commands, from the one you give. Leave them free.
 - All it needs is `long`, how many seconds, and `frame`, how long one frame lasts. Names, rows, a sound's shape, small pictures and remarks are there when you fill them in.
 - After you changed what is in it, call `changed`. Call `tick` each time round, also when nothing plays.
-- **With sound,** set `runs: false` and move `now` yourself, from the sound card's clock: see [the sound player](../../examples/player/main.blood).
+- **With sound,** set `runs: false` and let the sound card's clock move `now`: `Player.follow` of [`auto.audio`](../audio) does that.
+- **One sound can be the whole work,** with a needle to pull and a small player: [the sound player](../../examples/player/main.blood).
 
 ## On each system
 

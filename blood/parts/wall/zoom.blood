@@ -154,6 +154,7 @@ pub fn Wall.tick(mut s: Wall, mut k: auto.look.Look, me: ui.Id, at: Option<ui.Re
     if at is .Some(r) { if r.w != s.w || r.h != s.h { s.w = r.w; s.h = r.h; s.moves = .None; s.lead = 0; news = true } }
     if s.w <= 0.0 { return news }
     if s.shown <= 0.0 { s.shown = s.size }
+    if s.goes(mut k,me) { news = true }
     if s.moves is .Some(m) { if m.g >= s.groups.len() { s.moves = .None } }
     if s.moves is .None && s.keeps(mut k,me) { news = true }
     if s.asked != 0 {
@@ -165,16 +166,48 @@ pub fn Wall.tick(mut s: Wall, mut k: auto.look.Look, me: ui.Id, at: Option<ui.Re
         if cols(to,s.room()) != s.lay().cols { s.stepped(k,me,.None,to) }
         if s.moves is .Some(m) { if m.lays[nearest_stop(m,m.to)].cols == cols(to,s.room()) { s.size = to } } else { s.size = to }; s.shown = s.size
     }
-    let .Some(q) = s.moves else { return s.heals(mut k,me) || news }; let m = q.clone()
+    let .Some(q) = s.moves else { s.off_was = k.scroll_of(me.child("list")); return s.heals(mut k,me) || news }; let m = q.clone()
     if m.free && k.now >= m.when+REST { m.free = false; m.to = nearest_stop(m,m.p).to_f32() }
     let on = true
     if m.free { m.goes = auto.look.goes(m.p); k.again((m.when+REST-k.now)/1000000+1) } else { on = m.goes.to(mut k,std.f32.round(m.to),auto.look.time.COME) }
     // under the picture that moves the list goes to where it will be
     let list = me.child("list"); let off = m.lays[nearest_stop(m,if m.free { m.p } else { m.to })].off; let there = std.f32.abs(k.scroll_of(list)-off) < 1.0
-    if !there { k.scroll_to(list,off) }
+    if !there { k.scroll_to(list,off) }; s.off_was = off
     if !on { m.tries += 1; k.again(0) }
     s.moves = if on || (!there && m.tries < 5) { .Some(move m) } else { .None }; s.eye = .None
     true
+}
+// How this place stands now, to find it again.
+fn Wall.leaves(mut s: Wall, place: str) {
+    let q = Left { place: place.clone(), n: 0, g: 0, i: 0, by: 0.0, off: s.off_was }
+    if s.eye is .Some(e) { q.n = e.n; q.g = e.g; q.i = e.i; q.by = s.off_was-e.top }
+    s.left = s.left.filter { l => l.place != place }; if q.off > 0.5 { s.left.push(q) }
+    if s.left.len() > 200 { s.left = s.left.slice(1,s.left.len()) }
+}
+// Another place, or other words: it begins at the top, or where it was left. This runs before the new pictures are drawn.
+fn Wall.goes(mut s: Wall, mut k: auto.look.Look, me: ui.Id) -> bool {
+    let to = (s.place.clone(),s.words.trim().clone()); let first = s.here is .None
+    if s.here is .Some(was) { if was == to { return false }; if was.1 == "" { let old = was.0.clone(); s.leaves(old) } }
+    s.here = .Some(to); let y: f32 = 0.0; let place = s.place.clone()
+    if s.words.trim() == "" { if s.left.find_index({ l => l.place == place }) is .Some(i) {
+        let q = s.left[i]; let l = s.lay(); let near: Option<f32> = if q.g < s.groups.len() { if q.i < s.groups[q.g].tiles.len() { .Some(s.top_at(l,q.g,q.i)) } else { .None } } else { .None }
+        y = if s.top_of(q.n) is .Some(top) { top+q.by } else if near is .Some(top) { top+q.by } else { q.off }; y = clamp(y,0.0,l.most(s))
+    } }
+    if first && y == 0.0 { return false }
+    s.moves = .None; s.lead = 0; s.eye = .None; s.off_was = y; k.stand(me.child("list"),y); true
+}
+/// Every place as it was left, and the one it is at, as text: keep it with your settings, and give it to `comes_back` before the first picture.
+pub fn Wall.left_at(s: Wall) -> str {
+    let q = Wall { left: [Left { ..l.clone() } for l in s.left], eye: s.eye.clone(), off_was: s.off_was }; if s.here is .Some(h) { if h.1 == "" { let p = h.0.clone(); q.leaves(p) } }
+    let out = ""; for l in q.left { out = "$out${l.n}\t${l.g}\t${l.i}\t${l.by}\t${l.off}\t${l.place.replace("\n"," ")}\n" }; out
+}
+pub fn Wall.comes_back(mut s: Wall, text: str) {
+    s.left = []
+    for l in text.lines() {
+        let w = l.split("\t"); if w.len() != 6 { continue }
+        let (n,g,i,by,off) = try { (std.num.parse_u64(w[0])?,std.num.parse_u64(w[1])?,std.num.parse_u64(w[2])?,std.num.parse_f64(w[3])?,std.num.parse_f64(w[4])?) } catch { _ => continue }
+        if by.is_finite() && off.is_finite() { s.left.push(Left { place: w[5].clone(), n, g, i, by: by.to_f32(), off: off.to_f32() }) }
+    }
 }
 // Where picture number `i` of group `g` hangs, from the top of the wall.
 fn Wall.top_at(s: Wall, l: Lay, g: u64, i: u64) -> f32 { l.top(s,g)+HEAD+((i+l.before(g))/l.cols).to_f32()*l.z }

@@ -1,0 +1,169 @@
+// One sound as the whole work: all of it from edge to edge, coloured by how high it is, and a needle that anyone can pull.
+namespace auto.time
+
+const SIDE: f32 = 30.0            // left and right of it
+const EACH: f32 = 5.0             // from one bar to the next
+const OVER: f32 = 52.0            // where the needle begins
+const SLOTS: u64 = 1024
+/// A piece of a sound: its highest sample, and the sums that say how loud and how high it is.
+@derive(Copy) pub struct Slot { peak: f32 = 0.0, loud: f64 = 0.0, quick: f64 = 0.0, n: f64 = 0.0 }
+// `tall` and `inner` are parts of the most there is room for.
+@derive(Copy) struct Bar { tall: f32, inner: f32, r: f32, g: f32, b: f32 }
+// The needle in a hand. `on` once it moves: until then it plays from where it was put.
+@derive(Copy) struct Pull { x: f32, was: bool, on: bool = false }
+/// The look of one sound. Its needle, its length and whether it plays are in the `Time` that goes with it.
+pub struct Sound {
+    slots: Vec<Slot> = []
+    bars: Vec<Bar> = []
+    seconds: f64 = 0.0
+    rise: auto.look.Goes = auto.look.goes(0.0)       // it comes up out of its middle line
+    alive: auto.look.Goes = auto.look.goes(0.0)      // the light round the needle, while something is heard
+    pull: Option<Pull> = .None
+}
+/// What `Sound.take` needs of the samples, one channel or two. It may take a while for a long one, and can be done on a thread of its own.
+pub fn measure(x: [f32], channels: u64) -> Vec<Slot> {
+    let long = x.len()/channels; let n = std.num.min<u64>(SLOTS,long); let out: Vec<Slot> = Vec.with_capacity(n)
+    for i in 0..n {
+        let s = Slot {}; let was = if i == 0 { 0.0f32 } else { x[i*long/n*channels-channels] }
+        for j in i*long/n..(i+1)*long/n {
+            let a = x[j*channels]; if !std.f32.is_finite(a) { a = 0.0 }; let p = std.f32.abs(a); if channels == 2 { let b = x[j*2+1]; if std.f32.is_finite(b) { p = std.num.max<f32>(p,std.f32.abs(b)) } }
+            s.peak = std.num.max<f32>(s.peak,p); let d = a-was; if std.f32.is_finite(d) { s.quick += (d*d).to_f64() }; s.loud += (p*p).to_f64(); s.n += 1.0; was = a
+        }
+        out.push(s)
+    }
+    out
+}
+/// Another sound, so many seconds long. It rises once, with its needle at the start. Whether it goes round and round stays as it was.
+pub fn Sound.take(mut s: Sound, mut t: Time, move slots: Vec<Slot>, seconds: f64) {
+    s = Sound { slots, seconds }; let long = std.f64.max(0.001,seconds)
+    t = Time { long, frame: std.f64.min(long,std.f64.max(0.1,long/50.0)), runs: false, loops: t.loops }
+}
+/// What one can do with a sound, with the numbers `Time.run` knows. The arrow keys go a little way: a fiftieth of it, and no less than a tenth of a second.
+pub fn Sound.commands(s: Sound, t: Time, first: u32, again: str = "Repeat") -> Vec<auto.look.Command> {
+    let _ = s; let out: Vec<auto.look.Command> = []; let mine: Vec<u32> = [PLAY,BACK,ON,START,END,REPEAT]
+    for c in t.commands(first,again) { if !mine.contains(c.id-first) { continue }; let q = c.clone(); if c.id == first+BACK { q.name = "A little back" } else if c.id == first+ON { q.name = "A little on" }; out.push(q) }
+    out
+}
+const LOW_HIGH: [[f32; 3]; 5] = [[240.0,98.0,72.0],[243.0,158.0,76.0],[236.0,128.0,150.0],[168.0,128.0,240.0],[96.0,162.0,255.0]]
+// The sound in `n` bars. The loudest of them is always as tall as there is room for, so a quiet sound can be read
+// and a loud one stays inside.
+fn bars_of(l: [Slot], n: u64, seconds: f64) -> Vec<Bar> {
+    let out: Vec<Bar> = []; if l.len() == 0 { return out }
+    // music is at its loudest nearly all the time: there the loudness makes the shape, and in a short sound the peaks do
+    let m = std.f64.min(1.0,std.f64.max(0.0,(seconds-3.0)/17.0)).to_f32(); let all: Vec<Slot> = []; let top: f32 = 0.0; let tall: Vec<f32> = []; let in_it: Vec<f32> = []
+    for i in 0..n {
+        let s = Slot {}; let a = i*l.len()/n; let b = std.num.max<u64>(a+1,(i+1)*l.len()/n)
+        for j in a..b { s.peak = std.num.max<f32>(s.peak,l[j].peak); s.loud += l[j].loud; s.quick += l[j].quick; s.n += l[j].n }
+        let loud = std.f64.sqrt(s.loud/std.f64.max(1.0,s.n)).to_f32(); let h = s.peak*(1.0-0.55*m)+loud*2.1*m; tall.push(h); top = std.num.max<f32>(top,h)
+        in_it.push(if s.peak > 0.0 { std.num.min<f32>(0.8,loud/s.peak*1.6)*(1.0-m)+0.55*m } else { 0.5 }); all.push(s)
+    }
+    // how high it is, in octaves, smoothed over its neighbours by how loud they are
+    let high: Vec<f64> = []; let known: Vec<i64> = []
+    for i in 0..n {
+        let e = 0.0f64; let q = 0.0f64; let a = if i > 4 { i-4 } else { 0u64 }
+        for j in a..std.num.min<u64>(n,i+5) { let o = j.to_f64()-i.to_f64(); let w = std.f64.exp(-o*o/6.0); e += all[j].loud*w; q += all[j].quick*w }
+        let v = if e > 1.0e-12 && q > 0.0 { std.f64.log2(q/e)*0.5 } else { -99.0 }; high.push(v); if v > -90.0 && tall[i] > top*0.02 { known.push((v*1000.0).to_i64()) }
+    }
+    known.sort_by { a, b => a.cmp(b) }
+    let lo = 0.0f64; let hi = 1.0f64; if known.len() > 0 { lo = known[known.len()*3/100].to_f64()/1000.0; hi = known[known.len()*97/100].to_f64()/1000.0 }
+    // one steady tone has one colour, not all of them
+    let mid = (lo+hi)*0.5; let half = std.f64.max(0.5,(hi-lo)*0.5)
+    for i in 0..n {
+        let q = std.f64.min(0.9999,std.f64.max(0.0,(high[i]-mid+half)/(half*2.0)))*4.0; let k = q.to_u64(); let f = (q-k.to_f64()).to_f32(); let a = LOW_HIGH[k]; let b = LOW_HIGH[k+1]
+        out.push(Bar { tall: if top > 0.00003 { std.f32.pow(tall[i]/top,0.8) } else { 0.0 }, inner: in_it[i], r: a[0]+(b[0]-a[0])*f, g: a[1]+(b[1]-a[1])*f, b: a[2]+(b[2]-a[2])*f })
+    }
+    out
+}
+// `white`: how far it goes to white.
+fn Bar.ink(b: Bar, white: f32, alpha: f32) -> ui.Color { ui.Color.srgb(whiter(b.r,white),whiter(b.g,white),whiter(b.b,white),alpha) }
+fn whiter(x: f32, white: f32) -> u8 { std.f32.round(x+(255.0-x)*white).to_u8() }
+
+// ---- what the hand and the time do to it
+/// The needle is in a hand: give it to `auto.audio.Player.follow`.
+pub fn Sound.pulled(s: Sound) -> bool { if s.pull is .Some(p) { p.on } else { false } }
+/// Each time round, with how wide it stands. True when it wants to be drawn.
+pub fn Sound.tick(mut s: Sound, mut k: auto.look.Look, t: Time, w: f32) -> bool {
+    let on = false; let n = std.num.max<f32>(24.0,(w-SIDE*2.0)/EACH).to_u64()
+    if s.bars.len() != n && s.slots.len() > 0 { s.bars = bars_of(s.slots,n,s.seconds); on = true }
+    if s.rise.to(mut k,1.0,auto.look.time.COME) { on = true }
+    if s.alive.to(mut k,if (t.playing || s.pulled()) && !k.still { 1.0 } else { 0.0 },auto.look.time.GO) { on = true }
+    on
+}
+/// A click plays from there. A pull moves the needle, and after it the sound does what it did before. The right button gives `.Menu`.
+pub fn Sound.touch(mut s: Sound, mut t: Time, e: auto.look.Touch) -> Heard {
+    let at = std.f64.min(1.0,std.f64.max(0.0,((e.x-SIDE)/std.num.max<f32>(1.0,e.w-SIDE*2.0)).to_f64()))*t.long
+    match e.hand {
+        .Down => {
+            if e.right { return .Menu { on: .Nothing, at, left: e.left+e.x, top: e.top+e.y } }; if e.middle { return .Nothing }
+            s.pull = .Some(Pull { x: e.x, was: t.playing }); t.go(at); t.playing = true; .Went
+        }
+        .Drag => { let .Some(p) = s.pull else { return .Nothing }; if !p.on && std.f32.abs(e.x-p.x) < 3.0 { return .Nothing }; s.pull = .Some(Pull { on: true, ..p }); t.go(at); .Went }
+        .Up => { let .Some(p) = s.pull else { return .Nothing }; s.pull = .None; if p.on { t.playing = p.was }; .Went }
+        _ => .Nothing
+    }
+}
+
+// ---- how it looks
+// How far apart the times under it stand, and in how many parts.
+fn ruled(long: f64, wide: f64) -> (f64,u64) {
+    let l: [(f64,u64); 21] = [(0.001,2),(0.002,2),(0.005,5),(0.01,5),(0.02,4),(0.05,5),(0.1,5),(0.2,4),(0.5,5),(1.0,5),(2.0,4),(5.0,5),(10.0,5),(15.0,3),(30.0,3),(60.0,4),(120.0,4),(300.0,5),(600.0,5),(1200.0,4),(3600.0,4)]
+    for q in l { if q.0*wide/long >= 90.0 { return q } }; l[20]
+}
+fn places(t: f64, n: u32) -> str { let k: u64 = if n == 0 { 1 } else if n == 1 { 10 } else if n == 2 { 100 } else { 1000 }; let i = std.f64.round(std.f64.max(0.0,t)*k.to_f64()).to_u64(); if n == 0 { return "$i" }; let r = "${i%k}"; while r.len() < n.to_u64() { r = "0$r" }; "${i/k}.$r" }
+/// A moment of something this long: 0.90 s in a short one, 0:12 from ten seconds on.
+pub fn moment(t: f64, long: f64) -> str { if long < 10.0 { "${places(t,2)} s" } else { clock(t) } }
+fn ruled_name(t: f64, step: f64, long: f64) -> str { if long >= 10.0 { clock(t) } else if t < 1.0e-9 { "0" } else { "${places(t,if step < 0.0099 { 3 } else if step < 0.099 { 2 } else if step < 0.99 { 1 } else { 0 })} s" } }
+
+/// The sound over all of the work, `w` wide and `h` high. `under` is the room your tools and answers take at its foot: `auto.look.room_under()`.
+/// What the hand does arrives as Do.Touch with `id`: hand it to `Sound.touch`. The tools, the dock and the player go over it.
+pub fn sound(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, id: u32, s: Sound, t: Time, w: f32, h: f32, under: f32) {
+    let foot = h-under-56.0; let mid = rnd((OVER+foot-8.0)*0.5); let high = mid-OVER-17.0; let long = std.f64.max(0.0001,t.long)
+    let wide = w-SIDE*2.0; let part = (t.now/long).to_f32(); let x = SIDE+wide*part; let n = s.bars.len(); let alive = s.alive.is
+    let st = v.style(ui.Style { bg: .Some(auto.look.color.work()), clip_children: true })
+    v.stack(key,ui.Box { h: .Fill, style: st }) { mut v =>
+        if n > 0 && high > 0.0 {
+            // light round the needle, in the colour of what sounds now: many faint discs, one in the other
+            let here = s.bars[std.num.min<u64>(n-1,(part*n.to_f32()).to_u64())]
+            if alive > 0.01 { let r = (150.0+120.0*here.tall)*high/205.0; for i in 1..96u64 { let z = r*(1.0-std.f32.pow(i.to_f32()/96.0,0.4)); fill(mut v,x-z,mid-z,z*2.0,z*2.0,here.ink(0.2,0.0012*alive),z) } }
+            let step = wide/n.to_f32(); let thick = step*0.62
+            for i in 0..n {
+                let b = s.bars[i]; let cx = SIDE+(i.to_f32()+0.5)*step; let far = (cx-x)/26.0; let near = if alive > 0.01 && far > -4.0 && far < 4.0 { std.f32.exp(-far*far)*alive } else { 0.0 }
+                let a = std.num.max<f32>(1.5,b.tall*high*s.rise.is*(1.0+0.07*near)); let c = std.num.max<f32>(1.2,a*b.inner); let on: f32 = if cx <= x { 1.0 } else { 0.42 }; let white = near*0.55
+                fill(mut v,cx-thick*0.5,mid-a,thick,a*2.0,b.ink(white,std.num.min<f32>(1.0,on*0.62+near*0.3)),thick*0.5)
+                fill(mut v,cx-thick*0.5,mid-c,thick,c*2.0,b.ink(white+(1.0-white)*0.22,on),thick*0.5)
+            }
+        }
+        let (each,of) = ruled(long,wide.to_f64()); let i: u64 = 0; let sub = each/of.to_f64()
+        while i.to_f64()*sub <= long+1.0e-9 {
+            let at = i.to_f64()*sub; let big = i%of == 0; let rx = rnd(SIDE+(at/long).to_f32()*wide); i += 1
+            fill(mut v,rx,foot,1.0,if big { 8.0 } else { 5.0 },if big { auto.look.color.dim() } else { auto.look.color.tip_line() })
+            if big { let name = ruled_name(at,each,long); let z = wide_of(mut v,name,auto.look.type.SMALL); let left = std.num.max<f32>(SIDE,rx-z*0.5); if left+z <= w-8.0 { auto.look.paint_words(mut v,name,auto.look.type.SMALL,auto.look.color.soft(),left,foot+15.0,z+4.0) } }
+        }
+        let nx = rnd(x)-1.0; fill(mut v,nx,OVER,2.0,foot+8.0-OVER,auto.look.color.answer()); fill(mut v,nx-4.0,OVER-5.0,10.0,10.0,auto.look.color.answer(),5.0)
+    }
+    auto.look.touched(mut v,k,id,true)
+    v.describe_label("Sound"); v.describe(ui.READ_ONLY,"${moment(t.now,t.long)} of ${moment(t.long,t.long)}")
+}
+/// The small player: how far it is, how long, and the button. It is as high as the answers and stands in their row, at the right.
+/// `first` is the number of time's first command. `pulled`: the needle is in a hand.
+pub fn player(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, first: u32, t: Time, pulled: bool = false) {
+    v.row(key,ui.Box { w: .Hug, h: .Fixed(auto.look.size.ANSWER), align: .Center, gap: 12.0 }) { mut v =>
+        v.col("time",ui.Box { w: .Hug, h: .Hug, align: .End }) { mut v => auto.look.words(mut v,"now",moment(t.now,t.long),auto.look.type.ANSWER,auto.look.color.text()); auto.look.words(mut v,"long","of ${moment(t.long,t.long)}",auto.look.type.SMALL,auto.look.color.soft()) }
+        let d = auto.look.does(k,first+PLAY); d.side = .Above
+        auto.look.press(mut v,k,"play",ui.Box { w: .Fixed(auto.look.size.ANSWER), h: .Fixed(auto.look.size.ANSWER), justify: .Center },auto.look.Face { ground: .Some(auto.look.color.answer()), over: .Some(auto.look.color.answer_over()), radii: auto.look.round(auto.look.corner.BIG) },d) { mut v =>
+            auto.look.icon(mut v,"i",if t.playing && !pulled { auto.look.icon.PAUSE } else { auto.look.icon.PLAY },auto.look.size.ICON_ANSWER,auto.look.color.on_answer()) }
+    }
+}
+/// The player in one line, for a bar that floats on the work: the button, a needle to pull, and how far it is.
+/// What the hand does arrives as Do.Touch with `id`: hand it to `Time.pull_line`.
+pub fn player_line(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, id: u32, first: u32, t: Time, w: f32) {
+    v.row(key,ui.Box { w: .Hug, h: .Fixed(26.0), align: .Center, gap: 4.0 }) { mut v =>
+        auto.look.small(mut v,k,"play",if t.playing { auto.look.icon.PAUSE } else { auto.look.icon.PLAY },auto.look.size.ICON,auto.look.color.ground(),auto.look.does(k,first+PLAY))
+        v.row("time",ui.Box { w: .Fixed(w-32.0), h: .Hug }) { mut v => auto.look.slider(mut v,k,"s",id,"",if t.long > 0.0 { (t.now/t.long).to_f32() } else { 0.0 },if t.long < 10.0 { places(t.now,2) } else { clock(t.now) },w-32.0,0.0) }
+    }
+}
+/// The hand on the needle of a `line`. It stops there, and the arrow keys go on stepping frames.
+pub fn Time.pull_line(mut s: Time, mut k: auto.look.Look, e: auto.look.Touch) {
+    if e.hand is .Down || e.hand is .Drag { if e.right || e.middle { return }; s.playing = false; s.roll = 0.0; s.go(e.share().to_f64()*s.long) }
+    if e.hand is .Up { k.let_go() }
+}

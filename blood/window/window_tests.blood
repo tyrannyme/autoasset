@@ -38,7 +38,7 @@ test "packs without a picture hang behind the others, on the whole wall and in a
 }
 fn k_home(t: Auto) -> bool { for c in all_commands(t) { if c.id == HOME { return c.on } }; false }
 test "every command of an open sound and of an open model has its menu and its own key" {
-    let t = sample(); t.open = .Some(Opened { thing: t.things[0].clone(), shown: .Sound }); t.hears(1.0,[Slot {}]); assert std.text.join(auto.look.faults(t)," ") == ""
+    let t = sample(); t.open = .Some(Opened { thing: t.things[0].clone(), shown: .Sound }); t.hears(1.0,[auto.time.Slot {}]); assert std.text.join(auto.look.faults(t)," ") == ""
     t.quiet(); t.open = .Some(Opened { thing: t.things[0].clone(), shown: .Model }); assert std.text.join(auto.look.faults(t)," ") == ""
 }
 /// The kit reads these names of keys, and one plain letter. Another sign would show, and do nothing.
@@ -57,14 +57,16 @@ test "the way back says where it leads, and goes there" {
     // from a thing in a pack it goes all the way, whatever was typed there
     t.open_pack(mut k,"b"); t.words = "crate"; t.open = .Some(Opened { thing: Asset { id: "1", name: "Barrel", kind: .Model, pack: "b", of: "Meadow" } }); t.run(mut k,HOME); assert t.at_rest() && !t.is_open()
 }
-test "the way out of a pack leads to where the wall stood" {
-    let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; t.wall.w = 960.0; t.wall.h = 500.0; let list = list_id()
-    k.scrolls = [auto.look.Scrolled { id: list, off: 700.0, most: 9000.0, tall: 500.0 }]; t.open_pack(mut k,"a")
-    // the pack hangs, and it is short: the way back waits until the long wall hangs again
-    k.scrolls = [auto.look.Scrolled { id: list, off: 0.0, most: 40.0, tall: 500.0 }]; t.out(mut k); assert t.goes is .Some(_) && !t.returns(mut k)
-    k.scrolls = [auto.look.Scrolled { id: list, off: 0.0, most: 9000.0, tall: 500.0 }]; assert t.returns(mut k) && t.goes is .None
-    // a new search begins at its top
-    t.goes = .Some((700.0,0)); t.words = "tree"; t.again(mut k); assert t.goes is .None
+fn come(mut t: Auto) { t.answered = t.seq; t.hang() }
+test "each wall has a name, a new search is a new one, and the way back leads into the old one" {
+    let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }
+    t.hang(); let all = t.wall.place.clone(); t.words = "tree"; t.again(mut k); come(mut t); let tree = t.wall.place.clone(); assert all != "" && tree != all
+    // what is in a pack comes after the pack: until then it is no wall that anyone was on
+    t.open_pack(mut k,"a"); assert t.wall.place == "looking"; come(mut t); let pack = t.wall.place.clone(); assert pack != tree
+    t.words = "crate"; t.again(mut k); come(mut t); assert t.wall.place != pack; t.words = ""; t.again(mut k); come(mut t); assert t.wall.place == pack
+    t.out(mut k); come(mut t); assert t.words == "tree" && t.wall.place == tree
+    t.words = ""; t.again(mut k); come(mut t); assert t.wall.place == all; t.words = "tree"; t.again(mut k); come(mut t); assert t.wall.place != tree
+    t.order = .Size; let was = t.wall.place.clone(); t.again(mut k); come(mut t); assert t.wall.place != was
 }
 test "a pack comes out of its picture, or only fades in where nothing may move" {
     let t = sample(); t.place = LIBRARY; t.wall.w = 700.0; t.wall.h = 500.0; let k = auto.look.Look { w: 960.0, h: 600.0, now: 1000000000, cuts: false }; t.hang()
@@ -163,27 +165,12 @@ test "a pack is called like the search when its name has the word, also for seve
     assert named_so("Tree Pack","trees") && named_so("Box Kit","boxes") && named_so("Lighthouses","light") && named_so("Cape Light","light")
     assert !named_so("Cape Light","lighthouse") && !named_so("Car Kit","cargo") && !named_so("Tree Pack","tree house")
 }
-test "a quiet sound is as tall as a loud one, and none passes its room" {
-    let x: Vec<f32> = []; let y: Vec<f32> = []; for i in 0..48000u64 { let a = std.f32.sin(i.to_f32()*(if i < 24000 { 0.03 } else { 0.5 }))*(i.to_f32()/48000.0); x.push(a); y.push(a*0.0012) }
-    let loud = bars_of(slots(x,1,48000),188,1.0); let quiet = bars_of(slots(y,1,48000),188,1.0); assert loud.len() == 188
-    let top: f32 = 0.0; for i in 0..188u64 { assert std.f32.abs(loud[i].tall-quiet[i].tall) < 0.02 && loud[i].tall <= 1.0 && loud[i].inner <= 1.0; top = std.num.max<f32>(top,quiet[i].tall) }; assert top > 0.99
-    // low is warm, high is blue
-    assert loud[60].r > loud[60].b && loud[150].b > loud[150].r
-    // music is judged by how loud it is, and stays inside too; silence is a line, and a few samples are bars as well
-    for b in bars_of(slots(x,1,48000),700,900.0) { assert b.tall <= 1.0 }
-    for b in bars_of(slots(Vec.filled(900,0.0f32),2,44100),188,0.01) { assert b.tall == 0.0 }
-    assert bars_of(slots([0.5f32,-0.5,0.2],1,44100),188,0.0001).len() == 188
-}
 fn touching(h: auto.look.Hand, x: f32) -> auto.look.Touch { auto.look.Touch { hand: h, x, y: 200.0, w: 1000.0, h: 600.0, clicks: 1 } }
-test "a click on a sound plays from there, and a pulled needle goes back to what it did before" {
-    let t = sample(); let k = auto.look.Look { w: 1000.0, h: 700.0 }; t.open = .Some(Opened { thing: t.things[0].clone(), shown: .Sound }); t.hears(10.0,[Slot {}]); t.time.playing = false; t.moved = false
-    t.on_wave(mut k,touching(.Down,500.0)); assert t.time.playing && t.moved && !t.pulls() && t.time.now > 4.99 && t.time.now < 5.01; t.on_wave(mut k,touching(.Up,500.0)); assert t.time.playing
-    t.time.playing = false; t.on_wave(mut k,touching(.Down,500.0)); t.on_wave(mut k,touching(.Drag,501.0)); assert !t.pulls(); t.moved = false; t.on_wave(mut k,touching(.Drag,735.0)); assert t.pulls() && t.moved && t.time.now > 7.49 && t.time.now < 7.51
-    // a hand that stops asks for nothing more
-    t.moved = false; t.on_wave(mut k,touching(.Drag,735.0)); assert !t.moved; t.on_wave(mut k,touching(.Drag,2000.0)); assert t.time.now <= t.time.long; t.on_wave(mut k,touching(.Up,2000.0)); assert !t.pulls() && !t.time.playing
-}
-test "a moment of a sound stays inside it" {
-    assert moment_of(2000,2,1000,0.5) == (1000,1160) && moment_of(2000,2,1000,0.95) == (1900,2000) && moment_of(2000,2,1000,7.0) == (2000,2000) && both([1i16,2]) == [1i16,1,2,2]
+test "a sound that comes plays from its start, and a click on it plays from there" {
+    let t = sample(); let k = auto.look.Look { w: 1000.0, h: 700.0 }; t.open = .Some(Opened { thing: t.things[0].clone(), shown: .Sound }); t.time.loops = true; t.hears(10.0,[auto.time.Slot {}])
+    assert t.time.playing && t.time.loops && t.time.now == 0.0 && t.time.long == 10.0; t.time.playing = false
+    t.on(mut k,.Touch { id: WAVE, touch: touching(.Down,500.0) }); assert t.time.playing && t.time.now > 4.99 && t.time.now < 5.01
+    t.run(mut k,PLAY); assert !t.time.playing; t.run(mut k,TIME+auto.time.ON); assert t.time.now > 5.1
 }
 test "black lines on nothing get a light ground, and nothing else does" {
     let px: Vec<u8> = Vec.filled(20*20*4,0u8); for i in 0..20u64 { for (x,y) in [(i,0u64),(i,19),(0,i),(19,i)] { px[(y*20+x)*4+3] = 255 } }
@@ -197,7 +184,7 @@ test "a letter alone never copies, puts aside, takes out or leads away" {
     t = sample(); t.wall.chosen = [1,2]; for c in all_commands(t) { all.push(c.clone()) }
     for c in all { assert c.key.len() != 1 || c.id == FIND || c.away.len() > 0; assert c.also.len() != 1 || c.away.len() > 0 }
     for shown in [Shown.Sound,Shown.Model,Shown.Font] {
-        let t = sample(); t.open = .Some(Opened { thing: t.things[0].clone(), shown: shown.clone() }); if shown is .Sound { t.hears(1.0,[Slot {}]) }
+        let t = sample(); t.open = .Some(Opened { thing: t.things[0].clone(), shown: shown.clone() }); if shown is .Sound { t.hears(1.0,[auto.time.Slot {}]) }
         for c in all_commands(t) { if c.key.len() == 1 { let b = c.key.byte(0); assert b < 65 || b > 90 || c.id == WIRE || c.id == FACTS } }
     }
 }
@@ -327,13 +314,6 @@ test "two packs side by side remember the search they were picked in" {
     let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; t.came = Came { words: "old" }; t.words = "wood"; t.compare(mut k,"a","b"); let both = t.bar(k); assert both.back == OUT && both.reopen == AGAIN_BOTH
     t.out(mut k); assert t.other == "" && t.pack == "a" && t.leads() == "wood"; stepped(mut t,mut k,true,both); assert t.other == "b"
     t.run(mut k,LISTS); let b = t.bar(k); assert b.home == 0 && b.back == 0 && !k_home(t); t.run(mut k,HOME); assert t.at_rest() && k_home(t)
-}
-test "a closed thing leaves the wall where it stood" {
-    let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; t.wall.w = 700.0; t.wall.h = 500.0; t.packs = []
-    let all: Vec<Asset> = []; for i in 0..200 { all.push(Asset { id: "$i", name: "Thing $i", kind: .Picture, pack: "a", of: "Harbor", path: "Harbor/$i.png" }) }; t.things = all; t.words = "thing"; t.answered = t.seq; t.hang()
-    k.scrolls = [auto.look.Scrolled { id: list_id(), off: 900.0, most: 9000.0, tall: 500.0 }]
-    let order = t.wall.order(); let n: u64 = 0; for m in order { if t.wall.top_of(m) is .Some(y) { if y > 1050.0 && n == 0 { n = m } } }
-    t.open_one(mut k,n); k.scrolls = []; t.shut(mut k); assert k.scroll_of(list_id()) == 900.0
 }
 fn a_model(id: str, name: str, pack: str) -> Item { Item { asset: id.clone(), name: name.clone(), pack: pack.clone(), kind: "model" } }
 test "a list follows what moved, and what is lost can be pointed to" {

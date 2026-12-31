@@ -10,6 +10,7 @@ pub struct Controller {
     pub asking: bool = false
     pending: u32 = 0
     stopping: bool = false
+    reason: str = ""
     due: u64 = 0
 }
 pub fn open() -> Controller needs { auto.update.Transfer } {
@@ -17,7 +18,7 @@ pub fn open() -> Controller needs { auto.update.Transfer } {
 }
 pub fn Controller.notice(c: Controller) -> str {
     let u = c.updates
-    if u.waiting { return "Waiting to restart" }
+    if u.waiting { return if c.reason == "" { "Waiting to restart" } else { "Restarts when ${c.reason}" } }
     match u.status {
         .None => ""
         .Available => "Update to ${u.version}"
@@ -43,7 +44,7 @@ pub fn Controller.hears(mut c: Controller, first: u32, d: auto.look.Do) -> bool 
             else if c.updates.can_download() { c.pending = ACCEPT }
         }
         STOP => if c.asking {
-            if c.updates.waiting { c.updates.cancel_restart() }
+            if c.updates.waiting { c.updates.cancel_restart(); c.reason = "" }
             else if c.updates.status is .Downloading { c.pending = STOP }
         }
         _ => ()
@@ -52,12 +53,20 @@ pub fn Controller.hears(mut c: Controller, first: u32, d: auto.look.Do) -> bool 
 }
 pub enum Change { Same, Draw, Exit }
 pub fn Controller.tick(mut c: Controller, mut k: auto.look.Look, safe: bool, bookmark: str) -> Change needs { auto.update.Transfer } {
+    c.advance(mut k,safe,"",bookmark)
+}
+/// A nonempty reason vetoes the restart. Only the empty string gives permission.
+pub fn Controller.tick_when(mut c: Controller, mut k: auto.look.Look, why: str, bookmark: str) -> Change needs { auto.update.Transfer } {
+    c.advance(mut k,why == "",why,bookmark)
+}
+fn Controller.advance(mut c: Controller, mut k: auto.look.Look, safe: bool, why: str, bookmark: str) -> Change needs { auto.update.Transfer } {
     let ns = std.perf.now_ns()
     if c.pending == 0 && !c.updates.waiting && ns < c.due {
         if c.due != std.u64.MAX { k.again((c.due-ns+999999)/1000000) }
         return .Same
     }
     let before = c.notice()
+    if c.updates.waiting && c.reason != why { c.reason = why.clone() }
     let can = c.updates.can_download()
     if c.pending == ACCEPT { let _ = c.updates.download() }
     if c.pending == STOP { c.updates.cancel(); c.stopping = true }
@@ -76,7 +85,10 @@ pub fn Controller.tick(mut c: Controller, mut k: auto.look.Look, safe: bool, boo
 }
 fn question(c: Controller) -> (str,str,u32) {
     let u = c.updates
-    if u.waiting { return ("Waiting for work to finish.","Cancel restart",STOP) }
+    if u.waiting {
+        let words = if c.reason == "" { "Waiting for work to finish." } else { c.notice() }
+        return (words,"Cancel restart",STOP)
+    }
     if u.issue is .InstalledRestart { return ("The update is installed. Close and reopen the app.","",HIDE) }
     if u.issue is .InstalledSync { return ("The update is installed, but the folder change could not be saved.","",HIDE) }
     match u.status {
@@ -91,14 +103,20 @@ pub fn Controller.ask(c: Controller, k: auto.look.Look, first: u32, mut v: ui.Vi
     if !c.asking { return }
     let (text,label,action) = question(c)
     let close = first+HIDE
-    auto.look.dialog(mut v,k,c.notice(),close) { mut v =>
+    let title = if c.updates.waiting { "Waiting to restart" } else { c.notice() }
+    auto.look.dialog(mut v,k,title,close) { mut v =>
         if text != "" {
             let w = std.num.min<f32>(auto.look.size.DIALOG,k.w-16.0)-32.0
             let _ = auto.look.lines(mut v,"about",text,auto.look.type.NOTE,auto.look.color.text(),w,10)
         }
-        let buttons: Vec<(str,auto.look.Does)> = []
-        if label != "" { buttons.push((label.clone(),auto.look.does(k,first+action))) }
-        buttons.push(("Close",auto.look.does(k,close)))
-        auto.look.dialog_foot(mut v,k,buttons)
+        auto.look.dialog_foot(mut v,k,answers(k,first,label,action))
     }
+}
+
+// Enter takes the last button. It may start work but should never stop it.
+fn answers(k: auto.look.Look, first: u32, label: str, action: u32) -> Vec<(str,auto.look.Does)> {
+    let close = ("Close",auto.look.does(k,first+HIDE))
+    if label == "" { return [close] }
+    let offer = (label.clone(),auto.look.does(k,first+action))
+    if action == ACCEPT { [close,offer] } else { [offer,close] }
 }
