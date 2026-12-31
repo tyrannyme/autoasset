@@ -1,6 +1,6 @@
-# copy a pack of 17,000 files and stop on the way, then copy where other files of that name are
+# copy a pack of 17,000 files, stop on the way where that takes long enough (STOP=x,y of the word), then copy where other files of that name are
 hand 110,240 w200 down w60 up w900 990,130 w200 down w60 up w600; see a0
-hand 860,${WHOLE:-297} w200 down w60 up w600; see a1; into "$TO"; hand ${STOP:-463,709} w${WAIT:-300} down w40 up w900; see a3
+hand 860,${WHOLE:-297} w200 down w60 up w600; see a1; into "$TO"; sleep .4; see a2; hand k28 w${COPIES:-900}; see a6; if [[ -n ${STOP:-} ]]; then hand $STOP w60 down w40 up w900; see a3; fi
 find "$TO" -type f | wc -l; sleep 1; find "$TO" -type f | wc -l
 hand ctrl1 k44 ctrl0 w1500; see a4; find "$TO" | wc -l
 # where other files of the same names are
