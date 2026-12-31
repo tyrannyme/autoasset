@@ -205,7 +205,7 @@ fn about(a: Asset, with_pack: bool) -> str {
 /// Whether every word of the search begins a word of this name.
 fn named_so(name: str, words: str) -> bool {
     let l = autoasset.words(name).split(" "); let ws = needles(words)
-    for w in ws { let found = false; for x in l { if x.starts_with(w) || (w.len() > 3 && w.starts_with(x) && x.len() > 2) { found = true } }; if !found { return false } }
+    for ways in ws { let w = ways[0].trim(); let found = false; for x in l { if x.starts_with(w) || (w.len() > 3 && w.starts_with(x) && x.len() > 2) { found = true } }; if !found { return false } }
     !ws.is_empty()
 }
 fn Auto.hang(mut t: Auto) {
@@ -255,10 +255,19 @@ fn Auto.sorted(t: Auto, mut all: Vec<Vec<auto.wall.Tile>>) -> Vec<u64> {
 }
 const LOOKED: u64 = 3000          // the core puts the best first, so nobody looks further for them
 /// The words that count in a search, as the core takes them.
-fn needles(words: str) -> Vec<str> { [w.replace("\"","").replace("*","") for w in autoasset.terms(words)] }
-fn has(a: Asset, l: Vec<str>) -> bool {
+/// Each word is one or more ways to write it, with a space where the word has to begin or end.
+fn needles(words: str) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    for t in autoasset.terms(words) {
+        let p = t.split("\""); let ways: Vec<str> = []; let i: u64 = 1
+        while i+1 < p.len() { ways.push(if p[i+1].starts_with("*") { " ${p[i]}" } else { " ${p[i]} " }); i += 2 }
+        out.push(ways)
+    }
+    out
+}
+fn has(a: Asset, l: Vec<Vec<str>>) -> bool {
     let t = " ${autoasset.words("${a.name} ${a.of} ${a.path}")} "
-    for w in l { if !t.contains(if w.len() < 3 { " $w " } else { " $w" }) { return false } }
+    for ways in l { let found = false; for w in ways { if t.contains(w) { found = true } }; if !found { return false } }
     true
 }
 fn rank(kind: str) -> u64 { ["3D models","Pictures","Sounds","Music","Fonts"].find_index({ x => x == kind }) ?? 9 }
@@ -366,12 +375,12 @@ fn Auto.dress(mut t: Auto, k: auto.look.Look) -> bool {
     if batch.len() > 0 { t.jobs.push(.Thumbs { all: batch }) }
     true
 }
-/// The pictures that were out of sight the longest, once there are too many.
+/// The pictures that were out of sight the longest, once there are too many: twice what is in sight, and some.
 fn Auto.too_many(mut t: Auto) -> Vec<ui.ImageId> {
-    let out: Vec<ui.ImageId> = []; if t.pictures.len() <= 1100 { return out }
+    let out: Vec<ui.ImageId> = []; if t.pictures.len() <= t.dressed.len()*2+300 { return out }
     let l: Vec<(u64,str)> = []; for key in t.pictures.keys_view() { l.push((t.used.get(key) ?? 0,key.clone())) }
     l.sort_by { a, b => a.0.cmp(b.0) }
-    for i in 0..300u64 { let key = l[i].1.clone(); if l[i].0 == t.turn { break }; if t.pictures.remove(key) is .Some(p) { out.push(p) }; let _ = t.used.remove(key) }
+    for i in 0..std.num.min<u64>(100,l.len()) { let key = l[i].1.clone(); if l[i].0 == t.turn { break }; if t.pictures.remove(key) is .Some(p) { out.push(p) }; let _ = t.used.remove(key) }
     t.dress_at = Seen {}; out
 }
 

@@ -49,5 +49,6 @@ test "a search shows first the kind that has all the words, and what can be seen
     t.hang(); let l = [g.name.clone() for g in t.wall.groups]; assert std.text.join(l," ") == "Sounds 3D models"
     assert t.wall.order() == [0,2,1]
     t.words = "button"; t.hang(); assert t.wall.groups[0].name == "3D models"
+    t.things[1].name = "Chest Wood"; t.words = "the wooden chest"; t.hang(); assert t.wall.groups[0].name == "3D models"
     t.words = "red click"; t.hang(); assert t.wall.groups[0].name == "Sounds"
 }

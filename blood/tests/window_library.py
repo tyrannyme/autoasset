@@ -1,6 +1,6 @@
-"""Make a small library of made-up packs to try the window with: python3 window_library.py FOLDER [--font FILE] [--big N]
+"""Make a small library of made-up packs to try the window with: python3 window_library.py FOLDER [--font FILE] [--big N] [--many N]
 
---font copies a font in as a pack. --big N adds N things in packs of 100, and five times as many files that are none, to feel how a big library is.
+--font copies a font in as a pack. --big N adds N things in packs of 100, and five times as many files that are none, to feel how a big library is. --many N makes one pack of N pictures instead, to copy.
 """
 import argparse
 import math
@@ -199,5 +199,9 @@ def make(root, font=None, big=0):
 
 
 if __name__ == "__main__":
-    a = argparse.ArgumentParser(description=__doc__); a.add_argument("folder"); a.add_argument("--font"); a.add_argument("--big", type=int, default=0); a = a.parse_args()
+    a = argparse.ArgumentParser(description=__doc__); a.add_argument("folder"); a.add_argument("--font"); a.add_argument("--big", type=int, default=0); a.add_argument("--many", type=int, default=0); a = a.parse_args()
+    if a.many:
+        d = Path(a.folder) / "Many Stones"; d.mkdir(parents=True)
+        for i in range(a.many): Image.new("RGB", (16, 16), (i >> 8, i & 255, 90)).save(d / f"stone{chr(97 + i % 26)}{chr(97 + i // 26 % 26)}{chr(97 + i // 676)}.png")
+        raise SystemExit
     make(Path(a.folder), a.font, a.big)
