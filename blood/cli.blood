@@ -62,11 +62,66 @@ fn usage(cmd: str) -> str fails { Failed } {
     text
 }
 
+const ARGUMENT_ERROR: i32 = -2
+
+fn unexpected(arg: str) -> Failed {
+    Failed { code:ARGUMENT_ERROR,message:"unexpected argument '$arg' found" }
+}
+
+fn parse(args: Vec<str>) -> Request fails { Failed } {
+    let r=Request { cmd:"" }
+    let i=0u64
+    let literal=false
+    while i<args.len() {
+        let a=args[i].clone()
+        i+=1
+        if !literal && a=="--" { literal=true; continue }
+        if literal || !a.starts_with("-") || a=="-" {
+            if r.cmd=="" { r.cmd=a } else { r.args.push(a) }
+            continue
+        }
+        if a=="-h" { r.opt.insert("help","true"); continue }
+        if a=="-V" { r.opt.insert("version","true"); continue }
+        let option=a.split_once("=") ?? std.text.Pair {before:a.clone(),after:""}
+        let short=option.before.starts_with("-j")
+        if !short && !a.starts_with("--") { fail unexpected(a) }
+        let k=if short { "threads" } else { option.before[2..].clone().replace("-","_") }
+        // Only command-line spellings are legal here. In particular, q is
+        // an internal field for positional search words.
+        if !(k is "home" | "text" | "json" | "version" | "help") {
+            if r.cmd=="" || k=="" || option.before.contains("_") || !options(r.cmd)?.split(" ").contains(k) {
+                fail unexpected(option.before)
+            }
+        }
+        let flag=k is "json" | "text" | "no_thumbs" | "no_index" | "dry_run" | "overwrite" | "all" | "ai" | "help" | "version" ||
+            (k=="license" && r.cmd=="materialize")
+        let v="true"
+        if short && option.before.len()>2 { v=a[2..].clone() }
+        else if a.contains("=") {
+            if flag { fail unexpected(a) }
+            v=option.after.clone()
+        } else if !flag {
+            if i>=args.len() { fail Failed { code:ARGUMENT_ERROR,message:"expected value for $a" } }
+            if args[i].starts_with("-") && args[i]!="-" { fail unexpected(args[i]) }
+            v=args[i].clone()
+            i+=1
+        }
+        if k=="exclude" { r.exclude.push(v.clone()) }
+        if k=="kind" { r.kinds.push(v.clone()) }
+        if k=="format" { r.formats.push(v.clone()) }
+        r.opt.insert(k,v)
+    }
+    if r.cmd is "search" | "packs" {
+        r.opt.insert("q",std.text.join(r.args," "))
+        if !r.opt.contains("limit") { r.opt.insert("limit","30") }
+    }
+    r
+}
+
 fn validate(r: Request) fails { Failed } {
-    let allowed=options(r.cmd)?.split(" ")
+    let _=options(r.cmd)?
     for k in r.opt.keys_view() {
         if k is "json" | "text" | "home" | "q" { continue }
-        if !allowed.contains(k) { fail bad("unexpected option --${k.replace("_","-")}") }
         if k is "limit" | "offset" | "threads" | "runs" | "rescan_minutes" | "concurrency" {
             let number: Option<u64> = try std.num.parse_u64(r.get(k))
             if number is .None { fail bad("invalid number for $k") }

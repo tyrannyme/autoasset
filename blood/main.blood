@@ -5,34 +5,6 @@ struct Request {
 }
 fn Request.get(r: Request, k: str) -> str { r.opt.get(k) ?? "" }
 fn Request.arg(r: Request, i: u64) -> str { r.args.get(i) ?? "" }
-fn parse(args: Vec<str>) -> Request fails { Failed } {
-    let r = Request { cmd: "" }
-    let i = 0u64
-    while i<args.len() {
-        let a = args[i].clone()
-        i += 1
-        if a=="-h" { r.opt.insert("help","true"); continue }
-        if a=="-V" { r.opt.insert("version","true"); continue }
-        if a.starts_with("--") || a=="-j" {
-            let k = if a=="-j" { "threads" } else { a[2..].clone().replace("-","_") }
-            let v = "true"
-            if !(k is "json" | "text" | "no_thumbs" | "no_index" | "dry_run" | "overwrite" | "all" | "ai" | "help" | "version") && !(k=="license" && r.cmd=="materialize") {
-                if i>=args.len() { fail bad("expected value for $a") }
-                v = args[i].clone()
-                i += 1
-            }
-            if k=="exclude" { r.exclude.push(v.clone()) }
-            if k=="kind" { r.kinds.push(v.clone()) }
-            if k=="format" { r.formats.push(v.clone()) }
-            r.opt.insert(k,v)
-        } else if r.cmd=="" { r.cmd = a } else { r.args.push(a) }
-    }
-    if r.cmd is "search" | "packs" {
-        r.opt.insert("q",std.text.join(r.args," "))
-        if !r.opt.contains("limit") { r.opt.insert("limit","30") }
-    }
-    r
-}
 fn array(items: Vec<str>) -> str { "[${std.text.join(items,",")}]" }
 fn dispatch(mut db: Db, home: str, r: Request,progress: Progress) -> str needs { std.sys.Process,Digest,Sqlite,auto.formats.Reader,std.tasks.Tasks,std.sys.Clock,std.sys.Fs } fails { Failed } {
     if r.cmd=="bench-queries" { return benchmark(mut db,r)? }
@@ -117,6 +89,10 @@ pub fn main() -> u8 {
             return 0
         }
         if result is .Err(e) {
+            if e.code==ARGUMENT_ERROR {
+                std.sys.Stdio.eprintln("error: ${e.message}")
+                return 2
+            }
             let _ = try std.sys.Stdio.write_out("{\"error\":${std.json.encode(e.message)}}\n")
         }
         1
