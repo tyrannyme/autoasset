@@ -1,0 +1,5 @@
+# an open model and Blender's keys: front, right, top, flat again, a step up, wireframe, Home; right click has a menu, and Backspace leads out
+say boat; hand w600 k28 w900; see a0
+hand k2 w500; see a1; hand k4 w500; see a2; hand k8 w500; see a3; hand k6 w300 k9 w400; see a4
+hand k44 w400; see a5; hand 500,400 w100 down w40 600,430 w40 up w200 k102 w500; see a6
+hand 500,400 w100 rightdown w80 rightup w400; see a7; hand k1 w300 k14 w500; see a8

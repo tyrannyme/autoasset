@@ -13,7 +13,7 @@ const STOP_SCAN: u32 = 63
 const HUNG: u32 = 100; const WORDS: u32 = 101; const STAGE: u32 = 102; const WAVE: u32 = 103; const BIG: u32 = 104; const NAMING: u32 = 105; const NAMED: u32 = 106; const CANCEL: u32 = 107
 const KIND: u32 = 108; const LICENSE: u32 = 109; const TO_LIST: u32 = 110; const TO_FOLDER: u32 = 111; const FOUND_PACK: u32 = 112; const ONE_LIST: u32 = 113; const LOSE: u32 = 114; const READ: u32 = 116; const WHOLE: u32 = 117; const PLAIN_STAGE: u32 = 118; const PATH: u32 = 119; const PATHED: u32 = 120; const TAKE_FIRST: u32 = 121; const SET_FOLDER: u32 = 122; const CHANGE: u32 = 123; const COPY_PACK: u32 = 124; const STOP_COPY: u32 = 125; const TAKE_BACK: u32 = 127; const SURE: u32 = 128
 // Menus.
-const M_FILE: u32 = 200; const M_EDIT: u32 = 201; const M_VIEW: u32 = 202; const M_THING: u32 = 203; const M_ORDER: u32 = 204; const M_LISTS: u32 = 205; const M_ONES: u32 = 206; const M_WALL: u32 = 207; const M_FOLDERS: u32 = 208; const M_FOLDER: u32 = 1000; const SHOW_FOLDER: u32 = 126; const M_MINE: u32 = 209; const M_STAGE: u32 = 210; const M_TO: u32 = 211; const M_CHANGE: u32 = 212; const M_MOVE: u32 = 213
+const M_FILE: u32 = 200; const M_SIDES: u32 = 240; const M_EDIT: u32 = 201; const M_VIEW: u32 = 202; const M_THING: u32 = 203; const M_ORDER: u32 = 204; const M_LISTS: u32 = 205; const M_ONES: u32 = 206; const M_WALL: u32 = 207; const M_FOLDERS: u32 = 208; const M_FOLDER: u32 = 1000; const SHOW_FOLDER: u32 = 126; const M_MINE: u32 = 209; const M_STAGE: u32 = 210; const M_TO: u32 = 211; const M_CHANGE: u32 = 212; const M_MOVE: u32 = 213
 
 /// On the wall, what comes from here on is a pack.
 const PACK: u64 = 1099511627776
@@ -606,6 +606,8 @@ impl auto.look.Tool for Auto {
         }
     }
     fn on(mut t: Auto, mut k: auto.look.Look, move d: auto.look.Do) {
+        // Blender's keys on an open model. Fit is ours: it leaves room for the bars, also when the window changes.
+        if t.solid() && !(d is .Run { id: FIT }) && t.stage.control(mut k,d) is .Some(_) { t.turned = true; return }
         match move d {
             .Run { id } => t.run(mut k,id)
             .Nth { id, n } => t.nth(mut k,id,n)
@@ -621,7 +623,7 @@ impl auto.look.Tool for Auto {
                 HUNG => t.on_wall(mut k,touch)
                 BIG => if touch.hand is .Down || touch.hand is .Drag { t.wall.size = std.f32.round(84.0+touch.share()*196.0); t.own.size = t.wall.size.to_f64(); t.dirty = true }
                 PLAIN_STAGE => if touch.hand is .Down && touch.right { k.open_at(M_STAGE,touch.left+touch.x,touch.top+touch.y) }
-                STAGE => { let q = k.clone(); if touch.hand is .Down && touch.clicks == 2 { t.stage.fit(q) } else { if touch.hand is .Drag || touch.hand is .Wheel { t.turned = true }; let _ = t.stage.touch(q,touch) } }
+                STAGE => { let q = k.clone(); if touch.hand is .Down && touch.clicks == 2 { t.stage.fit(q) } else { if touch.hand is .Drag || touch.hand is .Wheel { t.turned = true }; if t.stage.touch(q,touch) is .Menu { left, top, .. } { k.open_at(M_STAGE,left,top) } } }
                 WAVE => if t.open is .Some(o) { if o.shown is .Sound { samples, .. } { if touch.hand is .Down || touch.hand is .Drag { let (from,long) = wave_at(touch.w,t.tools); let at = std.num.clamp((touch.x-from)/long,0.0,1.0); t.start = .Some(std.num.min<u64>(samples-1,(at*samples.to_f32()).to_u64())) } } }
                 _ => ()
             }
