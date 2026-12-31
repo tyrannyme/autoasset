@@ -58,10 +58,11 @@ pub fn words<M>(mut v: ui.View<M>,key: str,text: str,t: auto.look.type.Type,c: u
 /// An icon in a square of `size`, in the colour of `c`.
 pub fn icon<M>(mut v: ui.View<M>,key: str,i: auto.look.icon.Icon,size: f32,c: ui.Color) {
     let f = ui.Font { face: i.face, explicit_face: true, size_pt: size, line_height: size, trim_line_height: false }
-    let at = ui.Rect.new(0.0,0.0,size,size)
+    // as words and not as paint: Blood leaves paint out of what fades away, and the button would go without its icon
+    let one = v.style(ui.Style { font: f, color: .Some(c) }); let two = v.style(ui.Style { font: f, color: .Some(c.with_alpha(c.a*0.45)) })
     v.stack(key,ui.Box.fixed(size,size)) { mut v =>
-        if i.under != 0 { let _ = v.paint_text(letter(i.under),ui.PaintText { at, color: c.with_alpha(c.a*0.45), font: f }) }
-        let _ = v.paint_text(letter(i.ink),ui.PaintText { at, color: c, font: f })
+        if i.under != 0 { v.text("u",letter(i.under),two) }
+        v.text("i",letter(i.ink),one)
     }
 }
 /// A tool's mark: a white sheet with one corner folded over in the tool's colour.

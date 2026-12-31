@@ -66,13 +66,16 @@ pub fn color(mut v: ui.View<Do>, k: Look, key: str, id: u32, name: str, c: u32, 
                 v.spacer("g",.Fixed(7.0),.Fixed(1.0)); typed(mut v,k,"words",id,"#",text,w-102.0-30.0-7.0-7.0,auto.look.size.VALUE,auto.look.type.BODY,|move s| Do.Base { act: .Hex { id, me: write, text: s } })
             }
         }
-        if k.painting is .Some(p) { if p.me == me { picker(mut v,k,id,me,hue(c,p.at),std.f32.floor(w-20.0)) } }
+        let open = if k.painting is .Some(p) { p.me == me } else { false }; let m = if k.cuts { 1.0 } else { glide(mut v,k,"opens",if open { 1.0 } else { 0.0 },auto.look.time.QUICK) }
+        if k.painting is .Some(p) { if p.me == me { picker(mut v,k,id,me,hue(c,p.at),std.f32.floor(w-20.0),if m > 0.995 { 1.0 } else { m }) } }
     }
 }
 // How full from left to right, how bright from top to bottom, and the hue in a strip under it.
-fn picker(mut v: ui.View<Do>, k: Look, id: u32, me: ui.Id, q: Hue, w: f32) {
+fn picker(mut v: ui.View<Do>, k: Look, id: u32, me: ui.Id, q: Hue, w: f32, m: f32) {
     let high: f32 = 104.0; let line = auto.look.color.line()
-    v.col("pick",ui.Box { h: .Hug, gap: 6.0, pad: ui.Insets { left: 10.0, right: 10.0, top: 4.0, bottom: 8.0 } }) { mut v =>
+    // it comes down out of the colour that was pressed
+    let st = v.style(ui.Style { opacity: seen(m*1.4), scale: if k.still { 1.0 } else { 0.96+0.04*m }, anchor_x: 100.0/(w+20.0), anchor_y: 0.0 })
+    v.col("pick",ui.Box { h: .Hug, style: st, gap: 6.0, pad: ui.Insets { left: 10.0, right: 10.0, top: 4.0, bottom: 8.0 } }) { mut v =>
         field_of(mut v,k,id,me,"full",q,w,high) { mut v =>
             let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,0.0,w,high), fill: line })
             let nx = std.f32.ceil((w-2.0)/4.0).to_u64(); let ny = std.f32.ceil((high-2.0)/3.0).to_u64()

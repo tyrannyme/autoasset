@@ -88,17 +88,12 @@ fn Auto.on_wave(mut t: Auto, mut k: auto.look.Look, touch: auto.look.Touch) {
         _ => ()
     }
 }
-/// What is heard while the needle is pulled: a moment from where it is, soft at both ends so that it doesn't click.
-fn grain(pcm: [i16], sides: u64, rate: u32, at: f64) -> Vec<i16> {
-    let long = pcm.len()/sides; let a = std.num.min<u64>(long,(at*rate.to_f64()).to_u64()); let n = std.num.min<u64>(long-a,rate.to_u64()*12/100); let soft = std.num.max<u64>(1,std.num.min<u64>(n/2,rate.to_u64()/200)); let out: Vec<i16> = Vec.with_capacity(n*sides)
-    for i in 0..n { let e = std.num.min<u64>(soft,std.num.min<u64>(i,n-1-i)); for c in 0..sides { out.push((pcm[(a+i)*sides+c].to_i32()*e.to_i32()/soft.to_i32()).to_i16()) } }
-    out
+/// What is heard while the needle is pulled: a moment from where it is. From which sample to which.
+fn moment_of(len: u64, sides: u64, rate: u32, at: f64) -> (u64,u64) {
+    let long = len/sides; let a = std.num.min<u64>(long,(at*rate.to_f64()).to_u64()); (a*sides,std.num.min<u64>(long,a+rate.to_u64()*12/100)*sides)
 }
-/// A short sound that repeats, from `at` on and so often that it lasts a while: its end runs into its start without a gap.
-fn rounds(pcm: [i16], sides: u64, rate: u32, at: u64) -> Vec<i16> {
-    let long = pcm.len()/sides; let many = rate.to_u64()*20/std.num.max<u64>(1,long)+2; let out: Vec<i16> = Vec.with_capacity((long*many-at)*sides)
-    for i in at*sides..long*sides { out.push(pcm[i]) }; for _ in 1..many { for s in pcm { out.push(s) } }; out
-}
+/// One side for both ears: only two sides can go round and round at any rate.
+fn both(pcm: [i16]) -> Vec<i16> { let out: Vec<i16> = Vec.with_capacity(pcm.len()*2); for s in pcm { out.push(s); out.push(s) }; out }
 
 // ---- how it looks
 fn dot(mut v: ui.View<auto.look.Do>, x: f32, y: f32, w: f32, h: f32, c: ui.Color, r: f32 = 0.0) { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x,y,w,h), fill: c, radius: r }) }

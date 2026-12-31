@@ -90,6 +90,17 @@ test "a window and a finished picture show an effect, but not behind a wall" {
             let set = Set { items: [Item { mesh: m.id, place: still() }] }
             for (x,y) in [(-1.0f32,-1.0f32),(1.0,-1.0),(1.0,1.0),(-1.0,-1.0),(1.0,1.0),(-1.0,1.0)] { for k in [x*0.3,y*0.3,z,4.0,0.0,0.0,1.0,x*0.5+0.5,y*0.5+0.5] { set.effects.corners.push(k) } }
             set.effects.batches.push(Batch { first: 0, count: 6, round: true, adds: true })
+            // Drop one unfinished trace, then draw the same scene on the same card.
+            if fine && seen {
+                let numbers: Vec<f32> = []; let which: Vec<u32> = []
+                set.items[0].write(mut numbers,mut which)
+                let started = Card.trace(view(l,light),numbers,which,64,64,8)
+                if started == 1 {
+                    assert Card.trace_step() == 1
+                    Card.trace_drop()
+                    assert Card.trace_step() < 0
+                } else { assert started == -2 }
+            }
             let .Some(px) = picture(l,light,set,Look {},fine,2) else { assert false; return }
             let k = (32*64+32)*4; assert (px[k].to_u32() > px[k+1].to_u32()+60u32) == seen
             if fine { continue }

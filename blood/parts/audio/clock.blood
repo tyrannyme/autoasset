@@ -2,6 +2,8 @@ namespace auto.audio
 pub extern service Device {
     fn play(samples: [i16], offset: u32) -> i32 = "studio_play"
     fn once(samples: [i16], channels: u32, offset: u64, rate: u32) -> i32 = "studio_play_once"
+    fn stereo(samples: [i16], offset: u64, rate: u32) -> i32 = "studio_stereo"
+    fn preview(samples: [i16], channels: u32, offset: u64, rate: u32) -> i32 = "studio_preview"
     fn ended() -> i32 = "studio_ended"
     fn clock() -> u64 = "studio_clock"
     fn stop() = "studio_stop"
@@ -27,3 +29,14 @@ pub fn play_once(pcm: [i16], channels: u32, offset: u64, rate: u32 = 48000) -> b
     Device.once(pcm,channels,offset,rate)==1
 }
 pub fn ended() -> bool needs { Device } { Device.ended()==1 }
+
+/// Like play_once, with five milliseconds of fade at both ends of the supplied preview.
+/// For scrubbing pass a short slice. Stopping the device early still cuts output immediately.
+pub fn preview(pcm: [i16], channels: u32, offset: u64, rate: u32 = 48000) -> bool needs { Device } {
+    Device.preview(pcm,channels,offset,rate)==1
+}
+
+/// Loop interleaved left and right channels. The offset and unwrapped clock count stereo frames.
+pub fn loop_stereo(pcm: [i16], offset: u64, rate: u32 = 48000) -> bool needs { Device } {
+    Device.stereo(pcm,offset,rate)==1
+}

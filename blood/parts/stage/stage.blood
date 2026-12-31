@@ -17,7 +17,10 @@ pub extern service Card {
     fn draw(view: [f32], items: [f32], which: [u32], picked: u32, over: u32, w: u32, h: u32, what: u32, lamps: [f32], suns: u32, corners: [f32], batches: [u32]) -> i32 = "stage_draw"
     fn sky(px: [f32], w: u32, h: u32, mut soft: [f32]) -> i32 = "stage_sky"
     fn drop_sky(id: u32) = "stage_drop_sky"
-    fn trace(view: [f32], items: [f32], which: [u32], w: u32, h: u32, turns: u32, corners: [f32], batches: [u32]) -> i32 = "stage_trace"
+    fn trace(view: [f32], items: [f32], which: [u32], w: u32, h: u32, turns: u32) -> i32 = "stage_trace"
+    fn trace_step() -> i32 = "stage_trace_step"
+    fn trace_finish(view: [f32], items: [f32], which: [u32], corners: [f32], batches: [u32]) -> i32 = "stage_trace_finish"
+    fn trace_drop() = "stage_trace_drop"
     fn take(mut out: [u8], mut w: u32, mut h: u32, wait: u32) -> i32 = "stage_take"
     fn waiting() -> u32 = "stage_waiting"
 }
@@ -280,8 +283,19 @@ pub fn picture(l: Lens, t: Light, s: Set, look: Look = Look {}, fine: bool = fal
     if fine && t.crisp > 0.0 && !look.lines {
         let numbers: Vec<f32> = Vec.with_capacity(s.items.len()*36); let which: Vec<u32> = []
         for i in s.items { i.write(mut numbers,mut which) }
-        let asked = Card.trace(view(l,t),numbers,which,l.w.to_u32(),l.h.to_u32(),turns,s.effects.corners,s.effects.told())
-        if asked == 1 { return if Card.take(mut out,mut w,mut h,1) == 1 { .Some(whole(move out,t)) } else { .None } }
+        let told = view(l,t)
+        let asked = Card.trace(told,numbers,which,l.w.to_u32(),l.h.to_u32(),turns)
+        if asked == 1 {
+            defer Card.trace_drop()
+            loop {
+                if std.tasks.scope_cancelled() { return .None }
+                let more = Card.trace_step()
+                if more < 0 { return .None }
+                if more == 0 { break }
+            }
+            if Card.trace_finish(told,numbers,which,s.effects.corners,s.effects.told()) != 1 { return .None }
+            return if Card.take(mut out,mut w,mut h,1) == 1 { .Some(whole(move out,t)) } else { .None }
+        }
         if asked == 0 { return .None }
     }
     let many: Vec<f32> = if fine && !look.lines { lamps(l,t) } else { [] }

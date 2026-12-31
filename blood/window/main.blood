@@ -106,7 +106,7 @@ struct Live {
     sounding: bool = false
     began: u64 = 0                   // when a sound began and where, for a window that makes none
     began_at: f64 = 0.0
-    rounds: bool = false             // what sounds now is the sound several times over
+    rounds: bool = false             // it goes round and round
     moment: bool = false             // a moment sounds, under a needle that is pulled
     moment_at: u64 = 0
     dropped: Vec<u8> = []
@@ -202,7 +202,7 @@ fn Live.plays(mut l: Live, mut t: Auto, mut look: auto.look.Look) -> bool needs 
     if t.pulls() {
         if l.sounding { l.sounding = false; if !l.mute { auto.audio.Device.stop() } }
         // so many moments a second and no more: each one opens the sound card
-        if t.moved && look.now >= l.moment_at+70000000 { t.moved = false; l.moment_at = look.now; l.moment = !l.mute && auto.audio.play_once(grain(t.pcm,t.sides.to_u64(),t.rate,t.time.now),t.sides,0,t.rate) }
+        if t.moved && look.now >= l.moment_at+70000000 { t.moved = false; l.moment_at = look.now; let (a,b) = moment_of(t.pcm.len(),t.sides.to_u64(),t.rate,t.time.now); l.moment = !l.mute && b > a && auto.audio.preview(t.pcm[a..b],t.sides,0,t.rate) }
         else if l.moment && auto.audio.ended() { auto.audio.Device.stop(); l.moment = false }
         if t.moved || l.moment { look.again(16) }; return true
     }
@@ -213,9 +213,9 @@ fn Live.plays(mut l: Live, mut t: Auto, mut look: auto.look.Look) -> bool needs 
         let over = !l.mute && auto.audio.ended(); let at = l.began_at+(if l.mute { (look.now-l.began).to_f64()/1000000000.0 } else if over { t.time.long } else { auto.audio.Device.clock().to_f64()/rate })
         if over || (at >= t.time.long && !l.rounds) { l.sounding = false; if !l.mute { auto.audio.Device.stop() }; t.time.go(0.0); t.time.playing = t.time.loops } else { t.time.go(at%t.time.long) }
     } else if wants {
-        l.began = look.now; l.began_at = t.time.now; let from = (t.time.now*rate).to_u64(); l.rounds = t.time.loops && t.time.long < 60.0
-        l.sounding = l.mute || (if l.rounds { auto.audio.play_once(rounds(t.pcm,t.sides.to_u64(),t.rate,from),t.sides,0,t.rate) } else { auto.audio.play_once(t.pcm,t.sides,from,t.rate) })
-        if l.rounds == false && !l.mute { l.began_at = 0.0 }
+        l.began = look.now; l.began_at = t.time.now; let from = (t.time.now*rate).to_u64(); l.rounds = t.time.loops
+        l.sounding = l.mute || (if l.rounds { if t.sides == 2 { auto.audio.loop_stereo(t.pcm,from,t.rate) } else { auto.audio.loop_stereo(both(t.pcm),from,t.rate) } } else { auto.audio.play_once(t.pcm,t.sides,from,t.rate) })
+        if !l.mute { l.began_at = 0.0 }      // the clock counts from the start of the sound
         if !l.sounding { t.time.playing = false; t.trouble = "Sound can’t be played on this computer now." }
     }
     if l.sounding || t.time.playing { look.again(16) }

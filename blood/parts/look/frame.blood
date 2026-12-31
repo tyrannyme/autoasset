@@ -47,7 +47,12 @@ pub fn press(mut v: ui.View<Do>, k: Look, key: str, b: ui.Box, f: Face, d: Does,
     if f.slides && k.slides() { look.animate = true }
     if f.fades { look.fade_enter = true; look.fade_exit = true }
     if ring { look.pressed_bg = f.ground; if !v.hover_within(id) { look.hover_bg = .None } }      // the keyboard brings a ring and no other light
-    if k.from == id && k.menus.len() > 0 { look.bg = if f.down is .Some(_) { f.down } else { f.over }; look.hover_bg = look.bg }
+    let holds = k.from == id && k.menus.len() > 0
+    if k.pose == .Live && f.over is .Some(c) {       // the light comes by itself, at once: `hover_bg`. Going, it fades here
+        let on = v.hover_within(id); let q = light(mut v,k,"$key light",(on && !d.off && !ring) || holds)
+        if q > 0.0 && !on { look.bg = .Some(if f.ground is .Some(g) { ui.Color.mix_srgb(g,c,q) } else { c.with_alpha(c.a*q) }) }
+    }
+    if holds { look.bg = if f.down is .Some(_) { f.down } else { f.over }; look.hover_bg = look.bg }
     let st = v.style(look)
     v.row(key,ui.Box { style: st, align: .Center, ..b }) { mut v =>
         if ring { rings(mut v,k,f) }
@@ -97,10 +102,10 @@ pub fn at<M>(mut v: ui.View<M>, key: str, x: f32, y: f32, body: |mut ui.View<M>|
 }
 fn grow(s: ui.Sizing) -> ui.Sizing { match s { .Fixed { pt } => .Fixed { pt: pt+2.0 }, _ => .Hug } }
 /// What floats: a ground with round corners, a black rim and a shadow.
-pub fn floats(mut v: ui.View<Do>, key: str, w: ui.Sizing, h: ui.Sizing, r: f32, rim: ui.Color, ground: ui.Color, d: auto.look.shade.Shade, body: |mut ui.View<Do>| -> ()) { floats_on(mut v,key,w,h,r,rim,ground,d,ui.NO_KEY,false,false,body) }
+pub fn floats(mut v: ui.View<Do>, key: str, w: ui.Sizing, h: ui.Sizing, r: f32, rim: ui.Color, ground: ui.Color, d: auto.look.shade.Shade, body: |mut ui.View<Do>| -> ()) { floats_on(mut v,key,w,h,r,rim,ground,d,ui.NO_KEY,false,false,1.0,body) }
 // `words`: what a press on the bare ground gives the keyboard to.
-fn floats_on(mut v: ui.View<Do>, key: str, w: ui.Sizing, h: ui.Sizing, r: f32, rim: ui.Color, ground: ui.Color, d: auto.look.shade.Shade, words: ui.Id, gone: bool, itself: bool, body: |mut ui.View<Do>| -> ()) {
-    let outer = style_of(Face { ground: .Some(rim), radii: round(r+1.0), shade: .Some(d) },true); if itself { outer = comes(outer) }
+fn floats_on(mut v: ui.View<Do>, key: str, w: ui.Sizing, h: ui.Sizing, r: f32, rim: ui.Color, ground: ui.Color, d: auto.look.shade.Shade, words: ui.Id, gone: bool, itself: bool, m: f32, body: |mut ui.View<Do>| -> ()) {
+    let outer = style_of(Face { ground: .Some(rim), radii: round(r+1.0), shade: .Some(d) },true); if itself { outer.fade_exit = true }; if m < 1.0 { outer.scale = 0.98+0.02*m }
     let inner = v.style(ui.Style { bg: .Some(ground), radius: r, clip_children: true })
     let st = v.style(outer)
     v.col(key,ui.Box { w: grow(w), h: grow(h), style: st, pad: ui.Insets.all(1.0) }) { mut v =>
@@ -150,7 +155,7 @@ fn bar(mut v: ui.View<Do>, k: Look, b: Bar) {
         if b.home != 0 && !k.command(b.home).on {
             let f = Face { over: .Some(auto.look.color.over(ground)), down: .Some(auto.look.color.down(ground)), radii: round(auto.look.corner.TOOL) }
             press(mut v,k,"home",ui.Box { w: .Hug, h: .Fixed(auto.look.size.PLACE), gap: 5.0, pad: ui.Insets { left: 5.0, right: 9.0 } },f,does(k,b.home)) { mut v =>
-                let ink = if is_over(mut v,k) { T } else { soft }; icon(mut v,"i",auto.look.icon.LEFT,auto.look.size.ICON,ink); words(mut v,"t",k.command(b.home).name,auto.look.type.BAR,ink)
+                let ink = lit_ink(mut v,k,soft,T); icon(mut v,"i",auto.look.icon.LEFT,auto.look.size.ICON,ink); words(mut v,"t",k.command(b.home).name,auto.look.type.BAR,ink)
             }
         }
         if b.places.len() > 0 {
@@ -167,8 +172,8 @@ fn bar(mut v: ui.View<Do>, k: Look, b: Bar) {
                     let c = k.command(id); let here = c.on; let off = c.off || c.away.len() > 0; let onto = k.onto == v.scope_id().child("p$id")
                     let bare = tight && !here
                     press(mut v,k,"p$id",if bare { ui.Box { w: .Fixed(34.0), h: .Fixed(auto.look.size.PLACE), justify: .Center } } else { ui.Box { w: .Hug, h: .Fixed(auto.look.size.PLACE), gap: 7.0, pad: ui.Insets { left: 9.0, right: 12.0 } } },Face { ground: if here && !goes { .Some(auto.look.color.picked()) } else if onto { .Some(auto.look.color.button()) } else { .None }, over: if here && !goes { .Some(auto.look.color.picked()) } else { .None }, radii: round(auto.look.corner.TOOL) },Does { off: false, ..does(k,id) }) { mut v =>       // one that is off says `first`
-                        let over = is_over(mut v,k)
-                        let ink = if off && !here { auto.look.color.part(auto.look.color.head(),auto.look.color.dim(),0.55) } else if here || over || onto { T } else { soft }
+                        let warm = lit_ink(mut v,k,soft,T)
+                        let ink = if off && !here { auto.look.color.part(auto.look.color.head(),auto.look.color.dim(),0.55) } else if here || onto { T } else { warm }
                         icon(mut v,"i",c.icon,auto.look.size.ICON,ink); if !bare { words(mut v,"t",c.name,auto.look.type.BAR,ink) }
                     }
                 }
@@ -207,16 +212,16 @@ fn bar(mut v: ui.View<Do>, k: Look, b: Bar) {
 
 // ---- menus
 fn menu_id(level: u64) -> ui.Id { ui.key("window").child("menu$level") }
-// `m` runs from 0 to 1 while it opens, out of the button it belongs to. `gone`: it is on its way out, and hears nothing.
+// `m` runs from 0 to 1 while it opens, out of the button, the row or the pointer it belongs to. `gone`: it is on its way out, and hears nothing.
 fn menu(mut v: ui.View<Do>, k: Look, key: str, l: Level, items: Vec<Item>, m: f32, gone: bool) {
     let (w,h) = menu_size(mut v,items,l.least)
     let x = std.f32.round(std.num.max<f32>(4.0,std.num.min<f32>(if l.right { l.x-w } else { l.x },k.w-w-4.0)))
     let y = std.f32.round(std.num.max<f32>(4.0,std.num.min<f32>(if l.up { l.y-h } else { l.y },k.h-h-4.0)))
-    let s = if gone || k.still || m >= 1.0 { h } else { std.f32.round(h*(0.55+0.45*m)) }
-    at_seen(mut v,key,x-1.0,if l.up { y-1.0+h-s } else { y-1.0 },m) { mut v => menu_box_of(mut v,"menu",w,s,items,l.at,gone) }
+    let s = if gone || k.still || m >= 1.0 { h } else { std.f32.round(h*(0.7+0.3*m)) }       // it unfolds
+    at_seen(mut v,key,x-1.0,if l.up { y-1.0+h-s } else { y-1.0 },m,if k.still { 1.0 } else { 0.96 },(l.x,if l.sub { l.y+4.0+auto.look.size.ROW*0.5 } else { l.y }),(w+2.0,h+2.0),gone) { mut v => menu_box_of(mut v,"menu",w,s,items,l.at,gone,if gone { 1.0 } else { within(m) }) }
 }
 /// A menu that stands still, for a gallery. `at` is the lit row.
-pub fn menu_shown(mut v: ui.View<Do>, key: str, items: Vec<Item>, at: Option<u64>) { let (w,h) = menu_size(mut v,items,0.0); menu_box_of(mut v,key,w,h,items,at,false) }
+pub fn menu_shown(mut v: ui.View<Do>, key: str, items: Vec<Item>, at: Option<u64>) { let (w,h) = menu_size(mut v,items,0.0); menu_box_of(mut v,key,w,h,items,at,false,1.0) }
 fn menu_size(mut v: ui.View<Do>, items: Vec<Item>, least: f32) -> (f32,f32) {
     let body = auto.look.type.BODY; let key = auto.look.type.KEY; let W: f32 = least; let H: f32 = 8.0
     for i in items {
@@ -228,22 +233,23 @@ fn menu_size(mut v: ui.View<Do>, items: Vec<Item>, least: f32) -> (f32,f32) {
     }
     (std.f32.ceil(W),H)
 }
-fn menu_box_of(mut v: ui.View<Do>, key: str, W: f32, H: f32, items: Vec<Item>, lit: Option<u64>, gone: bool) {
+fn menu_box_of(mut v: ui.View<Do>, key: str, W: f32, H: f32, items: Vec<Item>, lit: Option<u64>, gone: bool, much: f32) {
     let body = auto.look.type.BODY; let small = auto.look.type.KEY; let ground = auto.look.color.ground()
     {
-        floats_on(mut v,key,.Fixed(W),.Fixed(H),auto.look.corner.FLOAT,auto.look.color.rim(),ground,auto.look.shade.FLOAT,ui.NO_KEY,gone,false) { mut v =>
+        floats_on(mut v,key,.Fixed(W),.Fixed(H),auto.look.corner.FLOAT,auto.look.color.rim(),ground,auto.look.shade.FLOAT,ui.NO_KEY,gone,false,1.0) { mut v =>
             v.spacer("top",.Fill,.Fixed(4.0)); let row: u64 = 0
             for j in 0..items.len() {
                 let i = items[j]
                 if i.line {
-                    v.stack_ix(1000+j,ui.Box { h: .Fixed(9.0) }) { mut v => rule(mut v,W,4.0,ground) }
+                    let pale = v.style(ui.Style { opacity: much }); v.stack_ix(1000+j,ui.Box { h: .Fixed(9.0), style: pale }) { mut v => rule(mut v,W,4.0,ground) }
                     continue
                 }
                 let on = lit == .Some(row) && !i.off; let pic = i.note.len() > 0 || !i.picture.is_none()
                 let c = if i.off { auto.look.color.dim() } else if on { auto.look.color.on_answer() } else { auto.look.color.text() }
                 let faint = if i.off { c } else if on { auto.look.color.part(auto.look.color.answer(),c,0.7) } else { auto.look.color.soft() }
                 let st = v.style(ui.Style { bg: if on { .Some(auto.look.color.answer()) } else { .None }, radius: 4.0 })
-                v.row("lane$row",ui.Box { h: .Fixed(if pic { auto.look.size.SCENE_ROW } else { auto.look.size.ROW }), pad: ui.Insets.xy(4.0,0.0) }) { mut v =>
+                let pale = v.style(ui.Style { opacity: much })
+                v.row("lane$row",ui.Box { h: .Fixed(if pic { auto.look.size.SCENE_ROW } else { auto.look.size.ROW }), style: pale, pad: ui.Insets.xy(4.0,0.0) }) { mut v =>
                     v.row("row",ui.Box { h: .Fill, align: .Center, style: st, pad: ui.Insets { left: 4.0, right: if i.sub != 0 { 6.0 } else { 12.0 } } }) { mut v =>
                         v.row("mk",ui.Box { w: .Fixed(22.0), h: .Fill, align: .Center, justify: .Center }) { mut v => if i.on { icon(mut v,"i",auto.look.icon.CHECK,auto.look.size.ICON_CHECK,c) } }
                         if pic {
@@ -295,7 +301,8 @@ fn tip(mut v: ui.View<Do>, k: Look) {
     let x = match k.side { .Right => a.x+a.w+8.0, .Left => a.x-W-8.0, _ => a.x }
     let y = match k.side { .Right | .Left => a.y, _ => a.y+a.h+6.0 }
     if (k.side is .Below || k.side is .Above) && y+H > k.h-6.0 { y = a.y-H-6.0 }
-    at_seen(mut v,"tip at",inside(x,k.w-W-6.0)-1.0,inside(y,k.h-H-6.0)-1.0,if k.cuts { 1.0 } else { k.moves.tip.is }) { mut v => tip_shown(mut v,"tip",k.tip) }
+    let from = match k.side { .Right => (a.x+a.w,a.y+a.h*0.5), .Left => (a.x,a.y+a.h*0.5), _ => (a.x+std.num.min<f32>(a.w,W)*0.5,if y < a.y { a.y } else { a.y+a.h }) }
+    at_seen(mut v,"tip at",inside(x,k.w-W-6.0)-1.0,inside(y,k.h-H-6.0)-1.0,if k.cuts { 1.0 } else { k.moves.tip.is },if k.still { 1.0 } else { 0.96 },from,(W+2.0,H+2.0),false) { mut v => tip_box(mut v,"tip",k.tip,if k.cuts { 1.0 } else { within(k.moves.tip.is) }) }
 }
 fn part_of(tip: str, i: u64) -> str { let p = tip.split("|"); if i < p.len() { p[i].clone() } else { "" } }
 fn tip_size(mut v: ui.View<Do>, tip: str) -> (f32,u64) {
@@ -305,14 +312,16 @@ fn tip_size(mut v: ui.View<Do>, tip: str) -> (f32,u64) {
     w = std.f32.ceil(std.num.min<f32>(222.0,std.num.max<f32>(w,ww))); (w,if what.len() > 0 { breaks(mut v,what,body,w).len() } else { 0 })
 }
 /// The box of a tip, "Name|What it does|Key", that stands still. Parts show their own by themselves.
-pub fn tip_shown(mut v: ui.View<Do>, id: str, tip: str) {
+pub fn tip_shown(mut v: ui.View<Do>, id: str, tip: str) { tip_box(mut v,id,tip,1.0) }
+fn tip_box(mut v: ui.View<Do>, id: str, tip: str, much: f32) {
+    let ink = auto.look.color.text(); let soft = auto.look.color.soft(); let faint = auto.look.color.tip_soft(); ink.a *= much; soft.a *= much; faint.a *= much
     let (w,rows) = tip_size(mut v,tip); let name = part_of(tip,0); let what = part_of(tip,1); let key = part_of(tip,2)
     let W = w+18.0; let H = 12.0+16.0+(if rows > 0 { 2.0+rows.to_f32()*16.0 } else { 0.0 })
     let outer = v.style(style_of(Face { ground: .Some(auto.look.color.tip_line()), radii: round(6.0), shade: .Some(auto.look.shade.TIP) },true)); let inner = v.style(ui.Style { bg: .Some(auto.look.color.tip()), radius: 5.0 })
     v.col(id,ui.Box { w: .Fixed(W+2.0), h: .Fixed(H+2.0), style: outer, pad: ui.Insets.all(1.0) }) { mut v =>
         v.col("in",ui.Box { w: .Fixed(W), h: .Fixed(H), style: inner, gap: 2.0, pad: ui.Insets.xy(9.0,6.0) }) { mut v =>
-            v.row("t",ui.Box { w: .Hug, h: .Fixed(16.0), gap: 10.0 }) { mut v => words(mut v,"n",name,auto.look.type.STRONG,auto.look.color.text()); if key.len() > 0 { words(mut v,"k",key,auto.look.type.KEY,auto.look.color.soft()) } }
-            if rows > 0 { let _ = lines(mut v,"w",what,auto.look.type.BODY,auto.look.color.tip_soft(),w,0) }
+            v.row("t",ui.Box { w: .Hug, h: .Fixed(16.0), gap: 10.0 }) { mut v => words(mut v,"n",name,auto.look.type.STRONG,ink); if key.len() > 0 { words(mut v,"k",key,auto.look.type.KEY,soft) } }
+            if rows > 0 { let _ = lines(mut v,"w",what,auto.look.type.BODY,faint,w,0) }
         }
     }
 }
@@ -338,8 +347,11 @@ fn hits<T: Tool>(t: T, k: Look) -> Vec<Line> {
         }
     }
     let things = t.find(k.text.trim())
-    if things.len() > 0 { out.push(.Head { name: t.bar(k).things }) }
-    for i in 0..things.len() { if i < 14 { out.push(.Thing { f: things[i].clone() }) } }
+    for i in 0..things.len() {
+        if i == 14 { break }
+        if i == 0 || things[i].group != things[i-1].group { out.push(.Head { name: if things[i].group.len() > 0 { things[i].group.clone() } else { t.bar(k).things } }) }
+        out.push(.Thing { f: things[i].clone() })
+    }
     if out.len() == 0 { out.push(.None { words: k.text.clone() }) }
     out
 }
@@ -348,11 +360,14 @@ fn find<T: Tool>(mut v: ui.View<Do>, k: Look, t: T, room: f32) {
     for l in all { H += match l { .Head { name: _ } => 27.0, .Row { c: _ } => 24.0, .Thing { f } => f.tall(), .None { words: _ } => 40.0 } }
     let tall = std.num.min<f32>(H,std.num.min<f32>(auto.look.size.FIND_TALL,k.h-44.0-16.0)-42.0)
     let m = if k.cuts { 1.0f32 } else { k.moves.find.is }
-    at_seen(mut v,"find at",std.f32.round((room-W)*0.5)-1.0,44.0+8.0-1.0-(if k.still { 0.0 } else { std.f32.round(8.0*(1.0-m)) }),m) { mut v =>
-        floats_on(mut v,"find",.Fixed(W),.Fixed(42.0+tall),auto.look.corner.FLOAT,auto.look.color.rim(),ground,auto.look.shade.FLOAT,ui.NO_KEY,!k.finding,false) { mut v =>
-            search_box(mut v,k,"look",0,if t.bar(k).things.len() > 0 { "Search commands and ${std.text.ascii_lower_str(t.bar(k).things)}" } else { "Search commands" },k.text,W-16.0,8.0,|move s| Do.Base { act: .Find { text: s } })
+    at_seen(mut v,"find at",std.f32.round((room-W)*0.5)-1.0,44.0+8.0-1.0,m,if k.still { 1.0 } else { 0.98 },(room*0.5,44.0),(W+2.0,44.0+tall),!k.finding) { mut v =>
+        floats_on(mut v,"find",.Fixed(W),.Fixed(42.0+tall),auto.look.corner.FLOAT,auto.look.color.rim(),ground,auto.look.shade.FLOAT,ui.NO_KEY,!k.finding,false,1.0) { mut v =>
+            // on its way out it hears nothing any more, and what is under it does
+            if !k.finding { v.row("look at",ui.Box { h: .Fixed(42.0), align: .Center, gap: 8.0, pad: ui.Insets { left: 15.0 } }) { mut v => icon(mut v,"i",auto.look.icon.SEARCH,auto.look.size.ICON_ROW,auto.look.color.soft()); words(mut v,"t",k.text,auto.look.type.BODY,auto.look.color.text()) } }
+            else { search_box(mut v,k,"look",0,if t.bar(k).things.len() > 0 { "Search commands and ${std.text.ascii_lower_str(t.bar(k).things)}" } else { "Search commands" },k.text,W-16.0,8.0,|move s| Do.Base { act: .Find { text: s } }) }
             let way = if H > tall { auto.look.size.WAY } else { 0.0 }
-            v.stack("rows",ui.Box { h: .Fixed(tall) }) { mut v =>
+            let pale = v.style(ui.Style { opacity: if k.finding { within(m) } else { 1.0 } })
+            v.stack("rows",ui.Box { h: .Fixed(tall), style: pale }) { mut v =>
                 v.scroll("list",ui.Box { h: .Fill, pad: ui.Insets { right: way } }) { mut v =>
                     let row: u64 = 0
                     for j in 0..all.len() {
@@ -391,14 +406,16 @@ fn found_row(mut v: ui.View<Do>, k: Look, row: u64, h: f32, off: bool, body: |mu
     let on = k.at == row; let ink = if on { auto.look.color.on_answer() } else if off { auto.look.color.soft() } else { auto.look.color.text() }
     let faint = if on { auto.look.color.part(auto.look.color.answer(),ink,0.7) } else { auto.look.color.soft() }
     v.row("r$row",ui.Box { h: .Fixed(h), pad: ui.Insets.xy(4.0,0.0) }) { mut v =>
-        let st = v.style(ui.Style { bg: if on { .Some(auto.look.color.answer()) } else { .None }, radius: 4.0 })
+        // light things linger while they fade, so on the way out the lit row goes first
+        let lit = if k.finding { 1.0f32 } else { seen(k.moves.find.is*2.0-1.0) }
+        let st = v.style(ui.Style { bg: if on { .Some(auto.look.color.part(auto.look.color.ground(),auto.look.color.answer(),lit)) } else { .None }, radius: 4.0 })
         v.row("in",ui.Box { h: .Fill, align: .Center, gap: 8.0, style: st, pad: ui.Insets { left: 10.0, right: 12.0 } }) { mut v => body(mut v,ink,faint) }
     }
-    v.on_input_masked(ui.InputMask.of(.Move).with(.Down),|move e| match e.kind {
+    if k.finding { v.on_input_masked(ui.InputMask.of(.Move).with(.Down),|move e| match e.kind {
         .Move => if on { .Pass } else { .Send(Do.Base { act: .Mark { n: row } }) }
         .Down { button: .Left, clicks: _ } => .Send(Do.Base { act: .Take { n: row } })
         _ => .Pass
-    })
+    }) }
 }
 /// A field you search with. `send` makes the message from the words.
 fn search_box(mut v: ui.View<Do>, k: Look, key: str, id: u32, hint: str, text: str, w: f32, margin: f32, send: |move str| -> Do) {

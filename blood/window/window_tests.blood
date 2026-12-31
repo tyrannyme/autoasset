@@ -158,7 +158,6 @@ test "a click on a sound plays from there, and a pulled needle goes back to what
     // a hand that stops asks for nothing more
     t.moved = false; t.on_wave(mut k,touching(.Drag,735.0)); assert !t.moved; t.on_wave(mut k,touching(.Drag,2000.0)); assert t.time.now <= t.time.long; t.on_wave(mut k,touching(.Up,2000.0)); assert !t.pulls() && !t.time.playing
 }
-test "a moment of a sound is soft at both ends, and a repeated one runs into itself" {
-    let pcm: Vec<i16> = Vec.filled(2000,1000i16); let g = grain(pcm,2,1000,0.5); assert g.len() == 240 && g[0] == 0 && g[1] == 0 && g[120] == 1000 && g[239] == 0 && grain(pcm,2,1000,1.0).is_empty()
-    let r = rounds([1i16,2,3,4],1,1,2); assert r[0..6].to_vec() == [3i16,4,1,2,3,4] && r.len() >= 20
+test "a moment of a sound stays inside it" {
+    assert moment_of(2000,2,1000,0.5) == (1000,1240) && moment_of(2000,2,1000,0.95) == (1900,2000) && moment_of(2000,2,1000,7.0) == (2000,2000) && both([1i16,2]) == [1i16,1,2,2]
 }

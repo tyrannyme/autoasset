@@ -23,7 +23,9 @@ pub struct Thing {
 /// A row for a thing: for a group a triangle that opens it, its name and number, and at the right a lock and an eye. Those show
 /// under the mouse, and stay while they are on. Draw it in `many`, `auto.look.size.ROW` high; `n` is what its messages carry.
 pub fn thing(mut v: ui.View<Do>, k: Look, key: str, ids: Things, n: u64, t: Thing, w: f32) {
-    let st = v.style(style_of(lane(t.on),false)); let me = v.scope_id().child(key); let group = t.open is .Some(_)
+    let me = v.scope_id().child(key); let face = style_of(lane(t.on),false); let on = v.hover_within(me); let q = light(mut v,k,"$key light",on)
+    if q > 0.0 && !on && !t.on { let c = auto.look.color.over(auto.look.color.ground()); face.bg = .Some(c.with_alpha(c.a*q)) }
+    let st = v.style(face); let group = t.open is .Some(_)
     v.row(key,ui.Box { h: .Fixed(auto.look.size.ROW), style: st }) { mut v =>
         let over = is_over(mut v,k)
         if t.open is .Some(open) {
@@ -41,7 +43,7 @@ pub fn thing(mut v: ui.View<Do>, k: Look, key: str, ids: Things, n: u64, t: Thin
         for (name,id,set,yes,no,tip) in [("lock",ids.lock,t.locked,auto.look.icon.LOCK,auto.look.icon.UNLOCK,if t.locked { "Unlock" } else { "Lock" }),("hide",ids.hide,t.hidden,auto.look.icon.EYEOFF,auto.look.icon.EYE,if t.hidden { "Show" } else { "Hide" })] {
             let mine = k.ring && k.focus == me.child(name); let what = Does { what: .Nth { id, n }, tip: tip.clone() }
             press(mut v,k,name,ui.Box { w: .Fixed(24.0), h: .Fixed(auto.look.size.ROW), justify: .Center },Face {},what) { mut v =>
-                if over || set || mine { icon(mut v,"i",if set { yes } else { no },auto.look.size.ICON_ROW,if v.hover_within(v.scope_id()) && k.pose == .Live { auto.look.color.text() } else { auto.look.color.soft() }) }
+                if over || set || mine { icon(mut v,"i",if set { yes } else { no },auto.look.size.ICON_ROW,lit_ink(mut v,k,auto.look.color.soft(),auto.look.color.text())) }
             }
         }
     }
@@ -64,8 +66,8 @@ fn hears(mut v: ui.View<Do>, k: Look, id: u32, n: u64, carries: bool, me: ui.Id 
 }
 /// What the left button does to one of many: nothing, it went down there, or it pulls.
 @derive(Copy) enum Pull { None, From(f32,f32), Pulls }
-const PULL: f32 = 6.0
-// A pull begins 6 points away. Before that it is nothing yet, and after it letting go is no click. None: the tool needn't hear it.
+pub const PULL: f32 = 4.0
+// A pull begins 4 points away. Before that it is nothing yet, and after it letting go is no click. None: the tool needn't hear it.
 fn Look.pull(mut k: Look, touch: Touch) -> Option<Touch> {
     let t = touch; let (x,y) = t.at()
     match t.hand {
@@ -86,7 +88,7 @@ fn mini_cell(w: f32) -> f32 { let c = mini_cols(w).to_f32(); (w-(c-1.0))/c }
 fn mini_tall(w: f32, n: u64) -> f32 { let c = mini_cols(w); ((n+c-1)/c).to_f32()*(mini_cell(w)+1.0)+1.0 }
 /// `n` small pictures, side by side, as many as go into `w`, the panel's width. Only those near the ones in sight are asked for with `one`, so a thousand
 /// are as quick as ten. `at` is the `list` they stand in (`list_in`), `above` how much stands before them in it.
-/// Each sends Do.Row: `clicks` 1 to add it; `.Drag` once it was pulled 6 points away, and then `.Up` with `clicks` 0 where it was let go.
+/// Each sends Do.Row: `clicks` 1 to add it; `.Drag` once it was pulled 4 points away, and then `.Up` with `clicks` 0 where it was let go.
 /// Call `k.carry` at the first `.Drag`, and a copy follows the mouse until `k.drop`.
 pub fn minis(mut v: ui.View<Do>, k: Look, key: str, at: ui.Id, above: f32, id: u32, n: u64, w: f32, one: |u64| -> Mini) {
     if n == 0 { return }
@@ -108,13 +110,14 @@ pub fn minis(mut v: ui.View<Do>, k: Look, key: str, at: ui.Id, above: f32, id: u
     }
 }
 fn mini(mut v: ui.View<Do>, k: Look, key: str, id: u32, n: u64, m: Mini, w: f32, h: f32) {
-    let me = v.scope_id().child(key); let st = v.style(ui.Style { bg: .Some(auto.look.color.tile()), hover_bg: if k.pose == .Live { .Some(auto.look.color.tile_on()) } else { .None }, clip_children: true, focus_for: ui.key("no ring") })
+    let me = v.scope_id().child(key); let q = if k.pose == .Live { let on = v.hover_within(me); light(mut v,k,"$key light",on) } else { 0.0f32 }
+    let st = v.style(ui.Style { bg: .Some(ui.Color.mix_srgb(auto.look.color.tile(),auto.look.color.tile_on(),q)), hover_bg: if k.pose == .Live { .Some(auto.look.color.tile_on()) } else { .None }, clip_children: true, focus_for: ui.key("no ring") })
     v.stack(key,ui.Box { w: .Fixed(w), h: .Fixed(h), style: st }) { mut v =>
         let over = is_over(mut v,k)
         if over && k.pose != .Live { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,0.0,w,h), fill: auto.look.color.tile_on() }) }
         if !m.picture.is_none() { let z = std.num.min<f32>(w*0.8,h*0.77); at(mut v,"p",(w-z)*0.5,h*0.03+(h*0.77-z)*0.5) { mut v => v.image("i",ui.Size { w: z, h: z },m.picture) } }
         let t = auto.look.type.TINY; let s = cut(mut v,m.name,t,w-8.0); let long = v.measure_text(s,font(t))
-        at(mut v,"n",std.f32.round((w-long)*0.5),h-16.0) { mut v => words(mut v,"t",s,t,if over { auto.look.color.text() } else { auto.look.color.soft() }) }
+        at(mut v,"n",std.f32.round((w-long)*0.5),h-16.0) { mut v => words(mut v,"t",s,t,ui.Color.mix_srgb(auto.look.color.soft(),auto.look.color.text(),if k.pose == .Live { q } else if over { 1.0 } else { 0.0 })) }
         if (k.ring && k.focus == me) || k.pose == .Focus { rings(mut v,k,Face {}) }
     }
     hears(mut v,k,id,n,true,me,m.name)

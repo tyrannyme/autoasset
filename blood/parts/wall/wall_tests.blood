@@ -47,3 +47,8 @@ test "a deep scroll only captures the tiles in sight" {
     let .Some((n,_,_,tip)) = seen.at(310.0,HEAD+199.0) else { assert false; return }
     assert n==39607 && tip=="tile 39607||"
 }
+test "only the tiles inside the window, even across a group boundary" {
+    let s = hung(); let k = auto.look.Look { w: 800.0,h: 600.0 }
+    assert s.visible(k,ui.key("wall")) == [0,1,2,3,4,5,6,7,8]
+    s.h = HEAD+110.0; assert s.visible(k,ui.key("wall")) == [0,1,2]
+}

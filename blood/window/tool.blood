@@ -86,6 +86,7 @@ struct Auto {
     back_at: Option<(u64,Stood)> = .None  // where to stand on it, once it hangs again
     way: Option<Way> = .None
     page: auto.look.Goes = auto.look.goes(1.0)   // how much of a new wall shows
+    page_cuts: bool = false
     page_waits: u64 = 0                   // until then it may wait for its small pictures; 0: it doesn't
     goes: Option<(f32,u64)> = .None       // how far the wall scrolls as soon as it is long enough, and until when it may
     counts: Counts = Counts {}            // how many of each kind match
@@ -428,12 +429,13 @@ fn Auto.dress(mut t: Auto, k: auto.look.Look) -> bool {
     if batch.len() > 0 { t.jobs.push(.Thumbs { all: batch }) }
     true
 }
-/// The pictures that were out of sight the longest, once there are too many: twice what is in sight, and a few.
+/// The pictures that were out of sight the longest, once there are too many: twice what is in sight, and 200.
+/// So those of the wall that a pack was opened from are still there on the way back.
 fn Auto.too_many(mut t: Auto) -> Vec<ui.ImageId> {
-    let out: Vec<ui.ImageId> = []; if t.pictures.len() <= t.dressed.len()*2+60 { return out }
+    let out: Vec<ui.ImageId> = []; let most = t.dressed.len()*2+200; if t.pictures.len() <= most { return out }
     let l: Vec<(u64,str)> = []; for key in t.pictures.keys_view() { l.push((t.used.get(key) ?? 0,key.clone())) }
     l.sort_by { a, b => a.0.cmp(b.0) }
-    for i in 0..std.num.min<u64>(100,l.len()) { let key = l[i].1.clone(); if l[i].0 == t.turn { break }; if t.pictures.remove(key) is .Some(p) { out.push(p) }; let _ = t.used.remove(key) }
+    for i in 0..l.len()-most { let key = l[i].1.clone(); if l[i].0 == t.turn { break }; if t.pictures.remove(key) is .Some(p) { out.push(p) }; let _ = t.used.remove(key) }
     t.dress_at = Seen {}; out
 }
 
@@ -450,12 +452,12 @@ fn Auto.returns(mut t: Auto, mut k: auto.look.Look) -> bool {
 }
 
 /// Another wall comes: out of the ground, once its pictures are there.
-fn Auto.fades(mut t: Auto, k: auto.look.Look) { if !k.cuts { t.way = .None; t.page = auto.look.goes(0.0); t.page_waits = k.now+300000000 } }
+fn Auto.fades(mut t: Auto, k: auto.look.Look) { if !k.cuts { t.way = .None; t.page = auto.look.goes(0.0); t.page_cuts = k.by_keys(); t.page_waits = k.now+(if t.page_cuts { 120000000 } else { 300000000 }) } }
 /// The same for a pack, whose picture leads. `n` is the pack it goes into or comes from: call it while that hangs.
 fn Auto.turns(mut t: Auto, k: auto.look.Look, n: u64, into: bool) {
     if k.cuts { return }
     t.fades(k); let key = "pack ${t.packs[n-PACK].id}"
-    t.way = if k.still || t.pictures.get_cloned(key) is .None { .None } else { .Some(Way { key, spot: t.wall.spot(wall_id(),n), into, g: auto.look.goes(if into { 0.0 } else { 1.0 }) }) }
+    t.way = if k.still || k.by_keys() || t.pictures.get_cloned(key) is .None { .None } else { .Some(Way { key, spot: t.wall.spot(wall_id(),n), into, g: auto.look.goes(if into { 0.0 } else { 1.0 }) }) }
 }
 /// Each time round, while a wall comes. `at` is where the pack's own small picture stands on the wall now.
 fn Auto.turned_to(mut t: Auto, mut k: auto.look.Look, at: Option<ui.Rect>) -> bool {
@@ -467,6 +469,7 @@ fn Auto.turned_to(mut t: Auto, mut k: auto.look.Look, at: Option<ui.Rect>) -> bo
         let there = q.at is .Some(_); if !there && !q.into && t.page_waits > k.now { on = true; t.way = .Some(q) } else if there && q.g.to(mut k,if q.into { 1.0 } else { 0.0 },auto.look.time.GO) { on = true; t.way = .Some(q) } else if there && q.into && t.page.is < 1.0 { on = true; t.way = .Some(q) } else { t.way = .None; on = true }
     }
     if t.page_waits > 0 { if (t.answered == t.seq && t.wall.w > 0.0 && t.wanted.is_empty()) || k.now >= t.page_waits { t.page_waits = 0 } else { k.again(16); return true } }
+    if t.page_cuts && t.page.is < 1.0 { t.page = auto.look.goes(1.0); return true }      // what a key opens is just there
     if t.page.is < 1.0 { let _ = t.page.to(mut k,1.0,auto.look.time.COME,true); on = true }
     on
 }
@@ -528,7 +531,7 @@ fn Auto.open_pack(mut t: Auto, mut k: auto.look.Look, id: str) {
 }
 fn Auto.open_at(mut t: Auto, mut k: auto.look.Look, order: Vec<u64>, at: u64) {
     let a = t.things[order[at]].clone(); if a.kind == .Other && a.id == a.pack { t.open_pack(mut k,a.pack); return }
-    let small = t.key_of(order[at]); if t.open is .None && pictured(a.kind) { k.fly(t.pictures.get_cloned(small) ?? ui.ImageId.none(),t.wall.spot(wall_id(),order[at]),spot_id()) }
+    let small = t.key_of(order[at]); if t.open is .None && pictured(a.kind) { let _ = k.fly(t.pictures.get_cloned(small) ?? ui.ImageId.none(),t.wall.spot(wall_id(),order[at]),spot_id()) }
     t.lands = .None; t.quiet(); t.look_seq += 1; t.wall.last = .Some(order[at]); k.hush(); k.let_go()
     t.jobs.push(.Open { seq: t.look_seq, id: a.id.clone(), kind: a.kind }); t.asks.push(.Detail { id: a.id.clone() })
     t.open = .Some(Opened { thing: a, small, order: order.clone(), at, since: k.now })
@@ -556,7 +559,7 @@ fn pictured(k: Kind) -> bool { k == .Model || k == .Picture }
 /// Back to the wall this was opened from.
 fn Auto.shut(mut t: Auto, mut k: auto.look.Look) {
     let .Some(o) = t.open else { return }; let small = o.small.clone(); let flies = pictured(o.thing.kind); t.close()
-    let n = t.wall.last ?? return; t.wall.show(mut k,wall_id(),n); if flies { k.fly(t.pictures.get_cloned(small) ?? ui.ImageId.none(),spot_id(),t.wall.spot(wall_id(),n)) }
+    let n = t.wall.last ?? return; t.wall.show(mut k,wall_id(),n); if flies { let _ = k.fly(t.pictures.get_cloned(small) ?? ui.ImageId.none(),spot_id(),t.wall.spot(wall_id(),n)) }
 }
 fn Auto.go(mut t: Auto, mut k: auto.look.Look, by: i64) {
     if t.open is .Some(o) { let n = o.at.to_i64()+by; if n >= 0 && n < o.order.len().to_i64() { let l = o.order.clone(); t.open_at(mut k,l,n.to_u64()) }; return }
@@ -765,9 +768,9 @@ impl auto.look.Tool for Auto {
     fn find(t: Auto, words: str) -> Vec<auto.look.Found> {
         let q = autoasset.ids.lower(words.trim()); if q == "" { return [] }; let out: Vec<auto.look.Found> = []; let things = t.looked(words)
         let packs = t.packs_for(q); let most: u64 = if things.len() == 0 { 14 } else { 5 }
-        for i in packs { if out.len() < most { let p = t.packs[i]; out.push(auto.look.Found { id: FOUND_PACK, n: i, name: p.name.clone(), detail: "Pack, ${many(p.things,"thing","things")}", picture: t.pictures.get("pack ${p.id}") ?? ui.ImageId.none() }) } }
-        for i in 0..t.kept.shortlists.len() { let l = t.kept.shortlists[i]; if autoasset.ids.lower(l.name).contains(q) { out.push(auto.look.Found { id: FOUND_LIST, n: i, name: l.name.clone(), detail: "List, ${many(l.items.len(),"thing","things")}" }) } }
-        for i in things { let a = t.look_got[i]; out.push(auto.look.Found { id: FOUND_THING, n: i, name: a.name.clone(), detail: "${one_of(a.kind)}, ${clipped(a.of,std.num.max<u64>(12,std.num.min<u64>(28,48-std.num.min<u64>(48,a.name.char_count()))))}", picture: t.pictures.get(small_of(a)) ?? ui.ImageId.none() }) }
+        for i in packs { if out.len() < most { let p = t.packs[i]; out.push(auto.look.Found { group: "Packs", id: FOUND_PACK, n: i, name: p.name.clone(), detail: many(p.things,"thing","things"), picture: t.pictures.get("pack ${p.id}") ?? ui.ImageId.none() }) } }
+        for i in 0..t.kept.shortlists.len() { let l = t.kept.shortlists[i]; if autoasset.ids.lower(l.name).contains(q) { out.push(auto.look.Found { group: "Lists", id: FOUND_LIST, n: i, name: l.name.clone(), detail: many(l.items.len(),"thing","things") }) } }
+        for i in things { let a = t.look_got[i]; out.push(auto.look.Found { group: "Things", id: FOUND_THING, n: i, name: a.name.clone(), detail: "${one_of(a.kind)}, ${clipped(a.of,std.num.max<u64>(12,std.num.min<u64>(28,48-std.num.min<u64>(48,a.name.char_count()))))}", picture: t.pictures.get(small_of(a)) ?? ui.ImageId.none() }) }
         out
     }
 }

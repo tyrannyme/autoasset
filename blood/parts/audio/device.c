@@ -30,6 +30,20 @@ static int play(const short *src, size_t n, uint32_t ch, uint64_t offset,
   length = count / ch;
   channels = ch;
   once = single;
+  if (single == 2) {
+    // Apply a five millisecond envelope to our copy. Never change the source
+    // or overlap the ramps on a very short preview.
+    uint64_t ramp = rate / 200;
+    if (ramp > length / 2) ramp = length / 2;
+    for (uint64_t i = 0; i < ramp; ++i) {
+      for (unsigned c = 0; c < ch; ++c) {
+        size_t a = i * ch + c, b = (length - 1 - i) * ch + c;
+        pcm[a] = pcm[a] * (int64_t)i / (int64_t)ramp;
+        pcm[b] = pcm[b] * (int64_t)i / (int64_t)ramp;
+      }
+    }
+    if (length == 1) memset(pcm, 0, count * sizeof(short));
+  }
   if (start(rate))
     return 1;
   studio_stop();
@@ -42,6 +56,14 @@ int studio_play(const short *src, size_t n, uint32_t offset) {
 int studio_play_once(const short *src, size_t n, uint32_t ch, uint64_t offset,
                      uint32_t rate) {
   return play(src, n, ch, offset, rate, 1);
+}
+
+int studio_stereo(const short *src, size_t n, uint64_t offset, uint32_t rate) {
+  return play(src, n, 2, offset, rate, 0);
+}
+int studio_preview(const short *src, size_t n, uint32_t ch, uint64_t offset,
+                   uint32_t rate) {
+  return play(src, n, ch, offset, rate, 2);
 }
 
 #ifdef _WIN32

@@ -106,3 +106,11 @@ test "trackball motion tilts the view-facing axis and Escape restores the group"
     let h = s.input(mut k,ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 0, a: 27, b: 0, t_ns: 0 })
     assert h is .Cancelled && !k.capture && s.set.items[0].place == moved(auto.stage.still(),unit(0).times(-1.0))
 }
+test "turning starts at four points, stays fine through Shift and rolls back on Escape" {
+    let (s,k) = editing(); let t = auto.look.Touch { hand: .Down, x: 20.0, y: 24.0, middle: true }
+    let _ = s.touch(k,t); t.hand = .Drag; t.x += 3.0; let _ = s.touch(k,t); assert s.cam.eye.x == 0.0
+    t.x += 1.0; let _ = s.touch(k,t); assert s.last.x == 24.0 && s.cam.eye.x != 0.0
+    t.shift = true; t.x += 40.0; let _ = s.touch(k,t); assert s.last.x == 28.0
+    t.shift = false; t.x -= 110.0; let _ = s.touch(k,t); assert s.last.x == -82.0
+    s.let_go(); t.hand = .Up; let _ = s.touch(k,t); assert s.cam.eye.x == 0.0 && s.cam.eye.z == 8.0
+}

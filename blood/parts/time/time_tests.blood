@@ -83,3 +83,19 @@ test "at two hours the frame on the strip can still be held, and comes along wit
     let _ = t.touch(mut k,hand(.Down,480.0,foot+44.0)); let _ = t.touch(mut k,hand(.Up,480.0,foot+44.0)); assert std.f64.abs(t.now-3600.0) < 0.01
     let _ = t.touch(mut k,hand(.Move,480.0,foot+46.0)); assert k.at_foot; let _ = t.touch(mut k,hand(.Move,480.0,60.0)); assert !k.at_foot
 }
+test "a slow edge catches, resists a little and lets a fast pass go" {
+    let s = film(12.0); let k = look(); let px = 1.0/s.per()
+    assert s.place(k,px*6.0,false,.Nothing) == 0.0 && s.caught is .Some(_)
+    let _ = s.place(k,px*9.0,false,.Nothing); assert s.caught is .Some(_)
+    let _ = s.place(k,px*11.0,false,.Nothing); assert s.caught is .None
+    let _ = s.touch(mut k,hand(.Down,10.0,4.0)); k.now += 10000000
+    let _ = s.touch(mut k,hand(.Drag,60.0,4.0)); let _ = s.place(k,px*6.0,false,.Nothing); assert s.caught is .None
+}
+test "only fingers give past the end and Ctrl stops a coast without zoom" {
+    let s = film(12.0); let k = look(); let t = hand(.Wheel,200.0,40.0); t.side = -60.0
+    let _ = s.touch(mut k,t); assert s.now == 0.0 && s.elastic == 0.0 && s.roll == 0.0
+    t.fine = true; let _ = s.touch(mut k,t); assert s.now == 0.0 && s.elastic > 0.0 && s.elastic < 18.0
+    for _ in 0..24 { k.now += 16000000; let _ = s.tick(mut k,960.0) }; assert s.elastic == 0.0
+    s.roll = 1.0; let span = s.span(); t.ctrl = true; t.rolls = true; t.wheel = 30.0
+    let _ = s.touch(mut k,t); assert s.roll == 0.0 && s.span() == span
+}

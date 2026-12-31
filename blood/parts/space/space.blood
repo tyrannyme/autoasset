@@ -65,6 +65,13 @@ pub struct Space {
     going: auto.look.Goes = auto.look.Goes {}      // how far the turn is
     wide: f32 = 0.0                      // how wide the picture is, in points: more than the stage while the panel slides in
     picture: ui.ImageId = ui.ImageId.none()
+    ground: ui.ImageId = ui.ImageId.none()   // the floor and its light with nothing on it, while the work's own picture is on its way here
+    pub room: f32 = ROOM                 // the margin the small pictures were made with, as `auto.stage.fit` takes it: how big one is when it lands
+    live: ui.ImageId = ui.ImageId.none()     // the work alone, while it travels and turns to the side its small picture shows
+    home: Option<auto.stage.Camera> = .None  // that side
+    me: ui.Id = ui.NO_KEY                // the stage's own id, once a picture travelled to it
+    empty: Empty = .No
+    here: f32 = 1.0                      // how much of the work shows: 0 while its picture is on its way
     bytes: Vec<u8> = []
     dots: [u64; 2] = [0,0]               // how many `bytes` is wide and high
     few: f32 = 1.0                       // how many dots it has a side for each one it should have: see `share`
@@ -76,6 +83,8 @@ pub struct Space {
     drag: Drag = .None
     from: P = P {}
     last: P = P {}
+    before_drag: Option<(auto.stage.Camera,f32)> = .None
+    pointer_at: P = P {}
     went: bool = false                   // the mouse went further than a click may
     line: Vec<(f32,f32)> = []
     ring: Vec<(f32,f32)> = []
@@ -86,6 +95,8 @@ pub struct Space {
     cube_sig: [f32; 4] = [0.0,0.0,0.0,0.0]
     cube_over: Option<auto.stage.Side> = .None
 }
+// Which picture without the work is wanted: the bare ground for what arrives, or what stays behind for a moment, with the shadow.
+@derive(Copy, Eq) enum Empty { No, Bare, Shadow }
 fn without(l: Vec<u64>, n: u64) -> Vec<u64> { let out: Vec<u64> = []; for x in l { if x != n { out.push(x) } }; out }
 // A picture that takes longer than a round of the screen follows the hand in jerks. So it gets fewer dots while the hand moves: this many a side.
 // One that took long only once was held up by something else.
@@ -155,6 +166,7 @@ pub fn Space.touch(mut s: Space, k: auto.look.Look, t: auto.look.Touch) -> Heard
         .Down => {
             s.all_at = .None
             if s.drag != .None { return .Nothing }
+            s.before_drag = .Some((s.cam,s.tall)); s.pointer_at = P { x: t.x, y: t.y }
             if s.picks && !t.right && !t.middle && !k.space && s.hold is .None { return s.down(t) }
             s.drag = if t.middle && t.ctrl { .Zoom } else if t.right || t.middle && t.shift { .Slide } else if t.middle { .Turn } else if s.hold is .Some(_) && !k.space { .Draw } else { .Turn }
             s.from = P { x: t.x, y: t.y }; s.last = s.from; s.went = false; s.ring.clear(); s.turn = .None
@@ -163,10 +175,15 @@ pub fn Space.touch(mut s: Space, k: auto.look.Look, t: auto.look.Touch) -> Heard
         }
         .Drag => {
             if s.lost() { s.drop() }
-            if away(p,(s.from.x,s.from.y)) > 4.0 { s.went = true }
-            if s.drag == .Grip { if !s.went { return .Nothing }; s.last = P { x: t.x, y: t.y }; s.pull(t.x,t.y,t.ctrl); s.by_hand = k.now; return .Moving }
+            if !s.went && away(p,(s.from.x,s.from.y)) < auto.look.PULL { return .Nothing }
+            s.went = true
+            let fine = t.shift && s.drag != .Box && s.drag != .Draw && !(t.middle && s.drag == .Slide)
+            let speed: f32 = if fine { 0.1 } else { 1.0 }
+            let x = s.last.x+(t.x-s.pointer_at.x)*speed; let y = s.last.y+(t.y-s.pointer_at.y)*speed
+            s.pointer_at = P { x: t.x, y: t.y }
+            if s.drag == .Grip { s.last = P { x, y }; s.pull(x,y,t.ctrl); s.by_hand = k.now; return .Moving }
             if s.drag == .Turn || s.drag == .Slide || s.drag == .Zoom { s.by_hand = k.now }
-            let dx = t.x-s.last.x; let dy = t.y-s.last.y; s.last = P { x: t.x, y: t.y }
+            let dx = x-s.last.x; let dy = y-s.last.y; s.last = P { x, y }
             match s.drag {
                 .Zoom => { s.zoom(-dy/12.0,(s.from.x,s.from.y)); s.stale = true }
                 .Turn => { if s.auto_flat { s.perspective() }; s.cam = s.cam.orbit(dx,dy,s.h); s.stale = true }
@@ -179,7 +196,7 @@ pub fn Space.touch(mut s: Space, k: auto.look.Look, t: auto.look.Touch) -> Heard
         .Move => { if s.drag == .None { s.aim(p) }; .Nothing }
         .Up => {
             if s.lost() { s.drop() }
-            let d = s.drag; s.drag = .None; s.by_hand = 0
+            s.before_drag = .None; let d = s.drag; s.drag = .None; s.by_hand = 0
             match d {
                 .Draw => { let l = std.mem.replace(mut s.line,[]); let (shape,points) = tidy(s.hold ?? .Pin,l); .Drawn { shape, points } }
                 .Grip => { s.drag = .Grip; if s.went { return s.finish() }; s.drop(); s.pick(t.x,t.y,false) }
@@ -201,7 +218,7 @@ pub fn Space.finish(mut s: Space) -> Heard {
     s.drop(); h
 }
 // Nothing is held any more, and letting the button go does nothing.
-fn Space.drop(mut s: Space) { s.keys = Transform {}; s.drag = .None; s.by_hand = 0; s.grip.held = false; s.grip.which.clear(); s.grip.was.clear(); s.line.clear(); s.stale = true }
+fn Space.drop(mut s: Space) { s.before_drag = .None; s.keys = Transform {}; s.drag = .None; s.by_hand = 0; s.grip.held = false; s.grip.which.clear(); s.grip.was.clear(); s.line.clear(); s.stale = true }
 // What is held isn't there now: things came or went under the mouse, or the tool is another.
 fn Space.lost(s: Space) -> bool { s.drag == .Grip && (s.grip.many != s.set.items.len() || s.grip.tool != s.tool) }
 // The left button goes down on a scene: on a handle, on what is chosen, or to turn the view.
@@ -256,7 +273,8 @@ fn Space.zoom(mut s: Space, notches: f32, p: (f32,f32)) {
     if a is .Some(q) && meets(s.lens().ray(p.0,p.1),s.cam.at,n) is .Some(r) { let d = q.minus(r); s.cam = auto.stage.Camera { eye: s.cam.eye.plus(d), at: s.cam.at.plus(d) } }
 }
 /// No ring and no half drawn line.
-pub fn Space.let_go(mut s: Space) { s.ring.clear(); s.restore() }
+pub fn Space.let_go(mut s: Space) { if s.before_drag is .Some((cam,tall)) && (s.drag == .Turn || s.drag == .Slide || s.drag == .Zoom) { s.cam = cam; s.tall = tall }
+    s.ring.clear(); s.restore() }
 // A ring that lies on the surface under the pointer, half turned towards you.
 fn Space.aim(mut s: Space, p: (f32,f32)) {
     s.ring.clear(); s.ring_at = p.1
@@ -296,10 +314,42 @@ pub fn Space.stands(mut s: Space, k: auto.look.Look, r: ui.Rect) {
 /// Make the picture when something changed. On a slow card it has fewer dots while the hand moves. While nothing changes, a scene's picture gets cleaner over the
 /// next `auto.stage.SETTLES` times round. `at` is where the stage stands in the window. True
 /// when the window has to be drawn again.
-pub fn Space.draw(mut s: Space, mut sh: ui.Window, k: auto.look.Look, at: Option<ui.Rect>) -> bool needs { auto.stage.Card, ui.WindowHost } {
+pub fn Space.draw(mut s: Space, mut sh: ui.Window, k: auto.look.Look, at: Option<ui.Rect>) -> bool needs { auto.stage.Card, ui.WindowHost } { let was = s.here; let a = s.stand(mut sh,k,at); let b = s.travel(mut sh,k); a || b || s.here != was }
+// The work on its way, as it looks from here to there. A small picture shows it from one side only, and someone may have turned it.
+fn Space.travel(mut s: Space, mut sh: ui.Window, k: auto.look.Look) -> bool needs { auto.stage.Card, ui.WindowHost } {
+    if s.live.is_none() { let one: Vec<u8> = [0,0,0,0]; s.live = sh.upload_image(one,1,1) }
+    let .Some(home) = s.home else { return false }; let .Some((q,wide)) = k.near(spot(s.me)) else { s.home = .None; return false }
+    let (one,more) = s.reach(); let side = one*more; let z = std.f32.round(std.f32.clamp((if wide > 0.0 { wide } else { side })*s.scale*share(s.took),16.0,4096.0))
+    let l = s.alone_in(one,more); l.cam = auto.stage.Turn { from: home, to: s.cam }.at(q); l.w = z; l.h = z; l.dots = z/side
+    if s.tall > 0.0 { let t = 2.0*std.f32.tan(s.fov*std.f32.PI/360.0)*home.eye.minus(home.at).len()*more; l.tall = t+(l.tall-t)*q }
+    if auto.stage.picture(l,auto.stage.Light { behind: .Nothing, ..s.light },s.set,auto.stage.Look { bare: true, ..s.look }) is .Some(px) { s.live = sh.replace_image(s.live,px,z.to_u64(),z.to_u64()) }
+    true
+}
+// A square lens round the middle of the work that shows it as large as the stage does, and `more` times as much of what is round it.
+fn Space.alone_in(s: Space, one: f32, more: f32) -> auto.stage.Lens {
+    let l = s.lens(); auto.stage.Lens { w: one*more, h: one*more, pads: auto.stage.Pads { top: 0.0, bottom: 0.0 }, fov: std.f32.atan(std.f32.tan(l.fov*std.f32.PI/360.0)*more)*360.0/std.f32.PI, tall: l.tall*more, ..l }
+}
+// How wide that square is, and how many times as much of what is round it is needed for all of the work that the stage shows.
+fn Space.reach(s: Space) -> (f32,f32) {
+    let one = std.num.max<f32>(8.0,std.num.min<f32>(s.w,s.h)); let l = s.alone_in(one,1.0); let far: f32 = 0.0; let most = (std.num.max<f32>(s.w,s.h)+s.pads.top+s.pads.bottom)/one
+    for i in s.set.items { for m in s.meshes { if m.id == i.mesh { for p in m.points { let q = l.pixel(auto.stage.at(i.place,p)); if q.z <= 0.0 { return (one,most) }; far = std.num.max<f32>(far,std.num.max<f32>(std.f32.abs(q.x/one-0.5),std.f32.abs(q.y/one-0.5))) } } } }
+    (one,std.f32.clamp(far*2.06,1.0,std.num.max<f32>(1.0,most)))
+}
+// The picture that travels in place of the small one, and how wide it is for it. The small one itself where the view is the one it shows.
+fn Space.turned(mut s: Space, picture: ui.ImageId) -> (ui.ImageId,f32) {
+    s.home = .None; if s.w <= 0.0 || s.live.is_none() || s.set.items.len() == 0 { return (picture,1.0) }
+    let home = s.fitted(auto.stage.Side.Corner.dir()); if same(home.eye,s.cam.eye) && same(home.at,s.cam.at) && s.tall == 0.0 { return (picture,1.0) }
+    s.home = .Some(home); let (one,more) = s.reach(); (s.live,one*more/(std.num.max<f32>(8.0,s.h-s.pads.top-s.pads.bottom)*s.room/auto.stage.FIT))
+}
+fn Space.stand(mut s: Space, mut sh: ui.Window, k: auto.look.Look, at: Option<ui.Rect>) -> bool needs { auto.stage.Card, ui.WindowHost } {
+    let here = if s.me.is_none() { 1.0 } else { k.lands(spot(s.me)) }; let news = here >= 1.0 && s.here < 1.0; s.here = here
+    if s.empty is .Shadow { s.empty = .No; let _ = s.bare(mut sh,true); return true }
     let .Some(r) = at else { return false }
     if r.w < 8.0 || r.h < 8.0 { return false }
     s.stands(k,r)
+    if news && s.points_at && k.x >= 0.0 && r.contains(k.x,k.y) { s.aim((k.x-r.x,k.y-r.y)) }      // the mouse may have come to stand on it
+    // the ground first, and the work's own picture next time round: it doesn't show before the small one has landed
+    if s.empty is .Bare { s.empty = .No; if s.bare(mut sh,false) { return true } }
     if s.turn is .Some(t) {
         let more = s.going.step(k,1.0,auto.look.time.GO); let q = s.going.is; s.cam = t.at(q); s.stale = true
         if s.tall > 0.0 { s.tall = s.tall_to+(s.tall_from-s.tall_to)*(1.0-q) }
@@ -329,6 +379,17 @@ pub fn Space.draw(mut s: Space, mut sh: ui.Window, k: auto.look.Look, at: Option
     s.stale = false; s.shade = false; s.settled = 0; s.few = few
     true
 }
+// The floor and its light without the work. `shadow`: the work's shadow is still on it, and it takes the place of the picture.
+fn Space.bare(mut s: Space, mut sh: ui.Window, shadow: bool) -> bool needs { auto.stage.Card, ui.WindowHost } {
+    let pw = std.f32.round(s.wide*s.scale); let ph = std.f32.round(s.h*s.scale); if pw < 8.0 || ph < 8.0 { return false }
+    let l = auto.stage.Lens { w: pw, h: ph, dots: s.scale, pads: auto.stage.Pads { top: s.pads.top*s.scale, bottom: s.pads.bottom*s.scale }, ..s.lens() }
+    let px = Vec.filled(pw.to_u64()*ph.to_u64()*4,0u8); let ow: u32 = 0; let oh: u32 = 0
+    // the shadow is the one the last picture made
+    if shadow && (s.shade || !s.alone) { if !auto.stage.draw(l,s.light,s.set,s.look) || auto.stage.Card.take(mut px,mut ow,mut oh,1) != 1 { return false } }
+    if !auto.stage.draw(l,s.light,auto.stage.Set {},auto.stage.Look { bare: !shadow, ..s.look },false) || auto.stage.Card.take(mut px,mut ow,mut oh,1) != 1 { return false }
+    if shadow { s.picture = sh.replace_image(s.picture,px,pw.to_u64(),ph.to_u64()); s.stale = true; s.shade = true } else { s.ground = sh.replace_image(s.ground,px,pw.to_u64(),ph.to_u64()) }
+    true
+}
 fn same(a: auto.stage.V3, b: auto.stage.V3) -> bool { a.x == b.x && a.y == b.y && a.z == b.z }
 /// Look at its own set the way `to` looks at another: the same camera, light and kind of picture.
 pub fn Space.follow(mut s: Space, to: Space) {
@@ -346,16 +407,29 @@ pub fn stage(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, id: u32,
     let st = v.style(ui.Style { bg: .Some(auto.look.color.work()) })
     v.stack(key,ui.Box { h: .Fill, style: st }) { mut v =>
         if !s.picture.is_none() {
-            let there = v.style(ui.Style { opacity: k.lands(spot(v.scope_id())) })
+            let q = k.lands(spot(v.scope_id())); let there = v.style(ui.Style { opacity: q })
+            if q < 1.0 && !s.ground.is_none() && s.me == v.scope_id() { v.col("floor",ui.Box { w: .Fixed(s.w), h: .Fixed(s.h), align: .Center }) { mut v => v.image("picture",ui.Size { w: std.num.max<f32>(s.wide,s.w), h: s.h },s.ground) } }
             v.col("slid",ui.Box { w: .Fixed(s.w), h: .Fixed(s.h), align: .Center }) { mut v => v.image_styled("picture",ui.Size { w: std.num.max<f32>(s.wide,s.w), h: s.h },s.picture,there) }
         }
-        let tall = std.num.max<f32>(8.0,s.h-s.pads.top-s.pads.bottom); let z = tall*ROOM/auto.stage.FIT
+        let tall = std.num.max<f32>(8.0,s.h-s.pads.top-s.pads.bottom); let z = tall*s.room/auto.stage.FIT
         v.col("spot at",ui.Box { w: .Fixed(s.w), h: .Hug, align: .Center, pad: ui.Insets { top: s.pads.top } }) { mut v => v.row("mid",ui.Box { w: .Fixed(z), h: .Fixed(tall), align: .Center }) { mut v => v.spacer("spot",.Fixed(z),.Fixed(z)) } }
     }
     auto.look.touched(mut v,k,id)
 }
+/// The work's small picture travels here from what is called `from`, such as a tile of a wall. The floor and its light are there meanwhile;
+/// once the picture stands exactly where the work does, it gives way to it. `stage` is the stage's own id. Call it when the stage comes, after `aim_at`.
+pub fn Space.arrive(mut s: Space, mut k: auto.look.Look, stage: ui.Id, picture: ui.ImageId, from: ui.Id) {
+    s.me = stage; s.let_go(); let (p,wide) = s.turned(picture); if k.fly(p,from,spot(stage),wide) { s.empty = .Bare; s.here = 0.0 } else { s.here = 1.0 }
+}
+/// The way back: it travels to `to`, and the floor with its light and shadow fades behind it. Call it when the stage goes.
+pub fn Space.leave(mut s: Space, mut k: auto.look.Look, stage: ui.Id, picture: ui.ImageId, to: ui.Id) {
+    s.me = stage; s.let_go(); let here = s.here; let page = k.page()
+    let (p,wide) = s.turned(picture); if !k.fly(p,spot(stage),to,wide) { return }
+    let all: Vec<(ui.ImageId,f32)> = []; if here < 1.0 && !s.ground.is_none() { all.push((s.ground,page)) }; if here > 0.0 { all.push((s.picture,here*page)); s.empty = .Shadow }
+    k.leave_behind(all,stage.child("slid").child("picture"))
+}
 /// Where the work stands on a stage, for `k.fly`. A small picture lands right on it when it is square, from the same side, and
-/// made with `ROOM` as the margin of `auto.stage.fit`. `stage` is the stage's own id.
+/// made with `room` as the margin of `auto.stage.fit`. `stage` is the stage's own id.
 pub fn spot(stage: ui.Id) -> ui.Id { stage.child("spot at").child("mid").child("spot") }
 pub const ROOM: f32 = 1.26
 /// The frame of the shot looked through: what lies outside it is a little darker. It comes right after the stage.
@@ -367,14 +441,19 @@ pub fn frame(mut v: ui.View<auto.look.Do>, key: str, s: Space) {
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x-1.0,y-1.0,w+2.0,h+2.0), fill: ui.Color.clear(), border_w: 1.0, border_color: auto.look.color.answer() })
     }
 }
+// What stands beside the work comes together with it.
+fn beside_it(mut v: ui.View<auto.look.Do>, key: str, s: Space, x: f32, y: f32, body: |mut ui.View<auto.look.Do>| -> ()) {
+    let st = v.style(ui.Style { opacity: s.here }); v.col(key,ui.Box { w: .Hug, h: .Hug, style: st, pad: ui.Insets { left: x, top: y } }) { mut v => body(mut v) }
+}
 // Lines over the stage. None of them leaves it.
 fn over(mut v: ui.View<auto.look.Do>, key: str, s: Space, draw: |mut ui.canvas.Ctx| -> ()) {
-    let st = v.style(ui.Style { clip_children: true })
+    if s.here <= 0.0 { return }        // the work itself comes first
+    let st = v.style(ui.Style { clip_children: true, opacity: s.here })
     v.stack(key,ui.Box { h: .Fill, style: st }) { mut v => v.canvas("lines",ui.Size { w: s.w, h: s.h }) { mut c, _t => draw(mut c) } }
 }
 /// The ring under the pointer, with `tag` beside it until someone knows what a click does.
 pub fn ring(mut v: ui.View<auto.look.Do>, key: str, s: Space, tag: str) {
-    if s.ring.len() == 0 { return }
+    if s.ring.len() == 0 || s.here < 1.0 { return }
     over(mut v,key,s) { mut c =>
         let n = s.ring.len(); let mx: f32 = 0.0; let my: f32 = 0.0
         for p in s.ring { mx += p.0/n.to_f32(); my += p.1/n.to_f32() }

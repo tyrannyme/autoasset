@@ -138,7 +138,7 @@ fn Sight.at(s: Sight, x: f32, y: f32) -> Option<(u64,f32,f32,str)> {
     }
     .None
 }
-fn on_tick(x: f32, y: f32) -> bool { let z = auto.look.size.TICK; x >= 6.0 && x < 6.0+z && y >= 6.0 && y < 6.0+z }
+fn on_tick(x: f32, y: f32) -> bool { let z = auto.look.size.TICK; x >= 2.0 && x < 10.0+z && y >= 2.0 && y < 10.0+z }
 // The wall hears the mouse for all its pictures: which one it is on, for its tip, and all the rest.
 fn Sight.hear(s: Sight, k: auto.look.Look, me: ui.Id, id: u32, e: ui.InputEvent) -> ui.Reply<auto.look.Do> {
     let t = auto.look.touch_of(k,e)
@@ -164,8 +164,15 @@ fn Wall.top_of(s: Wall, n: u64) -> Option<f32> {
     }
     .None
 }
+/// Tile numbers in sight, in reading order. Includes partly visible rows.
+pub fn Wall.visible(s: Wall, k: auto.look.Look, me: ui.Id) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for b in s.sight(k.scroll_of(me.child("list"))).bands { for (n,_) in b.tips { out.push(n) } }
+    out
+}
 /// Scroll as little as needed to see it. `me` is the wall's own id.
 pub fn Wall.show(s: Wall, mut k: auto.look.Look, me: ui.Id, n: u64) {
+    if s.w <= 0.0 || s.h <= 0.0 { return }
     let .Some(y) = s.top_of(n) else { return }
     let list = me.child("list"); let off = k.scroll_of(list); let z = cell(s.size,s.room())
     if y-HEAD < off { k.scroll_to(list,y-HEAD) } else if y+z > off+s.h { k.scroll_to(list,y+z-s.h) }
@@ -209,7 +216,7 @@ pub fn Wall.touch(mut s: Wall, k: auto.look.Look, me: ui.Id, t: auto.look.Touch)
         }
         .Drag => {
             let .Some(n) = s.press else { return .Nothing }
-            if s.carries || std.f32.hypot(t.x-s.px,t.y-s.py) < 6.0 { return .Nothing }
+            if s.carries || std.f32.hypot(t.x-s.px,t.y-s.py) < auto.look.PULL { return .Nothing }
             s.carries = true; .Carry { all: if s.chosen.contains(n) { s.all_chosen() } else { [n] } }
         }
         .Up => {
@@ -284,20 +291,21 @@ fn tile(mut v: ui.View<auto.look.Do>, k: auto.look.Look, s: Wall, t: Tile, over:
     let st = v.style(ui.Style { bg: .Some(ground), clip_children: true })
     v.stack(key,ui.Box { w: .Fixed(w), h: .Fixed(h), style: st }) { mut v =>
         let W = w-1.0; let H = h-1.0
-        if over && !on { ground = ui.Color.mix_srgb(ground,auto.look.color.text(),0.05); let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,0.0,W,H), fill: ground }) }
+        let q = auto.look.light(mut v,k,"light",over); if q > 0.0 && !on { ground = ui.Color.mix_srgb(ground,auto.look.color.text(),0.05*q); let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,0.0,W,H), fill: ground }) }
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(W,0.0,1.0,h), fill: auto.look.color.line() }); let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,H,w,1.0), fill: auto.look.color.line() })
         let (wide,edge) = if on { (2.0f32,auto.look.color.answer()) } else if over { (2.0f32,auto.look.color.soft()) } else { (1.0f32,auto.look.color.soft()) }
         if on || over || s.last == .Some(t.n) { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,0.0,W,H), fill: ui.Color.clear(), border_w: wide, border_color: edge }) }
+        else if q > 0.0 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,0.0,W,H), fill: ui.Color.clear(), border_w: 2.0, border_color: auto.look.color.soft().with_alpha(q) }) }
         let (name,more) = auto.look.two(mut v,t.name,auto.look.type.CAPTION,W-14.0); let up = if more.len() > 0 { auto.look.type.CAPTION.line } else { 0.0 }
         let tall = if up > 0.0 { std.num.min<f32>(H*0.8,H*0.96-20.0-up) } else { H*0.8 }     // a name in two lines takes its room from the picture
-        if !t.picture.is_none() { let side = std.num.min<f32>(W*0.84,tall); auto.look.at(mut v,"p",W*0.08+(W*0.84-side)*0.5,H*0.04+(tall-side)*0.5) { mut v => let there = v.style(ui.Style { opacity: k.lands(v.scope_id().child("i")) }); v.image_styled("i",ui.Size { w: side, h: side },t.picture,there) } }
+        if !t.picture.is_none() { let side = std.num.min<f32>(W*0.84,tall); auto.look.at(mut v,"p",W*0.08+(W*0.84-side)*0.5,H*0.04+(tall-side)*0.5) { mut v => let there = v.style(ui.Style { opacity: if k.landed(v.scope_id().child("i")) { 1.0 } else { 0.0 } }); v.image_styled("i",ui.Size { w: side, h: side },t.picture,there) } }
         if t.picture.is_none() && t.words.len() > 0 {
             let small = auto.look.type.SMALL; let z: f32 = if W < 120.0 { 20.0 } else { 26.0 }; let room = W-20.0; let signed = t.sign.ink != 0; let top = if signed { z+6.0 } else { 0.0 }
             let most = std.num.max<u64>(1,((tall-top)/small.line).to_u64()); let n = std.num.min<u64>(most,auto.look.breaks(mut v,t.words,small,room).len()); let y = std.f32.round(H*0.04+tall*0.5-(top+n.to_f32()*small.line)*0.5)
             if signed { auto.look.at(mut v,"g",std.f32.round((W-z)*0.5),y) { mut v => auto.look.icon(mut v,"i",t.sign,z,auto.look.color.dim()) } }
             auto.look.at(mut v,"w",10.0,y+top) { mut v => let _ = auto.look.middle(mut v,"t",t.words,small,auto.look.color.soft(),room,most) }
         }
-        let ink = if on || over { auto.look.color.text() } else { auto.look.color.soft() }
+        let ink = if on { auto.look.color.text() } else { ui.Color.mix_srgb(auto.look.color.soft(),auto.look.color.text(),q) }
         auto.look.at(mut v,"n",7.0,H-19.0-up) { mut v => auto.look.words(mut v,"t",name,auto.look.type.CAPTION,ink); if more.len() > 0 { auto.look.words(mut v,"m",more,auto.look.type.CAPTION,ink) } }
         if t.news.len() > 0 {
             let edge = auto.look.gap.ANSWERS; let pad = auto.look.gap.MENU; let face = auto.look.type.TINY

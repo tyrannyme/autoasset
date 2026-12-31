@@ -102,7 +102,7 @@ pub fn Space.beside(s: Space, p: Vec<(f32,f32)>, w: f32, h: f32, keep: (f32,f32,
 pub struct Said { pub no: u64, pub text: str, pub state: str, pub marks: Vec<Mark>, pub does: auto.look.Does }
 /// All remarks of what is on the stage. `only_numbers` while one of them is open.
 pub fn says(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, s: Space, all: Vec<Said>, only_numbers: bool, keep: (f32,f32)) {
-    let taken: Vec<ui.Rect> = []; let W = s.w; let H = s.h; let t = auto.look.type.SAID; let small = auto.look.type.SMALL
+    if s.here <= 0.0 { return }; let taken: Vec<ui.Rect> = []; let W = s.w; let H = s.h; let t = auto.look.type.SAID; let small = auto.look.type.SMALL
     for r in all {
         let p: Vec<(f32,f32)> = []
         for m in r.marks { if s.faces(m) { for q in s.points(m) { p.push(q) } } }
@@ -116,13 +116,13 @@ pub fn says(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, s: Space,
         let left = b.x+x1 < W; let x = if left { b.x-w-10.0 } else { x1+10.0 }
         if gone || only_numbers || x < keep.0-4.0 || x+w > W-keep.1 {
             let d = auto.look.Does { tip: "Remark ${r.no}|${r.text}", ..r.does.clone() }
-            auto.look.at(mut v,"$key n${r.no}",std.f32.round(if gone { b.x } else { x1 }),std.f32.round(mid-9.0)) { mut v => number(mut v,k,r.no,d) }
+            beside_it(mut v,"$key n${r.no}",s,std.f32.round(if gone { b.x } else { x1 }),std.f32.round(mid-9.0)) { mut v => number(mut v,k,r.no,d) }
             continue
         }
         let y = mid-h*0.5
         for o in taken { if x < o.x+o.w && o.x < x+w && y < o.y+o.h+4.0 && o.y < y+h+4.0 { y = o.y+o.h+4.0 } }
         taken.push(ui.Rect.new(x,y,w,h))
-        auto.look.at(mut v,"$key b${r.no}",std.f32.round(x),std.f32.round(y)) { mut v => said(mut v,k,r,w,h,left) }
+        beside_it(mut v,"$key b${r.no}",s,std.f32.round(x),std.f32.round(y)) { mut v => said(mut v,k,r,w,h,left) }
     }
 }
 fn number(mut v: ui.View<auto.look.Do>, k: auto.look.Look, n: u64, d: auto.look.Does) {

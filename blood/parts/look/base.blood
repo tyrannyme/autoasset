@@ -87,7 +87,7 @@ pub enum Act {
     Nothing
     Slide { id: ui.Id, y: f32 }
     Nudge { id: u32, touch: Touch }
-    Into { id: u32, words: ui.Id, touch: Touch }
+    Into { id: u32, words: ui.Id, touch: Touch, original: f32 }
     Paint { me: ui.Id, at: Hue }
     Mix { id: u32, me: ui.Id, to: Hue, touch: Touch, key: bool }
     Hex { id: u32, me: ui.Id, text: str }
@@ -110,9 +110,10 @@ pub struct Item {
 }
 pub fn line() -> Item { Item { line: true } }
 /// Something of the tool's own that the search finds: a model, a clip. Taking it sends Do.Nth.
-pub struct Found { pub id: u32, pub n: u64, pub name: str, pub detail: str = "", pub picture: ui.ImageId = ui.ImageId.none() }
+/// `group` is the heading it stands under, for a tool that finds things of several kinds: send those of one kind together. Without it that is `Bar.things`.
+pub struct Found { pub id: u32, pub n: u64, pub name: str, pub detail: str = "", pub picture: ui.ImageId = ui.ImageId.none(), pub group: str = "" }
 
-@derive(Copy) pub struct Level { menu: u32, at: Option<u64>, x: f32, y: f32, right: bool = false, up: bool = false, least: f32 = 0.0 }
+@derive(Copy) pub struct Level { menu: u32, at: Option<u64>, x: f32, y: f32, right: bool = false, up: bool = false, least: f32 = 0.0, sub: bool = false }
 pub struct Told { pub text: str, pub word: str, pub id: u32, until: u64 }
 @derive(Copy, Eq) pub struct Scrolled { id: ui.Id, off: f32, most: f32, tall: f32 }
 
@@ -171,6 +172,7 @@ pub struct Look {
     pub on_picture: bool = false     // the work is bright or many-coloured: what stands on it needs a ground
     pub capture: bool = false        // route the next events to Do.Input
     pub pressed_at: u64 = 0          // host time of this key, before it waited for a redraw
+    keys: bool = false           // the last action came from the keyboard
     pub by_key: bool = false         // Do.Run came from a key
     pub mods: ui.Mods = ui.Mods {}   // Shift and Ctrl as they are now
     pub panel: f32 = auto.look.size.PANEL        // how wide the panel is: people drag it
@@ -199,6 +201,7 @@ pub struct Look {
     grip: f32 = 0.0                  // where on the grip it was taken. 0: it isn't held
     holding: u32 = 0                 // a command that lasts while its key is down
     lets: bool = false               // the window says when a key is let go
+    quiet: ui.Id = ui.NO_KEY         // no new tip until leaving the pressed control
     warm: u64 = 0                    // when the last tip went
     told: Option<Told> = .None
     kept: Option<Told> = .None       // what stays until the person closes it
@@ -219,7 +222,7 @@ pub struct Look {
     onto: ui.Id = ui.NO_KEY          // the place under it that takes it
     painting: Option<Painting> = .None   // the colour whose picker is open
     typing: Option<(ui.Id,str)> = .None  // what is typed in a colour's field, also while it isn't a colour yet
-    began_x: Option<f32> = .None     // where the mouse went down on a number, until it is pulled
+    value: Option<ValueDrag> = .None
     x: f32 = -1.0
     y: f32 = -1.0
 }
@@ -272,8 +275,8 @@ pub fn Look.menu_open(k: Look) -> bool { k.menus.len() > 0 }
 /// The mouse is on something a part draws by itself: its tip, and where it is in the window. Without words the last tip goes.
 pub fn Look.tip(mut k: Look, id: ui.Id, tip: str, side: Side, at: ui.Rect) {
     if tip.len() == 0 { if k.shown { k.warm = k.now }; k.over = ui.NO_KEY; k.shown = false; return }
-    if k.menus.len() > 0 { return }
-    if k.over != id { k.over = id; k.shown = false; k.since = k.now }
+    if k.menus.len() > 0 || k.held || k.held_other || (!id.is_none() && k.quiet == id) { return }
+    if k.over != id { if k.shown { k.warm = k.now }; k.over = id; k.shown = false; k.since = k.now }
     k.tip = tip.clone(); k.side = side; k.over_rect = at
 }
 /// The mouse's own hand while it is on `id`.
@@ -293,8 +296,8 @@ pub fn Look.drop(mut k: Look) -> Option<u64> {
 pub fn Look.scroll_to(mut k: Look, id: ui.Id, y: f32) { k.want.push(.Top { id, y }) }
 /// Bring a row in sight, `y` from the top of the list and `h` high. The list moves no further than it has to.
 pub fn Look.scroll_in(mut k: Look, id: ui.Id, y: f32, h: f32) { k.want.push(.See { id, y, h }) }
-/// How wide the inside of a `list` is, in a panel `w` wide: the bar takes its room when there is more than fits.
-pub fn Look.list_wide(k: Look, id: ui.Id, w: f32) -> f32 { for s in k.scrolls { if s.id == id && s.most >= 1.0 { return w-auto.look.size.WAY } }; w }
+/// How wide the inside of a `list` is, in a panel `w` wide: the last row coming and going must not move the others.
+pub fn Look.list_wide(k: Look, id: ui.Id, w: f32) -> f32 { let _ = k; let _ = id; std.f32.max(0.0,w-auto.look.size.WAY) }
 fn Look.tall_of(k: Look, id: ui.Id) -> f32 { for s in k.scrolls { if s.id == id { return s.tall } }; 0.0 }
 pub fn Look.scroll_of(k: Look, id: ui.Id) -> f32 { for s in k.scrolls { if s.id == id { return s.off } }; 0.0 }
 /// The thing whose key is `key`, drawn straight in the tool's own `draw`.
@@ -347,8 +350,8 @@ fn key_of(s: str) -> Option<(ui.KeyIn,ui.Mods)> {
         _ => {
             if rest.len() > 1 && rest.starts_with("F") {
                 let n = try { rest[1..].parse_u64()? } catch { _ => return .None }
-                ui.KeyIn.F { n: n.to_u8() }
-            } else { ui.KeyIn.Char { ch: lower(std.text.decode_char(rest,0).c) } }
+                if n == 0 || n > 24 { return .None }; ui.KeyIn.F { n: n.to_u8() }
+            } else { if rest.len() != 1 { return .None }; ui.KeyIn.Char { ch: lower(std.text.decode_char(rest,0).c) } }
         }
     }
     .Some((k,m))

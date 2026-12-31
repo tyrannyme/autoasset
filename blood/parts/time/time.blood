@@ -100,6 +100,10 @@ pub struct Time {
     were: Vec<Part> = []
     caught: Option<(f64,str)> = .None    // what the edge in the hand holds on to
     trail: Vec<(u64,f64)> = []           // where time was in the last moments, to know how fast it was let go
+    elastic: f32 = 0.0                 // visual travel beyond the end, never an edit time
+    finger: f32 = 0.0
+    moved_at: u64 = 0
+    fast: bool = false
     roll: f64 = 0.0                      // seconds a second, after a flick
     way: u32 = 0                         // what two fingers do: 0 nobody knows yet, 1 move, 2 zoom
     way_at: u64 = 0
@@ -127,8 +131,8 @@ pub fn Time.span(s: Time) -> f64 {
 fn Time.per(s: Time) -> f64 { s.wide().to_f64()/s.span() }
 fn Time.middle(s: Time) -> f64 { std.f64.round(s.wide().to_f64()*0.5) }
 /// The time under a spot, from the tape's left edge.
-pub fn Time.at(s: Time, x: f32) -> f64 { s.now+(x.to_f64()-s.middle())/s.per() }
-fn Time.x(s: Time, t: f64) -> f32 { (s.middle()+(t-s.now)*s.per()).to_f32() }
+pub fn Time.at(s: Time, x: f32) -> f64 { s.now+((x-s.elastic).to_f64()-s.middle())/s.per() }
+fn Time.x(s: Time, t: f64) -> f32 { s.elastic+(s.middle()+(t-s.now)*s.per()).to_f32() }
 fn Time.end(s: Time) -> f64 { std.f64.max(0.0,s.long-0.001) }
 /// Which frame the needle is on, from 0.
 pub fn Time.frame_now(s: Time) -> u64 { std.f64.floor(std.f64.max(0.0,s.now)/s.frame+1.0e-6).to_u64() }
@@ -309,6 +313,12 @@ pub fn Time.tick(mut s: Time, mut k: auto.look.Look, w: f32) -> bool {
     let was = s.now; let busy = false; let hand = s.press is .Some(_)
     let goal: f32 = if s.over is .Foot || s.over is .Slide || (if s.press is .Some(p) { p.what is .Slide } else { false }) { 1.0 } else { 0.0 }
     if s.grows.step(k,goal,auto.look.time.QUICK) { busy = true }; if s.grows.is != s.grown { s.grown = s.grows.is; news = true }
+    if k.mods.ctrl || k.mods.cmd { s.roll = 0.0 }
+    if s.elastic != 0.0 && !hand {
+        s.elastic *= std.f64.exp(-dt/0.055).to_f32()
+        if k.still || std.f32.abs(s.elastic) < 0.25 { s.elastic = 0.0 }
+        news = true; busy = true
+    }
     if s.roll != 0.0 && !hand {
         s.go(s.now+s.roll*dt); s.roll *= std.f64.exp(-(dt/0.35)); busy = true
         if std.f64.abs(s.roll*s.per()) < 14.0 || s.now <= 0.0 || s.now >= s.end() { s.roll = 0.0 }

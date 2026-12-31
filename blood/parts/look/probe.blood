@@ -1,0 +1,27 @@
+namespace auto.look
+// One frame in a window script. Only the words and button bounds used by tools/feel.
+fn report(s: str) needs { auto.desktop.Desktop } { let bytes = ui.engine.shell_bytes(s); auto.desktop.Desktop.report(bytes.view_of()) }
+fn Opened.probe<T: Tool>(o: Opened<T>) needs { auto.desktop.Desktop } {
+    let k = o.app.look; let d = o.scene.slab.v.decl
+    report("@frame ${k.ms()} ${k.menus.len()} ${k.shown} ${o.scene.hovered().bits}")
+    if o.app.tool.bar(k).done > 0.0 { report("@busy") }
+    if k.news() is .Some(t) { report("@notice ${t.until} ${std.text.replace(t.text,"\n"," ")}") }
+    for i in 0..d.id.len() {
+        let bg = d.styles[d.style[i].to_u64()].bg
+        if bg == .Some(auto.look.color.tile()) || bg == .Some(auto.look.color.tile_on()) {
+            if o.place(d.id[i]) is .Some(r) && r.w >= 48.0 && r.h >= 48.0 && r.y+r.h > 0.0 && r.y < k.h {
+                let name = ""; for j in i+1..d.end[i].to_u64() { if d.text_len[j] > 0 { let b = d.text_at[j].to_u64(); name = try { std.bytes.to_str(d.bytes[b..b+d.text_len[j].to_u64()])? } catch { _ => "" }; break } }
+                if name.len() > 0 { report("@tile ${r.x.to_i32()} ${r.y.to_i32()} ${bg == .Some(auto.look.color.tile_on())} ${std.text.replace(name,"\n"," ")}") }
+            }
+        }
+        if d.text_len[i] == 0 { continue }
+        let a = d.text_at[i].to_u64()
+        let word = try { std.bytes.to_str(d.bytes[a..a+d.text_len[i].to_u64()])? } catch { _ => "" }
+        let j = i
+        while j > 0 && d.msg[j] is .None { j = d.parent[j].to_u64() }
+        let id = if j == 0 { i } else { j }
+        if o.place(d.id[id]) is .Some(r) {
+            report("@word ${d.id[id].bits} ${r.x.to_i32()} ${r.y.to_i32()} ${r.w.to_i32()} ${r.h.to_i32()} ${j != 0} ${std.text.replace(word,"\n"," ")}")
+        }
+    }
+}

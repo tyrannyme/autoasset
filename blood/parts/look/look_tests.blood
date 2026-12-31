@@ -4,6 +4,7 @@ test "every way a key is written leads to that key" {
         let .Some((k,_)) = key_of(s) else { assert false; return }
         assert k == want; assert is_key(s,want,ui.Mods {})
     }
+    for bad in ["⌫","Ctrl nonsense","F257","F0"] { assert key_of(bad) is .None }
     assert is_key("Ctrl K",.Char { ch: 'k' },ui.Mods { cmd: true }) && !is_key("Ctrl K",.Char { ch: 'k' },ui.Mods {}) && !is_key("K",.Char { ch: 'k' },ui.Mods { cmd: true })
 }
 test "a slider's ends are its ends" {
@@ -21,12 +22,12 @@ test "what went wrong stays under other news until the person closes it" {
     assert l.word == "OK"; k.hush(); assert k.news() is .Some(_)
     assert k.heard() == 0 && k.news() is .None
 }
-test "one of many is clicked, or pulled once the mouse is six points away" {
+test "one of many is clicked, or pulled once the mouse is four points away" {
     let k = Look { w: 960.0, h: 600.0 }; let t = Touch { hand: .Down, x: 10.0, y: 10.0, w: 80.0, h: 80.0, left: 700.0, top: 100.0 }
     assert k.pull(t) is .Some(_); t.hand = .Drag; t.x = 13.0; assert k.pull(t) is .None
     t.hand = .Up; t.clicks = 1; let .Some(u) = k.pull(t) else { assert false; return }; assert u.clicks == 1
     t.hand = .Drag; t.x = 60.0; assert k.pull(t) is .None                 // no button is down
-    t.hand = .Down; let _ = k.pull(t); t.hand = .Drag; t.x = -300.0; let .Some(d) = k.pull(t) else { assert false; return }; assert d.at() == (400.0f32,110.0f32)
+    t.hand = .Down; let _ = k.pull(t); t.hand = .Drag; t.x += 4.0; assert k.pull(t) is .Some(_); t.x = -300.0; let .Some(d) = k.pull(t) else { assert false; return }; assert d.at() == (400.0f32,110.0f32)
     t.x = 60.0; assert k.pull(t) is .Some(_)                              // back again, but it has begun
     t.hand = .Up; t.clicks = 1; let .Some(e) = k.pull(t) else { assert false; return }; assert e.clicks == 0
     t.hand = .Down; t.right = true; let _ = k.pull(t); t.hand = .Drag; t.x = 0.0; assert k.pull(t) is .None
@@ -41,15 +42,15 @@ test "small pictures fill the width" {
     assert mini_cols(261.0) == 3 && mini_cols(78.0) == 1 && mini_cols(40.0) == 1
     assert std.f32.abs(mini_cell(261.0)-86.3333) < 0.001 && std.f32.abs(mini_tall(261.0,850)-(284.0*87.3333+1.0)) < 0.1 && mini_tall(261.0,3) < 90.0
 }
-test "only a list that scrolls reserves room for its bar" {
+test "a list keeps its width as the last row comes and goes" {
     let id = list_in("objects")
     let k = Look { w: 960.0, h: 600.0 }
-    assert k.list_wide(id,272.0) == 272.0
+    assert k.list_wide(id,272.0) == 272.0-auto.look.size.WAY
     k.scrolls = [Scrolled { id, off: 0.0, most: 0.0, tall: 360.0 }]
-    assert k.list_wide(id,272.0) == 272.0
+    assert k.list_wide(id,272.0) == 272.0-auto.look.size.WAY
     k.scrolls = [Scrolled { id, off: 0.0, most: 1.0, tall: 360.0 }]
     assert k.list_wide(id,272.0) == 272.0-auto.look.size.WAY
-    assert k.list_wide(list_in("light"),272.0) == 272.0
+    assert k.list_wide(list_in("light"),272.0) == 272.0-auto.look.size.WAY
 }
 test "a colour is read, written and mixed without changing" {
     assert rgb("#d08a3c") == .Some(0xd08a3c) && rgb(" D08A3C ") == .Some(0xd08a3c) && rgb("fff") == .Some(0xffffff)
@@ -89,4 +90,22 @@ test "Alt and Shift belong to a shortcut, Caps Lock does not" {
     assert is_key("Alt A",a,ui.Mods { opt: true }) && !is_key("A",a,ui.Mods { opt: true })
     assert is_key("A",.Char { ch: 'A' },ui.Mods {}) && !is_key("Shift A",.Char { ch: 'A' },ui.Mods {})
     assert is_key("Shift Tab",.Tab,ui.Mods { shift: true })
+}
+test "Shift changes only new travel on a value" {
+    let d = ValueDrag { id: 1, start: 10.0, last: 10.0, at: 10.0 }
+    let _ = d.follow(13.0,false); assert !d.moved
+    assert d.follow(14.0,false) == 14.0 && d.moved
+    assert d.follow(34.0,true) == 16.0 && d.follow(34.0,false) == 16.0
+    assert d.follow(24.0,false) == 6.0
+}
+test "saying the same thing again gives it its whole time" {
+    let k = Look { w: 720.0, h: 480.0, now: 1000000 }; k.tell("Saved","",0)
+    let .Some(first) = k.news() else { assert false; return }; k.now = first.until-1; k.tell("Saved","",0)
+    let .Some(last) = k.news() else { assert false; return }; assert last.until == k.now+auto.look.time.TOLD*1000000
+}
+test "a picture says how near it is, whichever way it travels" {
+    let k = Look { w: 960.0, h: 600.0 }; let a = ui.key("a"); let b = ui.key("b"); assert k.near(b) is .None
+    k.moves.flights = [Flight { picture: ui.ImageId.none(), start: a, end: b, wide: 2.0, from: .Some(ui.Rect.new(0.0,0.0,100.0,100.0)), to: .Some(ui.Rect.new(0.0,0.0,200.0,200.0)), g: goes(0.25) }]
+    assert k.near(b) is .Some((q,w)) && q == 0.25 && w == 250.0
+    assert k.near(a) is .Some((q,w)) && q == 0.75 && w == 250.0
 }

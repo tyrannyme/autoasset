@@ -1,5 +1,6 @@
 namespace auto.desktop
 pub extern service Desktop {
+    fn report(line: [u8]) = "studio_report"
     fn launch(id: [u8], file: [u8]) -> i32 = "studio_launch"
     fn next_open(mut out: [u8]) -> i32 = "studio_next_open"
     fn activate(host: u64, check: i32) -> i32 = "studio_activate"

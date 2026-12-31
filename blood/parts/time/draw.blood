@@ -16,21 +16,29 @@ fn pane(mut v: ui.View<auto.look.Do>, key: str, x: f32, y: f32, w: f32, h: f32, 
 
 /// Time at the foot of the window, `s.tall(k)` high and as wide as `tick` was told. `first`: the number of its first command.
 /// What the hand does arrives as Do.Touch with `id`: hand it to `touch`.
-pub fn tape(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, id: u32, first: u32, s: Time) { tape_of(mut v,k,key,id,first,s) { mut v => () } }
+pub fn tape(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, id: u32, first: u32, s: Time) { tape_of(mut v,k,key,id,first,s,s.middle().to_f32()) { mut v => () } }
 /// The same with the big answers in the row of the button, at its right end, so that nothing lies on the work. Set `foot: 60.0`.
 /// `hint` stands at the left, and news in its place for its few seconds. With a time bar this comes instead of `dock`.
 pub fn answered(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, id: u32, first: u32, s: Time, hint: str, answers: |mut ui.View<auto.look.Do>| -> ()) {
-    let top = s.tall(k)-1.0-s.foot; let W = s.wide(); let room = s.middle().to_f32()-32.0-90.0-14.0; let t = auto.look.type.BODY
-    tape_of(mut v,k,key,id,first,s) { mut v =>
+    answered_hint(mut v,k,key,id,first,s,hint,"",auto.look.Does { what: .Base { act: .Nothing } },answers)
+}
+/// As in auto.look.hinted, a word after the hint can be pressed.
+pub fn answered_hint(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, id: u32, first: u32, s: Time, hint: str, word: str, d: auto.look.Does, answers: |mut ui.View<auto.look.Do>| -> ()) {
+    let top = s.tall(k)-1.0-s.foot; let W = s.wide(); let play = std.f32.min(s.middle().to_f32(),W-438.0)
+    let room = play-32.0-90.0-14.0; let t = auto.look.type.BODY
+    tape_of(mut v,k,key,id,first,s,play) { mut v =>
         let news = k.news(); let text = if news is .Some(n) { n.text.clone() } else { hint.clone() }
-        if text.len() > 0 { pane(mut v,"said",14.0,top+18.0,room,18.0) { mut v => v.row("r",ui.Box { w: .Hug, h: .Fixed(t.line), gap: 8.0 }) { mut v =>
-            auto.look.words(mut v,"t",text,t,if news is .Some(_) { auto.look.color.text() } else { auto.look.color.soft() })
-            if news is .Some(n) { if n.word.len() > 0 { auto.look.link(mut v,k,"w",n.word,auto.look.type.STRONG,auto.look.Does { what: .Base { act: .Word } }) } }
+        let link = if news is .Some(n) { n.word.clone() } else { word.clone() }
+        let width = if link.len() > 0 { 8.0+wide_of(mut v,link,auto.look.type.STRONG) } else { 0.0 }
+        if text.len() > 0 || link.len() > 0 { pane(mut v,"said",14.0,top+18.0,room,18.0) { mut v => v.row("r",ui.Box { w: .Hug, h: .Fixed(t.line), gap: 8.0 }) { mut v =>
+            let label = auto.look.cut(mut v,text,t,room-width)
+            if label.len() > 0 { auto.look.words(mut v,"t",label,t,if news is .Some(_) { auto.look.color.text() } else { auto.look.color.soft() }) }
+            if link.len() > 0 { auto.look.link(mut v,k,"w",link,auto.look.type.STRONG,if news is .Some(_) { auto.look.Does { what: .Base { act: .Word } } } else { d.clone() }) }
         } } }
         auto.look.at(mut v,"answers",0.0,top+3.0) { mut v => v.row("in",ui.Box { w: .Fixed(W), h: .Fixed(auto.look.size.ANSWER), justify: .End, gap: auto.look.gap.ANSWERS, pad: ui.Insets { right: 8.0 } }) { mut v => answers(mut v) } }
     }
 }
-fn tape_of(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, id: u32, first: u32, s: Time, more: |mut ui.View<auto.look.Do>| -> ()) {
+fn tape_of(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, id: u32, first: u32, s: Time, play: f32, more: |mut ui.View<auto.look.Do>| -> ()) {
     let W = s.wide(); let H = s.tall(k)-1.0; let foot = H-s.foot; let cx = s.middle().to_f32()
     let st = v.style(ui.Style { bg: .Some(auto.look.color.tape()), clip_children: true })
     v.stack(key,ui.Box { w: .Fixed(W), h: .Fixed(H+1.0), style: st }) { mut v =>
@@ -38,7 +46,7 @@ fn tape_of(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, id: u32, f
         pane(mut v,"t",0.0,1.0,W,H) { mut v =>
             for o in s.rounds() { let e = s.eye(o); pane(mut v,"r${std.f64.round(o/s.long).to_i64()}",0.0,0.0,W,foot) { mut v => s.round(e,mut v,W,foot,cx) } }
             pane(mut v,"edge",0.0,0.0,W,1.0) { mut v => fill(mut v,0.0,0.0,W,1.0,ui.Color.srgb(255,255,255,0.05)) }
-            pane(mut v,"foot",0.0,foot,W,s.foot) { mut v => s.whole_of(mut v,k,first,W,cx) }
+            pane(mut v,"foot",0.0,foot,W,s.foot) { mut v => s.whole_of(mut v,k,first,W,play) }
             pane(mut v,"needle",cx-1.0,0.0,2.0,foot+8.0) { mut v => fill(mut v,0.0,0.0,2.0,foot+8.0,auto.look.color.answer()) }
             if s.caught is .Some((t,_)) { let x = rnd(s.x(t)); pane(mut v,"caught",x,20.0,1.0,foot-20.0) { mut v => fill(mut v,0.0,0.0,1.0,foot,auto.look.color.answer()) } }
             s.held_words(mut v,W); more(mut v)
@@ -48,7 +56,7 @@ fn tape_of(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, id: u32, f
 }
 // Time as one round sees it. While it plays round and round, the end of one stands before the start of the next.
 @derive(Copy) struct Eye { now: f64, middle: f64, per: f64 }
-fn Time.eye(s: Time, o: f64) -> Eye { Eye { now: s.now-o, middle: s.middle(), per: s.per() } }
+fn Time.eye(s: Time, o: f64) -> Eye { Eye { now: s.now-o, middle: s.middle()+s.elastic.to_f64(), per: s.per() } }
 fn Eye.x(e: Eye, t: f64) -> f32 { (e.middle+(t-e.now)*e.per).to_f32() }
 fn Eye.at(e: Eye, x: f32) -> f64 { e.now+(x.to_f64()-e.middle)/e.per }
 fn Time.round(s: Time, o: Eye, mut v: ui.View<auto.look.Do>, W: f32, foot: f32, cx: f32) {
@@ -194,7 +202,7 @@ fn Time.whole_of(s: Time, mut v: ui.View<auto.look.Do>, k: auto.look.Look, first
     }
     fill(mut v,mark,s.foot-7.0-6.0*g,2.0,7.0+6.0*g,auto.look.color.answer())
     let now = s.said(s.now); let big = auto.look.type.ANSWER; let w = wide_of(mut v,now,big); say(mut v,now,big,auto.look.color.text(),cx-32.0-w,mid+0.5-up*0.5,w+4.0)
-    say(mut v,s.whole(),auto.look.type.BODY,soft,cx+32.0,mid+0.5-up*0.5,200.0)
+    if cx == s.middle().to_f32() { say(mut v,s.whole(),auto.look.type.BODY,soft,cx+32.0,mid+0.5-up*0.5,200.0) }
     if g > 0.0 { // what the window shows of it
         let (a,b) = s.sight(); let c = auto.look.color.answer()
         if b-a < W-1.0 { pane(mut v,"sight",a,y,b-a,h) { mut v => let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,0.0,b-a,h), fill: c.with_alpha(0.16*g), border_w: 1.0, border_color: c.with_alpha(0.7*g) }) } }

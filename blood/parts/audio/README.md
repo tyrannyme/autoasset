@@ -29,6 +29,8 @@ In your package: `Dep { name: "auto.audio", allow_ffi: true }`
 - **Let the picture follow the sound, not a timer.** Each time you draw, ask `Device.clock()` for the sample and `picture(sample,rate,fps)` for the
   frame that belongs to it. A timer and a sound card run apart within minutes.
 - `play_once` plays to the end, one or two channels at any rate. `play` goes round and round: one channel at 48,000 a second.
+- `loop_stereo` loops interleaved left and right samples. Its offset and clock count frames, one per pair of samples.
+- `preview` fades the first and last 5 ms of a single play. Pass a short slice to hear it while dragging. An early stop cuts the device immediately.
 - To start in the middle, give `offset`. To jump, play again from there.
 - One sound plays at a time. Mix yours before you play it.
 - `ended()` is true once it's over. Until you call `stop`, the clock stays at the end. With nothing playing it gives the largest number there is.

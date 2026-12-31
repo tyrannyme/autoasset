@@ -53,6 +53,7 @@ pub fn Time.touch(mut s: Time, mut k: auto.look.Look, t: auto.look.Touch) -> Hea
 }
 fn Time.jump(mut s: Time, x: f32) -> Heard { s.go(clamp((x/s.wide()).to_f64(),0.0,1.0)*s.long); .Went }
 fn Time.down(mut s: Time, k: auto.look.Look, t: auto.look.Touch, y: f32) -> Heard {
+    s.elastic = 0.0; s.fast = false; s.finger = t.x; s.moved_at = k.now
     let what = s.under(k,t.x,y); s.roll = 0.0; s.trail.clear(); s.over = what; s.spot = t.x
     if t.right {
         let on = match what { .Start { id } => What.Thing { id }, .End { id } => What.Thing { id }, w => w }
@@ -73,16 +74,25 @@ fn Time.down(mut s: Time, k: auto.look.Look, t: auto.look.Touch, y: f32) -> Hear
     if t.shift && (what is .Nothing || what is .Thing { id: _ }) { what = .Stretch }
     s.press = .Some(Press { what, x: t.x, y, now: s.now, up: s.up, grab, twice: t.clicks == 2 }); .Nothing
 }
-fn Time.drag(mut s: Time, k: auto.look.Look, t: auto.look.Touch, y: f32) -> Heard {
-    let .Some(p) = s.press else { return .Nothing }; s.spot = t.x
+// Give at most 18 points beyond either end. The playhead itself stays in range.
+fn Time.pan(mut s: Time, k: auto.look.Look, to: f64) {
+    s.go(to); let over = ((s.now-to)*s.per()).to_f32()
+    s.elastic = if k.still { 0.0 } else { 18.0*over/(54.0+std.f32.abs(over)) }
+}
+fn Time.drag(mut s: Time, k: auto.look.Look, raw: auto.look.Touch, y: f32) -> Heard {
+    let .Some(p) = s.press else { return .Nothing }
+    let t = raw; let dx = raw.x-s.finger
+    if k.now > s.moved_at { s.fast = std.f32.abs(dx)*1.0e9 > (k.now-s.moved_at).to_f32()*900.0 }
+    s.finger = raw.x; s.moved_at = k.now
+    t.x = s.spot+dx*(if t.shift && !(p.what is .Stretch) { 0.1 } else { 1.0 }); s.spot = t.x
+    if !p.moved && std.f32.hypot(raw.x-p.x,y-p.y) < auto.look.PULL { return .Nothing }
     if p.what is .Slide {
         if p.grab == 0.0 { return s.jump(t.x) }
-        if !p.moved { if std.f32.abs(t.x-p.x) < 3.0 { return .Nothing }; p.moved = true; s.press = .Some(p) }
+        if !p.moved { p.moved = true; s.press = .Some(p) }
         s.go(p.now+((t.x-p.x)/s.wide()).to_f64()*s.long); return .Went
     }
     let begins = !p.moved
     if begins {
-        if std.f32.hypot(t.x-p.x,y-p.y) < 4.0 { return .Nothing }
         // only what is picked is moved: a drag anywhere else slides the tape
         if p.what is .Thing { id } { let mine = s.chosen == .Some(id); if s.thing(id) is .Some(i) { if s.things[i].held { mine = false } }; if !mine { p.what = .Nothing } }
         match p.what { .Start { id } => s.chosen = .Some(id), .End { id } => s.chosen = .Some(id), _ => () }
@@ -90,7 +100,7 @@ fn Time.drag(mut s: Time, k: auto.look.Look, t: auto.look.Touch, y: f32) -> Hear
     }
     match p.what {
         .Nothing | .Foot | .Remark { n: _ } => {
-            s.go(p.now-(t.x-p.x).to_f64()/s.per()); s.up = std.num.max<f32>(0.0,std.num.min<f32>(s.most_up(k),p.up-(y-p.y)))
+            s.pan(k,p.now-(t.x-p.x).to_f64()/s.per()); s.up = std.num.max<f32>(0.0,std.num.min<f32>(s.most_up(k),p.up-(y-p.y)))
             s.follow(k.now)
             .Went
         }
@@ -105,7 +115,7 @@ fn Time.dragged(mut s: Time, k: auto.look.Look, t: auto.look.Touch, stage: Stage
 }
 fn Time.let_go(mut s: Time, k: auto.look.Look, t: auto.look.Touch, y: f32) -> Heard {
     let .Some(p) = s.press else { return .Nothing }
-    if t.right || t.middle && !p.moved { return .Nothing }
+    if t.right { return .Nothing }; if t.middle && !p.moved { s.press = .None; return .Nothing }
     if p.what is .Slide { if p.grab == 1.0 && !p.moved { let _ = s.jump(t.x) }; s.press = .None; s.over = s.under(k,t.x,y); return .Went }
     if p.moved {
         let heard = match p.what {
@@ -115,7 +125,7 @@ fn Time.let_go(mut s: Time, k: auto.look.Look, t: auto.look.Touch, y: f32) -> He
                 Heard.Went
             }
             .Stretch => { if s.stretch is .Some((a,b)) { s.stretch = if close(a,b) { .None } else { .Some((std.f64.min(a,b),std.f64.max(a,b))) } }; Heard.Stretch }
-            w => s.dragged(k,t,.Done,w,y)
+            w => { let end = t; end.x = s.spot; s.dragged(k,end,.Done,w,y) }
         }
         s.press = .None; s.caught = .None; s.over = s.under(k,t.x,y); return heard
     }
@@ -134,19 +144,20 @@ fn Time.flick(mut s: Time, speed: f64, k: auto.look.Look) { if k.still || std.f6
 /// Escape while something is dragged: all goes back as it was. Nothing when nothing is.
 pub fn Time.back(mut s: Time) -> Heard {
     if !s.held() { return .Nothing }; let .Some(p) = s.press else { return .Nothing }
-    s.press = .None; s.caught = .None
+    s.press = .None; s.caught = .None; s.elastic = 0.0; s.up = p.up
     match p.what { .Thing { id: _ } | .Start { id: _ } | .End { id: _ } | .Part { n: _ } | .Layer { n: _ } => .Drag { what: p.what, at: 0.0, layer: 0, stage: .Back }, .Stretch => { s.stretch = .None; .Stretch }, _ => { s.go(p.now); .Went } }
 }
 // Where an edge goes: on a whole frame, and onto what is near: the needle, the start and the end, other edges.
 fn Time.place(mut s: Time, k: auto.look.Look, t: f64, free: bool, what: What) -> f64 {
-    let _ = k; s.caught = .None; let g = s.grain(); let near = 7.0/s.per(); let best = near; let to = std.f64.round(t/g)*g; if free { return to }
+    let held = std.mem.replace(mut s.caught,.None); let g = s.grain(); let best = 7.0/s.per(); let to = std.f64.round(t/g)*g
+    if free || (s.fast && k.now-s.moved_at < 60000000) { return to }
     let mine: Option<u64> = match what { .Thing { id } => .Some(id), .Start { id } => .Some(id), .End { id } => .Some(id), _ => .None }
     let spots: Vec<(f64,str)> = [(s.now,"the needle"),(0.0,"the start"),(s.long,"the end")]
     for i in 0..s.parts.len() { if what != (What.Part { n: i }) { spots.push((s.parts[i].from,s.parts[i].name.clone())) } }
     for q in s.things { if mine != .Some(q.id) { spots.push((q.from,q.name.clone())); spots.push((q.to,q.name.clone())) } }
     let more = 0.0f64; if what is .Thing { id } { if s.thing(id) is .Some(i) { more = s.things[i].to-s.things[i].from } }
     for (at,name) in spots {
-        let edge = std.f64.round(at/g)*g; for off in [0.0f64,more] { let d = std.f64.abs(t+off-edge); if d < best { best = d; to = edge-off; s.caught = .Some((edge,name.clone())) } }
+        let edge = std.f64.round(at/g)*g; for off in [0.0f64,more] { let d = std.f64.abs(t+off-edge); let same = if held is .Some((was,_)) { was == edge } else { false }; if d < best || (same && d < 10.0/s.per()) { best = d; to = edge-off; s.caught = .Some((edge,name.clone())) } }
     }
     to
 }
@@ -191,6 +202,7 @@ pub fn Time.apply(mut s: Time, h: Heard) -> bool {
 fn Time.wheel(mut s: Time, k: auto.look.Look, t: auto.look.Touch) -> Heard {
     if s.held() { return .Nothing }
     s.roll = 0.0
+    if t.rolls && t.ctrl { s.trail.clear(); s.way = 0; return .Nothing }
     if t.ends { // the fingers are gone: it rolls on, where the system doesn't do that itself
         if s.way == 1 && s.trail.len() > 1 { let (a,x) = s.trail[0]; let (b,z) = s.trail[s.trail.len()-1]; if b > a && k.now-b < 60000000 { s.flick((z-x)/((b-a).to_f64()/1.0e9),k) } }
         s.way = 0; s.trail.clear(); return .Nothing
@@ -203,7 +215,7 @@ fn Time.wheel(mut s: Time, k: auto.look.Look, t: auto.look.Touch) -> Heard {
         s.way = if std.f32.abs(s.gone) > std.f32.abs(s.risen) { 1 } else { 2 }; dx = s.gone; dy = s.risen; s.gone = 0.0; s.risen = 0.0
     }
     if s.way == 1 {
-        s.go(s.now+dx.to_f64()/s.per()); if t.fine { s.follow(k.now) }
+        let to = s.now+dx.to_f64()/s.per(); if t.fine { s.pan(k,to); s.follow(k.now) } else { s.elastic = 0.0; s.go(to) }
         return .Went
     }
     s.zoom(std.f64.exp(clamp(dy.to_f64(),-240.0,240.0)*(if t.ctrl && t.fine { 0.01 } else { 0.0022 }))); .Nothing

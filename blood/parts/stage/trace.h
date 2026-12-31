@@ -8,6 +8,8 @@ enum { T_TRACE, T_NOISE, T_CLEAN, T_HAND, T_COUNT };
 static struct {
     WGPUShaderModule mod; WGPUBindGroupLayout l_all, l_hand; WGPUComputePipeline p[T_COUNT]; int tried;
     WGPUBuffer shot, view, nodes, tris, whose, corners, paints, dots, sum, items; uint32_t w, h, node_n, room; uint64_t key;
+    WGPUBindGroup active;
+    uint32_t turns, sample, row, strip;
 } T;
 static Box nothing(void) { return (Box){{1e30f, 1e30f, 1e30f}, {-1e30f, -1e30f, -1e30f}}; }
 static void join(Box *b, const Box *o) { for (int k = 0; k < 3; k++) { b->lo[k] = fminf(b->lo[k], o->lo[k]); b->hi[k] = fmaxf(b->hi[k], o->hi[k]); } }
@@ -156,11 +158,11 @@ static int sparks_over(WGPUCommandEncoder e, const float *view, const float *ite
     p = wgpuCommandEncoderBeginRenderPass(e, &d); WGPUBindGroup g = group(F.l_one, (Thing[]){{.t = F.sparks}}, 1, 0); wgpuRenderPassEncoderSetPipeline(p, F.lay); wgpuRenderPassEncoderSetBindGroup(p, 0, eye, 0, NULL); wgpuRenderPassEncoderSetBindGroup(p, 1, g, 0, NULL); wgpuRenderPassEncoderDraw(p, 3, 1, 0, 0); leave(p); wgpuBindGroupRelease(g);
     return ok;
 }
-// A finished picture of n items. turns: how many samples for each dot. 1 asked, take gives it; 0 trouble; -2 this card can't, or it is too much for it.
-int32_t stage_trace(const float *view, size_t nv, const float *items, size_t ni, const uint32_t *which, size_t n, uint32_t w, uint32_t h, uint32_t turns, const float *corners, size_t nc, const uint32_t *batch, size_t nb) {
-    if (!S.dev || atomic_load(&S.broken) || nv * 4 != VIEW || ni != n * (ITEM / 4) || !w || !h || w > 8192 || h > 8192 || turns > 65536) return 0;
-    turns = turns < 2 ? 2 : turns; F.rested = -1; // two halves
-    Sparks fx; if (!sparks_in(&fx, corners, nc, batch, nb)) return 0;
+// Only GPU resources and counters survive a batch. The caller owns all
+// input slices and supplies them again for the final effects pass.
+int32_t stage_trace(const float *view, size_t nv, const float *items, size_t ni, const uint32_t *which, size_t n, uint32_t w, uint32_t h, uint32_t turns) {
+    if (T.active || !S.dev || atomic_load(&S.broken) || nv * 4 != VIEW || ni != n * (ITEM / 4) || !w || !h || w > 8192 || h > 8192 || turns > 65536) return 0;
+    F.rested = -1;
     if (!trace_ready() || (uint64_t)w * h * 48 > S.most) return atomic_load(&S.broken) ? 0 : -2;
     Slot *s = &S.ring[S.next % RING]; if (atomic_load(&s->state) == 1) return -1;
     uint32_t *root = calloc(MESHES, 4), *order = malloc((n + 1) * 4); Box *box = malloc((n + 1) * sizeof *box); float *mine = malloc((n + 1) * ITEM); Node *top = malloc((2 * n + 2) * sizeof *top); int got = 0;
@@ -179,20 +181,55 @@ int32_t stage_trace(const float *view, size_t nv, const float *items, size_t ni,
     drop(&T.items); T.items = buffer((n + 1) * ITEM, WGPUBufferUsage_Storage, NULL); if (n) wgpuQueueWriteBuffer(S.q, T.items, 0, mine, n * ITEM);
     if (T.w != w || T.h != h) { drop(&T.sum); T.sum = buffer((uint64_t)w * h * 48, WGPUBufferUsage_Storage, NULL); T.w = w; T.h = h; }
     if (!target(w, h, 0) || !finish_for(w, h)) goto out;
-    const Sky *sky = sky_in(view); WGPUBindGroup all = group(T.l_all, (Thing[]){{.b = T.view}, {.b = T.items}, {.t = S.room}, {.t = S.fres}, {.s = S.linear}, {.b = T.shot}, {.b = T.nodes}, {.b = T.tris}, {.b = T.whose}, {.b = T.corners}, {.b = T.paints}, {.b = T.dots}, {.b = T.sum}, {.t = sky->v[0]}, {.t = sky->v[1]}, {.s = S.around}, {.t = sky->v[2]}}, 17, 0);
-    Shot shot = {.tree = T.node_n, .w = w, .h = h}; uint32_t strip = (1u << 17) / w; strip = strip < 8 ? 8 : strip & ~7u; uint32_t sent = 0; double since = seconds(); const uint32_t half = (turns + 1) / 2;
-    WGPUCommandEncoder wipe = wgpuDeviceCreateCommandEncoder(S.dev, NULL); wgpuCommandEncoderClearBuffer(wipe, T.sum, 0, WGPU_WHOLE_SIZE); submit(wipe);
-    for (uint32_t t = 0; t < turns + 2 && !atomic_load(&S.broken); t++) for (shot.from = 0; shot.from < h; shot.from += shot.rows) {
-        const int what = t < turns ? T_TRACE : t == turns ? T_NOISE : T_CLEAN; shot.turn = t < turns ? t : turns; shot.level = t < turns ? t >= half : half;
-        shot.rows = h - shot.from < strip ? h - shot.from : strip; run(what, all, NULL, w, shot.rows, shot);
-        if (++sent % 4 == 0) { // never far ahead of the card, and never long at a time, so that the screen keeps moving
-            wgpuDevicePoll(S.dev, 1, NULL); const double now = seconds(), each = (now - since) / 4; since = now; if (each > 0.03 && strip > 8) strip = strip / 2 & ~7u; else if (each < 0.01 && strip < h) strip *= 2; if (strip < 8) strip = 8;
-        }
-    }
-    shot.turn = turns;
-    WGPUBindGroup g = group(T.l_hand, (Thing[]){{.t = F.light}}, 1, 0); run(T_HAND, all, g, w, h, shot); wgpuBindGroupRelease(g); wgpuBindGroupRelease(all);
-    float plain[VIEW / 4]; memcpy(plain, view, VIEW); plain[PROBE + 3] = 0; room_for(fx.n ? n : 1); wgpuQueueWriteBuffer(S.q, S.view, 0, plain, VIEW); if (fx.n && n) wgpuQueueWriteBuffer(S.q, S.items, 0, items, n * ITEM);
-    WGPUCommandEncoder e = wgpuDeviceCreateCommandEncoder(S.dev, NULL); if (fx.n && !sparks_over(e, plain, items, which, n, fx, w, h)) { wgpuCommandEncoderRelease(e); goto out; } finish(e, eye_for(plain), plain, F.none); got = hand_over(s, e, w, h);
+    const Sky *sky = sky_in(view); T.active = group(T.l_all, (Thing[]){{.b = T.view}, {.b = T.items}, {.t = S.room}, {.t = S.fres}, {.s = S.linear}, {.b = T.shot}, {.b = T.nodes}, {.b = T.tris}, {.b = T.whose}, {.b = T.corners}, {.b = T.paints}, {.b = T.dots}, {.b = T.sum}, {.t = sky->v[0]}, {.t = sky->v[1]}, {.s = S.around}, {.t = sky->v[2]}}, 17, 0);
+    T.turns = turns < 2 ? 2 : turns; // the denoiser compares two halves
+    T.sample = T.row = 0;
+    T.strip = ((1u << 15) / w) & ~7u;
+    if (T.strip < 8) T.strip = 8;
+    WGPUCommandEncoder wipe = wgpuDeviceCreateCommandEncoder(S.dev, NULL);
+    wgpuCommandEncoderClearBuffer(wipe, T.sum, 0, WGPU_WHOLE_SIZE);
+    submit(wipe);
+    got = 1;
 out:
     free(root); free(order); free(box); free(mine); free(top); return got;
+}
+
+void stage_trace_drop(void) {
+    if (T.active) wgpuBindGroupRelease(T.active);
+    T.active = NULL;
+}
+
+// Return to Blood between batches so a cancelled job stops submitting work.
+int32_t stage_trace_step(void) {
+    if (!T.active || atomic_load(&S.broken)) return -1;
+    const double since = seconds();
+    const uint32_t half = (T.turns + 1) / 2;
+    for (int i = 0; i < 4 && T.sample < T.turns + 2; i++) {
+        const int what = T.sample < T.turns ? T_TRACE : T.sample == T.turns ? T_NOISE : T_CLEAN;
+        Shot shot = {.tree = T.node_n, .w = T.w, .h = T.h, .from = T.row,
+            .rows = T.h - T.row < T.strip ? T.h - T.row : T.strip,
+            .turn = what == T_TRACE ? T.sample : T.turns,
+            .level = what == T_TRACE ? T.sample >= half : half};
+        run(what, T.active, NULL, T.w, shot.rows, shot);
+        T.row += shot.rows;
+        if (T.row == T.h) { T.row = 0; T.sample++; }
+    }
+    wgpuDevicePoll(S.dev, 1, NULL);
+    const double elapsed = seconds() - since;
+    if (elapsed > 0.12 && T.strip > 8) T.strip = ((T.strip + 8) / 2) & ~7u;
+    else if (elapsed < 0.04 && T.strip < T.h) T.strip *= 2;
+    return atomic_load(&S.broken) ? -1 : T.sample < T.turns + 2;
+}
+
+int32_t stage_trace_finish(const float *view, size_t nv, const float *items, size_t ni, const uint32_t *which, size_t n, const float *corners, size_t nc, const uint32_t *batch, size_t nb) {
+    if (!T.active || T.sample != T.turns + 2 || nv * 4 != VIEW || ni != n * (ITEM / 4)) return 0;
+    Sparks fx; if (!sparks_in(&fx, corners, nc, batch, nb)) return 0;
+    Slot *s = &S.ring[S.next % RING];
+    const uint32_t w = T.w, h = T.h;
+    Shot shot = {.tree = T.node_n, .w = w, .h = h, .turn = T.turns, .level = (T.turns + 1) / 2};
+    WGPUBindGroup g = group(T.l_hand, (Thing[]){{.t = F.light}}, 1, 0); run(T_HAND, T.active, g, w, h, shot); wgpuBindGroupRelease(g);
+    float plain[VIEW / 4]; memcpy(plain, view, VIEW); plain[PROBE + 3] = 0; room_for(fx.n ? n : 1); wgpuQueueWriteBuffer(S.q, S.view, 0, plain, VIEW); if (fx.n && n) wgpuQueueWriteBuffer(S.q, S.items, 0, items, n * ITEM);
+    WGPUCommandEncoder e = wgpuDeviceCreateCommandEncoder(S.dev, NULL); if (fx.n && !sparks_over(e, plain, items, which, n, fx, w, h)) { wgpuCommandEncoderRelease(e); return 0; }
+    finish(e, eye_for(plain), plain, F.none);
+    return hand_over(s, e, w, h);
 }

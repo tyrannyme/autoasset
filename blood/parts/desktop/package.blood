@@ -3,6 +3,7 @@ Package {
     caps: []
     deps: [Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }]
     ffi: .Some { value: Ffi { symbols: ["studio_*"]
+        common: Link { c_sources: ["report.c"] }
         macos: Link { c_sources: ["mac.m"], c_flags: ["-fobjc-arc"], frameworks: ["AppKit"] }
         linux: Link { c_sources: ["drop.c","launch.c","portal.c","gestures.c"], c_flags: ["-I/usr/include/glib-2.0","-Icompat"], libs: ["wayland-client","m","X11","gio-2.0","glib-2.0","gobject-2.0"] }
         windows: Link { c_sources: ["drop.c","launch.c","windows.c"], libs: ["user32","shell32","uuid","ole32","comctl32","comdlg32"] }

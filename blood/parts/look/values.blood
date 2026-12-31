@@ -179,9 +179,10 @@ pub const QUICK: motion.Token = motion.Token { enter: motion.Spring { duration: 
 pub const COME: motion.Token = motion.Token { enter: motion.Spring { duration: 0.24, bounce: 0.0 }, exit: motion.Spring { duration: 0.18, bounce: 0.0 } }     // what opens: a menu, a box, a page
 pub const GO: motion.Token = motion.Token { enter: motion.Spring { duration: 0.36, bounce: 0.0 }, exit: motion.Spring { duration: 0.3, bounce: 0.0 } }        // what travels: the panel, a picture, the camera
 pub const NOW: motion.Token = motion.Token { enter: motion.Spring { duration: 0.01, bounce: 0.0 }, exit: motion.Spring { duration: 0.01, bounce: 0.0 } }      // under the hand
+pub const LIGHT: motion.Token = motion.Token { enter: motion.Spring { duration: 0.01, bounce: 0.0 }, exit: motion.Spring { duration: 0.16, bounce: 0.0 } }   // under the pointer: there at once, and gone softly
 // In milliseconds
-pub const TIP: u64 = 650           // before the first tip
-pub const TIP_NEXT: u64 = 60       // before the next one
+pub const TIP: u64 = 500           // before the first tip
+pub const TIP_NEXT: u64 = 0       // before the next one
 pub const TIP_WARM: u64 = 250      // how long "the next one" lasts
 pub const TOLD: u64 = 7000         // how long a line of news stays
 pub const WINK: u64 = 1600         // the agent's light, in two steps
