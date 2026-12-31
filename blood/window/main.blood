@@ -266,6 +266,8 @@ fn Live.round(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channel
     if w.app.tool.open is .Some(o) { if o.shown is .Waits { if o.thing.kind == .Model { let top = auto.look.size.BAR; w.app.tool.stage.stands(k,ui.Rect.new(0.0,top,k.work_wide(w.app.tool.facts),k.h-top)) }; w.app.look.again(100); if k.now > o.since+300000000 { w.changed() } } }
     if w.app.tool.trouble != "" { let s = std.mem.replace(mut w.app.tool.trouble,""); w.app.look.keep(s); w.changed() }
     l.folder(mut w)
+    // the search has the keyboard now, with all that was typed marked: the next letter goes behind it
+    if w.app.tool.starts && w.app.look.has_focus(strip_id()) { w.app.tool.starts = false; let n = w.app.tool.words.len().to_u32(); let _ = w.scene.eph.caret_to(strip_id(),n); w.changed() }
     if !l.off {
         if l.dropped.len() == 0 { l.dropped = Vec.filled(8192,0u8) }
         if auto.desktop.receive(w.sh,mut l.dropped) is .Some(path) { let q = w.app.look.clone(); let _ = q; if !path.replace("\\","/").starts_with("${w.app.tool.home}/drag/") { w.app.tool.given(mut w.app.look,path) }; w.changed() }
@@ -281,14 +283,15 @@ fn Live.folder(mut l: Live, mut w: auto.look.Opened<Auto>) needs { auto.desktop.
     let what = w.app.tool.choose
     if what != 0 {
         w.app.tool.choose = 0; w.changed(); if l.choosing != 0 { return }
-        if !l.off && auto.desktop.choose_folder() { l.choosing = what } else { w.app.tool.asking = .Some(Where { what }); w.app.look.focus_on(path_id()) }
+        if !l.off && auto.desktop.choose_folder() { l.choosing = what } else if what == BROWSE { w.app.tool.no_window = true } else { w.app.tool.asking = .Some(Where { what }); w.app.look.focus_on(path_id()) }
     }
     if l.choosing == 0 { return }
     w.app.look.again(60); let bytes = Vec.filled(131072,0u8)
     match auto.desktop.poll(mut bytes) {
         .Waiting => return
-        .Path(p) => { w.app.tool.asking = .Some(Where { what: l.choosing, text: p.clone() }); w.app.tool.finish_path(mut w.app.look) }
-        .Failed => { w.app.tool.asking = .Some(Where { what: l.choosing }); w.app.look.focus_on(path_id()) }
+        // for the box that asks: it says what was chosen, and the person says yes there
+        .Path(p) => if l.choosing == BROWSE { if w.app.tool.asking is .Some(q) { w.app.tool.asking = .Some(Where { what: q.what, text: p.clone() }); w.app.look.focus_on(path_id()) } } else { w.app.tool.asking = .Some(Where { what: l.choosing, text: p.clone() }); w.app.tool.finish_path(mut w.app.look) }
+        .Failed => if l.choosing == BROWSE { w.app.tool.no_window = true } else { w.app.tool.asking = .Some(Where { what: l.choosing }); w.app.look.focus_on(path_id()) }
         .Cancelled => ()
     }
     l.choosing = 0; w.changed()

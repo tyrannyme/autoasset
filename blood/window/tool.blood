@@ -49,7 +49,11 @@ enum Order { Usual, New, Size, Name, Mixed }
 struct Big { what: str, ids: Vec<str>, to: str, files: u64, bytes: u64, free: u64 }
 
 /// The path of a folder being written: to add it, or to copy there.
-struct Where { what: u32, text: str = "" }
+struct Where { what: u32, text: str = "", wrong: bool = false }
+/// Letters that were keys of an open thing, and how it was before them: they may begin a word.
+struct Typed { keys: str, at: u64, facts: bool, lines: bool }
+const RUN: u64 = 700000000               // so soon after the last one a letter belongs to the same word
+const BROWSE: u32 = 134
 /// A wall as it was before a pack on it was opened.
 struct Came { words: str = "", kind: Option<Kind> = .None, order: Order = .Usual, id: str = "", stood: Stood = Stood {} }
 /// How far a wall was scrolled, and its shape then: in another shape the same place shows something else.
@@ -162,6 +166,9 @@ struct Auto {
     fresh_packs: bool = false             // asked for as soon as the scan had them
     choose: u32 = 0                       // a folder is to be asked for, to add or to copy into
     asking: Option<Where> = .None         // it is, in a box of our own
+    no_window: bool = false               // the computer has no window to choose a folder in
+    typed: Option<Typed> = .None
+    starts: bool = false                  // a word was begun on an open thing, and the search doesn't have the keyboard yet
     about: std.json.Value = .Null         // what the catalog says of the open pack, and of the other one
     about_two: std.json.Value = .Null
     reading: Option<(str,str)> = .None    // a readme or a license, and its name
@@ -579,7 +586,11 @@ fn Auto.go(mut t: Auto, mut k: auto.look.Look, by: i64) {
 // ---- into a project
 fn Auto.take_over(mut t: Auto, mut k: auto.look.Look, what: str, ids: Vec<str>, to: str) {
     if ids.len() == 0 { return }
-    if to == "" { t.copy_what = what.clone(); t.copy_ids = ids.clone(); t.choose = COPY_TO; return }
+    if to == "" { t.copy_what = what.clone(); t.copy_ids = ids.clone()
+        // The first time it is asked here, where nothing is filled in. The computer's own window stands on some folder already, and Enter would take that.
+        if t.own.project == "" { t.asking = .Some(Where { what: COPY_TO }); k.focus_on(path_id()) } else { t.choose = COPY_TO }
+        return
+    }
     t.goes_to(to); k.hush()
     // whole packs and many things are weighed first
     let big = ids.len() > 50; for id in ids { if t.pack_at(id) is .Some(_) { big = true; break } }
@@ -631,11 +642,14 @@ fn Auto.unstep(mut t: Auto, mut k: auto.look.Look, backwards: bool, at: Option<u
     }
 }
 fn path_id() -> ui.Id { ui.key("window").child("dialog").child("box").child("in").child("all").child("path").child("words") }
+/// A path from the disk on. A word alone would become a folder wherever this program was started.
+fn from_disk(p: str) -> bool { let q = p.replace("\\","/"); q.starts_with("/") || q.len() > 2 && q.byte(1) == 58 && q.byte(2) == 47 }
 fn Auto.finish_path(mut t: Auto, mut k: auto.look.Look) {
     let .Some(w) = t.asking else { return }; let p = w.text.trim(); let what = w.what; if p == "" { return }
     // people paste them with quotes round them
     if p.len() > 1 && (p.starts_with("\"") && p.ends_with("\"") || p.starts_with("'") && p.ends_with("'")) { p = p[1..p.len()-1].clone() }
     if p.starts_with("file://") { p = p[7..].clone() }
+    if !from_disk(p) { t.asking = .Some(Where { wrong: true, ..w.clone() }); return }
     t.asking = .None; if what == ADD_FOLDER { t.chores.push(.Add { path: p }) } else if what == CHANGE { t.goes_to(p); k.hush() } else { let ids = t.copy_ids.clone(); let name = t.copy_what.clone(); t.take_over(mut k,name,ids,p) }
 }
 fn Auto.finish_naming(mut t: Auto, mut k: auto.look.Look) {
@@ -709,7 +723,8 @@ impl auto.look.Tool for Auto {
         else if t.pack != "" { b.name = if t.other != "" { "${t.pack_name(t.pack)} and ${t.pack_name(t.other)}" } else { t.pack_name(t.pack) }; b.detail = if t.answered == t.seq { many(std.num.max<u64>(t.found,t.things.len()),"thing","things") } else { "" }; if t.other == "" { b.before = BEFORE; b.after = AFTER } }
         else if t.ready && t.words.trim() != "" { b.name = if t.answered == t.seq { many(std.num.max<u64>(t.found,t.things.len()),"thing","things") } else { "" } }
         else if t.ready && t.sources.len() > 0 { b.name = if t.shown_packs > 0 { many(t.shown_packs,"pack","packs") } else { "" }; let n = if t.unseen { 0u64 } else if t.kind is .Some(x) { t.counts.of(x) } else { t.counts.total }; b.detail = if n > 0 { many(n,"thing","things") } else { "" } }
-        if t.open is .None && (t.wall.chosen.len() == 0 || t.wall.chosen.len() == 1 && t.lent is .Some(_)) { b.types = strip_id(); b.types_in = WORDS }
+        // a word always goes to the search. On an open thing there is no field yet: `begins` hears its letters
+        b.types = if t.is_open() || t.starts { auto.look.work() } else { strip_id() }; b.types_in = WORDS
         if t.copying && t.copy_said { b.done = t.copy_done }
         if t.scanning { if t.open is .None { b.detail = t.scan_line.clone() }; b.done = std.num.max<f32>(0.02,t.scan_done) }
         b
@@ -725,9 +740,11 @@ impl auto.look.Tool for Auto {
         if t.asking is .Some(w) {
             let add = w.what == ADD_FOLDER; let change = w.what == CHANGE
             auto.look.dialog(mut v,k,if add { "Add a folder" } else if change { "Where copies go" } else { "Copy to project" },CANCEL) { mut v =>
-                auto.look.words(mut v,"why",if add { "The folder your packs are in. Nothing in it is changed." } else { "The folder of your project it should go in." },auto.look.type.BODY,auto.look.color.soft())
+                auto.look.words(mut v,"why",if add { "The folder your packs are in. Nothing in it is changed." } else { "The folder of your project. Copies go there from now on." },auto.look.type.BODY,auto.look.color.soft())
                 auto.look.field(mut v,k,"path",PATH,"Paste its path, or drop it here",w.text,auto.look.size.DIALOG-32.0)
-                auto.look.dialog_foot(mut v,k,[("Cancel",auto.look.does(k,CANCEL)),(if add { "Add" } else if change { "Use it" } else { "Copy" },auto.look.Does { off: w.text.trim() == "", ..auto.look.does(k,PATHED) })])
+                if w.wrong { auto.look.words(mut v,"wrong","Write the whole path, from the disk on.",auto.look.type.BODY,auto.look.color.text()) }
+                let foot: Vec<(str,auto.look.Does)> = []; if !t.no_window { foot.push(("Choose…",auto.look.does(k,BROWSE))) }
+                foot.push(("Cancel",auto.look.does(k,CANCEL))); foot.push((if add { "Add" } else if change { "Use it" } else { "Copy" },auto.look.Does { off: w.text.trim() == "", ..auto.look.does(k,PATHED) })); auto.look.dialog_foot(mut v,k,foot)
             }
             return
         }
@@ -747,6 +764,8 @@ impl auto.look.Tool for Auto {
         }
     }
     fn on(mut t: Auto, mut k: auto.look.Look, move d: auto.look.Do) {
+        if k.by_key { if d is .Run { id } { t.lettered(k,id) } }
+        if d is .Edit { id: WORDS, edit } { if edit is .Put { text } { t.begins(mut k,text) }; return }
         // Blender's keys on an open model. Fit is ours: it leaves room for the bars, also when the window changes.
         if t.solid() && !(d is .Run { id: FIT }) && t.stage.control(mut k,d) is .Some(_) { t.turned = true; return }
         match move d {
@@ -786,6 +805,19 @@ impl auto.look.Tool for Auto {
         for exact in [true,false] { for g in groups { if (g.len() > 0 && fit(g[0].name,words) == 0) == exact { for f in g { out.push(f.clone()) } } } }
         out
     }
+}
+/// A key was pressed on an open thing. A letter may be the beginning of a word.
+fn Auto.lettered(mut t: Auto, k: auto.look.Look, id: u32) {
+    let key = k.command(id).key; if !t.is_open() || key.len() != 1 { t.typed = .None; return }
+    let one = std.text.ascii_lower_str(key); let now = k.pressed_at
+    if t.typed is .Some(w) { if now-w.at < RUN { t.typed = .Some(Typed { keys: "${w.keys}$one", at: now, ..w.clone() }); return } }
+    t.typed = .Some(Typed { keys: one, at: now, facts: t.facts, lines: t.lines })
+}
+/// A word is typed on an open thing: it closes, and the word goes to the search. What its first letters did as keys is taken back.
+fn Auto.begins(mut t: Auto, mut k: auto.look.Look, text: str) {
+    let first = if t.is_open() { "" } else { t.words.clone() }
+    if t.typed is .Some(w) { if t.is_open() && k.pressed_at-w.at < RUN { first = w.keys.clone(); t.facts = w.facts; if t.lines != w.lines { t.run(mut k,WIRE) } } }
+    t.typed = .None; t.close(); t.wall.choose_none(); t.starts = true; t.words = "$first$text"; t.again(mut k); k.focus_on(strip_id())
 }
 /// Escape, one step at a time.
 fn Auto.step_back(mut t: Auto, mut k: auto.look.Look) {
@@ -875,7 +907,7 @@ fn Auto.run(mut t: Auto, mut k: auto.look.Look, id: u32) {
         LEFT => t.wall.step(mut k,wall_id(),-1,0), RIGHT => t.wall.step(mut k,wall_id(),1,0), UP => t.wall.step(mut k,wall_id(),0,-1), DOWN => { k.let_go(); t.wall.step(mut k,wall_id(),0,1) }
         CLEAR => { t.words = ""; t.kind = .None; t.license = ""; t.unseen = false; t.only_list = .None; t.things.clear(); t.matching.clear(); t.again(mut k) }
         COPY => { let l = t.meant(); let to = t.own.project.clone(); t.copy_these(mut k,l,to) }
-        CHANGE => t.choose = CHANGE
+        CHANGE => t.choose = CHANGE, BROWSE => t.choose = BROWSE
         COPY_PACK => if t.pack_at(t.pack) is .Some(i) { let to = t.own.project.clone(); t.copy_these(mut k,[t.pack_item(i)],to) }
         STOP_COPY => t.no_copy = true
         COPY_TO => { let l = t.meant(); t.copy_these(mut k,l,"") }

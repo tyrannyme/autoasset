@@ -1,6 +1,8 @@
 // Everything a person can do here, once: buttons, menus, tips, keys and the search take it from this list.
 namespace autoasset.window
 
+/// A letter alone may only change what is seen, and only on an open thing: someone may be typing a word. What copies, puts
+/// aside, takes out or leads away has a key with Ctrl. The group Edit leaves Ctrl C to a field that someone writes in.
 fn all_commands(t: Auto) -> Vec<auto.look.Command> {
     let one = t.is_open(); let lib = t.place == LIBRARY; let lists = t.place == LISTS; let wall = there(!one,"with nothing open"); let look = there(one,"on an open thing"); let turns = there(t.solid(),"on an open model")
     let n = t.wall.chosen.len(); let any = one || n > 0; let pick = "Pick something first."; let folders = t.sources.len() > 0; let none = "Add a folder first."
@@ -21,21 +23,21 @@ fn all_commands(t: Auto) -> Vec<auto.look.Command> {
         auto.look.Command { id: LEFT, name: "Left", key: "←", away: wall.clone() }, auto.look.Command { id: RIGHT, name: "Right", key: "→", away: wall.clone() }
         auto.look.Command { id: UP, name: "Up", key: "↑", away: wall.clone() }, auto.look.Command { id: DOWN, name: "Down", key: "↓", away: wall.clone() }
         auto.look.Command { id: CLEAR, name: "Show everything" }
-        auto.look.Command { id: COPY, name: "Copy to project", key: "C", tip: if t.own.project == "" { "Asks once where your project is" } else { "Into ${short(t.own.project)}" }, icon: auto.look.icon.FOLDER, group: "Use", off: !any, first: pick.clone() }
-        auto.look.Command { id: COPY_TO, name: "Copy to another folder", key: "Shift C", icon: auto.look.icon.FOLDER, group: "Use", off: !any, first: pick.clone() }
+        auto.look.Command { id: COPY, name: "Copy to project", key: "Ctrl C", tip: if t.own.project == "" { "Asks once where your project is" } else { "Into ${short(t.own.project)}" }, icon: auto.look.icon.FOLDER, group: "Edit", off: !any, first: pick.clone() }
+        auto.look.Command { id: COPY_TO, name: "Copy to another folder", key: "Ctrl Shift C", icon: auto.look.icon.FOLDER, group: "Edit", off: !any, first: pick.clone() }
         auto.look.Command { id: COPY_LIST, name: "Copy a whole list", tip: "Everything in the list", icon: auto.look.icon.FOLDER, group: "Lists", away: there(lists && !one,"in Lists"), off: !full, first: "Your lists are empty." }
         auto.look.Command { id: COPY_PACK, name: "Copy the whole pack", tip: "Every file in it, as it is", icon: auto.look.icon.FOLDER, group: "Use", away: there(inside && !one,"in a pack") }
         auto.look.Command { id: STOP_COPY, name: "Stop copying", group: "Use", off: !t.copying, first: "Nothing is being copied." }
-        auto.look.Command { id: LIST, name: "Add to list", key: "L", tip: "Put it aside for a game", icon: auto.look.icon.ADD, group: "Use", off: !any, first: pick.clone() }
+        auto.look.Command { id: LIST, name: "Add to list", key: "Ctrl L", tip: "Put it aside for a game", icon: auto.look.icon.ADD, group: "Use", off: !any, first: pick.clone() }
         auto.look.Command { id: NEW_LIST, name: "New list", key: "Ctrl N", icon: auto.look.icon.ADD, group: "Lists" }
         auto.look.Command { id: RENAME, name: "Rename the list", group: "Lists", away: there(lists && !one,"in Lists"), off: !list, first: "Pick one list in the panel." }
         auto.look.Command { id: DROP_LIST, name: "Delete the list", icon: auto.look.icon.BIN, group: "Lists", away: there(lists && !one,"in Lists"), off: !list, first: "Pick one list in the panel." }
         auto.look.Command { id: TAKE_OUT, name: "Take out of the list", key: "Del", group: "Lists", away: there(lists && !one,"in Lists"), off: n == 0, first: pick }
         auto.look.Command { id: FIT, name: "Fit in the window", icon: auto.look.icon.VIEWS, group: "View", away: turns.clone() }
-        auto.look.Command { id: WIRE, name: "Wireframe", key: "Z", also: "W", tip: "Show the triangles", icon: auto.look.icon.WIRE, group: "View", away: turns, on: t.lines }
+        auto.look.Command { id: WIRE, name: "Wireframe", key: "Z", tip: "Show the triangles", icon: auto.look.icon.WIRE, group: "View", away: turns, on: t.lines }
         auto.look.Command { id: FACTS, name: "Facts", key: "I", tip: "Size, license, where it is", icon: auto.look.icon.FACTS, group: "View", away: look.clone(), on: t.facts }
-        auto.look.Command { id: TO_PACK, name: "Open its pack", key: "P", icon: auto.look.icon.MODELS, group: "Go to", away: look }
-        auto.look.Command { id: IN_FOLDER, name: "Show in folder", key: if any { "O" } else { "" }, tip: "In your computer’s own window of files", icon: auto.look.icon.FOLDER, group: "Use", off: !pack && t.meant().len() != 1, first: "Pick one thing or a pack first." }
+        auto.look.Command { id: TO_PACK, name: "Open its pack", key: "Ctrl P", icon: auto.look.icon.MODELS, group: "Go to", away: look }
+        auto.look.Command { id: IN_FOLDER, name: "Show in folder", key: "Ctrl Shift O", tip: "In your computer’s own window of files", icon: auto.look.icon.FOLDER, group: "Use", off: !pack && t.meant().len() != 1, first: "Pick one thing or a pack first." }
         auto.look.Command { id: COMPARE, name: "Compare two packs", tip: "Side by side, with their facts", icon: auto.look.icon.COMPARE, group: "Pick", away: kind.clone(), off: !two, first: "Pick two packs first." }
         auto.look.Command { id: PANEL, name: if lists { "Lists" } else if t.pack != "" { "About" } else { "Kinds and folders" }, key: "Ctrl \\", tip: if lists { "One list, or all" } else { "Kind, license, order, and your folders" }, icon: if lists { auto.look.icon.GROUP } else if t.pack != "" { auto.look.icon.FACTS } else { auto.look.icon.FILTER }, group: "View", away: wall.clone(), on: t.panel }
         auto.look.Command { id: NEWEST, name: "Newest first", group: "Order", away: kind.clone(), on: t.order is .New }

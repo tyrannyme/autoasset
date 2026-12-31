@@ -1,8 +1,8 @@
 # copy two things, then take the first one back from its own page; a right click leaves nothing picked
 list() { (cd "$TO" && find . -type f | sort); echo --; }
 hand k53 w100; say boat; hand w700 k28 w900; see a0
-hand k46 w100; pick "$TO"; sleep 1; list
-hand k1 w400 k1 w300 k53 w100; say barrel; hand w700 k28 w900 k46 w900; see a1; list
+hand ctrl1 k46 ctrl0 w400; into "$TO"; sleep 1; list
+hand k1 w400 k1 w300 k53 w100; say barrel; hand w700 k28 w900 ctrl1 k46 ctrl0 w900; see a1; list
 hand k1 w400 k1 w300 k53 w100; say boat; hand w700 k28 w4500; see a2     # its line says where it is
 hand 620,674 w300 down w60 up w900; see a3; list
 hand k1 w400; see a4; hand 120,260 w200 rdown w60 rup w600; see a5; hand k1 w500; see a6

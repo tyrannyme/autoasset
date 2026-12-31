@@ -183,3 +183,32 @@ test "black lines on nothing get a light ground, and nothing else does" {
     let l = px.clone(); for p in 0..400u64 { if l[p*4+3] > 0 { l[p*4] = 200 } }; assert !dark(image.Image { w: 20, h: 20, pixels: l },0,0,20,20)
     for p in 0..400u64 { px[p*4+3] = 255 }; assert !dark(image.Image { w: 20, h: 20, pixels: px },0,0,20,20)
 }
+test "a letter alone never copies, puts aside, takes out or leads away" {
+    let t = sample(); t.place = LISTS; t.wall.chosen = [0]; let all = all_commands(t)
+    t = sample(); t.wall.chosen = [0,1]; for c in all_commands(t) { all.push(c.clone()) }
+    for c in all { assert c.key.len() != 1 || c.id == FIND || c.away.len() > 0; assert c.also.len() != 1 || c.away.len() > 0 }
+    for shown in [Shown.Sound,Shown.Model,Shown.Font] {
+        let t = sample(); t.open = .Some(Opened { thing: t.things[0].clone(), shown: shown.clone() }); if shown is .Sound { t.hears(1.0,[Slot {}]) }
+        for c in all_commands(t) { if c.key.len() == 1 { let b = c.key.byte(0); assert b < 65 || b > 90 || c.id == WIRE || c.id == FACTS } }
+    }
+}
+test "a word that is typed on an open thing goes to the search, and its first letters are taken back as keys" {
+    let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; k.commands = all_commands(t); t.wall.chosen = [1]; t.open = .Some(Opened { thing: t.things[0].clone(), shown: .Model }); k.commands = all_commands(t)
+    k.by_key = true; k.pressed_at = 1000000000; t.on(mut k,.Run { id: FACTS }); assert t.facts
+    k.pressed_at += 90000000; t.on(mut k,.Run { id: WIRE }); assert t.lines; k.by_key = false
+    k.pressed_at += 90000000; t.on(mut k,.Edit { id: WORDS, edit: .Put { text: "c" } }); assert t.words == "izc" && !t.is_open() && !t.facts && !t.lines && t.wall.chosen.is_empty() && t.starts
+    // the search doesn't have the keyboard yet
+    t.on(mut k,.Edit { id: WORDS, edit: .Put { text: "e" } }); assert t.words == "izce"
+    // long after a key, a letter begins a word of its own
+    t.open = .Some(Opened { thing: t.things[0].clone(), shown: .Model }); k.by_key = true; t.on(mut k,.Run { id: FACTS }); k.by_key = false
+    k.pressed_at += RUN; t.on(mut k,.Edit { id: WORDS, edit: .Put { text: "c" } }); assert t.words == "c" && t.facts
+}
+test "the first copy asks for the folder, with none filled in" {
+    let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; t.wall.groups = [auto.wall.Group { name: "3D models", dot: false, tiles: [auto.wall.Tile { n: 0, name: "Barrel" }] }]; t.wall.chosen = [0]; t.run(mut k,COPY)
+    assert t.jobs.is_empty() && t.choose == 0; if t.asking is .Some(w) { assert w.text == "" } else { assert false }
+    t.run(mut k,PATHED); assert t.asking is .Some(_) && t.jobs.is_empty()
+    t.on(mut k,.Write { id: PATH, text: "archer" }); t.run(mut k,PATHED); assert t.jobs.is_empty() && t.own.project == ""; if t.asking is .Some(w) { assert w.wrong } else { assert false }
+    t.on(mut k,.Write { id: PATH, text: "C:\\Games\\mine" }); t.run(mut k,PATHED); assert t.asking is .None && t.jobs.len() == 1 && t.own.project == "C:\\Games\\mine"
+    // from then on another folder is asked for with the computer's own window
+    t.run(mut k,COPY_TO); assert t.choose == COPY_TO && t.asking is .None
+}

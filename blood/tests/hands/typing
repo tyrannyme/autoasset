@@ -1,0 +1,8 @@
+# words end in the search, whatever is picked or open; the first copy asks for its folder and has none filled in
+wrote() { (cd "$TO" && find . -type f | sort); echo --; }
+hand 120,230 w200 down w60 up w900 30,190 w200 down w60 up w300; see a0      # a pack, and a thing picked in it
+say crate; hand w900; see a1; wrote
+hand k28 w900; see a2; say citadel; hand w900; see a3                          # an open thing: typing closes it
+hand k1 w400; say crate; hand w900 k28 w900; hand k23 w120; say ce; hand w900; see a4; wrote      # I is a key there, but not of "ice"
+hand k1 w400; say crate; hand w900 k28 w900 ctrl1 k46 ctrl0 w500; see a5; say archer; hand k28 w500; see a6; wrote
+hand k1 w500 ctrl1 shift1 k46 shift0 ctrl0 w500; see a7
