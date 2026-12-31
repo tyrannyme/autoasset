@@ -184,6 +184,7 @@ fn Live.round(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channel
     let k = w.app.look.clone(); if w.app.tool.dress(k) || l.wall_painted { l.wall_painted = false; w.changed() }
     if w.app.tool.unlend(k) { w.changed() }
     for p in w.app.tool.too_many() { w.sh.release_image(p); w.changed() }
+    let on = w.app.tool.pictured(); if w.app.look.on_picture != on { w.app.look.on_picture = on; w.changed() }
     let t0 = w.app.look.now; if l.plays(mut w.app.tool,mut w.app.look) { w.changed() }; l.scan(mut w,signal); if l.copies(mut w.app.tool,mut w.app.look,t0,copy) { w.changed() }
     if w.app.tool.solid() { let r = w.place(auto.look.work().child("stage")); if w.app.tool.stage.draw(mut w.sh,k,r) { w.changed() }; let a = w.app.tool.stage.w; let b = w.app.tool.stage.h; if a != w.app.tool.fit_w || b != w.app.tool.fit_h { if w.app.tool.fit_w > 0.0 && !w.app.tool.turned { w.app.tool.stage.fit(k); w.changed() }; w.app.tool.fit_w = a; w.app.tool.fit_h = b } }
     else if w.app.tool.stage.meshes.len() > 0 && !w.app.tool.is_open() { l.clear(mut w.app.tool) }

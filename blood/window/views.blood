@@ -83,7 +83,7 @@ fn Auto.show_panel(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: 
         if t.pack == "" {
             auto.look.section(mut v,"license","License",false) { mut v =>
                 auto.look.row(mut v,k,"any",auto.look.icon.NONE,"Any license","",t.license == "",w,nth(LICENSE,99))
-                let l = t.licenses(); for i in 0..l.len() { auto.look.row(mut v,k,"l$i",auto.look.icon.NONE,license_name(l[i].0),many(l[i].1,"pack","packs"),t.license == l[i].0,w,nth(LICENSE,i)) }
+                let l = t.licenses(); for i in 0..l.len() { auto.look.row(mut v,k,"l$i",auto.look.icon.NONE,license_name(l[i].0),if t.at_rest() { many(l[i].1,"pack","packs") } else { "" },t.license == l[i].0,w,nth(LICENSE,i)) }
             }
             auto.look.section(mut v,"old","Forgotten",false) { mut v => auto.look.row(mut v,k,"y",auto.look.icon.NONE,"Not opened for a year","",t.unseen,w,a(k,UNSEEN)) }
             auto.look.section(mut v,"folders","Folders",true) { mut v =>

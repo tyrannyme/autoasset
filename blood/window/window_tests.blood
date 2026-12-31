@@ -27,6 +27,19 @@ test "all packs are picked, or all things, and never both" {
     t.wall.choose_none(); t.words = "b"; t.pick_all(); assert t.wall.chosen == [0,1]
     t.wall.chosen = [PACK+1]; t.pick_all(); assert t.wall.chosen == [PACK,PACK+1]
 }
+test "packs without a picture hang behind the others, on the whole wall and in a search" {
+    let t = sample(); t.packs[0].bare = true; t.things = []
+    t.hang(); assert t.wall.order() == [PACK+1,PACK] && t.shown_packs == 2
+    t.packs[0].name = "Meadow 0"; t.words = "meadow"; t.matching = ["a","b"]; t.hang(); assert t.wall.order() == [PACK+1,PACK]
+}
+test "the way back says where it leads, and goes there" {
+    let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }
+    assert t.leads() == ""
+    t.words = "tree"; t.open_pack(mut k,"a"); assert t.leads() == "tree" && t.words == ""
+    t.open = .Some(Opened { thing: Asset { id: "1", name: "Barrel", kind: .Model, pack: "a", of: "Harbor" } }); assert t.leads() == "Harbor"; t.out(mut k); assert !t.is_open() && t.pack == "a"
+    t.words = "crate"; t.wall.chosen = [0]; t.out(mut k); assert t.pack == "" && t.words == "tree"
+    t.words = ""; t.open_pack(mut k,"b"); assert t.leads() == "Library"; t.out(mut k); assert t.at_rest() && t.leads() == ""
+}
 test "a pack is called so by its first letters, not by what it holds" {
     assert named_so("Low-Poly Trees","tree") && named_so("Tree pack","trees") && named_so("sea_boats","boat")
     assert !named_so("Street props","tree") && !named_so("Harbor Props","boat") && !named_so("Anything","")

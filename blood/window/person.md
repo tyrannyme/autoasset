@@ -10,7 +10,9 @@ The main job: find the thing I own, see or hear it, get it into my project.
 
 - **Library** is the first place and one wall. At rest it hangs every pack, by kind. Words in the search turn it into what matches: packs called so, then things by kind. A kind with something that has all the words comes before the others, and what has no picture stands behind what has one. A click on a pack hangs that pack's things on the same wall. A click on a thing shows it as large as the window.
 - **Lists** is the second place: what was put aside for a game, each list a group on the wall.
-- The keyboard stands in the search at the start, because the first thing a person does is type.
+- The keyboard stands in the search at the start, because the first thing a person does is type. Later a letter on the wall begins a new search. Single letters are commands only on an open thing or with something picked.
+- Every number counts what matches: the bar, the heads on the wall and the panel say the same.
+- A copy of more than 2,000 files or 1 GB says how much it is and asks first. If the disk has no room for it, it says so and doesn’t start.
 - **The one big answer is "Copy to project"**, on an open thing and on what is picked. It copies at once to the last folder used, says where, and offers Undo. The second is "Add to list".
 - With no folders yet, the wall is empty and says what to do: "Add a folder" is the only answer.
 - Everything else is one step away: the panel at the right ("Kinds", or "About" in a pack) filters, sorts and sets picture size; "More tools" on an open thing has facts, the pack, the folder; the rest is in the menu and in Search.
@@ -21,7 +23,7 @@ The main job: find the thing I own, see or hear it, get it into my project.
 | --- | --- | --- |
 | F1. See all packs of a kind, with counts (tabs, Home columns, kind page) | - | Library: groups by kind; the panel > Kind |
 | F2. Sort packs by biggest, newest, name | - | the panel > Order |
-| F3. Packs with the same name show once | - | Library, the same |
+| F3. Packs with the same name show once | - | Library: each hangs, and the folder that tells them apart stands behind the name, because each holds things of its own |
 | F4. Recently added packs | - | they hang first in their kind; six or more get a group "New this week" |
 | F5. Rediscover packs not opened for a year, Shuffle | - | the panel > Not opened for a year; the panel > Shuffle, or S |
 | F6. Search packs and things, best match first | - | the search over the wall, with each letter instead of Enter |
@@ -55,7 +57,7 @@ The main job: find the thing I own, see or hear it, get it into my project.
 | T6. Name, path, formats, triangles, materials, size, length, license | - | More tools > Facts; its pack stands beside its name, a click leads there |
 | T7. Copy into a project folder | files | the big answer |
 | T8. Drag it out of the window as real files | files | drag it from the wall |
-| T9. Next and previous (arrow keys), back (Alt ←, Backspace, Esc) | - | the arrows by the name; the same keys |
+| T9. Next and previous (arrow keys), back (Alt ←, Backspace, Esc) | - | the arrows by the name; “‹ tree” or “‹ Library” at the top left; Backspace and Esc |
 
 ## Lists
 

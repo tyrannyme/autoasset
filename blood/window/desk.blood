@@ -116,7 +116,7 @@ struct Shape { corners: Vec<f32>, order: Vec<u32>, parts: Vec<Part>, paints: Vec
 const SMALL: u64 = 192            // a small picture is this wide and high
 /// So many come at once; the rest follows when nobody types on.
 const FIRST_FOUND: u64 = 1000
-const MOST_FOUND: u64 = 100000
+const MOST_FOUND: u64 = 1000000    // all of it, in any library so far
 
 // ---- reading what the core says
 fn text_of(v: std.json.Value, key: str) -> str { if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" } }
@@ -197,7 +197,7 @@ fn found(mut db: autoasset.Db, seq: u64, q: Query, most: u64) -> Got needs { aut
         return .Found { seq, packs, all, total }
     }
     while all.len() < most {
-        let want = std.num.min<u64>(5000,most-all.len()); let page = parsed(autoasset.search(mut db,asked(q,"search",want,all.len()),false)?); total = count_of(page,"total"); let items = rows_of(page,"items")
+        let want = std.num.min<u64>(5000,most-all.len()); let page = parsed(autoasset.search(mut db,asked(q,"search",want,all.len()),false)?); if all.len() == 0 { total = count_of(page,"total") }; let items = rows_of(page,"items")
         for v in items { all.push(Asset.of(v)) }
         if items.len() < want { break }
     }
@@ -274,9 +274,9 @@ fn hand(home: str, host: u64, copy: autoasset.Progress, jobs: std.sync.Channel<J
                 let text = try { let f = db.query("SELECT s.path,f.path FROM files f JOIN sources s ON s.id=f.source_id WHERE f.pack_id=? AND f.path=? LIMIT 1",[autoasset.txt(pack),autoasset.txt(path)])?; if !f.step()? { fail autoasset.bad("") }; let a = f.get_text(0); let b = f.get_text(1); f.done(); plain_text(autoasset.load(a,b)?) } catch { _ => "" }
                 let _ = got.send(if text == "" { .Trouble { why: "This text can’t be read. Is a drive missing?" } } else { .Text { title, text } }); Wake.wake(host)
             }
-            .Reveal { path } => { reveal(path,got); Wake.wake(host) }
-            .RevealThing { id } => { let path = try { let f = autoasset.asset_file(mut db,id)?; "${f.root}/${f.path}" } catch { _ => "" }; if path == "" { let _ = got.send(.Trouble { why: "The file can’t be found. Is a drive missing?" }) } else { reveal(path.split("!/")[0].clone(),got) }; Wake.wake(host) }
-            .RevealPack { id } => { let path = db.first("SELECT s.path||'/'||r.root FROM pack_roots r JOIN sources s ON s.id=r.source_id WHERE pack_id=? LIMIT 1",[autoasset.txt(id)]) ?? ""; reveal(path.split("!/")[0].clone(),got); Wake.wake(host) }
+            .Reveal { path } => { reveal(host,path,got); Wake.wake(host) }
+            .RevealThing { id } => { let path = try { let f = autoasset.asset_file(mut db,id)?; "${f.root}/${f.path}" } catch { _ => "" }; if path == "" { let _ = got.send(.Trouble { why: "The file can’t be found. Is a drive missing?" }) } else { reveal(host,path.split("!/")[0].clone(),got) }; Wake.wake(host) }
+            .RevealPack { id } => { let path = db.first("SELECT s.path||'/'||r.root FROM pack_roots r JOIN sources s ON s.id=r.source_id WHERE pack_id=? LIMIT 1",[autoasset.txt(id)]) ?? ""; reveal(host,path.split("!/")[0].clone(),got); Wake.wake(host) }
             .Stage { ids, to } => {
                 // each in a folder of its own, for a model comes with its pictures beside it: what is offered is what lies on top there
                 let paths: Vec<str> = []; let nr: u64 = 0
@@ -297,7 +297,9 @@ fn plain_text(b: [u8]) -> str {
     let s = try { std.bytes.to_str(b[0..n])?.replace("\r\n","\n") } catch { _ => { let o = std.bytes.Bytes.new(); for x in b[0..n] { if x >= 32 && x < 127 || x == 10 { o.push_byte(x) } }; o.to_str() ?? "" } }
     s.trim()
 }
-fn reveal(path: str, got: std.sync.Channel<Got>) needs { std.sys.Process, std.sys.Fs } {
+/// Shows a file in the computer's own window of files. A script has no window (`host` is 0), and opens none.
+fn reveal(host: u64, path: str, got: std.sync.Channel<Got>) needs { std.sys.Process, std.sys.Fs } {
+    if host == 0 { return }
     let there = try { let _ = std.sys.Fs.lstat(path)?; path != "" } catch { _ => false }
     if !there { let _ = got.send(.Trouble { why: "The folder isn’t there now. Is a drive missing?" }); return }
     let win = std.os.target() is .Windows
@@ -445,11 +447,11 @@ fn copied(mut db: autoasset.Db, copy: autoasset.Progress, seq: u64, what: str, i
     }
     .Copied { seq, what: what.clone(), ids: ids.clone(), to: to.clone(), files, there, missing, failed, why, aside, stopped }
 }
-/// What a copy takes, as the core counts it.
+/// The core says how much a copy will be: never less than it is. Without its answer the copy itself says what is wrong.
 fn weighed(mut db: autoasset.Db, what: str, ids: Vec<str>, to: str) -> Big needs { autoasset.Sqlite, std.sys.Fs } {
-    let files: u64 = 0; let bytes: u64 = 0
-    for id in ids { let q = db.first("SELECT file_count||' '||bytes FROM packs WHERE id=?",[autoasset.txt(id)]) ?? ""; let l = q.split(" "); if l.len() == 2 { files += (std.num.parse_i64(l[0]) ?? 0i64).to_u64(); bytes += (std.num.parse_i64(l[1]) ?? 0i64).to_u64() } else { files += 1 } }
-    Big { what: what.clone(), ids: ids.clone(), to: to.clone(), files, bytes, free: 0 }
+    let r = autoasset.Request { cmd: "materialize" }; for id in ids { r.args.push(id.clone()) }; r.args.push(to.clone()); r.opt.insert("plan","true")
+    let v = parsed(try { autoasset.materialize(mut db,r)? } catch { _ => "" })
+    Big { what: what.clone(), ids: ids.clone(), to: to.clone(), files: count_of(v,"files"), bytes: count_of(v,"bytes"), free: count_of(v,"free") }
 }
 /// Take a copy back: how many files went, and how many changed since and stay.
 fn uncopied(files: Vec<(str,u64)>, to: str) -> (u64,u64) needs { std.sys.Fs } {

@@ -167,6 +167,8 @@ fn Auto.sounds(t: Auto) -> bool { if t.open is .Some(o) { o.shown is .Sound { pe
 /// The sound that is picked on the wall: it plays where it hangs.
 fn Auto.picked_sound(t: Auto) -> Option<Asset> { if t.is_open() || t.wall.chosen.len() != 1 { return .None }; let n = t.wall.chosen[0]; if n < PACK && n < t.things.len() && (t.things[n].kind == .Sound || t.things[n].kind == .Music) { .Some(t.things[n].clone()) } else { .None } }
 fn Auto.solid(t: Auto) -> bool { if t.open is .Some(o) { o.shown is .Model } else { false } }
+/// The work is pictures: words that stand on it need a ground.
+fn Auto.pictured(t: Auto) -> bool { if t.open is .Some(o) { o.shown is .Image { picture: _, w: _, h: _, real_w: _, real_h: _ } } else { t.wall.groups.len() > 0 } }
 fn Auto.at_rest(t: Auto) -> bool { t.words.trim() == "" && t.pack == "" }
 /// A few packs leave most of the wall empty, so everything in them hangs below them.
 fn Auto.few(t: Auto) -> bool { t.packs.len() <= 24 && t.total > 0 && t.total <= 5000 && !t.unseen }
