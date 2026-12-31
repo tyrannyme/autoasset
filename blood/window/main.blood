@@ -139,7 +139,7 @@ fn Live.waits(mut l: Live, mut w: auto.look.Opened<Auto>, seen: autoasset.Progre
 fn less(mut n: u64) { if n > 0 { n -= 1 } }
 fn Live.hear(mut l: Live, mut w: auto.look.Opened<Auto>, move g: Got) needs { ui.WindowHost, auto.stage.Card, auto.look.Fonts } {
     match g {
-        .Skipped | .Packs { all: _, sources: _, things: _ } | .Found { seq: _, packs: _, all: _, total: _ } | .Counted { seq: _, counts: _ } | .Detail { id: _, value: _ } => less(mut l.asked)
+        .Skipped | .Packs { all: _, sources: _, things: _ } | .Found { seq: _, packs: _, all: _, total: _ } | .Counted { seq: _, counts: _ } | .Looked { seq: _, all: _ } | .Detail { id: _, value: _ } => less(mut l.asked)
         .Added { why: _ } | .Removed { path: _, why: _ } => less(mut l.chored)
         .Scanned { why: _, gone: _ } => { less(mut l.chored); less(mut l.scans) }
         .Trouble { why: _ } => { l.asked = 0 }
@@ -242,6 +242,8 @@ fn Live.round(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channel
     if w.app.tool.returns(mut w.app.look) { w.changed() }
     let k = w.app.look.clone(); if w.app.tool.dress(k) || l.wall_painted { l.wall_painted = false; w.changed() }
     if w.app.tool.unlend(k) { w.changed() }
+    if w.app.tool.looks(k) { w.changed() }
+    if w.app.tool.page.is < 1.0 || w.app.tool.way is .Some(_) { let at: Option<ui.Rect> = .None; if w.app.tool.way is .Some(q) { at = w.place(q.spot) }; if w.app.tool.turned_to(mut w.app.look,at) { w.changed() } }
     for p in w.app.tool.too_many() { w.sh.release_image(p); w.changed() }
     let on = w.app.tool.pictured(); if w.app.look.on_picture != on { w.app.look.on_picture = on; w.changed() }
     let t0 = w.app.look.now; if l.plays(mut w.app.tool,mut w.app.look) { w.changed() }; if w.app.tool.sounds() { let wide = w.app.look.w-w.app.look.panel_shows(w.app.tool.facts); w.app.tool.time.foot = if wide < ROW_WIDE { 48.0 } else { 60.0 }; let row = if w.place(auto.look.work().child("one").child("work").child("dock").child("answers")) is .Some(r) { r.w } else { 0.0 }; if row != w.app.tool.row_w { w.app.tool.row_w = row; w.changed() }; if w.app.tool.time.tick(mut w.app.look,wide) { w.changed() } }; w.app.tool.stood(); l.scan(mut w,signal); if l.copies(mut w.app.tool,mut w.app.look,t0,copy) { w.changed() }

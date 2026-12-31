@@ -27,7 +27,7 @@ The main job: find the thing I own, see or hear it, get it into my project.
 | F3. Packs with the same name show once | - | Library: each hangs, and the folder that tells them apart stands behind the name, because each holds things of its own |
 | F4. Recently added packs | - | they hang first in their kind; six or more get a group "New this week" |
 | F5. Rediscover packs not opened for a year, Shuffle | - | the panel > Not opened for a year; the panel > Shuffle, or S |
-| F6. Search packs and things, best match first | - | the search over the wall, with each letter instead of Enter |
+| F6. Search packs and things, best match first | - | the search over the wall, with each letter instead of Enter. Ctrl K finds them too, from anywhere, beside every command and list |
 | F7. Sort results by best match or size | - | the panel > Order |
 | F8. `/` puts the keyboard in the search | - | the same key |
 | F9. Library totals; "Indexing" or "Up to date" | - | the bar: name and detail |
@@ -36,7 +36,7 @@ The main job: find the thing I own, see or hear it, get it into my project.
 
 | Ability in 0.1.1 | Saves | Place |
 | --- | --- | --- |
-| P1. Open a pack | opened | a click on it |
+| P1. Open a pack | opened | a click on it: its picture grows to the page, and goes back to its place on the way out |
 | P2. Description, license, origin, size, formats, date | - | the panel "About this pack" |
 | P3. Read its readme and its license text | - | About this pack > Read the readme, Read the license |
 | P4. Show its folder (the ZIP, when it is one) | - | About this pack > Show in folder; menu |
@@ -50,7 +50,7 @@ The main job: find the thing I own, see or hear it, get it into my project.
 
 | Ability in 0.1.1 | Saves | Place |
 | --- | --- | --- |
-| T1. See a model in 3D: turn, zoom, back to the start | - | a click on it. Drag turns it, Shift and the middle button move it, the wheel zooms. Blender’s keys: 1, 3, 7 look from the front, right and top (Ctrl the other side), 2, 4, 6, 8 turn, 5 is flat, Home or . fits it, Z is the wireframe. The cube in the corner does the sides with the mouse |
+| T1. See a model in 3D: turn, zoom, back to the start | - | a click on it. Drag turns it, Shift and the middle button move it, the wheel zooms. Blender’s keys: 1, 3, 7 look from the front, right and top (with Ctrl, on a Mac ⌘, the other side), 2, 4, 6, 8 turn, 5 is flat, Home or . fits it, Z is the wireframe. The cube in the corner does the sides with the mouse |
 | T2. See a picture large | - | a click on it |
 | T3. Hear a sound, see its wave, play and stop with Space | - | a click on it plays it; Space or its button; drag its tape to go anywhere in it, Shift ← → for a little, Repeat in its menu |
 | T4. See a font's letters | - | a click on it |

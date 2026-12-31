@@ -62,6 +62,29 @@ test "the way out of a pack leads to where the wall stood" {
     // a new search begins at its top
     t.goes = .Some((700.0,0)); t.words = "tree"; t.again(mut k); assert t.goes is .None
 }
+test "a pack comes out of its picture, or only fades in where nothing may move" {
+    let t = sample(); t.place = LIBRARY; t.wall.w = 700.0; t.wall.h = 500.0; let k = auto.look.Look { w: 960.0, h: 600.0, now: 1000000000, cuts: false }; t.hang()
+    t.pictures.insert("pack a",ui.ImageId.none()); let at = ui.Rect.new(20.0,90.0,100.0,100.0); t.open_pack(mut k,"a")
+    assert t.page.is == 0.0 && t.way is .Some(_) && t.turned_to(mut k,.Some(at))
+    // the page doesn't wait forever for its pictures, and in the end nothing is left over it
+    let n: u64 = 0; while (t.page.is < 1.0 || t.way is .Some(_)) && n < 200 { k.now += 16000000; let _ = t.turned_to(mut k,.None); n += 1 }
+    assert n > 5 && n < 80
+    t.step_back(mut k); assert t.way is .Some(_) && t.page.is == 0.0
+    k.still = true; t.open_pack(mut k,"a"); assert t.way is .None && t.page.is == 0.0
+    k.cuts = true; t.page = auto.look.goes(1.0); t.step_back(mut k); assert t.page.is == 1.0
+}
+test "Ctrl K finds packs, lists and things, and a thing opens among what was found" {
+    let t = sample(); t.wall.w = 700.0; t.wall.h = 500.0; let k = auto.look.Look { w: 960.0, h: 600.0, finding: true, text: "crate" }
+    assert t.looks(k); let asked: u64 = 0; for x in t.asks { if x is .Look { seq, words } { asked = seq; assert words == "crate" } }; assert asked > 0
+    let l: Vec<Asset> = [Asset { id: "s1", name: "Crate sound", kind: .Sound, thumb: "s" }]; for i in 0..12u64 { l.push(Asset { id: "p$i", name: "Crate $i", kind: .Picture, thumb: "t$i" }) }; l.push(Asset { id: "m", name: "Crate", kind: .Model, thumb: "m" }); l.push(Asset { id: "m2", name: "Crate", kind: .Model, thumb: "m" })
+    t.take(mut k,.Looked { seq: asked+7, all: l.clone() }); assert t.looked("crate").is_empty()
+    t.take(mut k,.Looked { seq: asked, all: l }); let got = t.looked("crate"); assert got.len() == 9 && t.look_got[got[0]].id == "m" && t.look_got[got[1]].id == "p0" && t.look_got[got[8]].id == "s1"
+    // someone types on: what no longer fits is gone at once
+    assert t.looked("crate sou").len() == 1 && t.looked("cratex").is_empty()
+    t.kept.shortlists = [List { name: "Crates and more", items: [] }]; let f = t.find("crate"); assert f[0].id == FOUND_LIST && f[1].id == FOUND_THING
+    t.nth(mut k,FOUND_THING,got[1]); assert t.is_open() && t.words == "crate" && t.place == LIBRARY; if t.open is .Some(o) { assert o.thing.id == "p0" && o.order.len() > 9 }
+    k.finding = false; let _ = t.looks(k); assert t.look_got.is_empty()
+}
 test "a long path keeps the file's own name" {
     assert narrow("/home/me/assets/barrel.png",84) == "/home/me/assets/barrel.png"
     let long = narrow("/mnt/disk/game-assets/20_Library/Visuals/2D/Downloaded Packs/Humble Pixel/Pixel Buttons [1176196]/files/9854015/Pixel Buttons v1.0/5 SpriteSheet/7.png",84); assert long.starts_with("/mnt/disk/game-assets/…/") && long.ends_with("/Pixel Buttons v1.0/5 SpriteSheet/7.png") && long.char_count() <= 84
