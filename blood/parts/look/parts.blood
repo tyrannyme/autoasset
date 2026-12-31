@@ -105,6 +105,18 @@ fn wide_button(mut v: ui.View<Do>, k: Look, key: str, name: str, first: bool, si
     let f = if first { Face { ground: .Some(auto.look.color.answer()), radii: round(auto.look.corner.TOOL) } } else { Face { ground: .Some(auto.look.color.button()), over: .Some(auto.look.color.button_over()), radii: round(auto.look.corner.TOOL) } }
     press(mut v,k,key,ui.Box { w: .Hug, h: .Fixed(auto.look.size.BUTTON), pad: ui.Insets.xy(side,0.0) },f,d) { mut v => words(mut v,"t",name,auto.look.type.STRONG,if first { auto.look.color.on_answer() } else { auto.look.color.text() }) }
 }
+/// The way back, at the top left of the work: "‹ Library". It names where it leads. `id` is the command,
+/// and Escape and Backspace should run it too. On a picture it stands in the same spot as in the wall's `strip`.
+pub fn back(mut v: ui.View<Do>, k: Look, key: str, id: u32, name: str, w: f32 = 180.0) {
+    v.row("$key at",ui.Box { w: .Hug, h: .Fixed(auto.look.size.STRIP), pad: ui.Insets { left: 8.0, top: 9.0 } }) { mut v =>
+        press(mut v,k,key,ui.Box { w: .Hug, h: .Fixed(auto.look.size.FIELD), gap: 5.0, pad: ui.Insets { left: 6.0, right: 10.0 } },Face { ground: .Some(auto.look.color.button()), over: .Some(auto.look.color.button_over()), radii: round(auto.look.corner.TOOL) },does_as(k,id,"Back to $name")) { mut v =>
+            let s = cut(mut v,name,auto.look.type.STRONG,w-35.0)
+            icon(mut v,"i",auto.look.icon.LEFT,auto.look.size.ICON_ROW,auto.look.color.text()); words(mut v,"t",s,auto.look.type.STRONG,auto.look.color.text())
+        }
+    }
+}
+/// How wide `back` is, with the room at its left.
+pub fn back_wide<M>(mut v: ui.View<M>, name: str, w: f32 = 180.0) -> f32 { let s = cut(mut v,name,auto.look.type.STRONG,w-35.0); std.f32.ceil(v.measure_text(s,font(auto.look.type.STRONG)))+43.0 }
 /// A small button with only an icon.
 pub fn small(mut v: ui.View<Do>, k: Look, key: str, i: auto.look.icon.Icon, size: f32, ground: ui.Color, d: Does) { icon_button(mut v,k,key,i,d,if size < 15.0 { 26.0 } else { 28.0 },if size < 15.0 { 24.0 } else { 26.0 },size,ground) }
 

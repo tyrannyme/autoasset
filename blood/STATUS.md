@@ -27,6 +27,16 @@ In asset and pack searches, `wooden` also matches the word `wood`, and `golden` 
 
 Use `autoasset search tree --limit 30`. Unknown options such as `-n` produce an error on stderr and exit status 2. Use `--` before a query beginning with a dash, for example `autoasset search -- -n`.
 
+### Pack membership and counts
+
+`search --pack ID` lists every distinct asset with a file in that pack. Each result identifies that pack and gives a representative path relative to its root. A license filter can find any matching copy and displays the matching pack. Combining both filters requires the same pack to satisfy both. Use `materialize ID DEST --pack PACK_ID` to require that copy. Without it, copying prefers the catalog owner and can fall back to an online copy.
+
+`counts [QUERY]...` and `GET /v1/counts` accept the asset search filters except kind and duration. The in-process call is `search(mut db,request,false)?` with `cmd:"counts"`. The response gives total, model, image, audio, music, font and video. Music means audio at least 30 seconds long. Unknown audio durations count as sounds and pass a nonnegative maximum-duration filter.
+
+For multiword asset queries, 50 or more full matches keep the search restricted to all words. Otherwise it includes partial matches, with full matches first in relevance order. This decision precedes pagination and kind or duration filtering. Rust used the requested page size as the threshold.
+
+On first opening an older catalog, `catalog(home,false)?` builds `pack_assets` from the existing file and asset links and corrects pack counts in one transaction. No library scan is needed. The pack page check on an isolated catalog copy verified 362,847 distinct memberships across all 1,615 nonempty packs, including totals and kind counts. The upgrade corrected 449 pack totals. Run `tests/pack_pages.py BINARY ISOLATED_HOME` only on a scratch copy.
+
 ## Catalog operations for the window
 
 When a source root cannot be listed, its report has `walk.files_seen = 0`, `walk.unreadable = 1` and `deleted_files = 0`. Other sources continue scanning. The last successful scan time, files, packs, assets and search results stay available. Thumbnail generation uses an online copy if available and leaves other pictures pending. A readable empty root still counts as empty. Errors listing subdirectories still abort the scan.
@@ -71,6 +81,7 @@ check_autoasset tests/formats.py "$R" "$B"
 check_autoasset tests/engine.py "$B"
 check_autoasset tests/remove.py "$B"
 check_autoasset tests/offline.py "$R" "$B"
+check_autoasset tests/members.py "$B"
 check_autoasset tests/project_copy.py "$B"
 check_autoasset tests/interrupt.py "$B"
 check_autoasset tests/provider.py "$B"

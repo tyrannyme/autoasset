@@ -218,8 +218,8 @@ fn desk(home: str, host: u64, asks: std.sync.Channel<Ask>, got: std.sync.Channel
         let whole = false
         let a = if std.mem.replace(mut next,.None) is .Some(a) { a } else if asks.try_recv() is .Ok(a) { a } else if std.mem.replace(mut tally,.None) is .Some(a) { a } else if std.mem.replace(mut rest,.None) is .Some(a) { whole = true; a } else { try { asks.recv()? } catch { _ => return } }
         // of several searches only the last one still matters
-        while !whole && a is .Find { seq: _, query: _ } { match asks.try_recv() { .Ok(b) => { if b is .Find { seq: _, query: _ } { let _ = got.send(.Skipped); a = b } else { next = .Some(b); break } }, .Err(_) => break } }
-        if a is .Find { seq, query } { if !whole { rest = .None; tally = .Some(.Count { seq, query: query.clone() }) } }
+        while !whole && a is .Find { seq: _, query: _ } { match asks.try_recv() { .Ok(b) => { if b is .Find { seq: _, query: _ } { let _ = got.send(.Skipped); let _ = got.send(.Skipped); a = b } else { next = .Some(b); break } }, .Err(_) => break } }
+        if a is .Find { seq, query } { if !whole { rest = .None; if tally is .Some(_) { let _ = got.send(.Skipped) }; tally = .Some(.Count { seq, query: query.clone() }) } }
         let g = try { match a.clone() { .Packs => all_packs(mut db)?, .Find { seq, query } => found(mut db,seq,query,if whole { MOST_FOUND } else { FIRST_FOUND })?, .Count { seq, query } => Got.Counted { seq, counts: counted(mut db,query)? }, .Detail { id } => Got.Detail { id: id.clone(), value: parsed(autoasset.detail(mut db,id)?) } } } catch { autoasset.Failed { message, .. } => Got.Trouble { why: "The catalog can’t be read: $message." } }
         if !whole && g is .Found { all, total, .. } { if all.len() < total { rest = .Some(a.clone()) } }
         let _ = got.send(move g); Wake.wake(host)

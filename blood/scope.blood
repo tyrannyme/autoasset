@@ -1,0 +1,65 @@
+namespace autoasset
+
+const BY_KIND: str = r#"json_object('total',count(*),
+    'model',count(*) FILTER(WHERE a.kind='model'),
+    'image',count(*) FILTER(WHERE a.kind='image'),
+    'audio',count(*) FILTER(WHERE a.kind='audio' AND coalesce(a.duration,0)<30),
+    'music',count(*) FILTER(WHERE a.kind='audio' AND a.duration>=30),
+    'font',count(*) FILTER(WHERE a.kind='font'),
+    'video',count(*) FILTER(WHERE a.kind='video'))"#
+
+// Membership and license must match the same copy. Use the same predicate
+// for the count, ranked search and the pack shown on each result.
+fn pack_scope(r: Request,mut args: Vec<Val>) -> str {
+    let tests: Vec<str> = []
+    if r.cmd!="packs" && r.opt.contains("pack") {
+        tests.push("p.id=?")
+        args.push(txt(r.get("pack")))
+    }
+    if r.opt.contains("license") {
+        let lic=r.get("license")
+        let op=match std.text.ascii_lower_str(lic) {
+            "free" | "cc0" => "IN ('CC0-1.0','Public domain')",
+            "unknown" => "IS NULL",
+            _ => { args.push(txt("%$lic%")); "LIKE ?" }
+        }
+        tests.push("coalesce(p.license_note,p.license) $op")
+    }
+    std.text.join(tests," AND ")
+}
+
+fn kind_filter(r: Request,packs: bool,mut clauses: Vec<str>,mut args: Vec<Val>) fails { Failed } {
+    let k=r.get("kind")
+    if k!="" {
+        let name=if classify.Kind.parse(k) is .Some(kind) { kind.name() } else { k.clone() }
+        if packs {
+            if !(name is "image" | "model" | "video" | "font" | "audio") { fail bad("unknown kind $k") }
+            clauses.push(if name=="audio" { "p.audio>0" } else { "p.${name}s>0" })
+        } else { clauses.push("a.kind=?"); args.push(txt(name)) }
+    }
+    for side in ["min","max"] {
+        let key="${side}_duration"
+        if !packs && r.opt.contains(key) {
+            let op=if side=="min" { ">=" } else { "<=" }
+            let n=try { std.num.parse_f64(r.get(key))? } catch { _ => { fail bad("invalid $key") } }
+            let duration=if side=="max" { "coalesce(a.duration,CASE WHEN a.kind='audio' THEN 0 END)" } else { "a.duration" }
+            clauses.push("$duration $op ?")
+            args.push(Val.Real(n))
+        }
+    }
+}
+
+fn asset_lookup(mut db: Db,r: Request) -> Stmt needs { Sqlite } fails { Failed } {
+    if r.cmd=="packs" || (!r.opt.contains("pack") && !r.opt.contains("license")) {
+        return db.prepare("SELECT $ASSET,$FACTS FROM assets a JOIN packs p ON p.id=a.pack_id WHERE a.n=?")?
+    }
+    let args: Vec<Val> = [Val.Null]
+    let scope=pack_scope(r,mut args)
+    let path="CASE WHEN r.root='' THEN f.path ELSE substr(f.path,length(r.root)+2) END"
+    let fields=ASSET.replace("a.rel_path",path)
+    let joins=r#"FROM assets a JOIN pack_assets m ON m.asset_n=a.n
+        JOIN packs p ON p.id=m.pack_id JOIN files f ON f.id=m.file_id
+        JOIN pack_roots r INDEXED BY pack_roots_pack ON r.pack_id=m.pack_id AND r.source_id=f.source_id
+        AND (r.root='' OR substr(f.path,1,length(r.root)+1)=r.root||'/')"#
+    db.query("SELECT $fields,$FACTS $joins WHERE a.n=? AND $scope ORDER BY p.id=a.pack_id DESC,p.id,length(r.root) DESC LIMIT 1",args)?
+}

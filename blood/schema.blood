@@ -111,6 +111,15 @@ CREATE TABLE IF NOT EXISTS asset_files(
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS asset_files_file ON asset_files(file_id);
 
+CREATE TABLE IF NOT EXISTS pack_assets(
+  pack_id TEXT NOT NULL,
+  asset_n INTEGER NOT NULL,
+  file_id INTEGER NOT NULL,
+  PRIMARY KEY(pack_id,asset_n)
+) WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS pack_assets_asset ON pack_assets(asset_n);
+
 CREATE VIRTUAL TABLE IF NOT EXISTS assets_fts USING fts5(
   name, words, tags, description,
   tokenize = 'porter unicode61 remove_diacritics 2',

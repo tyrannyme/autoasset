@@ -65,3 +65,11 @@ test "group counts separate thousands and pad inner zeros" {
     assert thousands(4155) == "4,155" && thousands(210468) == "210,468"
     assert thousands(1000001) == "1,000,001"
 }
+fn cut_in_two(t: str, w: f32) -> (str,str) { two_of(t,w) { s => if s.len() > 5 { s.len().to_f32()*10.0+4.0 } else { s.len().to_f32()*10.0 } } }     // together a little wider than alone
+test "a long name takes two lines, and keeps its end" {
+    assert cut_in_two("Mushroom",104.0) == ("Mushroom","") && cut_in_two("Small Mushroom",104.0) == ("Small","Mushroom")
+    assert cut_in_two("oak_tree_large",104.0) == ("oak_tree_","large") && cut_in_two("Averylongword",104.0) == ("Averylongw","ord")
+    let (_,a) = cut_in_two("oak_tree_dead_large_snow_01",104.0); let (_,b) = cut_in_two("oak_tree_dead_large_snow_02",104.0); assert a != b && a.ends_with("01") && b.ends_with("02")
+    let whole = "Pine_Tree-Large dead/Snow.Winter é01"; let i: u64 = 0     // any name at any width
+    loop { for w in 0..60u64 { let (c,d) = cut_in_two(whole[0..i].clone(),w.to_f32()*7.0); assert c.len() > 0 || i == 0; let _ = d }; if i >= whole.len() { break }; i = whole.next_grapheme(i) }
+}

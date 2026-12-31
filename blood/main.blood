@@ -20,7 +20,7 @@ fn dispatch(mut db: Db, home: str, r: Request,progress: Progress) -> str needs {
     if r.cmd=="overview" { return overview(mut db,false)? }
     if r.cmd=="show" { return detail(mut db,r.arg(0))? }
     if r.cmd is "annotate" | "notes" | "revert" { return notes(mut db,r)? }
-    if r.cmd is "search" | "packs" { return search(mut db,r,false)? }
+    if r.cmd is "search" | "packs" | "counts" { return search(mut db,r,false)? }
     if r.cmd=="add" {
         let path = try {
             let dir = std.sys.Fs.resolve(r.arg(0))?

@@ -132,7 +132,8 @@ starter's mark with its grey fold.
 | ready-made answers that look different | `moods` |
 | a way and a distance at once, like where the sun stands | `dial` |
 | to say where the open thing is from, and go there | `detail` in the `bar`, with the command as `opens` |
-| many things with a picture | `auto.wall`. One that has none says why in its middle: `sign` and `words`. A group whose name says it all, like Favourites, has `dot: false` |
+| to go back out of a thing or a folder | `back`, at the top left of the work: it says where it leads. In the wall's `strip`, give `back` and `to`. Escape and Backspace do the same |
+| many things with a picture | `auto.wall`. A long name takes two lines, and loses its middle, not its end. One that has none says why in its middle: `sign` and `words`. A group whose name says it all, like Favourites, has `dot: false` |
 | a model or a scene | `auto.space` |
 | lamps in a scene | `lamp_shapes` in `auto.space`: each lamp is a thing like any other, and a spot has a mark it is aimed at. `aim_lamps` after every move, `beams` over the stage |
 
@@ -146,6 +147,11 @@ the example for each of them. What a part needs to know stands in the comment ab
   alongside `Do.Write`. Show the words as typed while `k.has_focus(auto.look.words_in(…))`,
   and the current value after that. Use `k.focus_on` with the same id to put the keyboard there.
   To focus a field when opening a dialog, use `auto.look.dialog_words(KEY)` in the command that opens it.
+- **Type to search** is optional. Set `Bar.types` to `auto.wall.strip_words(strip_id)`
+  and `Bar.types_in` to the number passed to `strip`. Leave `types` at `ui.NO_KEY` when
+  a selection or an open item needs the keyboard. With no active field or dialog,
+  an unclaimed character clears the old query through `Do.Write`, focuses the field
+  and starts the new query. Escape leaves the field. See the [gallery](../../look/gallery.blood).
 - **Lists** scroll with `k.scroll_to(auto.look.list_in("mylist"),y)`; `k.scroll_in` brings one row in sight, also in a
   list that opens just now. Give a long one to `many`, which draws only what is near. Blood
   measures about 1,000 different texts at a time, and guesses the width of the rest.
@@ -167,7 +173,7 @@ the example for each of them. What a part needs to know stands in the comment ab
   `w.app.look.again(16)` for the next picture and `w.changed()`.
 
 **Bright or colourful work** (a photo, a palette, a sky): set `w.app.look.on_picture = true` before the loop.
-Tools and hints then get a ground of their own. If the work's colours matter, don't let the mouse lighten them: show
+Tools and hints, also a hint with no answers under it, then get a ground of their own. If the work's colours matter, don't let the mouse lighten them: show
 it on a small label instead. The keyboard's ring is light, so put a dark line inside it there.
 
 ![The wall](guide/wall.png)

@@ -272,7 +272,7 @@ fn Opened.key<T: Tool>(mut o: Opened<T>, key: ui.KeyIn, mods: ui.Mods) -> bool n
         }
     }
     let field = o.scene.field_route(o.scene.focused()) is .Some(_); let writing = o.app.look.is_writing()
-    let asks = o.app.tool.bar(o.app.look).asks
+    let bar = o.app.tool.bar(o.app.look); let asks = bar.asks
     if asks != 0 {       // a dialog keeps the keyboard to itself
         if key is .Escape { run(mut o.app,asks); o.app.look.commands = commands(o.app.tool); o.fresh = true; return true }
         return !(key is .Tab || key is .Enter || key is .Space || field || writing)
@@ -301,10 +301,11 @@ fn Opened.key<T: Tool>(mut o: Opened<T>, key: ui.KeyIn, mods: ui.Mods) -> bool n
         run(mut o.app,id); o.app.look.commands = commands(o.app.tool); o.fresh = true
         return true
     }
-    if key is .Char { ch: _ } && !field && !writing && !chord && !mods.opt {
-        // the letter itself then goes to the field like any other
-        let b = o.app.tool.bar(o.app.look)
-        if !b.types.is_none() { o.app.tool.on(mut o.app.look,.Write { id: b.types_in, text: "" }); o.app.look.commands = commands(o.app.tool); o.app.look.asked = .Some(b.types); o.fresh = true; o.settle() }
+    // Let the field handle the original character once, with its usual editing rules.
+    if key is .Char { ch: _ } && !chord && !mods.opt && !bar.types.is_none() && o.scene.rect_of(bar.types) is .Some(_) {
+        on(mut o.app,.Write { id: bar.types_in, text: "" })
+        o.app.look.focus_on(bar.types)
+        o.settle()
     }
     false
 }

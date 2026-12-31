@@ -1,0 +1,28 @@
+// autoasset-window --check PART/PARTS: hangs every pack, and some searches, without a window, and says where the
+// numbers differ: on the tile (About reads the same one), on the wall, and in the panel. It only says how many.
+namespace autoasset.window
+
+fn on_wall(t: Auto) -> Counts {
+    let c = Counts {}
+    for g in t.wall.groups { for x in g.tiles { if x.n >= PACK { continue }; c.total += 1; match t.things[x.n].kind { .Model => c.models += 1, .Picture => c.pictures += 1, .Sound => c.sounds += 1, .Music => c.music += 1, .Font => c.fonts += 1, .Other => {} } } }
+    c
+}
+fn alike(a: Counts, b: Counts) -> bool { a.total == b.total && a.models == b.models && a.pictures == b.pictures && a.sounds == b.sounds && a.music == b.music && a.fonts == b.fonts }
+fn told(c: Counts) -> str { "${c.total}: ${c.models} ${c.pictures} ${c.sounds} ${c.music} ${c.fonts}" }
+fn check(home: str, part: u64, parts: u64) needs { autoasset.Sqlite, std.sys.Fs, std.sys.Stdio } fails { autoasset.Failed } {
+    let db = autoasset.catalog(home,false)?; defer { db.close() }
+    let t = Auto { ready: true }; let whole: u64 = 0
+    if all_packs(mut db)? is .Packs { all, sources: _, things } { t.packs = all.clone(); whole = things }
+    let tile: u64 = 0; let wall: u64 = 0; let panel: u64 = 0; let packs: u64 = 0; let things: u64 = 0
+    for i in 0..t.packs.len() {
+        if i%parts != part { continue }; let p = t.packs[i]; let q = Query { pack: p.id.clone(), sort: "name" }; let c = counted(mut db,q)?
+        if found(mut db,1,q,MOST_FOUND)? is .Found { all, total, .. } { t.pack = p.id.clone(); t.words = ""; t.things = all.clone(); t.hang(); let h = on_wall(t); packs += 1; things += h.total; if p.things != h.total { tile += 1 }; if total != h.total { wall += 1 }; if !alike(h,c) { panel += 1 } }
+    }
+    std.sys.Stdio.eprintln("$packs packs, $things things on their walls. Different: $tile tiles, $wall totals, $panel panels")
+    t.pack = ""; let all = counted(mut db,Query {})?; if part == 0 { std.sys.Stdio.eprintln("library $whole, panel ${told(all)}") }
+    let l = ["tree","sword","barrel","boat","a","sound","texture","i need a tree","a click sound for a button","that wooden chest i bought once","music","png"]
+    for i in 0..l.len() {
+        if i%parts != part { continue }; let q = Query { words: l[i].clone(), sort: "relevance" }; let c = counted(mut db,q)?
+        for most in [FIRST_FOUND,MOST_FOUND] { if found(mut db,1,q,most)? is .Found { all, total, .. } { t.words = l[i].clone(); t.matching = []; t.things = all.clone(); t.hang(); let h = on_wall(t); std.sys.Stdio.eprintln("${l[i]}: says $total, hangs ${told(h)}, panel ${told(c)}${if total != c.total || (most == MOST_FOUND && !alike(h,c)) { "  DIFFERENT" } else { "" }}") } }
+    }
+}

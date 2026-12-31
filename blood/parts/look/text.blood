@@ -47,6 +47,33 @@ fn dots<M>(mut v: ui.View<M>, text: str, t: auto.look.type.Type, w: f32) -> str 
     }
     "…"
 }
+/// A name in up to two lines. The first ends after a word if it can. If the second is still too long, its
+/// middle goes, because names like oak_tree_large_01 and oak_tree_large_02 differ at their ends.
+pub fn two<M>(mut v: ui.View<M>, text: str, t: auto.look.type.Type, w: f32) -> (str,str) { let f = font(t); two_of(text,w) { s => v.measure_text(s,f) } }
+/// The start and the end of a text, with three dots for a middle that doesn't fit.
+pub fn ends<M>(mut v: ui.View<M>, text: str, t: auto.look.type.Type, w: f32) -> str { let f = font(t); ends_of(text,w) { s => v.measure_text(s,f) } }
+fn two_of(text: str, w: f32, wide: |str| -> f32) -> (str,str) {
+    let all = text.len(); if all == 0 || wide(text) <= w+0.01 { return (text.clone(),"") }
+    let n: u64 = 0; let x: f32 = 0.0; let word: u64 = 0
+    while n < all {
+        let q = text.next_grapheme(n); x += wide(text[n..q].clone()); if x > w { break }
+        n = q; let b = text.byte(n-1); if n < all && (b == 32 || b == 45 || b == 46 || b == 47 || b == 95) { word = n }
+    }
+    if n >= all { n = text.prev_grapheme(all) }      // letters alone can be narrower than together
+    if n == 0 { n = text.next_grapheme(0); if n >= all { return (text.clone(),"") } }
+    if text.byte(n) == 32 { word = n }
+    if word*2 >= n || word > 0 && wide(text[word..all].trim().clone()) <= w+0.01 { n = word }
+    (text[0..n].trim_end().clone(),ends_of(text[n..all].trim(),w,wide))
+}
+fn ends_of(text: str, w: f32, wide: |str| -> f32) -> str {
+    if wide(text) <= w+0.01 { return text.clone() }
+    let a: u64 = 0; let z = text.len(); let p: f32 = 0.0; let q: f32 = 0.0; let room = w-wide("…")-1.0
+    while a < z {
+        if p <= q { let i = text.next_grapheme(a); let c = wide(text[a..i].clone()); if p+q+c > room { break }; p += c; a = i }
+        else { let i = text.prev_grapheme(z); let c = wide(text[i..z].clone()); if p+q+c > room { break }; q += c; z = i }
+    }
+    "${text[0..a].trim_end()}…${text[z..text.len()].trim_start()}"
+}
 /// Words in as many lines as they need, or `most`. Says how high they are.
 pub fn lines<M>(mut v: ui.View<M>, key: str, text: str, t: auto.look.type.Type, c: ui.Color, w: f32, most: u64, indent: f32 = 0.0) -> f32 {
     let at = breaks(mut v,text,t,w,indent); let n = if most > 0 && at.len() > most { most } else { at.len() }

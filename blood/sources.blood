@@ -80,6 +80,7 @@ pub fn remove_source(mut db: Db,source_id: i64) needs { Sqlite,std.sys.Fs } fail
         dirty.insert(q.get_text(1))
         affected.insert(src,dirty)
     }
+    db.run("DELETE FROM pack_assets WHERE pack_id IN (SELECT pack_id FROM pack_roots WHERE source_id=?)",arg)?
     db.run("DELETE FROM asset_files WHERE file_id IN (SELECT id FROM files WHERE source_id=?)",arg)?
     db.run("DELETE FROM files WHERE source_id=?",arg)?
     db.run("DELETE FROM pack_roots WHERE source_id=?",arg)?

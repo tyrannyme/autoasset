@@ -28,7 +28,7 @@ fn Auto.many(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
     if !lists && t.ready && t.packs.len() == 0 { t.first(k,mut v); return }
     v.col("all",ui.Box { h: .Fill }) { mut v =>
         let hint = if lists { "Find in your lists" } else if t.other != "" { "Find in both packs" } else if t.pack != "" { "Find in this pack" } else { "Find models, pictures, sounds" }
-        auto.wall.strip(mut v,k,"strip",WORDS,hint,t.words,w,auto.look.Handle { id: PANEL, sub: t.narrowed(), on: t.panel, icon: if lists || t.pack != "" { auto.look.icon.NONE } else { auto.look.icon.FILTER } }); if k.has_focus(strip_id()) { v.key(.Down,ui.Mods {},auto.look.Do.Run { id: DOWN }) }
+        auto.wall.strip(mut v,k,"strip",WORDS,hint,t.words,w,auto.look.Handle { id: PANEL, sub: t.narrowed(), on: t.panel, icon: if lists || t.pack != "" { auto.look.icon.NONE } else { auto.look.icon.FILTER } },if t.leads() == "" { 0u32 } else { OUT },t.leads()); if k.has_focus(strip_id()) { v.key(.Down,ui.Mods {},auto.look.Do.Run { id: DOWN }) }
         let (none,clear) = t.nothing(k); auto.wall.wall(mut v,k,"wall",HUNG,t.wall,none,clear)
     }
     let n = t.wall.chosen.len()
@@ -147,6 +147,7 @@ fn Auto.one(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
         .Shut { why } => { v.stack("stage",ui.Box { h: .Fill }) { mut v => ground(mut v); v.col("why",ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top: std.f32.round(h*0.4) } }) { mut v => auto.look.words(mut v,"t","$why${if why.ends_with(".") || why.ends_with("?") { "" } else { "." }}",auto.look.type.HINT,auto.look.color.text()) } }; auto.look.touched(mut v,k,PLAIN_STAGE) }
         .Waits => { v.stack("stage",ui.Box { h: .Fill }) { mut v => ground(mut v); if k.now > o.since+400000000 { v.col("why",ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top: std.f32.round(h*0.4) } }) { mut v => auto.look.words(mut v,"t","Opening…",auto.look.type.HINT,auto.look.color.soft()) } } }; auto.look.touched(mut v,k,PLAIN_STAGE) }
     }
+    auto.look.back(mut v,k,"out",OUT,t.leads())
     if t.sounds() { v.col("left",ui.Box { h: .Fill, justify: .Center }) { mut v => auto.look.edge(mut v,k,"e",.Left,[[auto.look.Handle { id: PLAY, on: t.play is .Some(_) }]]) } }
     v.col("right",ui.Box { h: .Fill, align: .End, pad: ui.Insets { top: 8.0 } }) { mut v =>
         let first = auto.look.Handle { id: TOOLS, on: t.tools, sub: if t.tools { "" } else if t.solid() { "Wireframe, facts, folder" } else { "Facts, folder" } }; if !t.tools { auto.look.edge(mut v,k,"e",.Right,[[first]]); return }

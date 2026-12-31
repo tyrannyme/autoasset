@@ -30,7 +30,7 @@ fn all_commands(t: Auto) -> Vec<auto.look.Command> {
         auto.look.Command { id: RENAME, name: "Rename the list", group: "Lists", away: there(lists && !one,"in Lists"), off: !list, first: "Pick one list in the panel." }
         auto.look.Command { id: DROP_LIST, name: "Delete the list", icon: auto.look.icon.BIN, group: "Lists", away: there(lists && !one,"in Lists"), off: !list, first: "Pick one list in the panel." }
         auto.look.Command { id: TAKE_OUT, name: "Take out of the list", key: "Del", group: "Lists", away: there(lists && !one,"in Lists"), off: n == 0, first: pick }
-        auto.look.Command { id: PLAY, name: if t.play is .Some(_) { "Stop" } else { "Play" }, key: "Space", icon: if t.play is .Some(_) { auto.look.icon.PAUSE } else { auto.look.icon.PLAY }, group: "View", away: there(t.sounds() || t.picked_sound() is .Some(_),"on a sound"), on: t.play is .Some(_) }
+        auto.look.Command { id: PLAY, name: if t.play is .Some(_) { "Stop" } else { "Play" }, key: "Space", icon: if t.play is .Some(_) { auto.look.icon.STOP } else { auto.look.icon.PLAY }, group: "View", away: there(t.sounds() || t.picked_sound() is .Some(_),"on a sound"), on: t.play is .Some(_) }
         auto.look.Command { id: STEP_BACK, name: "A little back", key: "Shift ←", group: "View", away: hears.clone() }
         auto.look.Command { id: STEP_ON, name: "A little on", key: "Shift →", group: "View", away: hears }
         auto.look.Command { id: FIT, name: "Fit in the window", key: "F", icon: auto.look.icon.VIEWS, group: "View", away: turns.clone() }

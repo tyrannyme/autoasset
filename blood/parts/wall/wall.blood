@@ -282,14 +282,17 @@ fn tile(mut v: ui.View<auto.look.Do>, k: auto.look.Look, s: Wall, t: Tile, over:
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(W,0.0,1.0,h), fill: auto.look.color.line() }); let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,H,w,1.0), fill: auto.look.color.line() })
         let (wide,edge) = if on { (2.0f32,auto.look.color.answer()) } else if over { (2.0f32,auto.look.color.soft()) } else { (1.0f32,auto.look.color.soft()) }
         if on || over || s.last == .Some(t.n) { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,0.0,W,H), fill: ui.Color.clear(), border_w: wide, border_color: edge }) }
-        if !t.picture.is_none() { let side = std.num.min<f32>(W*0.84,H*0.8); auto.look.at(mut v,"p",W*0.08+(W*0.84-side)*0.5,H*0.04+(H*0.8-side)*0.5) { mut v => v.image("i",ui.Size { w: side, h: side },t.picture) } }
+        let (name,more) = auto.look.two(mut v,t.name,auto.look.type.CAPTION,W-14.0); let up = if more.len() > 0 { auto.look.type.CAPTION.line } else { 0.0 }
+        let tall = if up > 0.0 { std.num.min<f32>(H*0.8,H*0.96-20.0-up) } else { H*0.8 }     // a name in two lines takes its room from the picture
+        if !t.picture.is_none() { let side = std.num.min<f32>(W*0.84,tall); auto.look.at(mut v,"p",W*0.08+(W*0.84-side)*0.5,H*0.04+(tall-side)*0.5) { mut v => v.image("i",ui.Size { w: side, h: side },t.picture) } }
         if t.picture.is_none() && t.words.len() > 0 {
             let small = auto.look.type.SMALL; let z: f32 = if W < 120.0 { 20.0 } else { 26.0 }; let room = W-20.0; let signed = t.sign.ink != 0; let top = if signed { z+6.0 } else { 0.0 }
-            let most = std.num.max<u64>(1,((H*0.8-top)/small.line).to_u64()); let n = std.num.min<u64>(most,auto.look.breaks(mut v,t.words,small,room).len()); let y = std.f32.round(H*0.44-(top+n.to_f32()*small.line)*0.5)
+            let most = std.num.max<u64>(1,((tall-top)/small.line).to_u64()); let n = std.num.min<u64>(most,auto.look.breaks(mut v,t.words,small,room).len()); let y = std.f32.round(H*0.04+tall*0.5-(top+n.to_f32()*small.line)*0.5)
             if signed { auto.look.at(mut v,"g",std.f32.round((W-z)*0.5),y) { mut v => auto.look.icon(mut v,"i",t.sign,z,auto.look.color.dim()) } }
             auto.look.at(mut v,"w",10.0,y+top) { mut v => let _ = auto.look.middle(mut v,"t",t.words,small,auto.look.color.soft(),room,most) }
         }
-        auto.look.at(mut v,"n",7.0,H-19.0) { mut v => let name = auto.look.cut(mut v,t.name,auto.look.type.CAPTION,W-14.0); auto.look.words(mut v,"t",name,auto.look.type.CAPTION,if on || over { auto.look.color.text() } else { auto.look.color.soft() }) }
+        let ink = if on || over { auto.look.color.text() } else { auto.look.color.soft() }
+        auto.look.at(mut v,"n",7.0,H-19.0-up) { mut v => auto.look.words(mut v,"t",name,auto.look.type.CAPTION,ink); if more.len() > 0 { auto.look.words(mut v,"m",more,auto.look.type.CAPTION,ink) } }
         if t.news.len() > 0 {
             let edge = auto.look.gap.ANSWERS; let pad = auto.look.gap.MENU; let face = auto.look.type.TINY
             let right = edge + (if t.said { auto.look.size.DOT+edge+pad } else { 0.0 })
@@ -321,12 +324,14 @@ fn none(mut v: ui.View<auto.look.Do>, k: auto.look.Look, empty: str, clear: auto
     }
 }
 /// The strip over the wall: a search at the left, and at the right the tool that opens the panel.
-/// The words arrive as Do.Write with `id`. `w` is the work's width.
-pub fn strip(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, id: u32, hint: str, text: str, w: f32, right: auto.look.Handle) {
+/// The words arrive as Do.Write with `id`. `w` is the work's width. Inside something, `back` is the command
+/// that leads out and `to` the name of where it leads: "‹ Library" stands before the search.
+pub fn strip(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, id: u32, hint: str, text: str, w: f32, right: auto.look.Handle, back: u32 = 0, to: str = "") {
     let ground = auto.look.color.ground(); let st = v.style(ui.Style { bg: .Some(ground) })
     v.row(key,ui.Box { h: .Fixed(auto.look.size.STRIP), style: st }) { mut v =>
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,auto.look.size.STRIP-1.0,w,1.0), fill: auto.look.color.line() })
-        v.col("s",ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { top: 1.0 } }) { mut v => auto.look.search(mut v,k,"look",id,hint,text,std.num.min<f32>(316.0,w-160.0)) }; v.space(); auto.look.flat(mut v,k,right)
+        let b: f32 = if back != 0 { auto.look.back(mut v,k,"back",back,to); auto.look.back_wide(mut v,to) } else { 0.0 }
+        v.col("s",ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { top: 1.0 } }) { mut v => auto.look.search(mut v,k,"look",id,hint,text,std.num.min<f32>(316.0,w-160.0-b)) }; v.space(); auto.look.flat(mut v,k,right)
     }
 }
 /// The keyboard's place in the strip's field, when the strip is `at`.
