@@ -200,8 +200,7 @@ const TOOLS: str = r#"[
     "inputSchema": {
       "type": "object",
       "required": [
-        "id",
-        "dest"
+        "id"
       ],
       "properties": {
         "id": {
@@ -209,7 +208,11 @@ const TOOLS: str = r#"[
         },
         "dest": {
           "type": "string",
-          "description": "Absolute folder path in the project."
+          "description": "Absolute folder path in the project. Not needed with 'project'."
+        },
+        "project": {
+          "type": "string",
+          "description": "A project's name from 'projects', to copy into its folder. With 'dest' too, that folder is kept for it."
         },
         "formats": {
           "type": "array",

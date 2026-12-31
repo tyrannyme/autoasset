@@ -41,7 +41,7 @@ fn webps(home: str,hashes: Vec<str>,batch: bool) -> http.Response needs { Sqlite
 }
 
 fn route(home: str,signal: Progress,method: http.Method,target: str,body: str) -> http.Response
-    needs { Sqlite,std.sys.Fs } fails { Failed } {
+    needs { Sqlite,std.sys.Fs,std.sys.Env,std.sys.Clock,std.sys.Random } fails { Failed } {
     let parts=target.split_once("?") ?? std.text.Pair {before:target.clone(),after:""}
     let path=parts.before.split("/")
     let id=path.get(3) ?? ""
@@ -95,7 +95,7 @@ fn route(home: str,signal: Progress,method: http.Method,target: str,body: str) -
         let r=parameters(body,"materialize")?
         let dest=r.get("dest")
         r.args=[id.clone(),dest]
-        out=materialize(mut db,r)?
+        out=placed(mut db,home,r)?
         if halfway(out) { return json_response(500,out) }
     } else if post && parts.before=="/v1/scan" {
         let started=signal.state.compare_exchange(0,1,.AcqRel,.Acquire).1

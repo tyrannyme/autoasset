@@ -1,6 +1,6 @@
 """The window without a window: each walk presses words, and fails when what should stand there doesn't.
 tests/walk.py PROGRAM [--library FOLDER] [NAME...]. FOLDER is one that window_library.py made; without it one is made."""
-import json, shutil, subprocess, sys, tempfile
+import json, os, shutil, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -65,12 +65,42 @@ wait 900
 see HARBOR PROPS
 gone Harbor Props"""
 
+# a first copy asks for the folder and then for the name of its project; the menu over the button has the others by name
+PROJECT = """type barrel
+wait 900
+key Down
+tap Copy to project
+wait 600
+see The folder of your project.
+type FOLDER
+key Enter
+wait 600
+see Which project is it?
+see Your other Auto tools know it by this name.
+type Floppy
+key Enter
+wait 9000
+see In Floppy already
+key Right
+wait 300
+see Copies into Floppy
+tap Change
+wait 600
+see Another folder
+see Anchor
+key Down
+key Down
+key Enter
+wait 600
+see Copies into Anchor"""
+
 def play(home, steps, name):
     file = home.parent/f"{name}.txt"; file.write_text(START+steps+"\n")
     return subprocess.run([binary, "--home", home, "--script", file], capture_output=True, text=True, timeout=60)
 
 with tempfile.TemporaryDirectory() as temp:
-    base = Path(temp).resolve(); library = ready or base/"library"
+    base = Path(temp).resolve(); os.environ["AUTO_PROJECTS_FILE"] = str(base/"projects.json")       # never the person's own
+    library = ready or base/"library"
     if not ready: subprocess.run([sys.executable, here/"window_library.py", library], check=True, capture_output=True)
     def walk(name):
         home = base/name/"home"; home.parent.mkdir()
@@ -90,7 +120,17 @@ with tempfile.TemporaryDirectory() as temp:
         assert run("packs")["items"][0]["id"] == id
         p = play(home, RENAMED, "renamed"); kept = json.loads((home/"app.json").read_text())["shortlists"][0]["items"][0]
         return "renamed", p.returncode or int(kept["name"] != "HARBOR PROPS" or kept["asset"] != id), p.stderr.strip()[-300:], None
-    with ThreadPoolExecutor(4) as pool: done = list(pool.map(lambda n: renamed() if n == "renamed" else walk(n), names or [*WALKS, "renamed"]))
+    def project():
+        home = base/"project/home"; home.parent.mkdir(); game = base/"project/floppy/assets"; anchor = base/"project/anchor"; anchor.mkdir()
+        book = base/"projects.json"; row = {"id": "p1", "name": "Anchor", "made": 1, "by": "person", "folders": [str(anchor)], "aliases": []}
+        book.write_text(json.dumps({"version": 1, "projects": [row]}), encoding="utf-8")
+        for a in (["add", library], ["scan"]): subprocess.run([binary, "--home", home, *a, "--json"], check=True, capture_output=True)
+        p = play(home, PROJECT.replace("FOLDER", str(game)), "project"); rows = json.loads(book.read_text(encoding="utf-8"))["projects"]
+        own = json.loads((home/"window.json").read_text(encoding="utf-8")) if (home/"window.json").exists() else {"project": ""}; copied = [f for f in game.rglob("*") if f.is_file()] if game.exists() else []
+        right = [(r["name"], [Path(f) for f in r["folders"]]) for r in rows] == [("Anchor", [anchor]), ("Floppy", [game])] and Path(own["project"]) == anchor and copied
+        return "project", p.returncode or int(not right), p.stderr.strip()[-300:] or f"{rows} {own} {copied}", None
+    more = {"renamed": renamed, "project": project}
+    with ThreadPoolExecutor(4) as pool: done = list(pool.map(lambda n: more[n]() if n in more else walk(n), names or [*WALKS, *more]))
 bad = [d for d in done if d[1] != 0 or d[3] not in (None, 1)]
 for d in bad: print(d)
 if bad: sys.exit(1)

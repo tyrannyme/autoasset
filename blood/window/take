@@ -9,7 +9,7 @@ python3 - "$archive" "$version" "$work" <<'PY'
 import hashlib, json, shutil, sys
 from pathlib import Path
 archive, version, kit = Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3])
-packages = "audio command desktop formats look space stage time update wall".split()
+packages = "audio command desktop formats look projects space stage time update wall".split()
 copy = {**{f"pkg/{p}": f"parts/{p}" for p in packages}, "VERSION": "parts/VERSION", "LICENSE": "parts/LICENSE", "patches/blood": "patches/blood", "tools": "tools"}
 for source, target in copy.items():
     a, b = kit/source, Path(target)

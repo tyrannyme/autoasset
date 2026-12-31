@@ -217,9 +217,38 @@ test "the first copy asks for the folder, with none filled in" {
     assert t.jobs.is_empty() && t.choose == 0; if t.asking is .Some(w) { assert w.text == "" } else { assert false }
     t.run(mut k,PATHED); assert t.asking is .Some(_) && t.jobs.is_empty()
     t.on(mut k,.Write { id: PATH, text: "archer" }); t.run(mut k,PATHED); assert t.jobs.is_empty() && t.own.project == ""; if t.asking is .Some(w) { assert w.wrong } else { assert false }
-    t.on(mut k,.Write { id: PATH, text: "C:\\Games\\mine" }); t.run(mut k,PATHED); assert t.asking is .None && t.jobs.len() == 1 && t.own.project == "C:\\Games\\mine"
+    t.on(mut k,.Write { id: PATH, text: "C:\\Games\\mine" }); t.run(mut k,PATHED)
+    // then what the project in it is called, once, with the folder's name to begin with
+    if t.asking is .Some(w) { assert w.called == .Some("mine") } else { assert false }; assert t.jobs.is_empty() && t.own.project == ""
+    t.on(mut k,.Write { id: CALLED, text: "Harbor" }); t.run(mut k,PATHED); assert t.asking is .None && t.jobs.len() == 2 && t.own.project == "C:\\Games\\mine"
+    if t.jobs[0] is .Share { name, folder } { assert name == "Harbor" && folder == "C:\\Games\\mine" } else { assert false }
     // from then on another folder is asked for with the computer's own window
     t.run(mut k,COPY_TO); assert t.choose == COPY_TO && t.asking is .None
+}
+/// A book as another tool would have written it.
+fn book_of(l: Vec<(str,Vec<str>)>) -> auto.projects.Book {
+    let rows = [auto.projects.Project { id: "p-${x.0}", name: x.0.clone(), made: 1, by: "person", folders: x.1.clone() } for x in l]
+    provide { std.sys.MemFs() } {
+        let file = "/projects.json"; let _ = try std.sys.Fs.write(file,std.bytes.of_str("{\"version\":1,\"projects\":${std.json.encode(rows)}}"))
+        let b = auto.projects.read(file) ?? auto.projects.Book {}; assert b.list().len() == l.len(); move b
+    }
+}
+test "projects are offered by name, the last used first, and a menu's number stays with its folder" {
+    let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; two_hang(mut t); t.wall.chosen = [1]
+    let b = book_of([("Floppy",["/work/floppy","/work/floppy-art"]),("Anchor",["/work/anchor"]),("Empty",[]),("Away",["/gone/away"])]); t.takes_book(b.clone(),["/work/floppy","/work/floppy-art","/work/anchor"])
+    // one without a folder, or whose folder isn't there, isn't offered
+    assert std.text.join([p.name.clone() for p in t.places()]," ") == "Anchor Floppy"
+    t.goes_to("/work/plain"); t.goes_to("/work/floppy/assets"); assert std.text.join([p.path.clone() for p in t.places()]," ") == "/work/floppy/assets /work/plain /work/anchor"
+    assert t.called("/work/floppy/assets") == "Floppy" && t.called("/work/plain") == "work/plain"
+    let l = menus(t,k,M_CHANGE); assert l[0].name == "Floppy" && l[0].on && l[l.len()-1].name == "Another folder"
+    // another tool adds a project while the menu is open: the number still means what was read
+    let n = l[2].n ?? 0; assert l[2].name == "Anchor"; t.takes_book(book_of([("Aaa",["/work/a"]),("Anchor",["/work/anchor"])]),["/work/a","/work/anchor"]); t.nth(mut k,SET_FOLDER,n); assert t.own.project == "/work/anchor"
+    // a folder of a known project, its name, and a folder used before aren't asked about
+    for (words,to) in [("/work/a/sounds","/work/a/sounds"),("anchor","/work/anchor"),("/work/plain","/work/plain")] { t.asking = .Some(Where { what: CHANGE, text: words.clone() }); t.finish_path(mut k); assert t.asking is .None && t.own.project == to }
+    // the disk may know a folder by another path
+    t.takes_book(book_of([("Plain",["/real/plain"])]),["/real/plain"],"/work/plain","/real/plain"); assert t.own.project == "/real/plain" && t.called(t.own.project) == "Plain"
+    assert suggested("/work/Floppy/assets/") == "Floppy" && suggested("C:\\Games\\Harbor\\Assets\\models") == "Harbor" && suggested("C:\\") == ""
+    t.jobs.clear(); t.asking = .Some(Where { what: CHANGE, text: "/work/new" }); t.finish_path(mut k); t.on(mut k,.Write { id: CALLED, text: " " }); t.run(mut k,PATHED); assert t.jobs.is_empty() && t.own.project == "/work/new" && t.asking is .None
 }
 fn two_hang(mut t: Auto) { t.wall.groups = [auto.wall.Group { name: "3D models", dot: false, tiles: [auto.wall.Tile { n: 1, name: "Barrel" }, auto.wall.Tile { n: 2, name: "Crate" }] }] }
 test "what a menu is about ends with the menu, and what is picked then is meant again" {

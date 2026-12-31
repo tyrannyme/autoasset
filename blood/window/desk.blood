@@ -76,6 +76,8 @@ enum Job {
     /// The folders it leaves empty in `to` go too.
     Uncopy { what: str, files: Vec<(str,u64)>, to: str }
     Save { path: str, text: str }
+    /// Keep a folder for a project, where all Auto tools look.
+    Share { name: str, folder: str }
     /// How many small pictures are missing, and how many could not be made.
     Lacking
     /// A copy to drag out of the window.
@@ -127,6 +129,10 @@ enum Got {
     Shut { seq: u64, why: str }
     Copied { seq: u64, what: str, ids: Vec<str>, to: str, files: Vec<(str,u64)>, there: u64, missing: u64, failed: u64, why: str, aside: str, stopped: bool, left: u64 = 0 }
     Weighed { big: Big }
+    /// The projects all tools share, and which of their folders are there.
+    Projects { book: auto.projects.Book, there: Vec<str> }
+    /// The folder `was` is kept as `now`, or `why` it isn’t.
+    Shared { book: auto.projects.Book, there: Vec<str>, was: str, now: str, why: str }
     /// Small pictures of old models are new: a floor left in the file is gone from them.
     Reframed
     /// The catalog of 0.1 is open, or why it isn't.
@@ -372,8 +378,18 @@ fn framer(home: str, host: u64, gate: std.sync.Atomic<u64>, frame: autoasset.Pro
         return
     }
 }
+/// Another tool may change the projects while this window is open.
+fn follows(file: str, host: u64, seen: u64, closing: std.sync.Atomic<bool>, got: std.sync.Channel<Got>) needs { std.sys.Clock, std.sys.Fs, auto.desktop.Wake } {
+    if file == "" { return }; let last = seen
+    loop {
+        for _ in 0..5 { std.sys.Clock.sleep(std.time.millis(200)); if closing.load(.SeqCst) { return } }
+        let now = auto.projects.stamp(file) ?? last; if now == last { continue }
+        let book = try { auto.projects.read(file)? } catch { _ => { last = now; continue } }; last = book.stamp; let there = autoasset.folders_there(book)
+        let _ = got.send(.Projects { book: move book, there }); auto.desktop.wake(host)
+    }
+}
 fn warm() needs { auto.stage.Startup } { if auto.stage.Startup.open(0) <= 0 { let _ = auto.stage.Startup.open(1) } }
-fn hand(home: str, host: u64, gate: std.sync.Atomic<u64>, copy: autoasset.Progress, jobs: std.sync.Channel<Job>, got: std.sync.Channel<Got>) needs { std.sys.Process, std.sys.Clock, autoasset.Sqlite, std.sys.Fs, auto.formats.Reader, auto.stage.Startup, auto.desktop.Wake } {
+fn hand(home: str, shared: str, host: u64, gate: std.sync.Atomic<u64>, copy: autoasset.Progress, jobs: std.sync.Channel<Job>, got: std.sync.Channel<Got>) needs { std.sys.Process, std.sys.Clock, std.sys.Random, autoasset.Sqlite, std.sys.Fs, auto.formats.Reader, auto.stage.Startup, auto.desktop.Wake } {
     if !through(gate) { return }
     let db = try { autoasset.catalog(home,false)? } catch { _ => return }; defer { db.close() }
     let store = try { autoasset.catalog(home,true)? } catch { _ => return }; defer { store.close() }
@@ -393,6 +409,11 @@ fn hand(home: str, host: u64, gate: std.sync.Atomic<u64>, copy: autoasset.Progre
             .Warm => warm()
             .Copy { seq, what, ids, to } => { let _ = got.send(copied(mut db,copy,seq,what,ids,to)); auto.desktop.wake(host) }
             .Weigh { what, ids, to } => { let _ = got.send(.Weighed { big: weighed(mut db,what,ids,to) }); auto.desktop.wake(host) }
+            .Share { name, folder } => {
+                let why = ""; let now = try { autoasset.remember(mut db,shared,name,folder,"person")? } catch { autoasset.Failed { message, .. } => { why = message; "" } }
+                let book = auto.projects.read(shared) ?? auto.projects.Book {}; let there = autoasset.folders_there(book)
+                let _ = got.send(.Shared { book: move book, there, was: folder, now, why }); auto.desktop.wake(host)
+            }
             .Lacking => { let (missing,failed) = autoasset.lacking(mut db) ?? (0u64,0u64); let _ = got.send(.Lacking { missing, failed }); auto.desktop.wake(host) }
             .Uncopy { what, files, to } => {
                 let (taken,kept) = uncopied(files,to)

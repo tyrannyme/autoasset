@@ -1,6 +1,6 @@
 namespace autoasset
 
-layer Api(home: str,signal: Progress): http.ConnHandler needs { Sqlite,std.sys.Fs } {
+layer Api(home: str,signal: Progress): http.ConnHandler needs { Sqlite,std.sys.Fs,std.sys.Env,std.sys.Clock,std.sys.Random } {
     fn check_head(_head: http.RequestHead,_rx: [u8],_date: [u8],mut _tx: std.bytes.Bytes) -> bool { true }
     fn handle(req: http.WireRequest,rx: [u8],date: [u8],close: bool,mut tx: std.bytes.Bytes) {
         let target=req.head.target
@@ -55,7 +55,7 @@ fn background(home: str,settings: Request,signal: Progress)
     }
 }
 
-fn serve(home: str,r: Request) needs { std.sys.Process,Digest,Sqlite,auto.formats.Reader,std.tasks.Tasks,std.sys.Clock,std.sys.Fs,std.sys.Stdio,std.sys.Net,std.sys.Poll } fails { Failed } {
+fn serve(home: str,r: Request) needs { std.sys.Process,Digest,Sqlite,auto.formats.Reader,std.tasks.Tasks,std.sys.Clock,std.sys.Random,std.sys.Env,std.sys.Fs,std.sys.Stdio,std.sys.Net,std.sys.Poll } fails { Failed } {
     let addr=r.opt.get("addr") ?? "127.0.0.1:7878"
     let address=try { std.sys.SocketAddr.parse(addr)? } catch { _ => { fail bad("invalid address") } }
     let store=catalog(home,true)?
@@ -70,7 +70,7 @@ fn serve(home: str,r: Request) needs { std.sys.Process,Digest,Sqlite,auto.format
     }
 }
 
-fn connected(home: str,signal: Progress,address: std.sys.SocketAddr,addr: str) needs { Sqlite,std.sys.Fs,std.sys.Net,std.sys.Poll,std.sys.Clock,std.sys.Stdio } fails { Failed } {
+fn connected(home: str,signal: Progress,address: std.sys.SocketAddr,addr: str) needs { Sqlite,std.sys.Fs,std.sys.Env,std.sys.Random,std.sys.Net,std.sys.Poll,std.sys.Clock,std.sys.Stdio } fails { Failed } {
         provide { Api(home,signal) } {
             try { listen(address)? } catch { _ => { fail bad("cannot serve $addr") } }
         }

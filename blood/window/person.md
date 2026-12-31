@@ -14,7 +14,7 @@ The main job: find the thing I own, see or hear it, get it into my project.
 - The keyboard stands in the search at the start, because the first thing a person does is type. Later a letter on the wall begins a new search, also with something picked, and on an open thing a word does. What copies or puts aside has a key with Ctrl.
 - Every number counts what matches: the bar, the heads on the wall and the panel say the same.
 - A copy of more than 2,000 files or 1 GB says how much it is and asks first. If the disk has no room for it, it says so and doesn’t start.
-- **The one big answer is "Copy to project"**, on an open thing and on what is picked. It copies at once to the last folder used, says where, and offers Undo. The second is "Add to list".
+- **The one big answer is "Copy to project"**, on an open thing and on what is picked. It copies at once to the last folder used, says where, and offers Undo. The line over it names the project ("Copies into Floppy"), and "Change" offers the projects that all Auto tools share, the last used first, then "Another folder". A folder of no project is asked once what the project is called; without a name it stays only a folder. The second is "Add to list".
 - With no folders yet, the wall is empty and says what to do: "Add a folder" is the only answer.
 - Everything else is one step away: the panel at the right ("Kinds and folders", or "About" in a pack) filters, sorts and sets picture size; an open thing has its tools at the bottom left, always in sight: wireframe and fit for a model, facts and the folder for everything; the rest is in the menu and in Search.
 

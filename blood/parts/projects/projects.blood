@@ -1,0 +1,231 @@
+namespace auto.projects
+
+pub enum Error { Io, Invalid, Missing, Taken, Changed }
+
+@derive(std.Json)
+pub struct Project {
+    pub id: str
+    pub name: str
+    pub made: u64
+    pub by: str
+    pub folders: Vec<str> = []
+    pub aliases: Vec<str> = []
+}
+@derive(std.Json)
+struct File { version: u64, projects: Vec<Project> }
+pub struct Book { pub stamp: u64 = 0, rows: Vec<Project> = [] }
+pub struct Undo { before: str, after: str }
+
+pub fn path() -> str needs { std.sys.Env } {
+    let custom = std.sys.Env.var("AUTO_PROJECTS_FILE") ?? ""
+    if custom != "" { return custom }
+    let home = std.sys.Env.var("HOME") ?? ""
+    let root = if std.os.windows() { std.sys.Env.var("LOCALAPPDATA") ?? "" }
+        else if home != "" && std.os.macos() { "$home/Library/Application Support" }
+        else { std.sys.Env.var("XDG_DATA_HOME") ?? "" }
+    if !std.os.windows() && !std.os.macos() && !root.starts_with("/") && home != "" { root = "$home/.local/share" }
+    if !std.path.is_abs_in(std.path.host_flavor(),root) { return "" }
+    std.path.join(root,"Auto/projects.json")
+}
+
+pub fn Book.list(b: Book) -> Vec<Project> { b.rows.clone() }
+fn matches(p: Project, id: str) -> bool {
+    if p.id == id { return true }
+    for alias in p.aliases { if alias == id { return true } }
+    false
+}
+fn index(b: Book, id: str) -> u64 fails { Error } {
+    for i in 0..b.rows.len() { if matches(b.rows[i],id) { return i } }
+    fail Error.Missing
+}
+pub fn Book.resolve(b: Book, key: str) -> Option<Project> {
+    let name = key.trim().lower()
+    for p in b.rows { if matches(p,key) { return .Some(p.clone()) } }
+    for p in b.rows { if p.name.lower() == name { return .Some(p.clone()) } }
+    .None
+}
+fn folder_key(text: str) -> str {
+    let flavor = std.path.host_flavor()
+    if !std.path.is_abs_in(flavor,text) { return "" }
+    let clean = std.path.normalize_in(flavor,text)
+    if std.os.windows() { clean.lower() } else { clean }
+}
+/// An explicit choice, even a stale one, always takes precedence over a guess.
+pub fn Book.infer(b: Book, folder: str, choice: str = "") -> Option<Project> {
+    if choice != "" { return b.resolve(choice) }
+    let here = folder_key(folder)
+    let best = 0u64
+    let found: Option<Project> = .None
+    for p in b.rows {
+        for root in p.folders {
+            let base = folder_key(root)
+            if base.len() > best && (here == base || std.path.is_under_in(std.path.host_flavor(),here,base)) {
+                best = base.len()
+                found = .Some(p.clone())
+            }
+        }
+    }
+    move found
+}
+
+// An atomic replacement gives the new file a new identity even on a coarse clock.
+pub fn stamp(file: str) -> u64 needs { std.sys.Fs } fails { Error } {
+    if file == "" { fail Error.Invalid }
+    let st = try { std.sys.Fs.stat(file)? } catch {
+        std.sys.IoError { kind: .NotFound, .. } => return 0
+        _ => fail Error.Io
+    }
+    let token = st.modified.ns.to_u64() ^ st.inode ^ (st.len << 32)
+    if token == 0 { 1 } else { token }
+}
+fn encode(b: Book) -> str { std.json.encode(File { version: 1, projects: b.rows.clone() }) }
+fn decode(data: str) -> Book fails { Error } {
+    let doc = try { std.json.decode<File>(data)? } catch { _ => fail Error.Invalid }
+    if doc.version != 1 { fail Error.Invalid }
+    let book = Book {}
+    for p in doc.projects {
+        if p.name.trim() == "" || p.id == "" || book.resolve(p.name) is .Some(_) || book.resolve(p.id) is .Some(_) { fail Error.Invalid }
+        let seen: Vec<str> = [p.id.clone()]
+        for alias in p.aliases {
+            if alias == "" || book.resolve(alias) is .Some(_) { fail Error.Invalid }
+            for s in seen { if s == alias { fail Error.Invalid } }
+            seen.push(alias.clone())
+        }
+        book.rows.push(p.clone())
+    }
+    move book
+}
+pub fn read(file: str) -> Book needs { std.sys.Fs } fails { Error } {
+    // Stat first. A racing replacement can cause an extra refresh, never a missed one.
+    let when = stamp(file)?
+    if when == 0 { return Book {} }
+    let data = try { std.sys.Fs.read_text(file)? } catch { _ => fail Error.Io }
+    let b = decode(data)?
+    b.stamp = when
+    move b
+}
+fn writing(file: str) -> std.sys.Fs.Lock needs { std.sys.Fs } fails { Error } {
+    let dir = std.path.parent_in(std.path.host_flavor(),file) ?? ""
+    try {
+        if dir != "" { std.sys.Fs.make_dir_all(dir)? }
+        std.sys.Fs.lock_path(file)?
+    } catch { _ => fail Error.Io }
+}
+fn save(file: str, data: str) needs { std.sys.Fs } fails { Error } {
+    try { std.sys.Fs.write_atomic(file,data)? } catch { _ => fail Error.Io }
+}
+
+fn attach(mut b: Book, at: u64, folder: str, by: str) fails { Error } {
+    if folder == "" { return }
+    let key = folder_key(folder)
+    if key == "" { fail Error.Invalid }
+    for i in 0..b.rows.len() {
+        for j in 0..b.rows[i].folders.len() {
+            if folder_key(b.rows[i].folders[j]) == key {
+                if i == at { return }
+                if by != "person" { fail Error.Taken }
+                let _ = b.rows[i].folders.try_remove(j)
+                break
+            }
+        }
+    }
+    b.rows[at].folders.push(std.path.normalize_in(std.path.host_flavor(),folder))
+}
+pub fn set_with_undo(file: str, name: str, folder: str, by: str, id: str = "") -> (Project,Undo)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Error } {
+    let lock = writing(file)?
+    defer std.sys.Fs.Lock.release(move lock)
+    let b = read(file)?
+    let clean = name.trim().clone()
+    if clean == "" { fail Error.Invalid }
+    let prior = encode(b)
+    let at = b.rows.len()
+    if b.resolve(clean) is .Some(existing) {
+        at = index(b,existing.id)?
+        if id != "" && !matches(existing,id) {
+            if b.resolve(id) is .Some(_) { fail Error.Taken }
+            b.rows[at].aliases.push(id.clone())
+        }
+    } else {
+        if id != "" && b.resolve(id) is .Some(_) { fail Error.Taken }
+        let key = id.clone()
+        if key == "" {
+            let uuid = try { std.Uuid.v4()?.text() } catch { _ => fail Error.Io }
+            key = "p${uuid[0..8]}${uuid[9..13]}"
+            if b.resolve(key) is .Some(_) { fail Error.Taken }
+        }
+        b.rows.push(Project { id: key.clone(), name: clean.clone(), made: (std.sys.Clock.wall().ns/1000000).to_u64(), by: by.clone() })
+    }
+    attach(mut b,at,folder,by)?
+    let data = encode(b)
+    if data != prior { save(file,data)? }
+    (b.rows[at].clone(),Undo { before: move prior, after: move data })
+}
+pub fn set(file: str, name: str, folder: str, by: str, id: str = "") -> Project
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Error } {
+    let (p,_) = set_with_undo(file,name,folder,by,id)?
+    move p
+}
+pub fn rename_with_undo(file: str, id: str, name: str, by: str) -> (Project,Undo) needs { std.sys.Fs } fails { Error } {
+    let lock = writing(file)?
+    defer std.sys.Fs.Lock.release(move lock)
+    let b = read(file)?
+    let prior = encode(b)
+    let p = b.resolve(id).get() ?? fail Error.Missing
+    let at = index(b,p.id)?
+    let clean = name.trim().clone()
+    if clean == "" { fail Error.Invalid }
+    if b.resolve(clean) is .Some(p) { if p.id != b.rows[at].id { fail Error.Taken } }
+    b.rows[at].name = clean.clone()
+    b.rows[at].by = by.clone()
+    let data = encode(b)
+    save(file,data)?
+    (b.rows[at].clone(),Undo { before: move prior, after: move data })
+}
+pub fn rename(file: str, id: str, name: str, by: str) -> Project needs { std.sys.Fs } fails { Error } {
+    let (p,_) = rename_with_undo(file,id,name,by)?
+    move p
+}
+
+fn change(file: str, id: str, into: str) -> Undo needs { std.sys.Fs } fails { Error } {
+    let lock = writing(file)?
+    defer std.sys.Fs.Lock.release(move lock)
+    let b = read(file)?
+    let before = encode(b)
+    let at = index(b,id)?
+    if into != "" {
+        let to = index(b,into)?
+        if to == at { fail Error.Invalid }
+        let old = b.rows[at].clone()
+        b.rows[to].aliases.push(old.id.clone())
+        for a in old.aliases { b.rows[to].aliases.push(a.clone()) }
+        for f in old.folders { b.rows[to].folders.push(f.clone()) }
+    }
+    let _ = b.rows.try_remove(at)
+    let after = encode(b)
+    save(file,after)?
+    Undo { before: move before, after: move after }
+}
+pub fn merge(file: str, from: str, into: str) -> Undo needs { std.sys.Fs } fails { Error } {
+    if into == "" { fail Error.Invalid }
+    change(file,from,into)?
+}
+pub fn remove(file: str, id: str) -> Undo needs { std.sys.Fs } fails { Error } { change(file,id,"")? }
+pub fn undo(file: str, change: Undo) -> Undo needs { std.sys.Fs } fails { Error } {
+    let lock = writing(file)?
+    defer std.sys.Fs.Lock.release(move lock)
+    if encode(read(file)?) != change.after { fail Error.Changed }
+    save(file,encode(decode(change.before)?))?
+    Undo { before: change.after.clone(), after: change.before.clone() }
+}
+
+/// Arguments after 'project'. The app records membership from the returned ID.
+pub fn command(file: str, args: [str], folder: str, by: str) -> Vec<Project>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Error } {
+    if args.len() == 1 && args[0] == "list" { return read(file)?.list() }
+    if args.len() == 2 && args[0] == "set" { return [set(file,args[1],folder,by)?] }
+    if args.len() == 3 && args[0] == "rename" {
+        return [rename(file,args[1],args[2],by)?]
+    }
+    fail Error.Invalid
+}

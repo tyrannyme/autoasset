@@ -61,32 +61,36 @@ fn dispatch(mut db: Db, home: str, r: Request,progress: Progress) -> str needs {
 }
 /// What it says, and the code to end with. `check` ends with 1 when something has to be done first.
 struct Said { text: str, code: u8 = 0 }
-fn run() -> Said needs { Digest,Sqlite,auto.formats.Reader,std.tasks.Tasks,std.sys.Clock,std.sys.Fs,std.sys.Env,std.sys.Process,std.sys.Stdio,std.sys.Net,std.sys.Poll } fails { Failed } {
+fn run() -> Said needs { Digest,Sqlite,auto.formats.Reader,std.tasks.Tasks,std.sys.Clock,std.sys.Random,std.sys.Fs,std.sys.Env,std.sys.Process,std.sys.Stdio,std.sys.Net,std.sys.Poll } fails { Failed } {
     let r = parse(std.os.args())?
     if r.opt.contains("version") { return Said { text:"autoasset $VERSION" } }
     if r.cmd=="help" { return Said { text:usage(r.arg(0))? } }
     if r.opt.contains("help") || r.cmd=="" { return Said { text:usage(r.cmd)? } }
     validate(r)?
     if r.cmd=="guide" { let page=guide(r.arg(0),false)?; return Said { text:if r.opt.contains("json") { "{\"text\":${std.json.encode(page)}}" } else { page } } }
+    if r.cmd=="project" { return Said { text:shown_as(r,project(r)?) } }
     let home = home_of(r.get("home"))
     let db = catalog(home,false)?
     defer { db.close() }
     if r.cmd=="serve" { serve(home,r)?; return Said { text:"" } }
     if r.cmd=="mcp" { mcp(mut db,home)?; return Said { text:"" } }
     if r.cmd is "show" | "materialize" && r.get("plan")!="true" { r.args[0]=named(mut db,r.args[0])? }
-    let out=if r.cmd=="ai" { describe(mut db,home,r)? } else { dispatch(mut db,home,r,Progress {})? }
+    if r.cmd=="show" && r.opt.contains("project") { r.opt.insert("to",aim(home,r.get("project"),"")?.folder.clone()) }
+    let out=if r.cmd=="ai" { describe(mut db,home,r)? } else if r.cmd=="materialize" { placed(mut db,home,r)? } else { dispatch(mut db,home,r,Progress {})? }
     let code: u8=if r.cmd=="check" && out.starts_with("{\"ok\":false") || r.cmd=="materialize" && halfway(out) { 1 } else { 0 }
-    if !r.opt.contains("json") && (r.opt.contains("text") || std.sys.Stdio.is_tty(1)) {
-        return Said { code,text:human(if r.get("brief")=="true" { "brief" } else { r.cmd.clone() },out) ?? out.clone() }
-    }
-    Said { code,text:std.json.format_pretty(out) ?? out.clone() }
+    Said { code,text:shown_as(r,out) }
+}
+/// For a person when they ask for it or look at it themselves, else as JSON.
+fn shown_as(r: Request,out: str) -> str needs { std.sys.Stdio } {
+    if !r.opt.contains("json") && (r.opt.contains("text") || std.sys.Stdio.is_tty(1)) { return human(if r.get("brief")=="true" { "brief" } else { r.cmd.clone() },out) ?? out.clone() }
+    std.json.format_pretty(out) ?? out.clone()
 }
 extern service Heap {
     fn configure() = "aa_configure_heap"
 }
 
 /// What was asked for on the command line, and the code to end with. The window's program calls this when it gets a command.
-pub fn command() -> u8 needs { Digest,Sqlite,auto.formats.Reader,std.tasks.Tasks,std.sys.Clock,std.sys.Fs,std.sys.Env,std.sys.Process,std.sys.Stdio,std.sys.Net,std.sys.Poll } {
+pub fn command() -> u8 needs { Digest,Sqlite,auto.formats.Reader,std.tasks.Tasks,std.sys.Clock,std.sys.Random,std.sys.Fs,std.sys.Env,std.sys.Process,std.sys.Stdio,std.sys.Net,std.sys.Poll } {
     let result = try run()
     if result is .Ok(out) {
         if out.text=="" { return out.code }

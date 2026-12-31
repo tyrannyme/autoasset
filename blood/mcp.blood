@@ -65,20 +65,22 @@ fn refuse_unknown(name: str,body: str,also: [str]=[]) fails { Failed } {
 fn said(text: str) -> str { "{\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(text)}}]}" }
 
 /// The tools 0.1.1 did not have. Their arguments are checked, and the answers are short.
-fn newer(mut db: Db,name: str,body: str) -> str needs { Sqlite,std.sys.Fs } fails { Failed } {
+fn newer(mut db: Db,home: str,name: str,body: str) -> str needs { Sqlite,std.sys.Fs,std.sys.Env,std.sys.Clock,std.sys.Random } fails { Failed } {
     let ask=try { auto.command.from_mcp(book(true),name,if body=="" { "{}" } else { body.clone() })? } catch { e => { fail bad(e.message) } }
     match ask {
         .Reply(a) => { if !a.ok { fail bad(a.errors[0].message) }; said(a.text) }
         .Run(call) => {
             if call.name=="check" { return said(check(mut db,true)?) }
+            if call.name=="projects" { return said(project(Request { cmd:"project",args:["list"] })?) }
             let r=Request { cmd:"show",args:[named(mut db,call.string("id"))?] }
-            said(brief(mut db,r,call.string("dest"),true)?)
+            let at=call.string("project")
+            said(brief(mut db,r,if at!="" { aim(home,at,call.string("dest"))?.folder } else { call.string("dest") },true)?)
         }
     }
 }
 
-fn tool(mut db: Db,home: str,name: str,body: str) -> str needs { Sqlite,std.sys.Fs } fails { Failed } {
-    if name is "guide" | "show" | "check" { return newer(mut db,name,body)? }
+fn tool(mut db: Db,home: str,name: str,body: str) -> str needs { Sqlite,std.sys.Fs,std.sys.Env,std.sys.Clock,std.sys.Random } fails { Failed } {
+    if name is "guide" | "show" | "check" | "projects" { return newer(mut db,home,name,body)? }
     let cmd=if name=="library" { "packs" } else { name.clone() }
     let given=if body=="" { "{}" } else { body.clone() }
     if !fields_of(name).is_empty() { refuse_unknown(name,given)? }
@@ -119,14 +121,14 @@ fn tool(mut db: Db,home: str,name: str,body: str) -> str needs { Sqlite,std.sys.
         } else {
             let dest=r.get("dest")
             r.args.push(dest)
-            text=materialize(mut db,r)?
+            text=placed(mut db,home,r)?
             broken=halfway(text)
         }
-    } else { fail bad("unknown tool $name${meant(name,["guide","library","search","show","get","annotate","materialize","check"])}") }
+    } else { fail bad("unknown tool $name${meant(name,["guide","library","search","show","get","annotate","materialize","projects","check"])}") }
     "{\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(text)}}$extra]${if broken { ",\"isError\":true" } else { "" }}}"
 }
 
-fn rpc(mut db: Db,home: str,line: str) -> str needs { Sqlite,std.sys.Fs } {
+fn rpc(mut db: Db,home: str,line: str) -> str needs { Sqlite,std.sys.Fs,std.sys.Env,std.sys.Clock,std.sys.Random } {
     let msg=std.json.Cursor.new(line)
     if (try msg.raw()).is_err() {
         return r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"invalid JSON"}}"#
@@ -161,7 +163,7 @@ fn rpc(mut db: Db,home: str,line: str) -> str needs { Sqlite,std.sys.Fs } {
     "$prefix,\"result\":$result}"
 }
 
-fn mcp(mut db: Db,home: str) needs { Sqlite,std.sys.Fs,std.sys.Stdio } fails { Failed } {
+fn mcp(mut db: Db,home: str) needs { Sqlite,std.sys.Fs,std.sys.Env,std.sys.Clock,std.sys.Random,std.sys.Stdio } fails { Failed } {
     let buf=std.bytes.Bytes.new()
     let at=0u64
     try {

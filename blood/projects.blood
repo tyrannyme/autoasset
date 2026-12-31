@@ -1,0 +1,81 @@
+// Projects by name, as every Auto tool knows them: a copy can name one instead of a folder. The names and folders are in one
+// file for all tools (auto.projects). Which folder was used last is this library's own, in `window.json`.
+namespace autoasset
+
+fn why_not(e: auto.projects.Error) -> str {
+    match e {
+        .Io => "the shared projects can't be read or written", .Invalid => "the file of the shared projects is damaged"
+        .Missing => "there is no such project", .Taken => "that name or folder belongs to another project"
+        .Changed => "the projects were changed meanwhile"
+    }
+}
+struct Target { name: str, path: str }
+/// Where copies can go: folders used before, the last one first, by the name of their project where they have one. Then the
+/// other projects with a folder that is there, by name.
+fn targets(b: auto.projects.Book,recent: Vec<str>,there: Vec<str>) -> Vec<Target> {
+    let out: Vec<Target> = []; let seen: Vec<str> = []
+    for r in recent {
+        if b.infer(r) is .Some(p) { if !seen.contains(p.id) { seen.push(p.id.clone()); out.push(Target { name:p.name.clone(),path:r.clone() }) } }
+        else { out.push(Target { name:"",path:r.clone() }) }
+    }
+    let rest: Vec<Target> = []
+    for p in b.list() { if !seen.contains(p.id) { for f in p.folders { if there.contains(f) { rest.push(Target { name:p.name.clone(),path:f.clone() }); break } } } }
+    rest.sort_by({ x,y => x.name.lower().cmp(y.name.lower()) })
+    for x in rest { out.push(x.clone()) }
+    out
+}
+fn is_folder(path: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.stat(path)?.kind is .Dir } catch { _ => false } }
+/// The folders of all projects that are there now: a drive may be missing.
+fn folders_there(b: auto.projects.Book) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []; for p in b.list() { for f in p.folders { if is_folder(f) { out.push(f.clone()) } } }; out
+}
+fn used_before(home: str) -> Vec<str> needs { std.sys.Fs } {
+    let text=try { std.sys.Fs.read_text(std.path.join(home,"window.json"))? } catch { _ => return [] }
+    let list=raw(std.json.Cursor.new(text),"recent"); if list=="" { return [] }
+    std.json.decode<Vec<str>>(list) ?? []
+}
+/// Keeps a folder for a project, and makes the project when it is new. Says the folder as it is kept.
+fn remember(mut db: Db,file: str,name: str,folder: str,by: str) -> str needs { Sqlite,std.sys.Fs,std.sys.Clock,std.sys.Random } fails { Failed } {
+    let path=native(output_path(mut db,folder)?)
+    try { let _=auto.projects.set(file,name,path,by)? } catch { e => { fail bad(why_not(e)) } }
+    path
+}
+struct Aim { name: str, folder: str, new: bool=false }
+/// The folder of a project. With `dest` it is that one, and `new` when the project doesn't have it yet.
+fn aim(home: str,name: str,dest: str) -> Aim needs { std.sys.Fs,std.sys.Env } fails { Failed } {
+    let book=try { auto.projects.read(auto.projects.path())? } catch { e => { fail bad(why_not(e)) } }
+    let all=targets(book,used_before(home),folders_there(book))
+    let .Some(p)=book.resolve(name) else {
+        let names: Vec<str> = [x.name.clone() for x in book.list()]
+        let near=meant(name,names)
+        fail bad("no project is called $name${if near!="" { near } else if names.is_empty() { ". There are none yet, so give a folder" } else { ". There are: ${std.text.join(names,", ")}" }}")
+    }
+    if dest!="" {
+        let path=try { native(std.sys.Fs.resolve(dest)?) } catch { _ => { fail bad("cannot resolve output path") } }
+        if book.infer(path) is .Some(q) {
+            if q.id!=p.id { fail bad("$path belongs to the project ${q.name}, not to ${p.name}") }
+            return Aim { name:p.name.clone(),folder:path }
+        }
+        return Aim { name:p.name.clone(),folder:path,new:true }
+    }
+    for t in all { if t.name==p.name { if is_folder(t.path) { return Aim { name:p.name.clone(),folder:t.path.clone() } } } }
+    fail bad(if p.folders.is_empty() { "${p.name} has no folder yet. Give one with it, and it is kept" } else { "the folder of ${p.name} isn't there now: ${p.folders[0]}" })
+}
+/// A copy for a person's or an agent's words: `project` stands for its folder, and a folder given with it is kept for the next time.
+fn placed(mut db: Db,home: str,r: Request) -> str needs { Sqlite,std.sys.Fs,std.sys.Env,std.sys.Clock,std.sys.Random } fails { Failed } {
+    let name=r.get("project")
+    if name=="" { return materialize(mut db,r)? }
+    let plan=r.get("plan")=="true"
+    let to=aim(home,name,if plan { "" } else { r.arg(1) })?
+    let q=r.clone()
+    if plan { q.args.push(to.folder.clone()) } else { q.args=[r.arg(0),to.folder.clone()] }
+    let out=materialize(mut db,q)?
+    if to.new && r.get("dry_run")!="true" && !halfway(out) { let _=remember(mut db,auto.projects.path(),to.name,to.folder,"agent")? }
+    append_field(mut out,"project",std.json.encode(to.name))
+    out
+}
+/// `project list`, `project set NAME`, `project rename PROJECT NAME`, the same in every Auto tool.
+fn project(r: Request) -> str needs { std.sys.Fs,std.sys.Env,std.sys.Clock,std.sys.Random } fails { Failed } {
+    if !(r.arg(0)=="list" && r.args.len()==1 || r.arg(0)=="set" && r.args.len()==2 || r.arg(0)=="rename" && r.args.len()==3) { fail bad(usage("project")?) }
+    std.json.encode(try { auto.projects.command(auto.projects.path(),r.args,"","agent")? } catch { e => { fail bad(why_not(e)) } })
+}

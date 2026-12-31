@@ -9,6 +9,7 @@
       "pkg/desktop": "parts/desktop",
       "pkg/formats": "parts/formats",
       "pkg/look": "parts/look",
+      "pkg/projects": "parts/projects",
       "pkg/space": "parts/space",
       "pkg/stage": "parts/stage",
       "pkg/time": "parts/time",

@@ -49,7 +49,9 @@ enum Order { Usual, New, Size, Name, Mixed }
 struct Big { what: str, ids: Vec<str>, to: str, files: u64, bytes: u64, free: u64 }
 
 /// The path of a folder being written: to add it, or to copy there.
-struct Where { what: u32, text: str = "", wrong: bool = false }
+/// `called` is there once the folder is: what the project in it is called.
+struct Where { what: u32, text: str = "", wrong: bool = false, called: Option<str> = .None }
+const CALLED: u32 = 145
 /// Letters that were keys of an open thing, and how it was before them: they may begin a word.
 struct Typed { keys: str, at: u64, facts: bool, lines: bool }
 const RUN: u64 = 700000000               // so soon after the last one a letter belongs to the same word
@@ -167,6 +169,8 @@ struct Auto {
     kept: Kept = Kept {}
     keeps: bool = true                    // false when the file is there and can't be read
     own: Own = Own {}
+    book: auto.projects.Book = auto.projects.Book {}    // the projects all Auto tools share
+    there: Vec<str> = []                                // and which of their folders are there
     dirty: bool = false
     only_list: Option<u64> = .None
     naming: Option<Naming> = .None
@@ -693,10 +697,27 @@ const BIG_BYTES: u64 = 1000000000
 /// What a copy will be is known: it starts, or it is asked about, or there is no room for it.
 fn Auto.weighed(mut t: Auto, mut k: auto.look.Look, b: Big) {
     k.settled("weigh"); if t.given_up { t.given_up = false; return }
-    if b.free > 0 && b.bytes > b.free { t.trouble = "There is no room for ${b.what}: it is ${weight(b.bytes)}, and **${short(b.to)}** has ${weight(b.free)} free."; return }
+    if b.free > 0 && b.bytes > b.free { t.trouble = "There is no room for ${b.what}: it is ${weight(b.bytes)}, and **${t.called(b.to)}** has ${weight(b.free)} free."; return }
     if b.files > BIG_FILES || b.bytes > BIG_BYTES { if t.sure is .Some(_) { t.sure_next.push(b.clone()) } else { t.sure = .Some(b.clone()) } } else { t.copies(.Copy { seq: 0, what: b.what.clone(), ids: b.ids.clone(), to: b.to.clone() }) }
 }
 fn Auto.copies(mut t: Auto, j: Job) { if t.copying { t.later.push(j.clone()) } else { t.copying = true; t.copy_done = 0.0; t.jobs.push(j.clone()) } }
+/// Where copies can go, the last used first.
+fn Auto.places(t: Auto) -> Vec<autoasset.Target> { autoasset.targets(t.book,t.own.recent,t.there) }
+fn Auto.place_of(t: Auto, n: u64) -> Option<str> { for p in t.places() { if mark_of(p.path) == n { return .Some(p.path.clone()) } }; .None }
+/// What a folder is called: its project, else its last two parts.
+fn Auto.called(t: Auto, path: str) -> str { if t.book.infer(path) is .Some(p) { p.name.clone() } else { short(path) } }
+/// A folder that was chosen is kept for its project, under the path the disk gives it.
+fn Auto.takes_book(mut t: Auto, move b: auto.projects.Book, there: Vec<str>, was: str = "", now: str = "") {
+    t.book = b; t.there = there.clone(); if was == "" || now == "" || was == now { return }
+    if t.own.project == was { t.own.project = now.clone() }; let l: Vec<str> = []; for r in t.own.recent { let p = if r == was { now.clone() } else { r.clone() }; if !l.contains(p) { l.push(p) } }; t.own.recent = l; t.dirty = true
+}
+/// A name to begin with: the folder's own, or of the one it is in when it only says what is inside.
+fn suggested(path: str) -> str {
+    let inside = "|asset|assets|art|src|source|resource|resources|res|public|static|content|data|model|models|texture|textures|sprites|image|images|img|sound|sounds|audio|music|media|files|"
+    let l = path.replace("\\","/").split("/"); let i = l.len()
+    while i > 0 { i -= 1; let p = l[i]; if p == "" || p.ends_with(":") || inside.contains("|${p.lower()}|") { continue }; return p.clone() }
+    ""
+}
 fn Auto.goes_to(mut t: Auto, to: str) { t.own.project = to.clone(); let l: Vec<str> = [to.clone()]; for r in t.own.recent { if r != to && l.len() < 6 { l.push(r.clone()) } }; t.own.recent = l; t.dirty = true }
 fn Auto.copy_these(mut t: Auto, mut k: auto.look.Look, l: Vec<Item>, to: str) {
     if l.len() == 0 { k.tell("Pick something first.","",0); return }
@@ -751,7 +772,14 @@ fn Auto.finish_path(mut t: Auto, mut k: auto.look.Look) {
     // people paste them with quotes round them
     if p.len() > 1 && (p.starts_with("\"") && p.ends_with("\"") || p.starts_with("'") && p.ends_with("'")) { p = p[1..p.len()-1].clone() }
     if p.starts_with("file://") { p = p[7..].clone() }
+    // the name of a project stands for its folder
+    if (what == CHANGE || what == COPY_TO) && !from_disk(p) { for x in t.places() { if x.name != "" && x.name.lower() == p.lower() { p = x.path.clone(); break } } }
     if !from_disk(p) { t.asking = .Some(Where { wrong: true, ..w.clone() }); return }
+    if what == CHANGE || what == COPY_TO {
+        // a folder of no project is asked about once. Without a name it is only a folder
+        if w.called is .Some(n) { if n.trim() != "" { t.jobs.push(.Share { name: n.trim().clone(), folder: p.clone() }) } }
+        else if !t.own.recent.contains(p) && t.book.infer(p) is .None { t.asking = .Some(Where { what, text: p.clone(), called: .Some(suggested(p)) }); k.focus_on(auto.look.dialog_words("called")); return }
+    }
     t.asking = .None; if what != POINT { let _ = t.begun.take("path") }; if what == ADD_FOLDER { t.chores.push(.Give { paths: [p] }) } else if what == CHANGE { t.goes_to(p); k.hush() } else if what == POINT { t.points_at(p) } else { let ids = t.copy_ids.clone(); let name = t.copy_what.clone(); t.take_over(mut k,name,ids,p) }
 }
 /// The box closes without a yes. What was written in it is kept.
@@ -800,7 +828,7 @@ fn Auto.take(mut t: Auto, mut k: auto.look.Look, move g: Got) {
         .NoPicture { key, soon } => { let _ = t.wanted.remove(key); t.none.insert(key.clone()); if soon { t.soon.insert(key) }; t.turn += 1 }
         .Shut { seq, why } => t.show_as(seq,.Shut { why })
         .Copied { seq, what, ids, to, files, there, missing, failed, why, aside, stopped, left } => {
-            t.copying = false; if t.later.len() > 0 { let j = t.later[0].clone(); t.later = t.later.slice(1,t.later.len()); t.copies(j) }; let n = files.len(); let at = short(to)
+            t.copying = false; if t.later.len() > 0 { let j = t.later[0].clone(); t.later = t.later.slice(1,t.later.len()); t.copies(j) }; let n = files.len(); let at = t.called(to)
             if n > 0 { t.back.push(.Copy { what: "copying $what", ids, to, files }); if seq == 0 { t.forth.clear() } }
             if stopped { t.later.clear(); k.tell(if n > 0 { "Stopped. ${many(n,"file is","files are")} in **$at**." } else { "Stopped. What was copied so far stays in **$at**." },if n > 0 { "Undo" } else { "" },UNDO) }
             else if failed > 0 { t.trouble = "${if n > 0 { "${many(n,"file was","files were")} copied, ${if left == 0 { "not everything" } else { "$left not" }}" } else { "$what wasn’t copied" }}: $why." }
@@ -808,6 +836,8 @@ fn Auto.take(mut t: Auto, mut k: auto.look.Look, move g: Got) {
             else { k.tell("$what copied to **$at**${if missing > 0 { ", but ${many(missing,"file","files")} it uses can’t be found" } else { "" }}${if there > 0 { ". ${many(there,"file was","files were")} there already and stayed" } else { "" }}${if aside != "" { ". Others had these names, so they are in **${aside.replace("\\","/").split("/")[aside.replace("\\","/").split("/").len()-1]}**" } else { "" }}${if t.stays > 0 { ". ${many(t.stays,"thing was","things were")} moved or renamed, and left out" } else { "" }}.","Undo",UNDO) }
             t.stays = 0
         }
+        .Projects { book, there } => t.takes_book(move book,there)
+        .Shared { book, there, was, now, why } => { t.takes_book(move book,there,was,now); if why != "" { t.trouble = "The project’s name can’t be kept: $why." } }
         .Lacking { missing, failed } => { t.lack = missing; t.broke = failed }
         .Pictured { made, failed, why } => {
             t.scanning = false; t.stop = false; t.scan_line = ""; t.none.clear(); t.soon.clear(); t.turn += 1; t.jobs.push(.Lacking); if t.at_rest() { t.asks.push(.Packs) }
@@ -884,6 +914,7 @@ impl auto.look.Tool for Auto {
     fn ask(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
         if t.newer.open && !(t.newer.state is .None) { t.ask_newer(k,mut v); return }
         if t.asking is .Some(w) {
+            if w.called is .Some(n) { t.ask_called(k,mut v,w,n); return }
             let add = w.what == ADD_FOLDER; let change = w.what == CHANGE; let point = w.what == POINT; let one = t.pointing ?? Item { asset: "", name: "", pack: "", kind: "" }
             auto.look.dialog(mut v,k,if add { "Add a folder" } else if change { "Where copies go" } else if point { "Where is ${one.name}?" } else { "Copy to project" },CANCEL) { mut v =>
                 auto.look.words(mut v,"why",if add { "The folder your packs are in. Nothing in it is changed." } else if point { if one.kind == "pack" { "It was moved or renamed. Point to its folder or ZIP." } else { "It was moved or renamed. Point to its file or folder." } } else { "The folder of your project. Copies go there from now on." },auto.look.type.BODY,auto.look.color.soft())
@@ -898,7 +929,7 @@ impl auto.look.Tool for Auto {
         if t.naming is .Some(n) { t.ask_name(k,mut v,n); return }
         if t.sure is .Some(b) {
             auto.look.dialog(mut v,k,"Copy ${b.what}?",CANCEL) { mut v =>
-                auto.look.words(mut v,"much","${many(b.files,"file","files")}, ${weight(b.bytes)}, into ${short(b.to)}.",auto.look.type.BODY,auto.look.color.text())
+                auto.look.words(mut v,"much","${many(b.files,"file","files")}, ${weight(b.bytes)}, into ${t.called(b.to)}.",auto.look.type.BODY,auto.look.color.text())
                 if b.free > 0 { auto.look.words(mut v,"room","${weight(b.free-b.bytes)} stay free on that disk.",auto.look.type.BODY,auto.look.color.soft()) }
                 auto.look.dialog_foot(mut v,k,[("Cancel",auto.look.does(k,CANCEL)),("Copy",auto.look.does(k,SURE))])
             }
@@ -924,10 +955,11 @@ impl auto.look.Tool for Auto {
                 // "/" goes to this field, and is no part of a name
                 if id == WORDS && text.starts_with("/") { text = text[1..].clone() }
                 if id == WORDS && text != t.words { t.words = text.clone(); if t.words.trim() == "" && t.pack == "" { t.things.clear(); t.matching.clear() }; t.again(mut k) }
+                if id == CALLED { if t.asking is .Some(w) { t.asking = .Some(Where { called: .Some(text.clone()), ..w.clone() }) } }
                 if id == PATH { if t.asking is .Some(w) { t.asking = .Some(Where { text, what: w.what }) } }
                 else if id == NAMING { if t.naming is .Some(n) { t.naming = .Some(Naming { text, ..n.clone() }) } }
             }
-            .Enter { id } => t.run(mut k,if id == PATH { PATHED } else if id == NAMING { NAMED } else { TAKE_FIRST })
+            .Enter { id } => t.run(mut k,if id == PATH || id == CALLED { PATHED } else if id == NAMING { NAMED } else { TAKE_FIRST })
             .Touch { id, touch } => match id {
                 HUNG => t.on_wall(mut k,touch)
                 BIG => if touch.hand is .Down || touch.hand is .Drag { t.wall.size = auto.wall.sized_at(touch.share()) }
@@ -1018,8 +1050,8 @@ fn Auto.nth(mut t: Auto, mut k: auto.look.Look, id: u32, n: u64) {
         KIND => { let l = [Kind.Model,Kind.Picture,Kind.Sound,Kind.Music,Kind.Font]; t.kind = if n >= l.len() || t.kind == .Some(l[n]) { .None } else { .Some(l[n]) }; t.again(mut k) }
         LICENSE => { let l = t.licenses(); let w = if n >= l.len() { "" } else { l[n].0.clone() }; t.license = if t.license == w { "" } else { w }; t.again(mut k) }
         TO_LIST => { let l = t.meant(); t.about_these.clear(); t.put_in(mut k,n,l) }
-        SET_FOLDER => { t.goes_to(t.own.recent[n].clone()); k.hush() }
-        TO_FOLDER => { let to = t.own.recent[n].clone(); let l = t.meant(); t.copy_these(mut k,l,to) }
+        SET_FOLDER => if t.place_of(n) is .Some(to) { t.goes_to(to); k.hush() }
+        TO_FOLDER => if t.place_of(n) is .Some(to) { let l = t.meant(); t.copy_these(mut k,l,to) }
         FOUND_THING => t.open_looked(mut k,n)
         FOUND_LIST => { t.run(mut k,LISTS); t.only_list = .Some(n); t.again(mut k) }
         FOUND_PACK => if t.row(n) is .Some(i) { t.open_pack(mut k,t.packs[i].id.clone()) }
@@ -1115,6 +1147,16 @@ fn Auto.take_out(mut t: Auto, mut k: auto.look.Look) {
     let all = t.lists(); let gone = t.meant()
     for n in l { let .Some(at) = t.row(n) else { continue }; let i = t.from_list[at]; let id = t.things[at].id.clone(); let keep: Vec<Item> = []; for x in all[i].items { if x.asset != id { keep.push(x.clone()) } }; all[i].items = keep }
     t.wall.choose_none(); t.change_lists("taking ${named(gone)} out",all); k.tell("${named(gone)} taken out.","Undo",UNDO)
+}
+/// The second half of choosing a folder: what the project in it is called.
+fn Auto.ask_called(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: Where, n: str) {
+    auto.look.dialog(mut v,k,"Which project is it?",CANCEL) { mut v =>
+        auto.look.words(mut v,"where",narrow(shown(w.text),52),auto.look.type.BODY,auto.look.color.soft())
+        auto.look.field(mut v,k,"called",CALLED,"No name, only this folder",n,auto.look.size.DIALOG-32.0,"Project")
+        let known = t.book.resolve(n); let line = "Your other Auto tools know it by this name."; if n.trim() == "" { line = "Copies go there, and no other tool knows it." } else if known is .Some(p) { line = "You have ${p.name} already. This folder joins it." }
+        auto.look.words(mut v,"why",line,auto.look.type.BODY,auto.look.color.soft())
+        auto.look.dialog_foot(mut v,k,[("Cancel",auto.look.does(k,CANCEL)),(if w.what == CHANGE { "Use it" } else { "Copy" },auto.look.does(k,PATHED))])
+    }
 }
 fn Auto.ask_name(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, n: Naming) {
     auto.look.dialog(mut v,k,if n.of is .Some(_) { "Rename the list" } else { "New list" },CANCEL) { mut v =>

@@ -25,6 +25,7 @@ Commands:
   check        Everything that is wrong with the library, and what to do
   thumb        Write an asset's or pack's thumbnail to a PNG file
   materialize  Copy an asset with its dependencies or a whole pack into a folder
+  project      List, set or rename the projects your Auto tools share
   annotate     Write a description, tags or license call for an asset or pack
   revert       Revert a note or every AI note on an asset or pack
   notes        Show the annotation history of an asset or pack
@@ -40,22 +41,22 @@ Options:
   -h, --help         Print help
   -V, --version      Print version"#
 
-const COMMANDS: str = "guide add remove sources scan thumbs reframe overview packs list search counts show check thumb materialize annotate revert notes serve mcp ai help"
+const COMMANDS: str = "guide add remove sources scan thumbs reframe overview packs list search counts show check thumb materialize project annotate revert notes serve mcp ai help"
 /// No such command. It ends with 1, as in 0.1.1.
 const UNKNOWN: i32 = -5
 
 fn options(cmd: str) -> str fails { Failed } {
     match cmd {
         "add"=>"exclude",
-        "reframe" | "remove" | "sources" | "overview" | "notes" | "thumb" | "mcp" | "guide" | "check"=>"",
-        "show"=>"brief to pack format",
+        "reframe" | "remove" | "sources" | "overview" | "notes" | "thumb" | "mcp" | "guide" | "check" | "project"=>"",
+        "show"=>"brief to project pack format",
         "scan"=>"threads no_thumbs",
         "thumbs"=>"threads kind retry",
         "search"=>"kind pack license format min_triangles max_triangles min_width max_width min_duration max_duration missing sort limit offset",
         "counts"=>"pack license format min_triangles max_triangles min_width max_width missing sort limit offset",
         "packs"=>"kind license sort missing limit offset",
         "annotate"=>"description tags license author origin",
-        "materialize"=>"plan dry_run pack format all overwrite license",
+        "materialize"=>"plan dry_run project pack format all overwrite license",
         "revert"=>"ai field",
         "serve"=>"addr rescan_minutes no_index threads",
         "ai"=>"provider model scope pack limit concurrency dry_run",
@@ -67,7 +68,7 @@ fn usage(cmd: str) -> str fails { Failed } {
     if cmd=="" { return HELP.clone() }
     let positional=match cmd {
         "add"=>" <PATH>","remove"=>" <SOURCE_ID>","show" | "annotate" | "notes"=>" <ID>","revert"=>" <TARGET>",
-        "search" | "packs" | "counts"=>" [QUERY]...","guide"=>" [list|TOPIC]","thumb"=>" <ID> <OUT>","materialize"=>" <ID>... <DEST>",_=>""
+        "search" | "packs" | "counts"=>" [QUERY]...","guide"=>" [list|TOPIC]","thumb"=>" <ID> <OUT>","materialize"=>" <ID>... <DEST>, or --project <NAME> for its folder","project"=>" list | set <NAME> | rename <PROJECT> <NAME>",_=>""
     }
     let text="Usage: autoasset $cmd [OPTIONS]$positional"
     for k in options(cmd)?.split(" ") {
@@ -147,12 +148,15 @@ fn validate(r: Request) fails { Failed } {
     if r.opt.contains("json") && r.opt.contains("text") { fail bad("choose --json or --text") }
     let n=match r.cmd {
         "add" | "remove" | "show" | "annotate" | "notes" | "revert"=>1u64,
-        "materialize" if r.get("plan")=="true" && r.args.len()>=2 => r.args.len(),
+        "materialize" if r.get("plan")=="true" && r.args.len()+(if r.opt.contains("project") { 1u64 } else { 0u64 })>=2 => r.args.len(),
+        "materialize" if r.opt.contains("project") => std.num.clamp(r.args.len(),1u64,2u64),
+        "project"=>r.args.len(),
         "thumb" | "materialize"=>2u64,
         "search" | "packs" | "counts"=>r.args.len(),
         "guide" if r.args.len()<2 => r.args.len(),
         _=>0u64
     }
-    if r.cmd=="show" && r.opt.contains("to") && r.get("brief")!="true" { fail bad("--to needs --brief") }
+    if r.cmd=="show" && r.get("brief")!="true" { for k in ["to","project"] { if r.opt.contains(k) { fail bad("--$k needs --brief") } } }
+    if r.cmd=="show" && r.opt.contains("to") && r.opt.contains("project") { fail bad("choose --to or --project") }
     if n!=r.args.len() { fail bad(usage(r.cmd)?) }
 }

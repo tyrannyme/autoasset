@@ -19,8 +19,8 @@ fn Auto.answers(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
 /// The dock with where a copy goes over it, and a word to change that.
 fn Auto.docked(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, copies: bool, body: |mut ui.View<auto.look.Do>| -> ()) {
     if !copies || t.own.project == "" { auto.look.dock(mut v,k,"") { mut v => body(mut v) }; return }
-    if t.its_copy() is .Some(i) { if t.back[i] is .Copy { to, .. } { auto.look.hinted(mut v,k,"In ${short(to)} already","Take back",a(k,TAKE_BACK)) { mut v => body(mut v) }; return } }
-    auto.look.hinted(mut v,k,"Copies into ${short(t.own.project)}","Change",auto.look.opens(M_CHANGE,.Above,"Choose where copies go||")) { mut v => body(mut v) }
+    if t.its_copy() is .Some(i) { if t.back[i] is .Copy { to, .. } { auto.look.hinted(mut v,k,"In ${t.called(to)} already","Take back",a(k,TAKE_BACK)) { mut v => body(mut v) }; return } }
+    auto.look.hinted(mut v,k,"Copies into ${t.called(t.own.project)}","Change",auto.look.opens(M_CHANGE,.Above,"Choose where copies go||")) { mut v => body(mut v) }
 }
 
 // ---- the wall

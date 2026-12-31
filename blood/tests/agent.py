@@ -118,7 +118,7 @@ with tempfile.TemporaryDirectory() as temp:
             assert [p["type"] for p in r["content"]] == ["text"]
             return r["content"][0]["text"]
         names = [t["name"] for t in call("tools/list", {})["result"]["tools"]]
-        assert names == ["guide", "show", "check", "library", "search", "get", "annotate", "materialize"]
+        assert names == ["guide", "show", "projects", "check", "library", "search", "get", "annotate", "materialize"]
         assert "guide" in call("initialize", {})["result"]["instructions"]
         assert "autoasset search" not in tool("guide") and "search {" in tool("guide")
         for line in tool("guide", topic="list").splitlines():

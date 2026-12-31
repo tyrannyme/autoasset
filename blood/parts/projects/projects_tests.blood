@@ -1,0 +1,61 @@
+namespace auto.projects
+
+test "choose the closest whole folder unless the person has chosen" {
+    let root = if std.os.windows() { "C:/work" } else { "/work" }
+    let b = Book { rows: [
+        Project { id: "p1", name: "One", by: "person", made: 0, folders: [root.clone()] },
+        Project { id: "p2", name: "Two", by: "agent", made: 0, folders: ["$root/sub"], aliases: ["p0"] }
+    ] }
+    assert b.infer("$root/sub/f").get()?.id == "p2"
+    assert b.infer("$root/sub/../s").get()?.id == "p1"
+    assert b.infer("$root/submarine").get()?.id == "p1"
+    assert b.infer("${root}ing") is .None
+    assert b.infer("$root/sub","p1").get()?.id == "p1"
+    assert b.infer("$root","p0").get()?.id == "p2"
+    assert b.infer("$root","gone") is .None
+    assert b.resolve(" tWo ").get()?.id == "p2"
+}
+
+test "merge chains, remove, undo, redo and concurrent changes" {
+    provide { std.sys.Host } { provide { std.sys.MemFs } {
+        let f = "new/projects.json"
+        assert read(f)?.list().len() == 0
+        let a = set(f,"Alpha","","person","p000000000001")?
+        let b = set(f,"Beta","","agent")?
+        let c = set(f,"Gamma","","person")?
+        assert set(f,"ALPHA","","initial","p000000000000")?.id == a.id
+        assert read(f)?.list().len() == 3
+        let first = merge(f,a.id,b.id)?
+        let second = merge(f,b.id,c.id)?
+        assert read(f)?.resolve("p000000000000").get()?.id == c.id
+        let gone = remove(f,c.id)?
+        assert read(f)?.resolve(a.id) is .None
+        let redo = undo(f,gone)?
+        assert read(f)?.resolve(b.id).get()?.id == c.id
+        let again = undo(f,redo)?
+        let _ = undo(f,again)?
+        let _ = undo(f,second)?
+        assert read(f)?.resolve(a.id).get()?.id == b.id
+        let _ = rename(f,b.id,"Changed","person")?
+        assert try { let _ = undo(f,first)?; false } catch { e => e is .Changed }
+        assert read(f)?.resolve(b.id).get()?.name == "Changed"
+    } }
+}
+
+test "people can move folders and undo, agents cannot silently reassign them" {
+    provide { std.sys.Host } { provide { std.sys.MemFs } {
+        let file = "test/shared.json"
+        let dir = if std.os.windows() { "C:/kit" } else { "/kit" }
+        let a = set(file,"My project",dir,"person")?
+        let stamp_a = read(file)?.stamp
+        assert stamp_a == stamp(file)? && stamp_a != 0
+        assert try { let _ = set(file,"Other",dir,"agent")?; false } catch { e => e is .Taken }
+        assert read(file)?.list().len() == 1
+        let (b,back) = set_with_undo(file,"Other",dir,"person")?
+        assert read(file)?.infer(dir).get()?.id == b.id
+        let (_,rename_back) = rename_with_undo(file,b.id,"Third","person")?
+        let _ = undo(file,rename_back)?
+        let _ = undo(file,back)?
+        assert read(file)?.infer(dir).get()?.id == a.id
+    } }
+}

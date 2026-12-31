@@ -24,6 +24,12 @@ fn human(cmd: str,s: str) -> str fails { std.json.Bad } {
     if cmd=="check" { return check_text(v)? }
     if cmd=="sources" {
         while v.next_elem()? is .Some(r) { lines.push("${count(r,"id")}  ${field(r,"path")}") }
+    } else if cmd=="project" {
+        while v.next_elem()? is .Some(r) {
+            let folders: Vec<str> = std.json.decode(raw(r,"folders"))?
+            lines.push("${field(r,"name")}  ${if folders.is_empty() { "no folder yet" } else { std.text.join(folders,", ") }}")
+        }
+        if lines.is_empty() { lines.push("No projects yet.") }
     } else if cmd=="remove" {
         return "Removed source ${count(v,"removed")} from the catalog."
     } else if cmd=="add" {

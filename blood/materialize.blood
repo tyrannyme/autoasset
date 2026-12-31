@@ -48,7 +48,7 @@ fn readable_copy(root: str,path: str) -> bool needs { std.sys.Fs } {
 
 fn materialize_item(mut db: Db,r: Request,progress: Progress,mut report: Materialized) -> str
 needs { Sqlite,std.sys.Fs } fails { Failed } {
-    if r.arg(1)=="" { fail bad("dest is required") }
+    if r.arg(1)=="" { fail bad("give a folder or a project") }
     let dest=output_path(mut db,r.arg(1))?
     let .Some(item)=asset_selection(mut db,r,progress,mut report)? else {
         return materialize_pack(mut db,r,progress,mut report)?
@@ -154,7 +154,7 @@ fn materialize_pack(mut db: Db,r: Request,progress: Progress,mut report: Materia
         if !q.step()? { break }
     }
     q.done()
-    if r.arg(1)=="" { fail bad("dest is required") }
+    if r.arg(1)=="" { fail bad("give a folder or a project") }
     if !r.formats.is_empty() { fail bad("format selection requires an asset ID") }
     let dest=output_path(mut db,r.arg(1))?
     let found=false

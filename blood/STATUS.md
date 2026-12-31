@@ -29,6 +29,7 @@ For Windows, `window/windows` makes the code on Linux and compiles it on a Windo
 - `materialize --dry-run` goes through all checks and writes nothing. `--plan` still gives only the estimate.
 - `check` names everything that is wrong with the library at once. It ends with 1 when something has to be done first, such as adding a folder.
 - `list` is another word for `packs`, and in MCP for `library`.
+- `materialize` and `show --brief` take `--project NAME` for a folder, and `project list`, `project set NAME` and `project rename PROJECT NAME` work on the projects all Auto tools share. MCP has `projects`, and `project` beside `dest`. `tests/projects.py` checks them.
 - `show`, `get` and `materialize` take a name when only one thing has it. Otherwise they list the ones they found.
 - A wrong command, option, topic or tool gets the nearest right one. Every error has `error`, `code` and `next`. MCP names arguments it doesn't know in `ignored`, because 0.1.1 let them pass.
 
@@ -115,6 +116,7 @@ check_autoasset tests/remove.py "$B"
 check_autoasset tests/offline.py "$R" "$B"
 check_autoasset tests/members.py "$B"
 check_autoasset tests/project_copy.py "$B"
+check_autoasset tests/projects.py "$B"
 check_autoasset tests/interrupt.py "$B"
 check_autoasset tests/provider.py "$B"
 check_autoasset ../tests/catalog_paths.py "$B"
