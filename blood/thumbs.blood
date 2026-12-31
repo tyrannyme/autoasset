@@ -131,16 +131,40 @@ fn refresh_light(mut db: Db) needs { Sqlite } fails { Failed } {
     db.exec("COMMIT")?
 }
 
-fn thumbs(mut db: Db, home: str, r: Request,progress: Progress) -> str
+// Choose a reachable copy before LIMIT 1. Keep missing drives' pictures
+// pending so a later pass can build them when the drive returns.
+fn offline_sources(mut db: Db,scans: [Report]) -> Vec<i64> needs { Sqlite,std.sys.Fs } fails { Failed } {
+    let offline=Set.new<str>()
+    for report in scans {
+        if report.walk.files_seen==0 && report.walk.unreadable>0 { offline.insert(report.source.clone()) }
+    }
+    if !scans.is_empty() && offline.len()==0 { return [] }
+    let ids: Vec<i64> = []
+    let sources=db.query("SELECT id,path FROM sources",[])?
+    while sources.step()? {
+        let path=sources.get_text(1)
+        if scans.is_empty() {
+            let available=try { std.sys.Fs.stat(path)?.kind is .Dir } catch { _ => false }
+            if available { continue }
+        } else if !offline.contains(path) { continue }
+        ids.push(sources.get_int(0))
+    }
+    ids
+}
+
+fn thumbs(mut db: Db, home: str, r: Request,progress: Progress,scans: [Report]=[]) -> str
 needs { std.sys.Process,Sqlite,std.tasks.Tasks,std.sys.Fs,std.sys.Clock,auto.formats.Reader } fails { Failed } {
     progress.check()?
     let start=std.sys.Clock.now()
+    let offline=offline_sources(mut db,scans)?
     let q=db.prepare(r#"WITH wanted(hash,pri) AS (
         SELECT preview_hash,0 FROM packs WHERE preview_hash IS NOT NULL UNION ALL
         SELECT thumb_hash,CASE kind WHEN 'image' THEN 1 WHEN 'model' THEN 2 ELSE 3 END FROM assets WHERE thumb_hash IS NOT NULL)
         SELECT b.hash,b.kind,b.ext,f.path,s.path,s.id,f.pack_id,f.size,b.width*b.height,b.triangles FROM wanted w CROSS JOIN blobs b ON b.hash=w.hash
-        JOIN files f ON f.id=(SELECT id FROM files WHERE hash=b.hash AND error IS NULL LIMIT 1)
+        JOIN files f ON f.id=(SELECT id FROM files WHERE hash=b.hash AND error IS NULL
+            AND source_id NOT IN (SELECT value FROM json_each(?)) LIMIT 1)
         JOIN sources s ON s.id=f.source_id WHERE b.thumb=0 GROUP BY b.hash ORDER BY min(w.pri),f.pack_id,f.path"#)?
+    q.text(1,std.json.encode(offline))
     let jobs: Vec<Job> = []
     let paths: Vec<PackPaths> = [PackPaths {}]
     let last=""

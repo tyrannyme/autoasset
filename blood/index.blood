@@ -71,9 +71,17 @@ needs { Digest,Sqlite, auto.formats.Reader,std.sys.Fs,std.sys.Clock,std.tasks.Ta
     let start = std.sys.Clock.now()
     let rep = Report { source: root.clone() }
     progress.set("listing")
-    let files = walk(root,exclude,mut rep,progress)?
-    let walked = std.sys.Clock.now()
     let source = [Val.Int(src)]
+    // An inaccessible root says nothing about deletions. Only diff a listing
+    // that succeeded, including one from a genuinely empty directory.
+    let .Some(files) = walk(root,exclude,mut rep,progress)? else {
+        progress.check()?
+        rep.seconds.insert("walk",(std.sys.Clock.now()-start).to_f64()/1e9)
+        rep.packs = db.number("SELECT count(*) FROM pack_roots WHERE source_id=?",source)?.to_u64()
+        rep.assets_total = db.number("SELECT count(*) FROM assets")?.to_u64()
+        return rep
+    }
+    let walked = std.sys.Clock.now()
     // The sorted disk list and (source_id,path) index walk in lockstep.
     // A clean rescan needs neither hashes nor any archive contents.
     let disk = db.query("SELECT path,size,mtime FROM files WHERE source_id=? ORDER BY path",source)?
