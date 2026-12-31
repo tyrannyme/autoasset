@@ -108,7 +108,7 @@ fn moment(t: f64, long: f64) -> str { if long < 10.0 { "${places(t,2)} s" } else
 fn ruled_name(t: f64, step: f64, long: f64) -> str { if long >= 10.0 { auto.time.clock(t) } else if t < 1.0e-9 { "0" } else { "${places(t,if step < 0.0099 { 3 } else if step < 0.099 { 2 } else if step < 0.99 { 1 } else { 0 })} s" } }
 
 fn Auto.heard(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: f32, h: f32) {
-    let foot = h-152.0-(if t.above_answers(k) { auto.look.size.TILES+auto.look.gap.EDGE } else { 0.0 }); let mid = std.f32.round((OVER+foot-8.0)*0.5); let high = mid-OVER-17.0
+    let foot = h-auto.look.room_under(t.above_answers(k))-56.0; let mid = std.f32.round((OVER+foot-8.0)*0.5); let high = mid-OVER-17.0
     let wide = w-SIDE*2.0; let part = (t.time.now/std.f64.max(0.0001,t.time.long)).to_f32(); let x = SIDE+wide*part; let n = t.wave.bars.len(); let alive = t.wave.alive.is
     let st = v.style(ui.Style { bg: .Some(auto.look.color.work()), clip_children: true })
     v.stack("stage",ui.Box { h: .Fill, style: st }) { mut v =>

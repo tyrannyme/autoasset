@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""Run a window's ordinary script with a probe between steps. No real desktop."""
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+
+def frames(log):
+    result = []
+    for line in log.splitlines():
+        if line.startswith("@frame "):
+            _, ms, menus, tip, hover = line.split()
+            f = dict(ms=int(ms), menus=int(menus), tip=tip == "true", hover=hover,
+                     buttons={}, tiles={}, words=[], notice="", busy=False)
+            result.append(f)
+        elif not result:
+            continue
+        elif line.startswith("@word "):
+            _, key, x, y, w, h, button, word = line.split(" ", 7)
+            if not word or 0xe000 <= ord(word[0]) <= 0xf8ff:
+                continue
+            f["words"].append(word)
+            if button == "true":
+                f["buttons"][key] = (word, int(w), int(x), int(y))
+        elif line.startswith("@tile "):
+            _, x, y, chosen, name = line.split(" ", 4)
+            f["tiles"][name] = (x, y, chosen == "true")
+        elif line.startswith("@notice "):
+            f["notice"] = line.split(" ", 2)[2]
+        elif line == "@busy":
+            f["busy"] = True
+    return result
+
+
+def findings(steps, seen):
+    busy = None
+    for i, (step, f) in enumerate(zip(steps, seen)):
+        if f["busy"] and busy is None:
+            busy = f["ms"]
+        if not f["busy"] and busy is not None:
+            if f["ms"] - busy < 400:
+                yield "Progress flashes by. Wait 400 ms before showing it and leave it up for at least 400 ms."
+            busy = None
+        for word in f["words"]:
+            if re.search(r"(?<![\d.,])\b1 (items|files|models|jobs|images|songs|clips|scenes|packs|tracks|results|frames)\b", word, re.I):
+                yield f"“{word}” reads as plural for one. Use the singular when the count is 1."
+        if not i or step.startswith("size "):
+            continue
+        old = seen[i-1]
+        for key, (name, width, x, y) in f["buttons"].items():
+            if key in old["buttons"]:
+                was, w, _, _ = old["buttons"][key]
+                if was != name and w != width:
+                    yield f"“{was}” becomes “{name}” and moves its neighbours. Reserve the longer label’s width."
+        tiles, before = f["tiles"], old["tiles"]
+        if step.lower() in ("key del", "key delete") and tiles:
+            removed = [n for n in before if before[n][2] and n not in tiles]
+            if removed:
+                seq = list(before)
+                at = seq.index(removed[0])
+                pick = next((n for n in seq[at:] + seq[:at][::-1] if n in tiles), None)
+                if pick and not tiles[pick][2]:
+                    yield f"Deletion lost the next item. Pick “{pick}” so the next edit can continue."
+        if step.startswith("wait ") and tiles.keys() - before.keys() and before:
+            first = next(iter(before))
+            if first in tiles and tiles[first][:2] != before[first][:2]:
+                yield "New work moved the visible row. Keep its position and offer to show the arrivals."
+        if f["notice"] != old["notice"] and re.match(r"^(saved|copied)\b", f["notice"], re.I):
+            if f["busy"] or any(re.search(r"\b(failed|couldn.t|cannot|denied)\b", w, re.I) for w in f["words"]):
+                yield "Success appears while work is pending or failed. Confirm only after the operation succeeds."
+
+
+def run(command, steps):
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp, "feel.txt")
+        path.write_text("".join(s + "\nprobe\n" for s in steps))
+        p = subprocess.run([*command, path], stderr=subprocess.PIPE, timeout=45)
+        got = frames(p.stderr.decode(errors="replace"))
+        if p.returncode or len(got) != len(steps):
+            sys.exit(f"Window returned {len(got)} of {len(steps)} frames. Use a kit window that accepts a script as its last argument (exit {p.returncode}).")
+        return got
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        sys.exit("Usage: tools/feel PROGRAM [ARG ...] [SCRIPT.txt]")
+    command = sys.argv[1:]
+    sample = not command[-1].endswith(".txt")
+    if not sample:
+        steps = [s for s in Path(command.pop()).read_text().splitlines() if s.strip() and s.strip() != "probe"]
+    else:
+        x = 90 if sys.platform == "darwin" else 10
+        steps = ["size 960 600", "motion", "wait 500", f"click {x} 10", "wait 300", f"click {x} 10", "wait 300"]
+    if not steps:
+        sys.exit("No steps to check. Give the window a script with some actions.")
+    got = run(command, steps)
+    problems = dict.fromkeys(findings(steps, got))
+    if sample and [got[i]["menus"] for i in (4, 6)] != [1, 0]:
+        problems["Menu did not open and close on the same button. Keep the bar reachable or supply a script for the starting screen."] = None
+    for message in problems:
+        print(message)
+    if problems:
+        sys.exit(1)
+    print(f"Checked {len(got)} frames of {Path(command[0]).name}.")

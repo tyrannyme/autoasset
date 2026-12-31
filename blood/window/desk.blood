@@ -2,8 +2,6 @@
 // hands that make pictures, open files and copy. They all use the core's own code.
 namespace autoasset.window
 
-shareable extern service Wake { fn wake(host: u64) = "window_wake" }
-
 @derive(Copy, Eq) enum Kind { Model, Picture, Sound, Music, Font, Other }
 /// One thing in the library.
 struct Asset {
@@ -256,9 +254,9 @@ fn counted(mut db: autoasset.Db, q: Query) -> Counts needs { autoasset.Sqlite } 
     Counts { total: count_of(v,"total"), models: count_of(v,"model"), pictures: count_of(v,"image"), sounds: count_of(v,"audio"), music: count_of(v,"music"), fonts: count_of(v,"font") }
 }
 /// The catalog opens beside the window, because each step of it may wait for the disk. The other threads wait at this gate: 0 is shut, 1 open, 2 it can't be opened.
-fn bring(home: str, host: u64, gate: std.sync.Atomic<u64>, seen: autoasset.Progress, got: std.sync.Channel<Got>) needs { autoasset.Sqlite, std.sys.Fs, Wake } {
+fn bring(home: str, host: u64, gate: std.sync.Atomic<u64>, seen: autoasset.Progress, got: std.sync.Channel<Got>) needs { autoasset.Sqlite, std.sys.Fs, auto.desktop.Wake } {
     if gate.load(.SeqCst) != 0 { return }
-    empty_out("$home/drag"); let g = made(home,seen); gate.store(if g is .Brought { why: "", .. } { 1 } else { 2 },.SeqCst); let _ = got.send(move g); Wake.wake(host)
+    empty_out("$home/drag"); let g = made(home,seen); gate.store(if g is .Brought { why: "", .. } { 1 } else { 2 },.SeqCst); let _ = got.send(move g); auto.desktop.wake(host)
 }
 /// Makes the catalog where there is none, brings one of 0.1 along, and says why it can't be opened.
 fn made(home: str, seen: autoasset.Progress) -> Got needs { autoasset.Sqlite, std.sys.Fs } {
@@ -266,9 +264,9 @@ fn made(home: str, seen: autoasset.Progress) -> Got needs { autoasset.Sqlite, st
 }
 fn through(gate: std.sync.Atomic<u64>) -> bool needs { std.sys.Clock } { loop { match gate.load(.SeqCst) { 0 => std.sys.Clock.sleep(std.time.millis(15)), 1 => return true, _ => return false } } }
 
-fn desk(home: str, host: u64, gate: std.sync.Atomic<u64>, asks: std.sync.Channel<Ask>, got: std.sync.Channel<Got>) needs { autoasset.Sqlite, std.sys.Clock, std.sys.Fs, Wake } {
+fn desk(home: str, host: u64, gate: std.sync.Atomic<u64>, asks: std.sync.Channel<Ask>, got: std.sync.Channel<Got>) needs { autoasset.Sqlite, std.sys.Clock, std.sys.Fs, auto.desktop.Wake } {
     if !through(gate) { return }
-    let db = try { autoasset.catalog(home,false)? } catch { autoasset.Failed { message, .. } => { let _ = got.send(.Trouble { why: "The catalog can’t be opened: $message." }); Wake.wake(host); return } }
+    let db = try { autoasset.catalog(home,false)? } catch { autoasset.Failed { message, .. } => { let _ = got.send(.Trouble { why: "The catalog can’t be opened: $message." }); auto.desktop.wake(host); return } }
     defer { db.close() }
     let next: Option<Ask> = .None
     let rest: Option<Ask> = .None       // the search whose first things are up, and that has more
@@ -282,7 +280,7 @@ fn desk(home: str, host: u64, gate: std.sync.Atomic<u64>, asks: std.sync.Channel
         while a is .Look { seq: _, words: _ } { let .Ok(b) = asks.try_recv() else { break }; if b is .Look { seq: _, words: _ } { let _ = got.send(.Skipped); a = b } else { next = .Some(b); break } }
         let g = try { match a.clone() { .Look { seq, words } => looked(mut db,seq,words)?, .Packs => all_packs(mut db)?, .Find { seq, query } => found(mut db,seq,query,if whole { MOST_FOUND } else { FIRST_FOUND })?, .Count { seq, query } => Got.Counted { seq, counts: counted(mut db,query)? }, .Detail { id } => Got.Detail { id: id.clone(), value: parsed(autoasset.detail(mut db,id)?) }, .Follow { items, opened } => followed(mut db,items,opened)?, .Point { path, item, beside } => points_to(mut db,path,item,beside)? } } catch { autoasset.Failed { message, .. } => Got.Trouble { why: "The catalog can’t be read: $message." } }
         if !whole && g is .Found { all, total, .. } { if all.len() < total { rest = .Some(a.clone()) } }
-        let _ = got.send(move g); Wake.wake(host)
+        let _ = got.send(move g); auto.desktop.wake(host)
     }
 }
 
@@ -327,7 +325,7 @@ fn removes(home: str, paths: Vec<str>, way: Asked, signal: autoasset.Progress) -
     .Removed { folders: gone, left, way, why: because, rest }
 }
 fn reader(home: str, host: u64, gate: std.sync.Atomic<u64>, signal: autoasset.Progress, closing: std.sync.Atomic<bool>, chores: std.sync.Channel<Chore>, got: std.sync.Channel<Got>)
-    needs { std.sys.Process, autoasset.Digest, autoasset.Sqlite, auto.formats.Reader, std.tasks.Tasks, std.sys.Clock, std.sys.Fs, Wake } {
+    needs { std.sys.Process, autoasset.Digest, autoasset.Sqlite, auto.formats.Reader, std.tasks.Tasks, std.sys.Clock, std.sys.Fs, auto.desktop.Wake } {
     if !through(gate) { return }
     loop {
         let c = try { chores.recv()? } catch { _ => return }
@@ -355,7 +353,7 @@ fn reader(home: str, host: u64, gate: std.sync.Atomic<u64>, signal: autoasset.Pr
                 Got.Scanned { why, gone }
             }
         }
-        signal.set("idle"); let _ = got.send(move g); Wake.wake(host)
+        signal.set("idle"); let _ = got.send(move g); auto.desktop.wake(host)
     }
 }
 
@@ -364,18 +362,18 @@ fn reader(home: str, host: u64, gate: std.sync.Atomic<u64>, signal: autoasset.Pr
 /// Models read before the core left forgotten floors out: it goes through them once, while nobody does anything.
 /// `hold` is set before `frame` is cancelled, so a new start can't miss it. What is done stays done.
 fn framer(home: str, host: u64, gate: std.sync.Atomic<u64>, frame: autoasset.Progress, hold: std.sync.Atomic<bool>, closing: std.sync.Atomic<bool>, got: std.sync.Channel<Got>)
-    needs { std.sys.Process, autoasset.Sqlite, auto.formats.Reader, std.sys.Clock, std.sys.Fs, Wake } {
+    needs { std.sys.Process, autoasset.Sqlite, auto.formats.Reader, std.sys.Clock, std.sys.Fs, auto.desktop.Wake } {
     if !through(gate) { return }
     while !closing.load(.SeqCst) {
         if hold.load(.SeqCst) { std.sys.Clock.sleep(std.time.millis(250)); continue }
         frame.stop.store(false,.SeqCst); if hold.load(.SeqCst) || closing.load(.SeqCst) { continue }
-        let made = try { let db = autoasset.catalog(home,false)?; defer { db.close() }; count_of(parsed(autoasset.reframe(mut db,home,frame)?),"made") } catch { autoasset.Failed { code, .. } => { if code != 9 { return }; let _ = got.send(.Reframed); Wake.wake(host); continue } }
-        if made > 0 { let _ = got.send(.Reframed); Wake.wake(host) }
+        let made = try { let db = autoasset.catalog(home,false)?; defer { db.close() }; count_of(parsed(autoasset.reframe(mut db,home,frame)?),"made") } catch { autoasset.Failed { code, .. } => { if code != 9 { return }; let _ = got.send(.Reframed); auto.desktop.wake(host); continue } }
+        if made > 0 { let _ = got.send(.Reframed); auto.desktop.wake(host) }
         return
     }
 }
 fn warm() needs { auto.stage.Startup } { if auto.stage.Startup.open(0) <= 0 { let _ = auto.stage.Startup.open(1) } }
-fn hand(home: str, host: u64, gate: std.sync.Atomic<u64>, copy: autoasset.Progress, jobs: std.sync.Channel<Job>, got: std.sync.Channel<Got>) needs { std.sys.Process, std.sys.Clock, autoasset.Sqlite, std.sys.Fs, auto.formats.Reader, auto.stage.Startup, Wake } {
+fn hand(home: str, host: u64, gate: std.sync.Atomic<u64>, copy: autoasset.Progress, jobs: std.sync.Channel<Job>, got: std.sync.Channel<Got>) needs { std.sys.Process, std.sys.Clock, autoasset.Sqlite, std.sys.Fs, auto.formats.Reader, auto.stage.Startup, auto.desktop.Wake } {
     if !through(gate) { return }
     let db = try { autoasset.catalog(home,false)? } catch { _ => return }; defer { db.close() }
     let store = try { autoasset.catalog(home,true)? } catch { _ => return }; defer { store.close() }
@@ -383,31 +381,31 @@ fn hand(home: str, host: u64, gate: std.sync.Atomic<u64>, copy: autoasset.Progre
         let j = try { jobs.recv()? } catch { _ => return }
         match move j {
             .Thumbs { all } => for (hash,kind) in all {
-                let _ = got.send(if small(mut store,hash) is .Some(i) { .Picture { key: hash.clone(), px: squared(tinted(i,kind),SMALL,kind == .Picture) } } else { .NoPicture { key: hash.clone(), soon: (db.first("SELECT thumb FROM blobs WHERE hash=?",[.Blob(std.enc.hex_decode_vec(hash) ?? [])]) ?? "") == "0" } }); Wake.wake(host)
+                let _ = got.send(if small(mut store,hash) is .Some(i) { .Picture { key: hash.clone(), px: squared(tinted(i,kind),SMALL,kind == .Picture) } } else { .NoPicture { key: hash.clone(), soon: (db.first("SELECT thumb FROM blobs WHERE hash=?",[.Blob(std.enc.hex_decode_vec(hash) ?? [])]) ?? "") == "0" } }); auto.desktop.wake(host)
             }
-            .Sharper { key, id, kind, preview, faces, times, wide } => { let _ = got.send(if (try { sharper(mut db,mut store,key,id,kind,preview,faces,times)? } catch { _ => .None }) is .Some((px,side)) { .Picture { key, px, side, wide } } else { .NoSharper { key } }); Wake.wake(host) }
-            .Letters { id } => { let px = try { let f = autoasset.asset_file(mut db,id)?; letters(autoasset.load(f.root,f.path)?,SMALL) } catch { _ => .None }; let _ = got.send(if px is .Some(p) { .Picture { key: "font $id", px: p } } else { .NoPicture { key: "font $id" } }); Wake.wake(host) }
-            .Face { pack, preview, faces } => { let _ = got.send(if face(mut db,mut store,preview,faces,1) is .Some(px) { .Picture { key: "pack $pack", px } } else { .NoPicture { key: "pack $pack", soon: (db.first("SELECT 1 FROM assets a JOIN blobs b ON b.hash=a.thumb_hash WHERE a.pack_id=? AND b.thumb=0 LIMIT 1",[autoasset.txt(pack)]) ?? "") != "" } }); Wake.wake(host) }
+            .Sharper { key, id, kind, preview, faces, times, wide } => { let _ = got.send(if (try { sharper(mut db,mut store,key,id,kind,preview,faces,times)? } catch { _ => .None }) is .Some((px,side)) { .Picture { key, px, side, wide } } else { .NoSharper { key } }); auto.desktop.wake(host) }
+            .Letters { id } => { let px = try { let f = autoasset.asset_file(mut db,id)?; letters(autoasset.load(f.root,f.path)?,SMALL) } catch { _ => .None }; let _ = got.send(if px is .Some(p) { .Picture { key: "font $id", px: p } } else { .NoPicture { key: "font $id" } }); auto.desktop.wake(host) }
+            .Face { pack, preview, faces } => { let _ = got.send(if face(mut db,mut store,preview,faces,1) is .Some(px) { .Picture { key: "pack $pack", px } } else { .NoPicture { key: "pack $pack", soon: (db.first("SELECT 1 FROM assets a JOIN blobs b ON b.hash=a.thumb_hash WHERE a.pack_id=? AND b.thumb=0 LIMIT 1",[autoasset.txt(pack)]) ?? "") != "" } }); auto.desktop.wake(host) }
             .Open { seq, id, kind } => {
                 let g = try { opened(mut db,seq,id,kind)? } catch { autoasset.Failed { message, .. } => Got.Shut { seq, why: message } }
-                if kind == .Model { warm() }; let _ = got.send(move g); Wake.wake(host)
+                if kind == .Model { warm() }; let _ = got.send(move g); auto.desktop.wake(host)
             }
             .Warm => warm()
-            .Copy { seq, what, ids, to } => { let _ = got.send(copied(mut db,copy,seq,what,ids,to)); Wake.wake(host) }
-            .Weigh { what, ids, to } => { let _ = got.send(.Weighed { big: weighed(mut db,what,ids,to) }); Wake.wake(host) }
-            .Lacking => { let (missing,failed) = autoasset.lacking(mut db) ?? (0u64,0u64); let _ = got.send(.Lacking { missing, failed }); Wake.wake(host) }
+            .Copy { seq, what, ids, to } => { let _ = got.send(copied(mut db,copy,seq,what,ids,to)); auto.desktop.wake(host) }
+            .Weigh { what, ids, to } => { let _ = got.send(.Weighed { big: weighed(mut db,what,ids,to) }); auto.desktop.wake(host) }
+            .Lacking => { let (missing,failed) = autoasset.lacking(mut db) ?? (0u64,0u64); let _ = got.send(.Lacking { missing, failed }); auto.desktop.wake(host) }
             .Uncopy { what, files, to } => {
                 let (taken,kept) = uncopied(files,to)
-                let _ = got.send(.Uncopied { what, taken, kept }); Wake.wake(host)
+                let _ = got.send(.Uncopied { what, taken, kept }); auto.desktop.wake(host)
             }
-            .Save { path, text } => { let bad = (try std.sys.Fs.write_atomic(path,text)) is .Err(_); if bad { let _ = got.send(.Trouble { why: "Your lists can’t be saved: $path can’t be written." }); Wake.wake(host) } }
+            .Save { path, text } => { let bad = (try std.sys.Fs.write_atomic(path,text)) is .Err(_); if bad { let _ = got.send(.Trouble { why: "Your lists can’t be saved: $path can’t be written." }); auto.desktop.wake(host) } }
             .Read { pack, path, title } => {
                 let text = try { let f = db.query("SELECT s.path,f.path FROM files f JOIN sources s ON s.id=f.source_id WHERE f.pack_id=? AND f.path=? LIMIT 1",[autoasset.txt(pack),autoasset.txt(path)])?; if !f.step()? { fail autoasset.bad("") }; let a = f.get_text(0); let b = f.get_text(1); f.done(); plain_text(autoasset.load(a,b)?) } catch { _ => "" }
-                let _ = got.send(if text == "" { .Trouble { why: "This text can’t be read. Is a drive missing?" } } else { .Text { title, text } }); Wake.wake(host)
+                let _ = got.send(if text == "" { .Trouble { why: "This text can’t be read. Is a drive missing?" } } else { .Text { title, text } }); auto.desktop.wake(host)
             }
-            .Reveal { path } => { reveal(host,path,got); Wake.wake(host) }
-            .RevealThing { id } => { let path = try { let f = autoasset.asset_file(mut db,id)?; "${f.root}/${f.path}" } catch { _ => "" }; if path == "" { let _ = got.send(.Trouble { why: "The file can’t be found. Is a drive missing?" }) } else { reveal(host,path.split("!/")[0].clone(),got) }; Wake.wake(host) }
-            .RevealPack { id } => { let path = db.first("SELECT s.path||'/'||r.root FROM pack_roots r JOIN sources s ON s.id=r.source_id WHERE pack_id=? LIMIT 1",[autoasset.txt(id)]) ?? ""; reveal(host,path.split("!/")[0].clone(),got); Wake.wake(host) }
+            .Reveal { path } => { reveal(host,path,got); auto.desktop.wake(host) }
+            .RevealThing { id } => { let path = try { let f = autoasset.asset_file(mut db,id)?; "${f.root}/${f.path}" } catch { _ => "" }; if path == "" { let _ = got.send(.Trouble { why: "The file can’t be found. Is a drive missing?" }) } else { reveal(host,path.split("!/")[0].clone(),got) }; auto.desktop.wake(host) }
+            .RevealPack { id } => { let path = db.first("SELECT s.path||'/'||r.root FROM pack_roots r JOIN sources s ON s.id=r.source_id WHERE pack_id=? LIMIT 1",[autoasset.txt(id)]) ?? ""; reveal(host,path.split("!/")[0].clone(),got); auto.desktop.wake(host) }
             .Stage { ids, to } => {
                 // each in a folder of its own, for a model comes with its pictures beside it: what is offered is what lies on top there
                 let paths: Vec<str> = []; let nr: u64 = 0
@@ -417,7 +415,7 @@ fn hand(home: str, host: u64, gate: std.sync.Atomic<u64>, copy: autoasset.Progre
                     for x in l { let p = text_of(x,"to").replace("\\","/"); let mark = "/drag/${to.split("/")[to.split("/").len()-1]}/$nr/"; let a = p.find(mark) ?? p.len(); if a < p.len() { let from = a+mark.len(); let end = from+(p[from..].find("/") ?? p.len()-from); let top = p[0..end].clone(); if !paths.contains(top) { paths.push(top) } } }
                     nr += 1
                 }
-                let _ = got.send(.Staged { to, paths }); Wake.wake(host)
+                let _ = got.send(.Staged { to, paths }); auto.desktop.wake(host)
             }
         }
     }

@@ -54,3 +54,13 @@ int32_t look_font_of(const char *at, uint64_t size, int32_t n, char *out, uint64
   return keep((const unsigned char *)at, size, 100 + n, out, cap);
 }
 #endif
+
+#ifndef __wasm__
+// Unlike the host's font specification, the outline reader needs the bytes themselves.
+int32_t look_type_bytes(int32_t n, unsigned char *out, size_t cap) {
+    if (n<16 || n>18) return 0;
+    size_t size=fonts[n-16].size;
+    if (size<=cap) memcpy(out,fonts[n-16].at,size);
+    return (int32_t)size;
+}
+#endif

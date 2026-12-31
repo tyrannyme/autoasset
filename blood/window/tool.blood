@@ -606,7 +606,7 @@ fn Auto.wants(mut t: Auto, key: str) -> bool {
 }
 /// A thing out of Ctrl K opens among all that the words find, so the way back leads there.
 fn Auto.open_looked(mut t: Auto, mut k: auto.look.Look, n: u64) {
-    if n >= t.look_got.len() { return }; let id = t.look_got[n].id.clone(); t.close(); t.place = LIBRARY; t.pack = ""; t.other = ""; t.came = Came {}; t.words = t.look_words.clone(); t.order = .Usual; t.kind = .None; t.license = ""; t.unseen = false
+    let .Some(i) = t.look_got.find_index({ a => mark_of(a.id) == n }) else { return }; let id = t.look_got[i].id.clone(); t.close(); t.place = LIBRARY; t.pack = ""; t.other = ""; t.came = Came {}; t.words = t.look_words.clone(); t.order = .Usual; t.kind = .None; t.license = ""; t.unseen = false
     t.things = t.look_got.clone(); t.matching.clear(); t.again(mut k); t.hang()
     if t.things.find_index({ a => a.id == id }) is .Some(i) { let m = t.things[i].n; t.open_one(mut k,m) }
 }
@@ -945,14 +945,10 @@ impl auto.look.Tool for Auto {
     fn find(t: Auto, words: str) -> Vec<auto.look.Found> {
         let q = autoasset.ids.lower(words.trim()); if q == "" { return [] }; let packs_: Vec<auto.look.Found> = []; let lists: Vec<auto.look.Found> = []; let ours: Vec<auto.look.Found> = []; let things = t.looked(words)
         let packs = t.packs_for(q); let most: u64 = if things.len() == 0 { 14 } else { 5 }
-        for i in packs { if packs_.len() < most { let p = t.packs[i]; packs_.push(auto.look.Found { group: "Packs", id: FOUND_PACK, n: i, name: p.name.clone(), detail: many(p.things,"thing","things"), picture: t.pictures.get("pack ${p.id}") ?? ui.ImageId.none() }) } }
-        for i in 0..t.kept.shortlists.len() { let l = t.kept.shortlists[i]; if autoasset.loose(l.name).contains(autoasset.loose(q)) { lists.push(auto.look.Found { group: "Lists", id: FOUND_LIST, n: i, name: l.name.clone(), detail: many(l.items.len(),"thing","things") }) } }
-        for i in things { let a = t.look_got[i]; ours.push(auto.look.Found { group: "Things", id: FOUND_THING, n: i, name: a.name.clone(), detail: "${one_of(a.kind)}, ${clipped(a.of,std.num.max<u64>(12,std.num.min<u64>(28,48-std.num.min<u64>(48,a.name.char_count()))))}", picture: t.pictures.get(small_of(a)) ?? ui.ImageId.none() }) }
-        // packs, lists, things; but what is called just that is the first row, because Enter opens it
-        let out: Vec<auto.look.Found> = []
-        let groups = [move packs_,move lists,move ours]
-        for exact in [true,false] { for g in groups { if (g.len() > 0 && fit(g[0].name,words) == 0) == exact { for f in g { out.push(f.clone()) } } } }
-        out
+        for i in packs { if packs_.len() < most { let p = t.packs[i]; packs_.push(auto.look.Found { group: "Packs", id: FOUND_PACK, n: p.n, name: p.name.clone(), exact: fit(p.name,words) == 0, lately: std.num.max<i64>(0,t.kept.opened.get(p.id) ?? 0).to_u64(), detail: many(p.things,"thing","things"), picture: t.pictures.get("pack ${p.id}") ?? ui.ImageId.none() }) } }
+        for i in 0..t.kept.shortlists.len() { let l = t.kept.shortlists[i]; if autoasset.loose(l.name).contains(autoasset.loose(q)) { lists.push(auto.look.Found { group: "Lists", id: FOUND_LIST, n: i, name: l.name.clone(), exact: fit(l.name,words) == 0, detail: many(l.items.len(),"thing","things") }) } }
+        for i in things { let a = t.look_got[i]; ours.push(auto.look.Found { group: "Things", id: FOUND_THING, n: mark_of(a.id), name: a.name.clone(), exact: fit(a.name,words) == 0, detail: "${one_of(a.kind)}, ${clipped(a.of,std.num.max<u64>(12,std.num.min<u64>(28,48-std.num.min<u64>(48,a.name.char_count()))))}", picture: t.pictures.get(small_of(a)) ?? ui.ImageId.none() }) }
+        for l in [move lists,move ours] { for f in l { packs_.push(f.clone()) } }; packs_
     }
 }
 /// A key was pressed on an open thing. A letter may be the beginning of a word.
@@ -1026,7 +1022,7 @@ fn Auto.nth(mut t: Auto, mut k: auto.look.Look, id: u32, n: u64) {
         TO_FOLDER => { let to = t.own.recent[n].clone(); let l = t.meant(); t.copy_these(mut k,l,to) }
         FOUND_THING => t.open_looked(mut k,n)
         FOUND_LIST => { t.run(mut k,LISTS); t.only_list = .Some(n); t.again(mut k) }
-        FOUND_PACK => t.open_pack(mut k,t.packs[n].id.clone())
+        FOUND_PACK => if t.row(n) is .Some(i) { t.open_pack(mut k,t.packs[i].id.clone()) }
         AGAIN_FOUND => if mark_of(t.went.words) == n { t.close(); t.place = LIBRARY; t.pack = ""; t.other = ""; t.things.clear(); t.matching.clear(); t.words = t.went.words.clone(); t.kind = t.went.kind; t.order = t.went.order.clone(); t.again(mut k) }
         AGAIN_PACK => if t.packs.find_index({ p => mark_of(p.id) == n }) is .Some(i) { t.open_pack(mut k,t.packs[i].id.clone()) }
         AGAIN_BOTH => if t.paired.len() == 2 { let l = t.paired.clone(); if mark_of("${l[0]} ${l[1]}") == n { t.compare(mut k,l[0],l[1]) } }

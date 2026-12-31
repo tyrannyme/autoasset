@@ -112,8 +112,17 @@ fn rings(mut v: ui.View<Do>, k: Look, f: Face) {
 /// A thin light line along the top, where a thing catches the light.
 pub fn lit<M>(mut v: ui.View<M>, ground: ui.Color, w: f32, left: f32 = 0.0) { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(left,0.0,w,1.0), fill: auto.look.color.edge(ground) }) }
 /// Put a thing at a spot of what it stands on.
-pub fn at<M>(mut v: ui.View<M>, key: str, x: f32, y: f32, body: |mut ui.View<M>| -> ()) {
-    v.col(key,ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x, top: y } }) { mut v => body(mut v) }
+/// `x` or `y` may be left of or above the place it stands in, as for a picture one looks at closely: then say how wide and high the thing is.
+pub fn at<M>(mut v: ui.View<M>, key: str, x: f32, y: f32, body: |mut ui.View<M>| -> (), w: f32 = 0.0, h: f32 = 0.0) {
+    v.col(key,placed(x,y,w,h)) { mut v => body(mut v) }
+}
+// Room at the left can't be less than none. A box as large as what still shows, with the thing at its far end, does it.
+fn placed(x: f32, y: f32, w: f32, h: f32) -> ui.Box {
+    let a = x < 0.0 && w > 0.0; let b = y < 0.0 && h > 0.0
+    ui.Box {
+        w: if a { .Fixed(std.num.max<f32>(0.0,x+w)) } else { .Hug }, h: if b { .Fixed(std.num.max<f32>(0.0,y+h)) } else { .Hug }
+        align: if a { .End } else { .Start }, justify: if b { .End } else { .Start }, pad: ui.Insets { left: std.num.max<f32>(0.0,x), top: std.num.max<f32>(0.0,y) }
+    }
 }
 fn grow(s: ui.Sizing) -> ui.Sizing { match s { .Fixed { pt } => .Fixed { pt: pt+2.0 }, _ => .Hug } }
 /// What floats: a ground with round corners, a black rim and a shadow.
@@ -367,100 +376,6 @@ fn tip_box(mut v: ui.View<Do>, id: str, tip: str, much: f32) {
     }
 }
 
-// ---- the search: every command with its key, and what the tool finds
-enum Line { Head { name: str }, Row { c: Command }, Thing { f: Found }, None { words: str } }
-fn Found.tall(f: Found) -> f32 { if f.picture.is_none() { auto.look.size.ROW } else { auto.look.size.PICTURE_ROW } }
-// Without a word the search says what can be done now. The rest is found by its name.
-fn Command.waits_here(c: Command) -> bool { c.group.len() > 0 && c.away.len() == 0 && !c.off && c.id != auto.look.SEARCH }
-fn hits<T: Tool>(t: T, k: Look) -> Vec<Line> {
-    let out: Vec<Line> = []; let q = std.text.ascii_lower_str(k.text.trim())
-    if q.len() == 0 {
-        let groups: Vec<str> = []
-        for c in k.commands { if c.waits_here() && !groups.contains(c.group) { groups.push(c.group.clone()) } }
-        for g in groups { out.push(.Head { name: g.clone() }); for c in k.commands { if c.waits_here() && c.group == g { out.push(.Row { c: c.clone() }) } } }
-        return out
-    }
-    let n: u64 = 0
-    for pass in 0..4u64 {      // what can be done here first, and names that begin with the words first
-        for c in k.commands {
-            if c.group.len() == 0 || n == 9 { continue }
-            let here = c.away.len() == 0 && !c.off; let name = std.text.ascii_lower_str(c.name); let begins = name.starts_with(q)
-            if pass != (if here { 0u64 } else { 2 })+(if begins { 0u64 } else { 1 }) { continue }
-            if says("${c.name} ${c.group} ${c.aliases}",q) { if n == 0 { out.push(.Head { name: "Commands" }) }; out.push(.Row { c: c.clone() }); n += 1 }
-        }
-    }
-    let things = t.find(k.text.trim())
-    for i in 0..things.len() {
-        if i == 14 { break }
-        if i == 0 || things[i].group != things[i-1].group { out.push(.Head { name: if things[i].group.len() > 0 { things[i].group.clone() } else { t.bar(k).things } }) }
-        out.push(.Thing { f: things[i].clone() })
-    }
-    if out.len() == 0 { out.push(.None { words: k.text.clone() }) }
-    out
-}
-fn find<T: Tool>(mut v: ui.View<Do>, k: Look, t: T, room: f32) {
-    let all = hits(t,k); let ground = auto.look.color.ground(); let W = auto.look.size.FIND; let H: f32 = 6.0; let first = true
-    for l in all { H += match l { .Head { name: _ } => 27.0, .Row { c: _ } => 24.0, .Thing { f } => f.tall(), .None { words: _ } => 40.0 } }
-    let tall = std.num.min<f32>(H,std.num.min<f32>(auto.look.size.FIND_TALL,k.h-44.0-16.0)-42.0)
-    let m = if k.cuts { 1.0f32 } else { k.moves.find.is }
-    at_seen(mut v,"find at",std.f32.round((room-W)*0.5)-1.0,44.0+8.0-1.0,m,if k.still { 1.0 } else { 0.98 },(room*0.5,44.0),(W+2.0,44.0+tall),!k.finding) { mut v =>
-        floats_on(mut v,"find",.Fixed(W),.Fixed(42.0+tall),auto.look.corner.FLOAT,auto.look.color.rim(),ground,auto.look.shade.FLOAT,ui.NO_KEY,!k.finding,false,1.0) { mut v =>
-            // on its way out it hears nothing any more, and what is under it does
-            if !k.finding { v.row("look at",ui.Box { h: .Fixed(42.0), align: .Center, gap: 8.0, pad: ui.Insets { left: 15.0 } }) { mut v => icon(mut v,"i",auto.look.icon.SEARCH,auto.look.size.ICON_ROW,auto.look.color.soft()); words(mut v,"t",k.text,auto.look.type.BODY,auto.look.color.text()) } }
-            else { search_box(mut v,k,"look",0,if t.bar(k).things.len() > 0 { "Search commands and ${std.text.ascii_lower_str(t.bar(k).things)}" } else { "Search commands" },k.text,W-16.0,8.0,|move s| Do.Base { act: .Find { text: s } }) }
-            let way = if H > tall { auto.look.size.WAY } else { 0.0 }
-            let pale = v.style(ui.Style { opacity: if k.finding { within(m) } else { 1.0 } })
-            v.stack("rows",ui.Box { h: .Fixed(tall), style: pale }) { mut v =>
-                v.scroll("list",ui.Box { h: .Fill, pad: ui.Insets { right: way } }) { mut v =>
-                    let row: u64 = 0
-                    for j in 0..all.len() {
-                        match all[j] {
-                            .Head { name } => at_ix(mut v,j,27.0,ui.Insets { left: 14.0, top: 8.0 }) { mut v => words(mut v,"h",name,auto.look.type.HEAD,auto.look.color.soft()) }
-                            .None { words: w } => at_ix(mut v,j,40.0,ui.Insets { left: 14.0, top: 12.0 }) { mut v => let room = W-28.0-v.measure_text("Nothing called “”.",font(auto.look.type.BODY)); let s = cut(mut v,w,auto.look.type.BODY,room); words(mut v,"h","Nothing called “$s”.",auto.look.type.BODY,auto.look.color.soft()) }
-                            .Row { c } => {
-                                let off = c.away.len() > 0 || c.off
-                                found_row(mut v,k,row,24.0,off) { mut v, ink, faint =>
-                                    words(mut v,"t",c.name,auto.look.type.BODY,ink); v.space()
-                                    if off { let no = if c.away.len() > 0 { c.away.clone() } else { c.first.clone() }; let left = W-50.0-way-v.measure_text(c.name,font(auto.look.type.BODY))-v.measure_text(c.key,font(auto.look.type.KEY)); let s = cut(mut v,no,auto.look.type.SMALL,left); words(mut v,"w",s,auto.look.type.SMALL,faint) }
-                                    if c.key.len() > 0 { words(mut v,"k",if c.hold { "Hold ${c.key}" } else { c.key.clone() },auto.look.type.KEY,faint) }
-                                }
-                                row += 1
-                            }
-                            .Thing { f } => {
-                                found_row(mut v,k,row,f.tall(),false) { mut v, ink, faint =>
-                                    let pic = !f.picture.is_none(); if pic { picture(mut v,"p",f.picture,32.0,32.0,auto.look.corner.KEY) }
-                                    let left = W-46.0-way-v.measure_text(f.detail,font(auto.look.type.SMALL))-(if pic { 40.0 } else { 0.0 })
-                                    let s = cut(mut v,f.name,auto.look.type.BODY,left); words(mut v,"t",s,auto.look.type.BODY,ink); v.space()
-                                    words(mut v,"w",f.detail,auto.look.type.SMALL,faint)
-                                }
-                                row += 1
-                            }
-                        }
-                    }
-                    v.spacer("end",.Fill,.Fixed(6.0))
-                }
-                thumb(mut v,k)
-            }
-        }
-    }
-}
-fn at_ix(mut v: ui.View<Do>, i: u64, h: f32, pad: ui.Insets, body: |mut ui.View<Do>| -> ()) { v.row_ix(100000+i,ui.Box { h: .Fixed(h), pad }) { mut v => body(mut v) } }
-fn found_row(mut v: ui.View<Do>, k: Look, row: u64, h: f32, off: bool, body: |mut ui.View<Do>, ui.Color, ui.Color| -> ()) {
-    let on = k.at == row; let ink = if on { auto.look.color.on_answer() } else if off { auto.look.color.soft() } else { auto.look.color.text() }
-    let faint = if on { auto.look.color.part(auto.look.color.answer(),ink,0.7) } else { auto.look.color.soft() }
-    v.row("r$row",ui.Box { h: .Fixed(h), pad: ui.Insets.xy(4.0,0.0) }) { mut v =>
-        // light things linger while they fade, so on the way out the lit row goes first
-        let lit = if k.finding { 1.0f32 } else { seen(k.moves.find.is*2.0-1.0) }
-        let lit_as = ui.Color.mix_srgb(auto.look.color.answer(),auto.look.color.down(auto.look.color.answer()),k.sunk(v.scope_id()))
-        let st = v.style(ui.Style { bg: if on { .Some(auto.look.color.part(auto.look.color.ground(),lit_as,lit)) } else { .None }, radius: 4.0 })
-        v.row("in",ui.Box { h: .Fill, align: .Center, gap: 8.0, style: st, pad: ui.Insets { left: 10.0, right: 12.0 } }) { mut v => body(mut v,ink,faint) }
-    }
-    if k.finding { v.on_input_masked(ui.InputMask.of(.Move).with(.Down),|move e| match e.kind {
-        .Move => if on { .Pass } else { .Send(Do.Base { act: .Mark { n: row } }) }
-        .Down { button: .Left, clicks: _ } => .Send(Do.Base { act: .Take { n: row } })
-        _ => .Pass
-    }) }
-}
 /// A field you search with. `send` makes the message from the words.
 fn search_box(mut v: ui.View<Do>, k: Look, key: str, id: u32, hint: str, text: str, w: f32, margin: f32, send: |move str| -> Do) {
     v.row("$key at",ui.Box { w: .Fixed(w+margin*2.0), h: .Fixed(auto.look.size.FIELD+margin*2.0), pad: ui.Insets.all(margin) }) { mut v =>

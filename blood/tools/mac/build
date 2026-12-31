@@ -4,15 +4,20 @@ set -euo pipefail
 name=${1:?program name}
 entry=${2:-$name.main}
 here=$(cd "$(dirname "$0")" && pwd)
-mkdir -p build/lib
+out=${AUTO_OUT:-build}
+mkdir -p "$out/lib" build
+out=$(cd "$out" && pwd)
+if (( $# >= 2 )); then shift 2; else shift; fi
+[[ " $* " == *" --release "* || " $* " == *" --dev "* ]] || set -- --release "$@"
 work=$(mktemp -d "$PWD"/build/host.XXXXXXXX)
 trap 'rm -rf "$work"' EXIT
-blood build "$entry" --release --emit ir -o "$work/ir"
+blood build "$entry" "$@" --emit ir -o "$work/ir"
+"$here/../stage-headers" "$work/ir"
 cd "$work/ir"
-python3 "$here/host.py"
+if compgen -G "native/p*/mac/shell_mac.m" >/dev/null; then python3 "$here/host.py"; fi
 gpu=${AUTO_WGPU_LIB:-${XDG_CACHE_HOME:-$HOME/.cache}/blood/v1/pkgs/native/a5797a37b1adf720bcd5dcffb291edbbd5b7b14be0a3874c28e6393a655a7a3e/lib}
 cp "$gpu/libwgpu_native.dylib" ../gpu
-mv ../gpu ../../lib/libwgpu_native.dylib
+mv ../gpu "$out/lib/libwgpu_native.dylib"
 export AUTO_WGPU_LIB=$gpu
 CC="$here/clang" JOBS=${BLOOD_JOBS:-4} sh bootstrap.sh
-mv blood0 "../../$name"
+mv blood0 "$out/$name"

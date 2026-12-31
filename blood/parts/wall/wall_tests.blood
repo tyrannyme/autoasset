@@ -101,6 +101,26 @@ test "pictures are asked for once the size stands, those in sight only, and neve
     for _ in 0..4u64 { turn(mut s,mut k,-120.0,false,300.0,350.0); assert s.wants(k,me).len() == 0 }
     stand(mut s,mut k); let more = s.wants(k,me); let sight = s.visible(k,me); assert more.len() == sight.len() && more[0].1 >= 192; for (n,_) in more { assert sight.contains(n) }
 }
+test "fifty steps of one job ask for no other picture, and the picks and the place stay" {
+    let s = long(400); let k = seen(4321.0); let me = ui.key("wall"); let _ = s.tick(mut k,me,.None)
+    for g in 0..3u64 { for i in 0..400u64 { s.groups[g].tiles[i].wide = 96; s.groups[g].tiles[i].picture = ui.ImageId { raw: 9 } } }
+    s.choose(900,false,false); let picks = s.all_chosen(); let job = s.visible(k,me)[0]
+    for i in 0..50u64 {
+        for g in 0..3u64 { for j in 0..400u64 { if s.groups[g].tiles[j].n == job { s.groups[g].tiles[j].news = "${i*2} %" } } }
+        k.now += 16666667; let _ = s.tick(mut k,me,.None); assert s.wants(k,me).len() == 0 && k.scrolls[0].off == 4321.0
+    }
+    assert s.all_chosen() == picks
+    // its new picture is the only one that is asked for
+    for g in 0..3u64 { for j in 0..400u64 { if s.groups[g].tiles[j].n == job { s.groups[g].tiles[j].wide = 0 } } }
+    let w = s.wants(k,me); assert w.len() == 1 && w[0].0 == job
+}
+test "two stretches that don't touch stay picked while a group is still being made" {
+    let s = hung(); s.groups[0].tiles[0].picture = ui.ImageId { raw: 9 }; s.choose(0,false,false); s.choose(1,true,false); s.choose(5,false,true); s.choose(7,true,true)
+    assert s.all_chosen() == [0u64,1,5,6,7]
+    // one of them is made, and goes to the other group
+    let t = s.groups[1].tiles[2].clone(); s.groups[1].tiles = s.groups[1].tiles.filter { q => q.n != 5 }; t.picture = ui.ImageId { raw: 9 }; s.groups[0].tiles = [t,s.groups[0].tiles[0].clone(),s.groups[0].tiles[1].clone(),s.groups[0].tiles[2].clone()]; s.tidy()
+    let l = s.all_chosen(); for n in [0u64,1,5,6,7] { assert l.contains(n) }; assert l.len() == 5
+}
 test "what one looks at stays where it is when others arrive or go above it, and when the window gets another width" {
     let s = long(400); let k = seen(4321.0); let me = ui.key("wall"); let _ = s.tick(mut k,me,.Some(at(1210.0)))
     let .Some(at_first) = s.eye else { assert false; return }; let e = at_first.clone(); let y = e.top-k.scrolls[0].off

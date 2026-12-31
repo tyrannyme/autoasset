@@ -31,6 +31,27 @@ see Barrel 02
 key cmd+A
 wait 200
 see things""",
+    # a word typed on an open thing goes on in the search, also when its later letters come after the field has the keyboard
+    "typing": """type barrel
+wait 900
+key Down
+key Enter
+wait 1500
+type cr
+wait 300
+type ate
+wait 900
+see Crate 01
+gone Barrel 01""",
+    # what is called just that opens with Enter
+    "find": """key Ctrl K
+wait 300
+type meadow nature
+wait 900
+key Enter
+wait 900
+see About
+gone Harbor Props""",
     "nothing": """type zzzzqq
 wait 900
 gone Barrel 01""",

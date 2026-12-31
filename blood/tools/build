@@ -1,0 +1,82 @@
+#!/bin/bash
+# tools/build NAME [ENTRY] [Blood's options]: build one program to build/NAME.
+# ENTRY is its main function: NAME.main for the examples, tests.NAME.main for the test programs.
+# On Linux, SYSTEM_BAR=1 leaves the desktop's own title bar on the window.
+set -euo pipefail
+tools=$(cd "$(dirname "$0")" && pwd)
+export AUTO_PATCH_DIR=${AUTO_PATCH_DIR:-"$tools/../patches/blood"}
+name=${1:?give a name: tools/build start}; shift
+if [[ ${1:-} == *.main ]]; then entry=$1; shift
+elif [[ -d examples/$name ]]; then entry=$name.main
+else entry=tests.$name.main; fi
+[[ $name =~ ^[a-zA-Z0-9_-]+$ ]] || { echo "Bad program name" >&2; exit 2; }
+export BLOOD_JOBS=${BLOOD_JOBS:-${JOBS:-10}} AUTO_OUT=build AUTO_LIBS= AUTO_GUI=0 AUTO_EMIT=0 AUTO_ASAN=0
+windows=0; args=()
+while (( $# )); do
+    case "$1" in
+        --windows) windows=1 ;;
+        --emit-only) AUTO_EMIT=1 ;;
+        --gui) AUTO_GUI=1 ;;
+        --asan) AUTO_ASAN=1 ;;
+        --shared-dx12) export AUTO_DEVICE_DIR=${2:?directory with the shared device DLL}; shift ;;
+        --out) AUTO_OUT=${2:?output directory}; shift ;;
+        --lib)
+            [[ ${2:-} =~ ^[A-Za-z0-9_+.-]+$ ]] || { echo "Pass one library name after --lib" >&2; exit 2; }
+            AUTO_LIBS+=" -l$2"; shift ;;
+        *) args+=("$1") ;;
+    esac
+    shift
+done
+mkdir -p "$AUTO_OUT" build
+if (( windows )); then
+    (( !AUTO_ASAN )) || { echo "--asan needs Linux" >&2; exit 2; }
+    exec "$tools/windows/build" "$name" "$entry" "${args[@]}"
+fi
+if (( AUTO_EMIT || AUTO_GUI )) || [[ -n ${AUTO_DEVICE_DIR:-} ]]; then echo "Use --windows for --emit-only, --gui or --shared-dx12" >&2; exit 2; fi
+if [[ $(uname) == Darwin ]]; then
+    (( !AUTO_ASAN )) || exit 2
+    "$"$tools/needs""; exec "$tools/mac/build" "$name" "$entry" "${args[@]}"
+fi
+set -- "${args[@]}"
+if [[ " $* " == *" --release "* || -n ${AUTO_SYSROOT:-} ]]; then
+    "$tools/needs" --release
+    source "$tools/package/linux/environment"
+    AUTO_GIO_FLAGS=
+else
+    "$tools/needs"
+    AUTO_GIO_FLAGS=$(pkg-config --cflags-only-I gio-2.0)
+fi
+"$tools/wgpu"
+export BLOOD_CC="$PWD/build/wgpu/bin/wgpu-clang" BLOOD_JOBS="${BLOOD_JOBS:-10}" AUTO_GIO_FLAGS
+stage=build/ir-$name
+nice -n 19 blood build "$entry" "$@" --emit ir -o "$stage"
+"$tools/stage-headers" "$stage"
+# Blood hands us its window code as C. Our changes to it go in here: see patches/README.md.
+for shell in "$stage"/native/p*/linux/shell_linux.c; do
+    [[ -f $shell ]] || continue
+    into=$(dirname "$(dirname "$shell")")
+    renderer=window
+    if grep -qE "^native-src: native/[^/]+/stage\.c " "$stage/MANIFEST.txt"; then renderer=stage; fi
+    bash "$AUTO_PATCH_DIR/apply" linux "$into" "$renderer"
+done
+# Keep command-only programs independent of the window libraries.
+libs="-Wl,--as-needed -lwgpu_native -lwayland-client -lxcb -lxcb-randr -lxkbcommon -lfreetype -lharfbuzz -lfontconfig -lX11 -lgio-2.0 -lglib-2.0 -lgobject-2.0 -lasound -ldl -lpthread"
+if grep -qE "^native-src: native/[^/]+/transfer\.c " "$stage/MANIFEST.txt"; then
+    libs="$libs -lcrypto"
+fi
+grep -q ' -lm$' "$stage/bootstrap.sh" || { echo "Unknown Blood linker command" >&2; exit 1; }
+sed -i "s/ -lm$/ -lm $libs$AUTO_LIBS/" "$stage/bootstrap.sh"
+export AUTO_CACHE="$PWD/build/kept"
+mkdir -p "$AUTO_CACHE"
+AUTO_COMPILER=$( { clang --version; cat "$BLOOD_CC" "$tools/kept-clang"; if [[ -n ${AUTO_CC:-} ]]; then cat "$AUTO_CC"; fi
+    printf '%s\n' "$AUTO_GIO_FLAGS" "${AUTO_SYSROOT:-}" "$AUTO_ASAN" "$PWD"
+} | sha256sum)
+export AUTO_COMPILER
+JOBS=$BLOOD_JOBS CC="$tools/kept-clang" nice -n 19 sh "$stage/bootstrap.sh"
+find "$AUTO_CACHE" -name '*.o' -mtime +2 -delete 2>/dev/null || true
+if [[ -n ${AUTO_SYSROOT:-} ]]; then "$tools/package/linux/verify-glibc" "$stage/blood0"; fi
+if [[ ! $AUTO_OUT -ef build ]]; then
+    mkdir -p "$AUTO_OUT/wgpu/lib"
+    "$tools/replace-file" "$AUTO_OUT/wgpu/lib/libwgpu_native.so" install -m755 build/wgpu/lib/libwgpu_native.so
+fi
+"$tools/replace-file" "$AUTO_OUT/$name" install -m755 "$stage/blood0"

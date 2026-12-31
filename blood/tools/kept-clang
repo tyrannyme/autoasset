@@ -1,0 +1,24 @@
+#!/bin/bash
+# Cache a compile, never a link. Include the whole native package for #embed.
+set -euo pipefail
+shopt -s nullglob
+src= out=
+for ((i=1;i<=$#;i++)); do
+    case ${!i} in
+        -o) j=$((i+1)); out=${!j} ;;
+        *.ll|*.c) src=${!i} ;;
+    esac
+done
+if [[ ! -f $src || -z $out || " $* " != *" -c "* ]]; then exec "$BLOOD_CC" "$@"; fi
+key=$({
+    printf '%s\0' "$AUTO_COMPILER" "$@"
+    if [[ $src == native/*/*.c ]]; then
+        path=${src#native/}
+        find "native/${path%%/*}" native/inc-* -type f -print0 2>/dev/null | LC_ALL=C sort -z | xargs -0 sha256sum
+    else sha256sum "$src"; fi
+} | sha256sum)
+obj=$AUTO_CACHE/${key%% *}.o
+if [[ -f $obj ]]; then cp "$obj" "$out"; touch -c "$obj"; exit; fi
+"$BLOOD_CC" "$@"
+cp "$out" "$obj.$$"
+mv "$obj.$$" "$obj"

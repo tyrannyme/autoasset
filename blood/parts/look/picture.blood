@@ -1,0 +1,111 @@
+namespace auto.look
+
+/// One pixel in a straight-alpha sRGB picture.
+pub fn dab(mut px: [u8], at: u64, c: ui.Color, coverage: f32) {
+    if coverage <= 0.0 || c.a <= 0.0 || at > px.len() || px.len()-at < 4 { return }
+    let a = std.f32.clamp(coverage*c.a,0.0,1.0)
+    let b = (1.0-a)*px[at+3].to_f32()/255.0
+    let rgb = [ui.linear_to_srgb_u8(c.r),ui.linear_to_srgb_u8(c.g),ui.linear_to_srgb_u8(c.b)]
+    for j in 0..3u64 { px[at+j] = std.f32.round((a*rgb[j].to_f32()+b*px[at+j].to_f32())/(a+b)).to_u8() }
+    px[at+3] = std.f32.round((a+b)*255.0).to_u8()
+}
+
+struct Outline {
+    edges: Vec<(f32,f32,f32,f32)> = []
+    scale: f32, dx: f32, dy: f32
+    x: f32 = 0.0, y: f32 = 0.0, first: (f32,f32)
+}
+fn Outline.edge(mut o: Outline, x: f32, y: f32) {
+    if y != o.y { o.edges.push((o.dx+o.x*o.scale,o.dy-o.y*o.scale,o.dx+x*o.scale,o.dy-y*o.scale)) }
+    o.x=x; o.y=y
+}
+impl text.font.OutlineSink for Outline {
+    fn move_to(mut o: Outline,x: f32,y: f32) { o.first=(x,y); o.x=x; o.y=y }
+    fn line_to(mut o: Outline,x: f32,y: f32) { o.edge(x,y) }
+    fn close(mut o: Outline) { let (x,y)=o.first; o.edge(x,y) }
+    fn quad_to(mut o: Outline,cx: f32,cy: f32,x: f32,y: f32) {
+        let a=o.x; let b=o.y
+        for i in 1..13 { let t=i.to_f32()/12.0; let u=1.0-t
+            o.edge(u*u*a+2.0*u*t*cx+t*t*x,u*u*b+2.0*u*t*cy+t*t*y)
+        }
+    }
+    fn cubic_to(mut o: Outline,cx: f32,cy: f32,ex: f32,ey: f32,x: f32,y: f32) {
+        let a=o.x; let b=o.y
+        for i in 1..17 { let t=i.to_f32()/16.0; let u=1.0-t
+            o.edge(u*u*u*a+3.0*u*t*(u*cx+t*ex)+t*t*t*x,u*u*u*b+3.0*u*t*(u*cy+t*ey)+t*t*t*y)
+        }
+    }
+}
+fn bound(x: f32, n: u64) -> u64 { std.f32.clamp(x,0.0,n.to_f32()).to_u64() }
+// Integrate signed coverage between successive edges. Four samples down each
+// row, continuous along it, so counters (the holes inside letters) stay open.
+fn Outline.draw(o: Outline, mut px: [u8], w: u64, h: u64, c: ui.Color) {
+    if o.edges.is_empty() { return }
+    let left=w; let right: u64=0; let top=h; let bottom: u64=0
+    for (x,y,u,v) in o.edges {
+        left=std.num.min<u64>(left,bound(std.num.min<f32>(x,u),w))
+        right=std.num.max<u64>(right,bound(std.num.max<f32>(x,u)+1.0,w))
+        top=std.num.min<u64>(top,bound(std.num.min<f32>(y,v),h))
+        bottom=std.num.max<u64>(bottom,bound(std.num.max<f32>(y,v)+1.0,h))
+    }
+    let line=Vec.filled(right-left+2,0.0f32)
+    for row in top..bottom {
+        for i in 0..line.len() { line[i]=0.0 }
+        for (x,y,u,v) in o.edges {
+            for sub in 0..4 {
+                let scan=row.to_f32()+(sub.to_f32()+0.5)*0.25
+                if (scan<y)==(scan<v) { continue }
+                let at=std.f32.clamp(x+(u-x)*(scan-y)/(v-y),left.to_f32(),right.to_f32())-left.to_f32()
+                let i=at.to_u64(); let f=at-i.to_f32(); let step: f32=if v>y { 0.25 } else { -0.25 }
+                line[i]+=step*(1.0-f); line[i+1]+=step*f
+            }
+        }
+        let sum: f32=0.0
+        for x in left..right { sum+=line[x-left]; dab(mut px,(row*w+x)*4,c,std.f32.abs(sum)) }
+    }
+}
+
+/// Draw a single line centred on (x,y). Uses the same font files as the window.
+pub fn picture_words(mut px: [u8], w: u64, h: u64, x: f32, y: f32, words: str, t: auto.look.type.Type, c: ui.Color) -> bool needs { TypeBytes } {
+    let bytes: Vec<u8>=[]
+    let n=TypeBytes.type_bytes(t.face.to_i32(),mut bytes)
+    if n<=0 { return false }
+    bytes=Vec.filled(n.to_u64(),0u8)
+    if TypeBytes.type_bytes(t.face.to_i32(),mut bytes)!=n { return false }
+    picture_type(mut px,w,h,x,y,words,bytes,t.size,c)
+}
+pub fn picture_type(mut px: [u8], w: u64, h: u64, x: f32, y: f32, words: str, bytes: [u8], size: f32, c: ui.Color) -> bool {
+    if w==0 || h==0 || w>32768 || h>32768 || px.len()!=w*h*4 || !(size>0.0 && size<=1024.0) { return false }
+    try {
+        let face=text.font.Face.from_bytes(bytes)?
+        let metrics=face.metrics(); let scale=size/metrics.units_per_em.to_f32()
+        let wide: f32=0.0
+        for ch in words.chars() {
+            let .Some(g)=face.glyph_id(ch) else { return false }
+            wide+=face.advance_width(g).to_f32()*scale
+        }
+        let o=Outline { first:(0.0,0.0),scale,dx:x-wide*0.5,dy:y+(metrics.ascent+metrics.descent).to_f32()*scale*0.5 }
+        let scratch=text.font.Scratch.new()
+        for ch in words.chars() {
+            let .Some(g)=face.glyph_id(ch) else { return false }
+            o.edges.clear()
+            face.outline_into(g,mut scratch,mut o)?
+            o.draw(mut px,w,h,c)
+            o.dx+=face.advance_width(g).to_f32()*scale
+        }
+        true
+    } catch { _ => false }
+}
+
+test "the window's type on a transparent picture, centred and clipped" {
+    provide { TypeBytes } {
+        let px=Vec.filled(120*40*4,0u8)
+        let t=auto.look.type.Type { size:24.0,line:28.0,..auto.look.type.MARK_BIG }
+        assert picture_words(mut px,120,40,60.0,20.0,"Aa 38",t,auto.look.color.mark())
+        let count: u64=0
+        for i in 0..120u64*40 { if px[i*4+3]>0 { assert i%120>15 && i%120<105; count+=1 } }
+        assert count>100
+        assert picture_words(mut px,120,40,0.0,0.0,"12",t,auto.look.color.mark())
+        assert !picture_words(mut px,20,40,0.0,0.0,"12",t,auto.look.color.mark())
+    }
+}

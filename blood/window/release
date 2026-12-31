@@ -2,7 +2,7 @@
 """window/release STAGE --notes FILE [--built]            stage the release that people get
 window/release STAGE --trial VERSION [--built]        stage a trial under another name, for an update that nobody sees
 
-Checks, builds for Apple silicon on a Mac, otherwise for Linux and Windows (see window/windows for WINDOWS, WINDOWS_DIR and AUTO_DEVICE_DIR), and lays out the
+Checks, builds for Apple silicon on a Mac, otherwise for Linux and Windows (see window/windows for WINDOWS_HOST, WINDOWS_DIR and AUTO_DEVICE_DIR), and lays out the
 folder that the packager of Auto parts takes. --built takes what is in build/ already. The steps are in RELEASE.md.
 """
 import argparse, json, os, re, shutil, subprocess, sys

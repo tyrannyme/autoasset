@@ -1,0 +1,14 @@
+#!/bin/bash
+# Make the stage's public WebGPU header visible to native app passes.
+set -eu
+cd "$1"
+for h in native/p*/stage-paint.h; do
+    [[ -f $h ]] || continue
+    for api in native/inc-*/webgpu/webgpu.h; do
+        [[ -f $api ]] || continue
+        inc=${api%/webgpu/*}
+        sed "/^native-cflags: /s|$| -I${h%/*} -I$inc|" MANIFEST.txt >MANIFEST.new
+        mv MANIFEST.new MANIFEST.txt
+        exit
+    done
+done

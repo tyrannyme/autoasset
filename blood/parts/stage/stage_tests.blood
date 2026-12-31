@@ -43,6 +43,9 @@ test "pointing hits the front of a mesh, not the back, and misses beside it" {
     let m = Mesh { id: 0, corners, order: [0,1,2,3,4,5], points: [], bounds: Bounds { lo: v3(-1.0,-1.0,-1.0), hi: v3(1.0,1.0,0.0) } }
     let place = placed(v3(5.0,0.0,0.0),V3 {},v3(1.0,1.0,1.0))
     let .Some(h) = m.hit(place,Ray { from: v3(5.0,0.0,4.0), dir: v3(0.0,0.0,-1.0) }) else { assert false; return }
+    assert h.three == 0
+    let .Some(b) = m.hit(place,Ray { from: v3(5.0,0.0,-4.0), dir: v3(0.0,0.0,1.0) }) else { assert false; return }
+    assert b.three == 1
     assert near(h.at.z,0.0) && near(h.normal.z,1.0) && near(h.far,4.0)
     assert m.hit(place,Ray { from: v3(5.9,0.9,4.0), dir: v3(0.0,0.0,-1.0) }) is .None
 }
@@ -119,4 +122,17 @@ test "ground grid defaults and the scene ink reach the shader" {
     let b = view(l,t)
     assert b[347]==0.0 && b[351]==0.04 && near(b[91],3.0*t.radius)
     assert b[92]==t.lines.x && b[93]==t.lines.y && b[94]==t.lines.z && b[95]==0.26
+}
+
+test "an off-centre crop leaves rays through the same points" {
+    for tall in [0.0f32,3.0] {
+        let whole=lens(tall)
+        let crop=Lens { crop:Crop { left:0.35,top:0.1,span:0.5 },..whole }
+        let p=v3(0.3,1.2,0.1)
+        let a=whole.pixel(p)
+        let b=crop.pixel(p)
+        assert near(b.x,(a.x-whole.w*0.35)*2.0) && near(b.y,(a.y-whole.h*0.1)*2.0)
+        let r=crop.ray(b.x,b.y)
+        assert r.from.plus(r.dir.times(p.minus(r.from).dot(r.dir))).minus(p).len()<0.001
+    }
 }

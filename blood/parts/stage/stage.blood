@@ -11,6 +11,8 @@ pub extern service Card {
     fn card(mut name: [u8]) = "stage_card"
     fn texture(px: [u8], w: u32, h: u32, color: u32) -> i32 = "stage_texture"
     fn drop_texture(id: u32) = "stage_drop_texture"
+    fn pieces(mesh: u32, mut numbers: [u32]) -> i32 = "stage_pieces"
+    fn subset(mesh: u32, triangles: [u32]) -> i32 = "stage_subset"
     fn mesh(corners: [f32], order: [u32]) -> i32 = "stage_mesh"
     fn part(mesh: u32, first: u32, count: u32, skin: [f32], maps: [u32]) -> i32 = "stage_part"
     fn drop_mesh(id: u32) = "stage_drop_mesh"
@@ -62,12 +64,24 @@ pub fn Mesh.part(m: Mesh, first: u32, count: u32, s: Skin) -> bool needs { Card 
     Card.part(m.id,first,count,[s.r,s.g,s.b,s.a, s.glow.x,s.glow.y,s.glow.z,s.rough, s.metal,s.cut,s.bump,if s.both { 1.0 } else { 0.0 }, LINED,LINED,LINED_BLUE,if s.casts { 1.0 } else { 0.0 }, s.occlusion,0.0,0.0,0.0,
         s.clear,s.bend,if s.pixels { 1.0 } else { 0.0 },if s.thick { 1.0 } else { 0.0 }, s.murk.x,s.murk.y,s.murk.z,s.murk_far, (if s.stop_u { 1.0f32 } else { 0.0f32 })+(if s.stop_v { 2.0f32 } else { 0.0f32 })],[s.paint,s.roughness,s.bumps,s.glowing,s.clearing]) == 1
 }
-@derive(Copy) pub struct Hit { at: V3, normal: V3, far: f32 }
+/// A piece number per triangle. Numbered from 1 in order of first appearance.
+pub fn Mesh.pieces(m: Mesh) -> Vec<u32> needs { Card } {
+    let numbers = Vec.filled(m.order.len()/3,0u32)
+    if Card.pieces(m.id,mut numbers) == 0 { return [] }
+    move numbers
+}
+/// A mesh for Set.picked alone. Drop it with Card.drop_mesh when the selection changes.
+pub fn Mesh.outline(m: Mesh, triangles: [u32]) -> Option<u32> needs { Card } {
+    let id = Card.subset(m.id,triangles)
+    if id < 0 { return .None }
+    .Some(id.to_u32())
+}
+@derive(Copy) pub struct Hit { at: V3, normal: V3, far: f32, three: u64 = 0, u: f32 = 0.0, v: f32 = 0.0 }
 /// The nearest spot on the mesh under a ray.
 pub fn Mesh.hit(m: Mesh, place: [f32; 16], r: Ray) -> Option<Hit> {
     let back = undone(place); let o = at(back,r.from); let d = turned(back,r.dir)
     if !m.bounds.met(Ray { from: o, dir: d }) { return .None }
-    let best = std.f32.MAX; let normal = V3 {}
+    let best = std.f32.MAX; let normal = V3 {}; let which: u64 = 0; let a1: f32 = 0.0; let a2: f32 = 0.0
     for t in 0..m.order.len()/3 {
         let a = m.corner(t*3); let e = m.corner(t*3+1).minus(a); let f = m.corner(t*3+2).minus(a)
         let p = d.cross(f); let det = e.dot(p)
@@ -77,11 +91,14 @@ pub fn Mesh.hit(m: Mesh, place: [f32; 16], r: Ray) -> Option<Hit> {
         let q = s.cross(e); let v = d.dot(q)/det
         if v < 0.0 || u+v > 1.0 { continue }
         let k = f.dot(q)/det
-        if k > 0.0 && k < best { best = k; normal = e.cross(f) }
+        if k > 0.0 && k < best { best = k; normal = e.cross(f); which = t; a1 = u; a2 = v }
     }
     if best == std.f32.MAX { return .None }
     let n = turned(place,normal).unit()
-    .Some(Hit { at: r.from.plus(r.dir.times(best)), normal: if n.dot(r.dir) > 0.0 { n.times(-1.0) } else { n }, far: best })
+    let i = m.order[which*3].to_u64()*CORNER; let j = m.order[which*3+1].to_u64()*CORNER; let k = m.order[which*3+2].to_u64()*CORNER
+    let u = m.corners[i+6]*(1.0-a1-a2)+m.corners[j+6]*a1+m.corners[k+6]*a2
+    let v = m.corners[i+7]*(1.0-a1-a2)+m.corners[j+7]*a1+m.corners[k+7]*a2
+    .Some(Hit { three: which, u, v, at: r.from.plus(r.dir.times(best)), normal: if n.dot(r.dir) > 0.0 { n.times(-1.0) } else { n }, far: best })
 }
 /// The nearest of many copies under a ray: which one, and where.
 pub fn under(items: [Item], meshes: [Mesh], r: Ray) -> Option<(u64, Hit)> {
@@ -171,7 +188,7 @@ fn view(l: Lens, t: Light) -> Vec<f32> {
     // from a corner of the picture, on the near side, back to the world
     let (x,y,z) = frame(l.cam.eye.minus(l.cam.at)); let n = l.radius/100.0
     let flat = l.tall > 0.0; let k = if flat { 1.0 } else { n } // a flat camera's lines start side by side, not in the eye
-    let u = x.times(k/lens[0]); let w = y.times(k/lens[5]); let o = if flat { l.cam.eye.minus(y.times(lens[13]/lens[5])) } else { l.cam.eye.minus(z.times(n)).plus(y.times(n*lens[9]/lens[5])) }
+    let u = x.times(k/lens[0]); let w = y.times(k/lens[5]); let o = if flat { l.cam.eye.minus(u.times(lens[12])).minus(w.times(lens[13])) } else { l.cam.eye.minus(z.times(n)).plus(u.times(lens[8])).plus(w.times(lens[9])) }
     for k in [u.x,u.y,u.z,0.0, w.x,w.y,w.z,0.0, 0.0,0.0,0.0,0.0, o.x,o.y,o.z,1.0] { out.push(k) }
     for k in eye { out.push(k) }
     let (away,wide,near,far) = if crisp { (r*3.0,r,r*0.5,r*6.0) } else { (r*4.0,r*1.7,r,r*8.0) }

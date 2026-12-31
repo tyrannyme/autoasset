@@ -25,6 +25,7 @@ pub struct Opened<T> {
     aim: Option<Aim> = .None
     opening: ui.Id = ui.NO_KEY       // a first letter is opening an ask in the next picture
     menu_drag: bool = false
+    meant: Option<(u64,u64,u32,str)> = .None    // the row of a menu under the hand: which menu, which row, and what stood there
     coast_stopped: bool = false
     swallow_up: bool = false         // the down finished a modal operation
     pub quit: bool = false
@@ -111,6 +112,16 @@ pub fn overlays<T: Tool>(a: Both<T>, mut v: ui.View<Do>, w: f32 = 0.0) {
 fn held_now(k: Look, t: Touch) -> Touch { let q = t; if q.hand is .Move || q.hand is .Drag { q.hand = if k.held || k.held_other { .Drag } else { .Move } }; q }
 fn on<T: Tool>(mut a: Both<T>, move d: Do) {
     a.look.stirred = true
+    // what went down is something else now, or gone: they didn't mean this one
+    if a.look.missed {
+        match d {
+            .Run { id: _ } | .Nth { id: _, n: _ } => return
+            .Base { act } => if act is .Word || act is .Window { what: _ } || act is .Empty { id: _, words: _ } { return }
+            // who watches the hand hears that it's up, and it's no click
+            .Row { id, n, touch } => { let t = touch; t.clicks = 0; if a.look.pull(held_now(a.look,t)) is .Some(q) { a.tool.on(mut a.look,.Row { id, n, touch: q }) }; return }
+            _ => ()
+        }
+    }
     match move d {
         .Base { act } => based(mut a,move act)
         .Run { id } => run(mut a,id)
@@ -145,7 +156,7 @@ fn run<T: Tool>(mut a: Both<T>, id: u32) {
     if says_yes(c.name) && !a.look.yes { a.look.tell(if a.look.wrote.is_none() { "There’s nothing here to approve. Open one first." } else { "Your remark is still open. Send it first, or press **Esc**." },"",0); return }
     if id > SMALLER && !c.on && a.look.here.home == id && a.look.direction == 0 { a.look.direction = -1 }
     match id {
-        SEARCH => { a.look.finding = !a.look.finding; if a.look.finding { a.look.text = ""; a.look.at = 0; a.look.typed_x = a.look.x; a.look.typed_y = a.look.y }; a.look.asked = .Some(if a.look.finding { find_field() } else { ui.NO_KEY }) }
+        SEARCH => { a.look.finding = !a.look.finding; if a.look.finding { a.look.finds_new(""); a.finds_on() }; a.look.asked = .Some(if a.look.finding { find_field() } else { ui.NO_KEY }) }
         FULL => a.look.want.push(.Window { what: 6 })
         CLOSE => a.look.want.push(.Window { what: 5 })
         SMALLER => a.look.want.push(.Window { what: 3 })
@@ -158,7 +169,6 @@ fn let_key<T: Tool>(mut a: Both<T>) {
     let id = a.look.holding
     if id != 0 { a.look.holding = 0; a.tool.on(mut a.look,.Let { id }); a.look.commands = commands(a.tool) }
 }
-fn find_field() -> ui.Id { ui.key("window").child("find at").child("find").child("in").child("look at").child("box").child("look") }
 // Integrate only the new movement at the current speed. Shift never rescales an earlier delta.
 @derive(Copy) struct ValueDrag { id: u32, restore: Touch = Touch { hand: .Drag }, start: f32, last: f32, at: f32, moved: bool = false }
 fn ValueDrag.follow(mut v: ValueDrag, x: f32, fine: bool) -> f32 {
@@ -172,11 +182,11 @@ fn based<T: Tool>(mut a: Both<T>, move act: Act) {
         .Out { id } => { if a.look.over == id { untip(mut a.look) }; if a.look.quiet == id { a.look.quiet = ui.NO_KEY } }
         .Open { menu, from, side } => a.look.want.push(.Open { menu, from, side })
         .Window { what } => a.look.want.push(.Window { what })
-        .Find { text } => { a.look.text = text; a.look.at = 0; a.look.typed_x = a.look.x; a.look.typed_y = a.look.y; a.look.want.push(.Top { id: find_list(), y: 0.0 }) }
-        .Mark { n } => if a.look.typed_x != a.look.x || a.look.typed_y != a.look.y { a.look.at = n }       // a mouse that lies still picks nothing
+        .Find { text } => { a.look.finds_new(text); a.finds_on() }
+        .Mark { hit } => if a.look.typed_x != a.look.x || a.look.typed_y != a.look.y { a.look.finds.lit = .Some(hit); a.look.finds.gone = false; a.finds_lit() }       // a mouse that lies still picks nothing
         .Focus { id } => a.look.asked = .Some(id)
         .Empty { id, words } => { a.look.asked = .Some(words); a.tool.on(mut a.look,.Write { id, text: "" }) }
-        .Take { n } => { a.look.at = n; take(mut a) }
+        .Take { hit } => { a.look.finds.lit = .Some(hit); take(mut a) }
         .Word => { let id = a.look.heard(); if id != 0 { run(mut a,id) } }
         .Writing { id, on } => { if on { a.look.writing = id; a.look.wrote = id; a.look.blink = a.look.now } else if a.look.writing == id { a.look.writing = ui.NO_KEY } }
         .Nothing | .Off { .. } => ()
@@ -220,18 +230,7 @@ fn based<T: Tool>(mut a: Both<T>, move act: Act) {
 }
 // They left the field, or pressed Enter in it, with words in it that are no number.
 fn no_number(mut k: Look, d: Draft) { k.tell(if d.text.trim().len() == 0 { "A number has to stand here. It’s still ${d.good}." } else { "“${d.text.trim()}” isn’t a number. It’s still ${d.good}." },"",0) }
-fn find_list() -> ui.Id { ui.key("window").child("find at").child("find").child("in").child("rows").child("list") }
 fn untip(mut k: Look) { if k.shown { k.warm = k.now }; k.over = ui.NO_KEY; k.shown = false }
-fn take<T: Tool>(mut a: Both<T>) {
-    let n: u64 = 0
-    for l in hits(a.tool,a.look) {
-        match l {
-            .Row { c } => { if n == a.look.at { a.look.finding = false; a.look.by_key = true; run(mut a,c.id); a.look.by_key = false; return }; n += 1 }
-            .Thing { f } => { if n == a.look.at { a.look.finding = false; a.look.told = .None; a.tool.on(mut a.look,.Nth { id: f.id, n: f.n }); return }; n += 1 }
-            _ => ()
-        }
-    }
-}
 // Carry out row `n` of the menu at `level`.
 fn pick<T: Tool>(mut a: Both<T>, items: Vec<Item>, n: u64) {
     let r: u64 = 0
@@ -275,6 +274,11 @@ fn Opened.list_in<T: Tool>(o: Opened<T>, box: ui.Id, y: f32) -> Option<ui.Id> {
 fn Opened.roll<T: Tool>(mut o: Opened<T>, id: ui.Id, y: f32, fine: bool) {
     let .Some(way) = o.scene.scroll_range_of(id) else { return }; o.fresh = true
     if fine || o.app.look.cuts || o.app.look.still { let _ = o.scene.eph.scroll_by(id,y,way.most,o.app.look.now) } else { let _ = o.scene.eph.scroll_wheel_notch(id,y,way.most,o.app.look.now) }
+}
+// The row of a menu the hand is on, and what stood there as it came. Letting go carries out that and nothing else.
+fn Opened.means<T: Tool>(mut o: Opened<T>, l: u64, n: u64) {
+    if o.meant is .Some((a,b,_,_)) && a == l && b == n { return }
+    o.meant = if row_of(o.items(l),n) is .Some(i) { .Some((l,n,i.id,i.name.clone())) } else { .None }
 }
 fn Opened.items<T: Tool>(o: Opened<T>, level: u64) -> Vec<Item> { o.app.tool.menu(o.app.look,o.app.look.menus[level].menu) }
 fn menu_box(level: u64) -> ui.Id { ui.key("window").child("at$level").child("menu") }
@@ -371,7 +375,7 @@ fn Opened.before<T: Tool>(mut o: Opened<T>, ev: ui.engine.HostEvent) -> bool nee
         untip(mut o.app.look)
         if o.app.look.menus.len() > 0 {
             if o.under(o.x,o.y) is .Some((l,at)) {
-                if left && at is .Some(n) { o.app.look.sink(row_id(o.app.look.menus[l].menu,n)); o.fresh = true }
+                if left && at is .Some(n) { o.meant = .None; o.means(l,n); o.app.look.sink(row_id(o.app.look.menus[l].menu,n)); o.fresh = true }
                 if o.scene.rect_of(menu_list(l)) is .Some(r) && o.x >= r.x+r.w-auto.look.size.WAY { o.menu_drag = left; return false }
                 return true
             }
@@ -418,6 +422,7 @@ fn Opened.before<T: Tool>(mut o: Opened<T>, ev: ui.engine.HostEvent) -> bool nee
         let .Some((l,r)) = o.under(o.x,o.y) else { return false }
         if r is .Some(n) {
             if kind == ui.engine.EV_MOVE {
+                o.means(l,n)
                 if o.app.look.menus[l].at != .Some(n) || o.app.look.menus.len() > l+2 {
                     if o.aim is .Some(a) && a.level == l && a.until > o.app.look.now && o.app.look.menus.len() > l+1 {
                         if o.scene.rect_of(menu_box(l+1)) is .Some(q) { if toward(a,q,o.x,o.y) { return true } }
@@ -426,7 +431,9 @@ fn Opened.before<T: Tool>(mut o: Opened<T>, ev: ui.engine.HostEvent) -> bool nee
                 }
                 o.aim = if o.app.look.menus.len() > l+1 { .Some(Aim { level: l, x: o.x, y: o.y, until: o.app.look.now+300000000 }) } else { .None }
             }
-            else { let items = o.items(l); if row_of(items,n) is .Some(i) { if i.sub != 0 { o.sub(l,n,false) } else { pick(mut o.app,items,n); o.app.look.commands = commands(o.app.tool) } }; o.fresh = true }
+            else { let items = o.items(l); let same = o.meant is .None; let i = row_of(items,n); if o.meant is .Some((a,b,id,name)) { same = a != l || b != n || (i is .Some(q) && q.id == id && q.name == name) }; o.meant = .None
+                if !same { return true }          // the menu changed under the hand
+                if i is .Some(i) { if i.sub != 0 { o.sub(l,n,false) } else { pick(mut o.app,items,n); o.app.look.commands = commands(o.app.tool) } }; o.fresh = true }
         }
         return kind == ui.engine.EV_UP
     }
@@ -496,24 +503,20 @@ fn Opened.key<T: Tool>(mut o: Opened<T>, key: ui.KeyIn, mods: ui.Mods) -> bool n
         match key {
             .Escape => { o.app.look.finding = false; o.app.look.asked = .Some(ui.NO_KEY); o.fresh = true; return true }
             .Down | .Up => {
-                let all = hits(o.app.tool,o.app.look); let n: u64 = 0; let y: f32 = 0.0; let ys: Vec<(f32,f32)> = []
-                for l in all { match l { .Row { c: _ } => { ys.push((y,24.0)); y += 24.0; n += 1 }, .Thing { f } => { ys.push((y,f.tall())); y += f.tall(); n += 1 }, .Head { name: _ } => y += 27.0, _ => () } }
+                o.app.finds_on(); o.app.look.finds.step(key is .Down); o.app.finds_lit(); o.fresh = true
+                let n = o.app.look.finds.order.len()
                 if n > 0 {
-                    o.app.look.at = if key is .Down { (o.app.look.at+1)%n } else { (o.app.look.at+n-1)%n }; o.fresh = true
-                    if o.app.look.reader {
-                        let row: u64 = 0
-                        for line in all {
-                            let name = match line {
-                                .Thing { f } => f.name.clone()
-                                .Row { c } => if c.off || c.away.len() > 0 { "${c.name}, unavailable. ${c.first} ${c.away}" } else { c.name.clone() }
-                                _ => continue
-                            }
-                            if row == o.app.look.at { o.app.look.announcement = "$name, ${row+1} of $n"; break }
-                            row += 1
+                    let at = o.app.look.finds.at; let tall_as: f32 = 24.0; let row: u64 = 0
+                    for l in hits(o.app.tool,o.app.look) {
+                        if l.hit() is .None { continue }
+                        if row == at {
+                            tall_as = l.tall(); let name = match l { .Thing { f } => f.name.clone(), .Row { c } => if c.off || c.away.len() > 0 { "${c.name}, unavailable. ${c.first} ${c.away}" } else { c.name.clone() }, .More { c } => c.name.clone(), _ => "" }
+                            if o.app.look.reader { o.app.look.announcement = "$name, ${row+1} of $n" }; break
                         }
+                        row += 1
                     }
-                    let (a,h) = ys[o.app.look.at]; let off = o.scene.scroll_of(find_list()); let tall = if o.scene.rect_of(find_list()) is .Some(r) { r.h } else { 0.0 }
-                    if a < off { o.app.look.want.push(.Top { id: find_list(), y: if o.app.look.at == 0 { 0.0 } else { a } }) } else if a+h > off+tall { o.app.look.want.push(.Top { id: find_list(), y: a+h-tall+6.0 }) }
+                    let a = o.app.look.finds.y; let off = o.scene.scroll_of(find_list()); let tall = if o.scene.rect_of(find_list()) is .Some(r) { r.h } else { 0.0 }
+                    if a < off { o.app.look.want.push(.Top { id: find_list(), y: if at == 0 { 0.0 } else { a } }) } else if a+tall_as > off+tall { o.app.look.want.push(.Top { id: find_list(), y: a+tall_as-tall+6.0 }) }
                 }
                 return true
             }
@@ -587,10 +590,22 @@ fn Opened.send<T: Tool>(mut o: Opened<T>, ev: ui.engine.HostEvent) needs { ui.Wi
     if o.before(ev) { o.settle(); return }
     // Give isolated small controls the unused space beside them. Never steal a real hit.
     let routed = if (ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_UP) && o.app.look.menus.len() == 0 { o.near_button(ev) } else { ev }
-    o.route(routed)
+    if ev.kind == ui.engine.EV_UP { for s in o.app.look.moves.sinks { if s.held && !s.id.is_none() { if s.says is .Some(w) { if w != called(o.scene,s.id) { o.app.look.missed = true } } } } }
+    o.route(routed); o.app.look.missed = false
     // Tab goes past what only the mouse can use
     if ev.kind == ui.engine.EV_KEY && ev.a == 9 { let first = o.scene.focused(); for _ in 0..64u64 { if o.takes_keys() { break }; o.route(ev); if o.scene.focused() == first { break } } }
     o.settle()
+}
+// The first words on something. An icon is no word, and a number that runs, like a time or how far something is, says nothing about what it does.
+fn called<M>(s: ui.Scene<M>, id: ui.Id) -> str {
+    let d = s.slab.v.decl; let .Some(at) = d.find(id) else { return "" }; let i = at.to_u64()
+    for j in i..d.end[i].to_u64() {
+        if d.text_len[j] == 0 { continue }
+        let b = d.text_at[j].to_u64(); let all = d.bytes[b..b+d.text_len[j].to_u64()]; let letters = false; let runs = false
+        for c in all { if c == 37 { runs = true } else if (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 0xC3 && c != 0xEE && c != 0xEF && c != 0xE2) { letters = true } }
+        if letters && !runs { return try { std.bytes.to_str(all)?.clone() } catch { _ => "" } }
+    }
+    ""
 }
 fn Opened.near_button<T: Tool>(o: Opened<T>, ev: ui.engine.HostEvent) -> ui.engine.HostEvent {
     let x = o.x; let y = o.y
@@ -757,6 +772,12 @@ pub fn Opened.next<T: Tool>(mut o: Opened<T>) -> bool needs { ui.WindowHost, aut
     if o.app.look.want.len() > 0 || o.app.look.asked is .Some(_) { o.settle() }       // asked for outside of `on`
     true
 }
+/// Whether something else the person did, a click or a key, still waits for the picture before it. Put off what takes long while it does:
+/// they may be on their way to another one already.
+pub fn Opened.more_to_come<T: Tool>(o: Opened<T>) -> bool {
+    for e in o.queue { if e.kind == ui.engine.EV_DOWN || e.kind == ui.engine.EV_UP || e.kind == ui.engine.EV_KEY || e.kind == ui.engine.EV_TEXT { return true } }
+    false
+}
 /// Draw the window, if anything in it changed.
 pub fn Opened.show<T: Tool>(mut o: Opened<T>) needs { ui.WindowHost, auto.desktop.Desktop } {
     o.app.glides(mut o.scene,mut o.fresh); o.arrive(); if o.fresh { o.scene.invalidate(); o.fresh = false }
@@ -778,6 +799,7 @@ pub fn Opened.show<T: Tool>(mut o: Opened<T>) needs { ui.WindowHost, auto.deskto
             o.app.look.focus_on(id); o.settle()
         }
     }
+    let end = o.app.look.at_end; if !end.is_none() && o.app.look.asked is .None { if o.scene.focused() == end { o.route(ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 1, a: 63275, b: 0, t_ns: 0 }) }; o.app.look.at_end = ui.NO_KEY; o.fresh = true }
     o.learns(); o.look_at_scrolls(); o.focus_at()
 }
 // Lists that were not drawn yet when something in them was asked for.
@@ -787,11 +809,14 @@ fn Opened.look_again<T: Tool>(mut o: Opened<T>) {
 }
 /// The tool's own icons, made with icons/icons.py for face 20. Call it once, before the first picture.
 /// The instruments are drawn already: `w.icons(auto.look.instrument.FONT,21)`.
-pub fn Opened.icons<T: Tool>(mut o: Opened<T>, font: [u8], face: u64 = 20) -> bool needs { ui.WindowHost, Fonts } {
-    let spec = Vec.filled(512,0u8); let n = Fonts.font_of(font,face.to_i32(),mut spec)
+pub fn Opened.icons<T: Tool>(mut o: Opened<T>, font: [u8], face: u64 = 20) -> bool needs { ui.WindowHost, Fonts } { auto.look.face(mut o.sh,face,font) }
+/// Load a font from its bytes as face `slot`, to show what it looks like: `auto.look.type.Type { face: 30, size: 24.0, line: 32.0 }`. The look keeps
+/// 16 to 29, so take 30 to 255. The same slot can take another font later.
+pub fn face(mut sh: ui.Window, slot: u64, bytes: [u8]) -> bool needs { ui.WindowHost, Fonts } {
+    let spec = Vec.filled(512,0u8); let n = Fonts.font_of(bytes,slot.to_i32(),mut spec)
     if n < 1 { return false }
-    if n.to_u64() > spec.len() { return register(mut o.sh,face,font) }
-    register(mut o.sh,face,spec[0..n.to_u64()])
+    if n.to_u64() > spec.len() { return register(mut sh,slot,bytes) }
+    register(mut sh,slot,spec[0..n.to_u64()])
 }
 /// Where the thing `id` stands in the window: `auto.look.id("stage")`.
 pub fn Opened.place<T: Tool>(o: Opened<T>, id: ui.Id) -> Option<ui.Rect> { o.scene.rect_of(id) }
@@ -857,7 +882,7 @@ fn Opened.act<T: Tool>(mut o: Opened<T>, s: str) needs { ui.WindowHost, auto.des
         "back" | "forward" => { o.host(TRAVEL,0,if word == "back" { -1 } else { 1 },0); o.step += 1 }
         "press" => { o.host(ui.engine.EV_DOWN,0,hx,hy); o.step += 1 }
         "release" => { o.host(ui.engine.EV_UP,0,hx,hy); o.step += 1 }
-        "click" => { o.host(ui.engine.EV_MOVE,0,x,y); o.host(ui.engine.EV_DOWN,0,x,y); o.host(ui.engine.EV_UP,0,x,y); o.step += 1 }
+        "click" => { let m = if v.len() > 2 { v[2].to_u32() } else { 0u32 }; o.host(ui.engine.EV_MOVE,m,x,y); o.host(ui.engine.EV_DOWN,m,x,y); o.host(ui.engine.EV_UP,m,x,y); o.step += 1 }        // across, down, and 1 with Ctrl, 2 with Shift, 3 with both
         "right" => { o.host(ui.engine.EV_MOVE,0,x,y); o.host(ui.engine.EV_DOWN,0x10000,x,y); o.host(ui.engine.EV_UP,0x10000,x,y); o.step += 1 }
         "wheel" => { o.host(ui.engine.EV_SCROLL,if v.len() > 2 && v[2] > 0.0 { 1 } else { 0 },-y,-x); o.step += 1 }        // down, right, 1 with Ctrl
         // two fingers on a trackpad: down, right. Without numbers they leave it

@@ -6,8 +6,8 @@ const HANDS: u64 = 3
 /// One program: with a command it does that and ends, without one it opens the window.
 pub fn main() -> u8 {
     provide { autoasset.Heap } { autoasset.Heap.configure() }
-    provide { std.sys.Host, std.tasks.PoolTasks, autoasset.Digest, autoasset.Sqlite, auto.formats.Reader, ui.WindowHost, auto.desktop.Desktop, auto.look.Fonts, auto.stage.Card, auto.stage.Startup, auto.audio.Device, auto.update.Transfer, Wake, Terminal } {
-        let args = std.os.args(); if speaks(args) { Terminal.join() }
+    provide { std.sys.Host, std.tasks.PoolTasks, autoasset.Digest, autoasset.Sqlite, auto.formats.Reader, ui.WindowHost, auto.desktop.Desktop, auto.look.Fonts, auto.stage.Card, auto.stage.Startup, auto.audio.Device, auto.update.Transfer, auto.desktop.Wake, auto.desktop.Launcher } {
+        let args = std.os.args(); if speaks(args) { auto.desktop.join_terminal() }
         if calls(args) { return autoasset.command() }
         let r = Renewal {}; let code = go(args,mut r,std.sys.Env.var("AUTO_REOPEN") ?? "","")
         // once all is saved and shut, the new one takes this one's place
@@ -20,7 +20,6 @@ pub fn main() -> u8 {
         code
     }
 }
-shareable extern service Terminal { fn join() = "window_terminal" }
 
 /// Whether these words ask for a command. All others here are the window's own.
 fn calls(args: Vec<str>) -> bool {
@@ -32,7 +31,7 @@ fn speaks(args: Vec<str>) -> bool { calls(args) || args.contains("--check") || a
 
 // autoasset [--home FOLDER] [--mute] [--script FILE] [--check PART/PARTS]. A script plays without a window and without sound:
 // the steps are those of auto.look.open, and `pause MS`, which lets that much time go by for whoever works beside it.
-fn go(args: Vec<str>, mut renewal: Renewal, spot: str, note: str) -> u8 needs { std.sys.Host, std.tasks.Tasks, autoasset.Digest, autoasset.Sqlite, auto.formats.Reader, ui.WindowHost, auto.desktop.Desktop, auto.look.Fonts, auto.stage.Card, auto.stage.Startup, auto.audio.Device, auto.update.Transfer, Wake } {
+fn go(args: Vec<str>, mut renewal: Renewal, spot: str, note: str) -> u8 needs { std.sys.Host, std.tasks.Tasks, autoasset.Digest, autoasset.Sqlite, auto.formats.Reader, ui.WindowHost, auto.desktop.Desktop, auto.look.Fonts, auto.stage.Card, auto.stage.Startup, auto.audio.Device, auto.update.Transfer, auto.desktop.Wake } {
     let given = ""; let file = ""; let part = ""; let out = ""; let floor = false; let mute = false; let i: u64 = 0
     while i < args.len() { if args[i] == "--script" && i+1 < args.len() { file = args[i+1].clone(); i += 1 } else if args[i] == "--check" && i+1 < args.len() { part = args[i+1].clone(); i += 1 } else if args[i] == "--pictures" && i+1 < args.len() { out = args[i+1].clone(); i += 1 } else if args[i] == "--floors" && i+1 < args.len() { part = args[i+1].clone(); floor = true; i += 1 } else if args[i] == "--home" && i+1 < args.len() { given = args[i+1].clone(); i += 1 } else if args[i].starts_with("--home=") { given = args[i][7..].clone() } else if args[i] == "--mute" { mute = true }; i += 1 }
     let script: Vec<str> = if file == "" { [] } else { try { std.sys.Fs.read_text(file)?.lines() } catch { _ => return 3 } }
@@ -43,7 +42,7 @@ fn go(args: Vec<str>, mut renewal: Renewal, spot: str, note: str) -> u8 needs { 
     if script.len() == 0 && note == "" && auto.desktop.launch(profile(home),"") is .Delivered { std.sys.Stdio.eprintln("Autoasset is open already."); return 0 }
     let t = Auto { home: home.clone(), own: Own.read("$home/window.json"), now: std.sys.Clock.wall().ns/1000000000 }; t.wall.size = std.num.clamp(t.own.size.to_f32(),auto.wall.LEAST,auto.wall.MOST); t.wall.usual = Own {}.size.to_f32(); t.panel = t.own.panel
     if Kept.read("$home/app.json") is .Some(x) { t.kept = x } else { t.keeps = false; t.trouble = "Your lists can’t be read: $home/app.json is damaged. It is left as it is." }
-    t.stage.pads = auto.stage.Pads { top: TOP+16.0, bottom: UNDER-26.0 }; t.asks.push(.Packs)
+    t.stage.pads = auto.stage.Pads { top: TOP+16.0, bottom: auto.look.room_under() }; t.asks.push(.Packs)
     t.go_to(spot); if note != "" { t.trouble = note.clone() }
     // Two threads at once on an empty folder would each make the catalog: `bring` makes it, and the others wait
     let gate = std.sync.Atomic.new(0u64); let seen = autoasset.Progress {}
@@ -160,9 +159,7 @@ fn Live.hear(mut l: Live, mut w: auto.look.Opened<Auto>, move g: Got) needs { ui
         .Sound { seq, pcm, sides, rate, slots, seconds } => { if seq == w.app.tool.look_seq { w.app.tool.pcm = move pcm; w.app.tool.sides = sides; w.app.tool.rate = rate; w.app.tool.hears(seconds,slots); w.app.tool.show_as(seq,.Sound) }; w.changed() }
         .Font { seq, bytes } => {
             if seq == w.app.tool.look_seq {
-                // a file name where the system wants one, else the font itself
-                let spec = Vec.filled(512,0u8); let n = auto.look.Fonts.font_of(bytes,FACE.to_i32(),mut spec); let long = if n > 0 { n.to_u64() } else { 0u64 }
-                let good = long > 0 && (if long > spec.len() { auto.look.register(mut w.sh,FACE.to_u64(),bytes) } else { auto.look.register(mut w.sh,FACE.to_u64(),spec[0..long]) })
+                let good = auto.look.face(mut w.sh,FACE.to_u64(),bytes)
                 w.app.tool.show_as(seq,if good { .Font } else { .Shut { why: "This font can’t be shown. You can still copy it" } })
             }
             w.changed()
@@ -263,13 +260,14 @@ fn Live.round(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channel
     for p in w.app.tool.too_many() { w.sh.release_image(p); w.changed() }
     let on = w.app.tool.pictured(); if w.app.look.on_picture != on { w.app.look.on_picture = on; w.changed() }
     let t0 = w.app.look.now; if l.plays(mut w.app.tool,mut w.app.look) { w.changed() }; if w.app.tool.sounds() { let wide = w.app.look.w-w.app.look.panel_shows(w.app.tool.facts); if w.app.tool.waves(mut w.app.look,wide) { w.changed() } }; w.app.tool.stood(); l.scan(mut w,signal); if l.copies(mut w.app.tool,mut w.app.look,t0,copy) { w.changed() }
-    if w.app.tool.solid() { w.app.tool.stage.pads.bottom = if w.app.tool.above_answers(k) { UNDER+auto.look.size.TILES } else { UNDER-26.0 } }
+    if w.app.tool.solid() { w.app.tool.stage.pads.bottom = auto.look.room_under(w.app.tool.above_answers(k)) }
     if w.app.tool.solid() { let r = w.place(stage_id()); if w.app.tool.stage.draw(mut w.sh,k,r) { w.changed() }; let a = w.app.tool.stage.w; let b = w.app.tool.stage.h; if a != w.app.tool.fit_w || b != w.app.tool.fit_h { if w.app.tool.fit_w > 0.0 && !w.app.tool.turned { w.app.tool.stage.fit(k); w.app.tool.lands = .None; w.changed() }; w.app.tool.fit_w = a; w.app.tool.fit_h = b }; if w.app.tool.lands is .None && !w.app.tool.stage.is_moving() { w.app.tool.measure(); if w.app.tool.lands is .Some(_) { w.changed() } } }
     else if w.app.tool.stage.meshes.len() > 0 && !w.app.tool.is_open() { l.clear(mut w.app.tool) }
     if w.app.tool.open is .Some(o) { if o.shown is .Waits { if o.thing.kind == .Model { let top = auto.look.size.BAR; w.app.tool.stage.stands(k,ui.Rect.new(0.0,top,k.work_wide(w.app.tool.facts),k.h-top)) }; w.app.look.again(100); if k.now > o.since+300000000 { w.changed() } } }
     if w.app.tool.trouble != "" { let s = std.mem.replace(mut w.app.tool.trouble,""); w.app.look.keep(s,"OK",0,if w.app.tool.scan_failed { "scan" } else { "" }); w.changed() }
     l.folder(mut w)
-    // the search has the keyboard now, with all that was typed marked: the next letter goes behind it
+    // the search has the keyboard now, with all that was typed marked: the next letter goes behind it. `focus_on(id,true)` does
+    // that from the kit after 0.4.24 on, and then this line goes
     if w.app.tool.starts && w.app.look.has_focus(strip_id()) { w.app.tool.starts = false; let n = w.app.tool.words.len().to_u32(); let _ = w.scene.eph.caret_to(strip_id(),n); w.changed() }
     if !l.off {
         // what this window drags out itself can come back over it, and is no news

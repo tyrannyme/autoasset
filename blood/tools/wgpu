@@ -1,0 +1,32 @@
+#!/bin/bash
+# tools/wgpu: put the library that draws 3D (wgpu-native) in build/wgpu, with a clang that finds it. Linux only.
+set -eu
+tools=$(cd "$(dirname "$0")" && pwd)
+prefix=$PWD/build/wgpu
+if ! test -f "$prefix/lib/libwgpu_native.so"; then
+    hash=95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a
+    cache="${XDG_CACHE_HOME:-$HOME/.cache}/blood/v1/pkgs/native/$hash"
+    mkdir -p "$prefix/lib"
+    if [[ ! -f $cache/lib/libwgpu_native.so || ! -d $cache/include ]]; then
+        cache=$(mktemp -d build/wgpu-download.XXXXXXXX)
+        trap 'rm -rf -- "$cache"' EXIT
+        curl -fsSL https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip -o "$cache/w.zip" || {
+            echo "Couldn't fetch the library that draws 3D. The first build needs the internet, for github.com." >&2; exit 1; }
+        echo "$hash  $cache/w.zip" | sha256sum -c --quiet
+        unzip -oq "$cache/w.zip" -d "$cache"
+    fi
+    cp -R "$cache/include" "$prefix/"
+    "$tools/replace-file" "$prefix/lib/libwgpu_native.so" install -m755 "$cache/lib/libwgpu_native.so"
+fi
+mkdir -p "$prefix/bin"
+# A program finds the library beside itself; a test, which runs from a temporary folder, by its full path.
+"$tools/replace-file" "$prefix/bin/wgpu-clang" install -m755 /dev/stdin <<'CC'
+#!/bin/bash
+p=$(dirname "$0")/..
+if [[ ${AUTO_ASAN:-0} == 1 ]]; then set -- -fsanitize=address -fno-omit-frame-pointer "$@"; fi
+exec "${AUTO_CC:-clang}" ${AUTO_GIO_FLAGS:-} -fuse-ld=lld -Wno-unused-command-line-argument -DUI_LINUX_HAS_WGPU=1 -I"$p/include" -L"$p/lib" '-Wl,-rpath,$ORIGIN/wgpu/lib:$ORIGIN' "$@"
+CC
+"$tools/replace-file" "$prefix/bin/test-clang" install -m755 /dev/stdin <<CC
+#!/bin/bash
+exec clang -fuse-ld=lld -Wno-unused-command-line-argument -DUI_LINUX_HAS_WGPU=1 -I"$prefix/include" -L"$prefix/lib" "-Wl,-rpath,$prefix/lib" "\$@"
+CC

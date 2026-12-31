@@ -1,0 +1,23 @@
+[
+  {
+    "version": "0.4.24",
+    "archive": "auto-blood-0.4.24-bf31b3c.tar.gz",
+    "sha256": "3d99081936d584c7dce0988380257fb5f403ec453db5b760d18013533c7641f7",
+    "copy": {
+      "pkg/audio": "parts/audio",
+      "pkg/command": "parts/command",
+      "pkg/desktop": "parts/desktop",
+      "pkg/formats": "parts/formats",
+      "pkg/look": "parts/look",
+      "pkg/space": "parts/space",
+      "pkg/stage": "parts/stage",
+      "pkg/time": "parts/time",
+      "pkg/update": "parts/update",
+      "pkg/wall": "parts/wall",
+      "VERSION": "parts/VERSION",
+      "LICENSE": "parts/LICENSE",
+      "patches/blood": "patches/blood",
+      "tools": "tools"
+    }
+  }
+]

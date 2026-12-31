@@ -306,7 +306,7 @@ pub fn wall(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, id: u32, 
     }
     let me = v.scope_id().child(key); let visible = s.sight(k.scroll_of(me.child("list")))
     // a tip only says what the tile doesn't
-    for b in 0..visible.bands.len() { for i in 0..visible.bands[b].tips.len() { let (n,tip) = visible.bands[b].tips[i].clone(); if tip.ends_with("||") && visible.z >= NAMED { let name = tip.split("|")[0].clone(); let (one,two) = auto.look.two(mut v,name,auto.look.type.CAPTION,visible.z-15.0); if !two.contains("…") && one.len() > 0 { visible.bands[b].tips[i] = (n,"") } } } }
+    for b in 0..visible.bands.len() { for i in 0..visible.bands[b].tips.len() { let (n,tip) = visible.bands[b].tips[i].clone(); if tip.ends_with("||") && visible.z >= NAMED { let name = tip.split("|")[0].clone(); let (one,two,_) = lines(mut v,name,visible.z); if !one.contains("…") && !two.contains("…") && one.len() > 0 { visible.bands[b].tips[i] = (n,"") } } } }
     let all = s.order(); if all.len() == 0 { return }
     let on = s.stood(); let said = ""; for g in s.groups { for i in 0..g.tiles.len() { let q = g.tiles[i]; if on == .Some(q.n) { said = "${q.name}, ${g.name}, ${i+1} of ${g.tiles.len()}${if s.chosen.contains(q.n) { ", picked" } else { "" }}" } } }
     v.describe_label("Pictures"); v.describe(ui.READ_ONLY,said)
@@ -342,7 +342,10 @@ fn moving(mut v: ui.View<auto.look.Do>, k: auto.look.Look, s: Wall, m: Move, w: 
     }
 }
 // A name in one line or two, and how high the second one is.
-fn lines(mut v: ui.View<auto.look.Do>, name: str, z: f32) -> (str,str,f32) { let (one,two) = auto.look.two(mut v,name,auto.look.type.CAPTION,z-15.0); let up = if two.len() > 0 { auto.look.type.CAPTION.line } else { 0.0 }; (one,two,up) }
+fn lines(mut v: ui.View<auto.look.Do>, name: str, z: f32) -> (str,str,f32) {
+    if z < TWO { return (auto.look.cut(mut v,name,auto.look.type.CAPTION,z-15.0),"",0.0) }
+    let (one,two) = auto.look.two(mut v,name,auto.look.type.CAPTION,z-15.0); let up = if two.len() > 0 { auto.look.type.CAPTION.line } else { 0.0 }; (one,two,up)
+}
 /// One picture as it hangs on the wall, by itself.
 pub fn tile(mut v: ui.View<auto.look.Do>, k: auto.look.Look, s: Wall, t: Tile, over: bool, tick: bool, w: f32, h: f32) { let me = v.scope_id(); tile_as(mut v,k,s,"t${t.n}",me,t,over,tick,w,h,.None) }
 // `me`: the wall. `between`: it is on its way from the one size to the other, and how far.
@@ -358,10 +361,10 @@ fn tile_as(mut v: ui.View<auto.look.Do>, k: auto.look.Look, s: Wall, key: str, m
         let (wide,edge) = if on { (2.0f32,auto.look.color.answer()) } else if over { (2.0f32,auto.look.color.soft()) } else { (1.0f32,auto.look.color.soft()) }
         if on || over || s.last == .Some(t.n) { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,0.0,W,H), fill: ui.Color.clear(), border_w: wide, border_color: edge }) }
         else if q > 0.0 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,0.0,W,H), fill: ui.Color.clear(), border_w: 2.0, border_color: auto.look.color.soft().with_alpha(q) }) }
-        let says = named(w); let name = ""; let more = ""; let up: f32 = 0.0
+        let says = if between is .Some((a,b,f)) { mix(named(a),named(b),f) } else { named(w) }; let name = ""; let more = ""; let up: f32 = 0.0
         if says > 0.0 {
             if between is .Some((a,b,f)) {
-                let (one,two,u) = lines(mut v,t.name,std.num.max<f32>(a,UNNAMED)); let (three,four,q) = lines(mut v,t.name,std.num.max<f32>(b,UNNAMED)); up = mix(u,q,f); if f < 0.5 { name = one; more = two } else { name = three; more = four }
+                let (one,two,u) = lines(mut v,t.name,std.num.max<f32>(a,NAMED)); let (three,four,q) = lines(mut v,t.name,std.num.max<f32>(b,NAMED)); up = mix(u,q,f); if f < 0.5 { name = one; more = two } else { name = three; more = four }
             } else { let (one,two,u) = lines(mut v,t.name,w); name = one; more = two; up = u }
             if t.above.len() > 0 { up += auto.look.type.CAPTION.line }
         }
@@ -370,9 +373,12 @@ fn tile_as(mut v: ui.View<auto.look.Do>, k: auto.look.Look, s: Wall, key: str, m
         if !t.picture.is_none() { let side = std.num.min<f32>(W*0.84,tall); auto.look.at(mut v,"p",W*0.08+(W*0.84-side)*0.5,H*0.04+(tall-side)*0.5) { mut v => let there = v.style(ui.Style { opacity: if k.landed(v.scope_id().child("i")) { 1.0 } else { 0.0 } }); v.image_styled("i",ui.Size { w: side, h: side },t.picture,there) } }
         if t.picture.is_none() && t.words.len() > 0 {
             let small = auto.look.type.SMALL; let z: f32 = if W < 120.0 { 20.0 } else { 26.0 }; let room = W-20.0; let signed = t.sign.ink != 0; let top = if signed { z+6.0 } else { 0.0 }
-            let most = std.num.max<u64>(1,((tall-top)/small.line).to_u64()); let n = std.num.min<u64>(most,auto.look.breaks(mut v,t.words,small,room).len()); let y = std.f32.round(H*0.04+tall*0.5-(top+n.to_f32()*small.line)*0.5)
+            let most = std.num.max<u64>(1,((tall-top)/small.line).to_u64()); let long = auto.look.breaks(mut v,t.words,small,room).len()
+            // where the words don't fit, the sign says it alone
+            let fits = !signed || (long <= most && top+long.to_f32()*small.line <= tall && v.measure_text(t.words,auto.look.font(small)) <= room*long.to_f32()); if !fits { top = z }
+            let n = if fits { std.num.min<u64>(most,long) } else { 0 }; let y = std.f32.round(H*0.04+tall*0.5-(top+n.to_f32()*small.line)*0.5)
             if signed { auto.look.at(mut v,"g",std.f32.round((W-z)*0.5),y) { mut v => auto.look.icon(mut v,"i",t.sign,z,auto.look.color.dim()) } }
-            auto.look.at(mut v,"w",10.0,y+top) { mut v => let _ = auto.look.middle(mut v,"t",t.words,small,auto.look.color.soft(),room,most) }
+            if fits { auto.look.at(mut v,"w",10.0,y+top) { mut v => let _ = auto.look.middle(mut v,"t",t.words,small,auto.look.color.soft(),room,most) } }
         }
         let ink = if on || t.above.len() > 0 { auto.look.color.text() } else { ui.Color.mix_srgb(auto.look.color.soft(),auto.look.color.text(),q) }
         if says > 0.0 { let clear = v.style(ui.Style { opacity: says }); v.col("n",ui.Box { w: .Hug, h: .Hug, style: clear, pad: ui.Insets { left: 7.0, top: H-19.0-up } }) { mut v => if t.above.len() > 0 { let s = auto.look.cut(mut v,t.above,auto.look.type.CAPTION,w-15.0); auto.look.words(mut v,"a",s,auto.look.type.CAPTION,auto.look.color.soft()) }; auto.look.words(mut v,"t",name,auto.look.type.CAPTION,ink); if more.len() > 0 { auto.look.words(mut v,"m",more,auto.look.type.CAPTION,ink) } } }

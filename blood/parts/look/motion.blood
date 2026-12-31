@@ -50,7 +50,8 @@ struct Flight { picture: ui.ImageId, start: ui.Id, end: ui.Id, wide: f32 = 1.0, 
 struct Into { picture: ui.ImageId = ui.ImageId.none(), shape: f32 = 0.0, g: Goes = Goes {} }
 // Something that went down under the finger: `id` is what is pressed, or `run` the command whose key was. `held`: the finger is still on it.
 // `on`: it is down now, for who slides off lets it up. `was`: its ground before, which it comes back from when the press changed it.
-struct Sink { id: ui.Id = ui.NO_KEY, run: u32 = 0, at: u64 = 0, held: bool = false, on: bool = true, wide: f32 = 0.0, was: Option<ui.Color> = .None, g: Goes = Goes {} }
+// `says`: its words when it went down.
+struct Sink { id: ui.Id = ui.NO_KEY, run: u32 = 0, at: u64 = 0, held: bool = false, on: bool = true, wide: f32 = 0.0, was: Option<ui.Color> = .None, says: Option<str> = .None, g: Goes = Goes {} }
 // What the last place leaves behind the new one, which comes over it: how much of each shows, and where they stand.
 struct Behind { all: Vec<(ui.ImageId,f32)>, of: ui.Id, at: Option<ui.Rect> = .None }
 struct Moves {
@@ -181,6 +182,7 @@ fn Flight.moves(mut f: Flight, now: u64, cuts: bool) -> (bool,bool) {
 fn stays(a: Level, b: Level) -> bool { a.menu == b.menu && a.x == b.x && a.y == b.y }
 /// Step the window's motion on the host clock. Mark the picture dirty while it moves.
 pub fn Both.glides<T: Tool>(mut a: Both<T>, mut scene: ui.Scene<Do>, mut fresh: bool) {
+    if fresh { a.finds_on() }
     let key = a.look.by_keys(); let k = a.look.now; let cuts_all = a.look.cuts; let cuts = a.look.cuts || key; let still = cuts || a.look.still; let on = false
     let come = auto.look.time.COME; let quick = auto.look.time.QUICK
     if key != a.look.moves.key && !cuts_all { scene.prefer(if key { .Instant } else { prefers(a.look) }) }; a.look.moves.key = key
@@ -219,7 +221,7 @@ pub fn Both.glides<T: Tool>(mut a: Both<T>, mut scene: ui.Scene<Do>, mut fresh: 
     if a.look.moves.sinks.len() > 0 {
         let all = std.mem.replace(mut a.look.moves.sinks,[]); let stay: Vec<Sink> = []
         for s in all {
-            let q = s; let down = if q.held { q.on } else { !cuts_all && k < q.at+auto.look.time.DOWN*1000000 }
+            let q = s.clone(); let down = if q.held { q.on } else { !cuts_all && k < q.at+auto.look.time.DOWN*1000000 }
             if down { q.g = goes(1.0); if !q.held { a.look.again((q.at+auto.look.time.DOWN*1000000-k)/1000000+1) } }
             else if q.g.go(k,cuts_all,0.0,auto.look.time.PRESS) { on = true }
             if q.held || down || q.g.is > 0.004 { stay.push(q) } else { fresh = true }
@@ -232,7 +234,7 @@ pub fn Both.glides<T: Tool>(mut a: Both<T>, mut scene: ui.Scene<Do>, mut fresh: 
 fn Opened.sinks<T: Tool>(mut o: Opened<T>) {
     let id = if o.app.look.held { o.scene.pressed() } else { ui.NO_KEY }; let known = id.is_none()
     for i in 0..o.app.look.moves.sinks.len() {
-        let s = o.app.look.moves.sinks[i]; if !s.held { continue }
+        let s = o.app.look.moves.sinks[i].clone(); if !s.held { continue }; if s.says is .None { s.says = .Some(called(o.scene,s.id)) }
         if !o.app.look.held { s.held = false; o.fresh = true }
         else {
             if s.id == id { known = true }
@@ -242,7 +244,7 @@ fn Opened.sinks<T: Tool>(mut o: Opened<T>) {
         o.app.look.moves.sinks[i] = s
     }
     if known { return }
-    let q = Sink { id, at: o.app.look.now, held: true, g: goes(1.0) }
+    let q = Sink { id, at: o.app.look.now, held: true, says: .Some(called(o.scene,id)), g: goes(1.0) }
     if o.scene.rect_of(id) is .Some(r) { q.wide = std.num.max<f32>(r.w,r.h) }
     for s in o.app.look.moves.sinks { if s.id == id { q.was = s.was } }
     o.app.look.moves.sinks = o.app.look.moves.sinks.filter { s => s.id != id }
@@ -288,8 +290,8 @@ fn flies(mut v: ui.View<Do>, key: str, picture: ui.ImageId, r: ui.Rect, shows: f
 // Never quite nothing: what can't be seen at all doesn't get the keyboard either, and what someone types at once would be lost.
 fn seen(m: f32) -> f32 { std.num.max<f32>(0.02,std.num.min<f32>(1.0,m)) }
 /// `at`, for a box that belongs to a spot of the work, such as an `ask` or an `opened`: it comes up out of it.
-pub fn rises<M>(mut v: ui.View<M>, key: str, x: f32, y: f32, body: |mut ui.View<M>| -> ()) {
-    let st = v.style(comes(ui.Style {})); v.col(key,ui.Box { w: .Hug, h: .Hug, style: st, pad: ui.Insets { left: x, top: y } }) { mut v => body(mut v) }
+pub fn rises<M>(mut v: ui.View<M>, key: str, x: f32, y: f32, body: |mut ui.View<M>| -> (), w: f32 = 0.0, h: f32 = 0.0) {
+    let st = v.style(comes(ui.Style {})); v.col(key,ui.Box { style: st, ..placed(x,y,w,h) }) { mut v => body(mut v) }
 }
 /// `at`, for what comes and goes: `m` runs from 0 to 1. It grows the last bit, from `least`, out of the spot `from` of the window. `gone`: light on dark lasts longer than it should while it fades, so it goes a little faster.
 fn at_seen<M>(mut v: ui.View<M>, key: str, x: f32, y: f32, m: f32, least: f32, from: (f32,f32), size: (f32,f32), gone: bool, body: |mut ui.View<M>| -> ()) {

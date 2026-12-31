@@ -33,6 +33,11 @@ In your package: `Dep { name: "auto.audio", allow_ffi: true }`
 - `preview` fades the first and last 5 ms of a single play. Pass a short slice to hear it while dragging. An early stop cuts the device immediately.
 - To start in the middle, give `offset`. To jump, play again from there.
 - For a player with pause and seek, pass a final `true` to `play`, `play_once` or `loop_stereo`, for example `play_once(samples,2,offset,44100,true)`. This fades in over 5 ms at a nonzero offset and fades out when you stop or replace the sound. Stop waits for queued frames and the fade. A start from zero and each loop seam keep the original samples.
+- For a long recording call `Device.stream(path,stamp,frames,offset,check)`. Give a UTF-8 path as bytes, a 64-byte stamp of your
+  choice and up to 43,200,000 stereo frames. The file starts with the stamp, then exactly that many interleaved signed 16-bit
+  little-endian pairs at 48 kHz. A nonzero `check` only validates this file and offset. Zero plays once from that offset with
+  the same fades and clock as `play_once`. Both return 1 on success. Keep the file unchanged until stop. To replace it, rename
+  a new file over it. Truncating a mapped file can crash the player.
 - One sound plays at a time. Mix yours before you play it.
 - `ended()` is true once it's over. Until you call `stop`, the clock stays at the end. With nothing playing it gives the largest number there is.
 - Read `reason()` alongside the clock. A `.Reset` can recover while the clock continues. If the clock is unavailable, keep `Device.position()`

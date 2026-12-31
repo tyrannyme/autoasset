@@ -1,53 +1,6 @@
 #!/bin/bash
-# blood/window/build [--dev]: build Autoasset for Linux to blood/build/autoasset: the window, and every command.
-# Its bar and edges are its own, so the kit's changes to Blood's window go in (../patches/blood).
-# It is built against the libraries of Ubuntu 22.04, so that it starts on any Linux from then on. --dev takes this
-# computer's own.
+# window/build [--dev]: build Autoasset for Linux to build/autoasset, with build/wgpu beside it: the window, and every command.
+# It starts on any Linux from Ubuntu 22.04 on. --dev takes this computer's own libraries.
 set -eu
 cd "$(dirname "$0")/.."
-name=autoasset; prefix=$PWD/build/wgpu; jobs=${BLOOD_JOBS:-6}
-if ! test -f "$prefix/lib/libwgpu_native.so"; then
-    hash=95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a
-    cache="${XDG_CACHE_HOME:-$HOME/.cache}/blood/v1/pkgs/native/$hash"
-    mkdir -p "$prefix/lib"
-    if [[ -f $cache/lib/libwgpu_native.so && -d $cache/include ]]; then
-        cp -R "$cache/include" "$prefix/"; cp "$cache/lib/libwgpu_native.so" "$prefix/lib/"
-    else
-        curl -fsSL https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip -o build/w.zip
-        echo "$hash  build/w.zip" | sha256sum -c
-        unzip -oq build/w.zip -d "$prefix"
-    fi
-fi
-mode=--release; if [[ ${1:-} == --dev ]]; then mode=--dev; gio=$(pkg-config --cflags-only-I gio-2.0); else
-    source tools/package/linux/environment; gio=
-fi
-mkdir -p "$prefix/bin"
-cat > "$prefix/bin/wgpu-clang" <<'CC'
-#!/bin/bash
-p=$(dirname "$0")/..
-exec "${AUTO_CC:-clang}" ${STUDIO_GIO_FLAGS:-} -fuse-ld=lld -Wno-unused-command-line-argument -DUI_LINUX_HAS_WGPU=1 -I"$p/include" -L"$p/lib" '-Wl,-rpath,$ORIGIN/wgpu/lib' "$@"
-CC
-chmod +x "$prefix/bin/wgpu-clang"
-export BLOOD_CC="$prefix/bin/wgpu-clang" BLOOD_JOBS=$jobs STUDIO_GIO_FLAGS="$gio"
-stage=build/ir-window; rm -rf "$stage"
-nice -n 19 blood build autoasset.window.main $mode --emit ir -o "$stage"
-shell=$(echo "$stage"/native/p*/linux/shell_linux.c); root=$(dirname "$(dirname "$shell")")
-bash patches/blood/apply linux "$root" stage
-sed -i "s/ -lm$/ -lm -lwgpu_native -lwayland-client -lxcb -lxcb-randr -lxkbcommon -lfreetype -lharfbuzz -lfontconfig -lX11 -lgio-2.0 -lglib-2.0 -lgobject-2.0 -lasound -lcrypto -ldl -lpthread/" "$stage/bootstrap.sh"
-# a part that is as it was isn't compiled again: a small change is linked in seconds
-cat > "$prefix/bin/kept-clang" <<'CC'
-#!/bin/bash
-# clang -c FLAGS IN -o OUT, kept by what goes in
-here=$(dirname "$0"); out=; in=; one=
-for ((i=1;i<=$#;i++)); do case ${!i} in -c) one=1;; -o) j=$((i+1)); out=${!j};; *.ll|*.c) in=${!i};; esac; done
-if [[ -z $one || -z $in ]]; then exec "$here/wgpu-clang" "$@"; fi
-flags=("$@"); key=$( { printf '%s\n' "${flags[@]//$in/}" | grep -v '^\.obj/'; if [[ $in == *.c ]]; then d=${in#*native/}; (cd "${in%"$d"}${d%%/*}" && find . -type f | LC_ALL=C sort | xargs -d '\n' cat); echo "$STUDIO_GIO_FLAGS"; fi; if [[ -n ${AUTO_SYSROOT:-} ]]; then cat "$AUTO_SYSROOT/jammy.lock" "$AUTO_CC"; fi; cat "$in"; } | sha256sum | cut -c1-40)
-kept=$here/../../kept/$key.o
-if [[ -f $kept ]]; then touch "$kept"; else mkdir -p "$here/../../kept"; "$here/wgpu-clang" "$@"; cp "$out" "$kept.$$"; mv "$kept.$$" "$kept"; exit; fi
-cp "$kept" "$out"
-CC
-chmod +x "$prefix/bin/kept-clang"
-JOBS=$jobs CC=$prefix/bin/kept-clang nice -n 19 sh "$stage/bootstrap.sh"
-find build/kept -name '*.o' -mtime +2 -delete 2>/dev/null || true
-if [[ $mode == --release ]]; then tools/package/linux/verify-glibc "$stage/blood0" "$prefix/lib"; fi
-mv "$stage/blood0" "build/$name"
+BLOOD_JOBS=${BLOOD_JOBS:-6} exec tools/build autoasset autoasset.window.main "${1:---release}"

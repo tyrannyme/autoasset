@@ -1,0 +1,22 @@
+#!/bin/bash
+# tools/kit: put this version of the parts in build/auto-blood-VERSION.tar.gz, for a tool that keeps its own copy,
+# and check that a window builds from that copy alone.
+set -euo pipefail
+version=$(cat VERSION)
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "VERSION must look like 1.2.3." >&2; exit 1; }
+if [[ -n $(git status --porcelain) ]]; then echo "Commit your changes first: the archive holds what is committed." >&2; exit 1; fi
+commit=$(git rev-parse --short=7 HEAD)
+name=auto-blood-$version-$commit
+mkdir -p build
+git archive --format=tar --prefix="$name/" HEAD | gzip -n > "build/$name.tar.gz"
+(cd build; sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
+work=$(mktemp -d "$PWD/build/kit.XXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+tar -xzf "build/$name.tar.gz" -C "$work"
+cd "$work/$name"
+blood pkg lock --offline
+if ! git -C "$OLDPWD" diff --quiet --no-index "$OLDPWD/package.lock" package.lock; then echo "package.lock is out of date. Run: blood pkg lock" >&2; exit 1; fi
+nice -n 19 blood check
+tools/build start
+cd "$OLDPWD"
+stat -c '%n %s bytes' "build/$name.tar.gz"

@@ -114,6 +114,24 @@ Getting the card ready takes a moment. To show your window first, get it ready o
 - After that, use `Card` from one thread.
 - For a scene editor use `open_editor(0)`. It also gets glass, lamps, water and outlines ready, which otherwise wait for the first picture that has them.
 
+## Details under the pointer
+
+`Mesh.hit` and `under` give `Hit.three`, the zero-based triangle, and interpolated texture coordinates `u` and `v`.
+Keep `mesh.pieces()` once per mesh. Triangles with an identical corner position share a number, starting at 1 in order of
+first appearance. To outline a piece, pass its zero-based triangle indices to `mesh.outline(indices)`. Use the returned mesh ID
+only in `Set.picked`, with the original item's transform. Drop it with `Card.drop_mesh` on a change of selection.
+
+To enlarge part of a picture without moving the camera, set `Lens.crop` to `Crop { left:0.35, top:0.1, span:0.5 }`.
+The three numbers are fractions of the original picture. Use a positive span. Pixels and rays follow the crop.
+
+## Your own shader
+
+In native C built with [the shared builder](../../docs/start.md#one-build-command), include `"stage-paint.h"`.
+After opening the card call `stage_paint(width,height,callback,context)` on its owner thread. The callback receives the device,
+queue, encoder, RGBA8Unorm view, width, height and context. Record your passes, end them and return 1. The stage owns those
+handles and submits the encoder. Return 0 to discard. `stage_paint` returns 1 when queued, 0 on failure and −1 when the ring
+is full. Drain it with `Card.take` just like a scene. Keep your shaders, pass state and app-specific resources in your package.
+
 ## On each system
 
 `Card.open(0)` returns 1 when a graphics card draws, 2 when the processor does, and 0 when nothing can: say so. `Card.card` gives its name.

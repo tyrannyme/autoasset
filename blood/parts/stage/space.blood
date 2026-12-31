@@ -74,7 +74,9 @@ pub fn Side.dir(s: Side) -> V3 {
 /// A camera and the picture it fills. radius is the size of what it looks at. tall, in metres, makes the view flat: no perspective.
 /// dots is how many dots of the picture a point of the window has: an outline is as wide on every screen.
 /// far, in metres along the view, is where the camera stops seeing; 0: nowhere. Light, shadows and what metal mirrors go on behind it.
-@derive(Copy) pub struct Lens { cam: Camera, w: f32, h: f32, pads: Pads = Pads {}, radius: f32, fov: f32 = FOV, tall: f32 = 0.0, far: f32 = 0.0, dots: f32 = 1.0 }
+@derive(Copy) pub struct Lens { crop: Crop = Crop {}, cam: Camera, w: f32, h: f32, pads: Pads = Pads {}, radius: f32, fov: f32 = FOV, tall: f32 = 0.0, far: f32 = 0.0, dots: f32 = 1.0 }
+/// A square in normalized image coordinates. Keeps the same camera and aspect.
+@derive(Copy) pub struct Crop { left: f32 = 0.0, top: f32 = 0.0, span: f32 = 1.0 }
 fn Lens.half(l: Lens) -> f32 { let t = std.f32.tan(l.fov*std.f32.PI/360.0); if l.w >= l.h { t } else { t*l.h/l.w } }
 fn frame(back: V3) -> (V3, V3, V3) {
     let z = back.unit(); let x = v3(0.0,1.0,0.0).cross(z)
@@ -88,25 +90,27 @@ pub fn Camera.view(c: Camera) -> [f32; 16] {
 }
 fn Lens.projection(l: Lens) -> [f32; 16] {
     let t = l.half(); let near = l.radius/100.0; let far = if l.far > 0.0 { std.f32.max(l.far,near*1.01) } else { l.radius*200.0 }
-    let rise = (l.pads.bottom-l.pads.top)/l.h // what stands below the work pushes it up
+    let span = if l.crop.span > 0.0 { l.crop.span } else { 1.0 }
+    let across = (1.0-2.0*l.crop.left-span)/span
+    let rise = ((l.pads.bottom-l.pads.top)/l.h+2.0*l.crop.top+(span-1.0))/span // what stands below the work pushes it up
     if l.tall > 0.0 {
-        let k = 2.0/l.tall; let back = l.radius*200.0 // a flat view also shows what is behind the eye
-        return [k*l.h/l.w,0.0,0.0,0.0, 0.0,k,0.0,0.0, 0.0,0.0,-1.0/(back+far),0.0, 0.0,rise,back/(back+far),1.0]
+        let k = 2.0/(l.tall*span); let back = l.radius*200.0 // a flat view also shows what is behind the eye
+        return [k*l.h/l.w,0.0,0.0,0.0, 0.0,k,0.0,0.0, 0.0,0.0,-1.0/(back+far),0.0, across,rise,back/(back+far),1.0]
     }
     let q = far/(near-far)
-    [l.h/(l.w*t),0.0,0.0,0.0, 0.0,1.0/t,0.0,0.0, 0.0,-rise,q,-1.0, 0.0,0.0,q*near,0.0]
+    [l.h/(l.w*t*span),0.0,0.0,0.0, 0.0,1.0/(t*span),0.0,0.0, -across,-rise,q,-1.0, 0.0,0.0,q*near,0.0]
 }
 /// Where a point lands, in pixels from the top left. z is how far in front it is.
 pub fn Lens.pixel(l: Lens, p: V3) -> V3 {
     let e = at(l.cam.view(),p); let m = l.projection(); let w = if l.tall > 0.0 { 1.0 } else { -(e.z) }
     if std.f32.abs(w) < 0.0000001 { return v3(-99999.0,-99999.0,0.0) }
-    v3((m[0]*e.x/w+1.0)*0.5*l.w, (1.0-(m[5]*e.y+m[9]*e.z+m[13])/w)*0.5*l.h, -(e.z))
+    v3(((m[0]*e.x+m[8]*e.z+m[12])/w+1.0)*0.5*l.w, (1.0-(m[5]*e.y+m[9]*e.z+m[13])/w)*0.5*l.h, -(e.z))
 }
 @derive(Copy) pub struct Ray { from: V3, dir: V3 }
 /// The line of sight through a pixel.
 pub fn Lens.ray(l: Lens, px: f32, py: f32) -> Ray {
     let m = l.projection(); let (x,y,z) = frame(l.cam.eye.minus(l.cam.at))
-    let a = (px/l.w*2.0-1.0)/m[0]; let b = (1.0-py/l.h*2.0+m[9]-m[13])/m[5]
+    let a = (px/l.w*2.0-1.0+m[8]-m[12])/m[0]; let b = (1.0-py/l.h*2.0+m[9]-m[13])/m[5]
     let side = x.times(a).plus(y.times(b))
     if l.tall > 0.0 { return Ray { from: l.cam.eye.plus(side).plus(z.times(l.radius*100.0)), dir: z.times(-1.0) } }
     Ray { from: l.cam.eye, dir: side.minus(z).unit() }

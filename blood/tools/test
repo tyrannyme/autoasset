@@ -1,12 +1,11 @@
 #!/bin/bash
-# blood test, with test programs that find the drawing library. tools/test [package ...]
+# tools/test [PACKAGE ...]: run the tests in the packages, or in the ones you name.
 set -eu
-if [[ $(uname -s) == Darwin ]]; then
-    export AUTO_WGPU_LIB=${AUTO_WGPU_LIB:-${XDG_CACHE_HOME:-$HOME/.cache}/blood/v1/pkgs/native/a5797a37b1adf720bcd5dcffb291edbbd5b7b14be0a3874c28e6393a655a7a3e/lib}
-    BLOOD_CC="$PWD/tools/mac/test-cc" exec blood test "$@"
+tools=$(cd "$(dirname "$0")" && pwd)
+"$tools/needs"
+if [[ $(uname) == Darwin ]]; then
+    export AUTO_WGPU_LIB="${AUTO_WGPU_LIB:-${XDG_CACHE_HOME:-$HOME/.cache}/blood/v1/pkgs/native/a5797a37b1adf720bcd5dcffb291edbbd5b7b14be0a3874c28e6393a655a7a3e/lib}"
+    BLOOD_CC="$tools/mac/test-cc" exec blood test "$@"
 fi
-lib=$PWD/build/wgpu
-test -x "$lib/bin/wgpu-clang" || window/build
-printf '#!/bin/bash\nexec clang -fuse-ld=lld -Wno-unused-command-line-argument -DUI_LINUX_HAS_WGPU=1 -I"%s/include" -L"%s/lib" "-Wl,-rpath,%s/lib" "$@"\n' "$lib" "$lib" "$lib" > "$lib/bin/test-clang"
-chmod +x "$lib/bin/test-clang"
-BLOOD_CC="$lib/bin/test-clang" exec blood test "$@"
+"$tools/wgpu"
+BLOOD_CC="$PWD/build/wgpu/bin/test-clang" exec blood test "$@"

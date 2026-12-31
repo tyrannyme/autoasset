@@ -145,6 +145,16 @@ test "a pull is one step, giving it up is none, and what could be done again sti
     k.hand = 7; s.goes(k,"pull",now); now = 30
     assert s.undo(now) == .Some(("pull",23u64)); assert s.undo(23) == .Some(("pull",2u64)); assert s.undo(2) == .Some(("two",1u64)); assert s.undo(1) == .Some(("one",0u64)); assert s.undo(0) is .None
 }
+struct Clip { name: str, long: f32 }
+test "Undo and Redo beside somebody else's change take back your own step, and leave theirs" {
+    let now: Vec<Clip> = [Clip { name: "Boat", long: 4.0 },Clip { name: "Duck", long: 2.0 }]; let s = Steps<Vec<Clip>> {}
+    s.did("trim",now.clone()); now[0].long = 3.0
+    now[1].name = "Goose"; s.meanwhile { mut l => l[1].name = "Goose" }                // an agent renames the other clip
+    let .Some((_,a)) = s.undo(now) else { assert false; return }; now = a; assert now[0].long == 4.0 && now[1].name == "Goose"
+    now[1].name = "Swan"; s.meanwhile { mut l => l[1].name = "Swan" }                  // and again while it can be done again
+    let .Some((_,b)) = s.redo(now) else { assert false; return }; now = b; assert now[0].long == 3.0 && now[1].name == "Swan"
+    let .Some((_,c)) = s.undo(now) else { assert false; return }; assert c[0].long == 4.0 && c[1].name == "Swan"
+}
 test "words that were begun wait for the thing they are about" {
     let d = Drafts<Text> {}; d.keep("Boat",Text.of("Shorter")); d.keep("Duck",Text.of("Yellow")); d.keep("Boat",Text.of("Shorter mast"))
     assert d.has("Boat") && !d.has("Tree")
@@ -224,4 +234,42 @@ test "pack and search keep separate list positions and a fresh choice clears for
     let _ = t.visit(pack,1,q); assert t.ahead.len() == 1 && t.ahead[0] == model
     let _ = t.visit(Page { home: 12, reopen: 13, item: .Some(43) },0,[])
     assert t.ahead.len() == 0
+}
+
+fn found(name: str, n: u64, lately: u64 = 0, group: str = "") -> Found { Found { id: 5, n, name: name.clone(), lately, group: group.clone() } }
+fn names(l: Vec<Found>) -> str { let s = ""; for f in l { s = "$s${f.n}" }; s }
+test "a search gives the one with that very name first, then what was opened lately, then the rest" {
+    let all: Vec<Found> = [found("Old boat",0),found("Boat house",1,3),found("Boat",2),found("Red boat",3,8)]
+    assert names(ranked(all,"boat")) == "2310"
+    // kinds stay together, and the one that has it comes first
+    assert names(ranked([found("Boats",0,1,"Clips"),found("Boat 2",1,0,"Models"),found("Boat",2,0,"Models")],"boat")) == "210"
+    // the same one twice is there once, and a second name can be the exact one
+    let twice = found("Boat",2); twice.exact = true; assert names(ranked([found("Boat",2),found("Boat house",1),twice],"b-7")) == "21"
+}
+fn things(which: Vec<u64>) -> Vec<Line> { let out: Vec<Line> = [.Head { name: "Models" }]; for n in which { out.push(.Thing { f: found("Boat $n",n) }) }; out }
+test "what is lit in the search is one thing, wherever it stands" {
+    let s = Finds {}; let _ = s.keeps(things([1,2])); assert s.at == 0; s.step(true); assert s.at == 1
+    let _ = s.keeps(things([1,2,3])); let .Some(l) = s.lit else { assert false; return }; assert l.n == 2
+    assert s.keeps(things([3,1,2])) == auto.look.size.ROW && s.at == 2                                       // the list goes along with it
+    // it went away: nothing is lit until someone picks again, and that begins where it stood
+    let _ = s.keeps(things([3,1])); assert s.lit is .None && s.gone; let _ = s.keeps(things([3,1,2])); assert s.lit is .None
+    s.step(true); let .Some(m) = s.lit else { assert false; return }; assert m.n == 2
+}
+fn stands_as(l: Vec<u64>, was: Vec<u64>, most: u64) -> str { let o: Vec<Hit> = []; for n in was { o.push(Hit { id: 5, n }) }; let s = ""; let at = settled_in(l,o,most) { n => Hit { id: 5, n } }; for i in at { s = "$s${l[i]}" }; s }
+test "newcomers of a search come after what stands there" {
+    assert stands_as([3,2,1],[1,2],14) == "123" && stands_as([3,2,1],[],2) == "32" && stands_as([3,2],[1,2],1) == "23"
+}
+test "a long remark is shown from where the words are" {
+    assert around("Can the wood be lighter?","wood") == "Can the wood be lighter?"
+    assert around("The left board sits lower than\nthe right one.","RIGHT one") == "…than the right one."
+}
+
+test "a place left of its room keeps what still shows, and one inside is only pushed" {
+    let a = placed(-300.0,20.0,2000.0,1000.0); assert a.w == ui.Sizing.Fixed(1700.0) && a.align == .End && a.pad.left == 0.0 && a.pad.top == 20.0
+    let b = placed(30.0,-40.0,100.0,30.0); assert b.h == ui.Sizing.Fixed(0.0) && b.justify == .End && b.pad.left == 30.0          // all of it is gone
+    let c = placed(-5.0,2.0,0.0,0.0); assert c.pad.left == 0.0 && c.align == .Start
+}
+test "all drafts can be kept somewhere else, two about one thing too" {
+    let d = Drafts<str> {}; d.keep("Boat, remark","Shorter"); d.keep("Boat, answer 3","Yes"); let all = d.all(); assert all.len() == 2
+    let e = Drafts<str> {}; for q in all { e.keep(q.0,q.1.clone()) }; assert e.take("Boat, remark") == .Some("Shorter") && e.has("Boat, answer 3")
 }

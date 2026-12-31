@@ -74,6 +74,14 @@ close the panel. Set `Bar.fold` while a custom panel is open. Both buttons wait 
 Alt+Left and Alt+Right do the same on Linux and Windows, and ⌘[ and ⌘] on macOS.
 A focused text field keeps those keys. Use `back` and `forward` in window scripts.
 
+## Words on a picture
+
+Provide `auto.look.TypeBytes` on the drawing thread. Use
+`auto.look.picture_words(mut pixels,w,h,x,y,words,auto.look.type.MARK_BIG,auto.look.color.mark())` for a line centred at
+(x,y) in straight-alpha RGBA bytes. It uses the embedded type at its pixel size and clips at the picture edges.
+`picture_type(mut pixels,w,h,x,y,words,bytes,size,colour)` takes a TrueType file instead. Both return false for a missing
+glyph or invalid image. These are simple left-to-right labels without shaping or font fallback.
+
 ## On each system
 
 | | |

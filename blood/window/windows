@@ -1,32 +1,7 @@
 #!/bin/bash
-# blood/window/windows: build Autoasset for Windows to build/autoasset.exe, with wgpu_native.dll beside it.
-# This computer makes the code; the Windows computer $WINDOWS (ssh) compiles it in $WINDOWS_DIR, where llvm/ holds clang.
+# window/windows: build Autoasset for Windows to build/autoasset.exe, with wgpu_native.dll beside it.
+# This computer makes the code; the Windows computer $WINDOWS_HOST (ssh) compiles it in $WINDOWS_DIR, where llvm/ holds clang.
+# With $AUTO_DEVICE_DIR (the device bundle of Auto parts) the 3D part shares the window's own device.
 set -eu
 cd "$(dirname "$0")/.."
-: "${WINDOWS:?the ssh name of a Windows computer}" "${WINDOWS_DIR:?a folder there, with forward slashes}"
-dir=build/ir-windows; rm -rf "$dir"
-nice -n 19 blood build autoasset.window.main --release --target x86_64-pc-windows-msvc --emit ir -o "$dir"
-shell=$(echo "$dir"/native/p*/win/shell_win.c); root=$(dirname "$(dirname "$shell")")
-bash patches/blood/apply windows "$root"
-hash=$(sed -nE '/target: "windows-x64"/s/.*sha256: "([0-9a-f]{64})".*/\1/p' parts/stage/package.blood)
-lib="${XDG_CACHE_HOME:-$HOME/.cache}/blood/v1/pkgs/native/$hash/lib"
-cp "$lib"/wgpu_native.dll{,.lib} "$dir/"
-# With $AUTO_DEVICE_DIR (the device bundle of Auto parts) the 3D part shares the window's own device.
-if [[ -n ${AUTO_DEVICE_DIR:-} ]]; then
-    (cd "$AUTO_DEVICE_DIR" && echo "fe4e81366a5ba0b5a7c9faf0db798f505cf408d8b64b596228c9c2e3fda659ec  wgpu_native.dll" | sha256sum -c --quiet)
-    cp "$AUTO_DEVICE_DIR/wgpu_native.dll" "$dir/"; sed -i '1i#define AUTO_STAGE_SHARED_DX12 1' "$dir"/native/p*/stage.c
-fi
-sed -i 's/blood0.res @sysLibs/blood0.res wgpu_native.dll.lib @sysLibs -ldcomp -ld3d12 -ldxgi -ldwrite -ldwmapi -luiautomationcore -limm32 -lole32 -loleaut32 -ldxguid -luser32 -lgdi32 -lshell32 -luuid -lwinmm -lcomctl32 -lcomdlg32 -lwinhttp -lcrypt32 "-Wl,\/SUBSYSTEM:WINDOWS" "-Wl,\/ENTRY:mainCRTStartup"/' "$dir/bootstrap.ps1"
-tar czf build/ir-windows.tar.gz -C "$dir" .
-cat > build/compile.ps1 <<PS
-\$ErrorActionPreference = 'Stop'; Set-Location '$WINDOWS_DIR'
-\$env:CC = (Resolve-Path ./llvm/bin/clang.exe).Path; \$env:PATH = "\$PWD/llvm/bin;\$env:PATH"; \$env:BLOOD_JOBS = '10'
-if (Test-Path ir) { Remove-Item ir -Recurse -Force }; New-Item -ItemType Directory ir | Out-Null; Set-Location ir
-tar xf ../ir-windows.tar.gz
-cmd.exe /c 'powershell -NoProfile -ExecutionPolicy Bypass -File bootstrap.ps1 > ../build.log 2>&1'; \$code = \$LASTEXITCODE
-Set-Location ..; Get-Content build.log -Tail 24; if (\$code) { exit \$code }
-Copy-Item ir/blood0.exe autoasset.exe -Force; Copy-Item ir/wgpu_native.dll . -Force; Remove-Item ir -Recurse -Force
-PS
-scp -q build/ir-windows.tar.gz build/compile.ps1 "$WINDOWS:$WINDOWS_DIR/"
-ssh "$WINDOWS" "powershell -NoProfile -ExecutionPolicy Bypass -File $WINDOWS_DIR/compile.ps1"
-scp -q "$WINDOWS:$WINDOWS_DIR/autoasset.exe" build/; cp "$dir/wgpu_native.dll" build/
+exec tools/build autoasset autoasset.window.main --windows --gui --release ${AUTO_DEVICE_DIR:+--shared-dx12 "$AUTO_DEVICE_DIR"}

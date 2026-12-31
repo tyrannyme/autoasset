@@ -7,7 +7,7 @@
 #include <string.h>
 #include <time.h>
 #include <math.h>
-#include <webgpu/webgpu.h>
+#include "stage-paint.h"
 #include <webgpu/wgpu.h>
 static const char code[] = {
 #embed "stage.wgsl" suffix(,)
@@ -96,7 +96,7 @@ static WGPURenderPipeline pipeline(Shape s) {
     WGPUDepthStencilState z = WGPU_DEPTH_STENCIL_STATE_INIT; z.format = s.small ? WGPUTextureFormat_Depth16Unorm : WGPUTextureFormat_Depth32Float; z.depthCompare = s.depth == 2 ? WGPUCompareFunction_Always : WGPUCompareFunction_LessEqual; z.depthWriteEnabled = s.write ? WGPUOptionalBool_True : WGPUOptionalBool_False;
     WGPUBlendState tint = {.color = {WGPUBlendOperation_Add, WGPUBlendFactor_Dst, WGPUBlendFactor_Zero}, .alpha = {WGPUBlendOperation_Add, WGPUBlendFactor_Zero, WGPUBlendFactor_One}}, add = {.color = {WGPUBlendOperation_Add, WGPUBlendFactor_One, WGPUBlendFactor_One}, .alpha = {WGPUBlendOperation_Add, WGPUBlendFactor_One, WGPUBlendFactor_OneMinusSrcAlpha}};
     if (s.blend == 2) ct.blend = &tint; if (s.blend == 3) ct.blend = &add; WGPUBlendState lay = add; lay.color.dstFactor = WGPUBlendFactor_OneMinusSrcAlpha; if (s.blend == 4) ct.blend = &lay; WGPUBlendComponent some = {WGPUBlendOperation_Add, WGPUBlendFactor_Constant, WGPUBlendFactor_OneMinusConstant}; WGPUBlendState share = {some, some}; if (s.blend == 5) ct.blend = &share;
-    if (s.offset) { z.depthBias = 1; z.depthBiasSlopeScale = 1; }
+    if (s.offset) { z.depthBias = s.offset; z.depthBiasSlopeScale = s.offset < 0 ? -1 : 1; }
     WGPURenderPipelineDescriptor d = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
     d.layout = pl; d.vertex.module = S.mod; d.vertex.entryPoint = sv(s.vs); if (s.corners) { d.vertex.bufferCount = 1; d.vertex.buffers = &vb; }
     d.primitive.topology = s.lines ? WGPUPrimitiveTopology_LineList : WGPUPrimitiveTopology_TriangleList; d.primitive.cullMode = s.cull == 1 ? WGPUCullMode_Back : s.cull == 2 ? WGPUCullMode_Front : WGPUCullMode_None; d.primitive.frontFace = WGPUFrontFace_CCW;
@@ -164,7 +164,7 @@ static int build(void) {
     shapes[P_SKY] = (Shape){"back_vs", "sky_fs", RGBA, 4, 0, 0, 2, 0, 0, 0, 0, {v}};
     shapes[P_BACK] = (Shape){"back_vs", "back_fs", RGBA, 4, 0, 0, 2, 0, 0, 0, 0, {v}};
     shapes[P_FLOOR] = (Shape){"floor_vs", "floor_fs", RGBA, 4, 0, 1, 1, 0, 0, 0, 0, {v, s}};
-    shapes[P_GRID] = (Shape){"floor_vs", "grid_fs", RGBA, 4, 0, 1, 1, 0, 0, 0, 0, {v}};
+    shapes[P_GRID] = (Shape){"floor_vs", "grid_fs", RGBA, 4, 0, 1, 1, 0, 0, 0, -2, {v}};
     shapes[P_FILL] = (Shape){"body_vs", "lined_fs", RGBA, 4, 4, 0, 1, 1, 1, 0, 1, {v, s, k}};
     shapes[P_LINE] = (Shape){"body_vs", "line_fs", RGBA, 4, 4, 1, 1, 0, 0, 1, 0, {v}};
     shapes[P_HALF] = (Shape){"page_vs", "half_fs", WGPUTextureFormat_RGBA8UnormSrgb, 1, 0, 0, 0, 0, 0, 0, 0, {S.l_half}};
@@ -343,9 +343,10 @@ int32_t stage_mesh(const float *corners, size_t floats, const uint32_t *order, s
     for (uint32_t i = 0; i < m->points; i++) memcpy(m->at + i * 3, corners + i * 12, 12);
     memcpy(m->named, order, count * 4); ball(m->at, m->named, (uint32_t)count, m->mid, &m->wide); S.mesh[id] = m; return id;
 }
+#include "pieces.h"
 // skin: 28 floats as Skin in stage.wgsl, but how far apart its pictures end is in the last of `through` with whether it is thick; maps: base, rough, bump, glow, clear
 int32_t stage_part(uint32_t mesh, uint32_t first, uint32_t count, const float *skin, size_t ns, const uint32_t *maps, size_t nm) {
-    if (mesh >= MESHES || !S.mesh[mesh] || ns != LOOK / 4 + 1 || nm != 5) return 0;
+    if (mesh >= MESHES || !S.mesh[mesh] || !S.mesh[mesh]->named || ns != LOOK / 4 + 1 || nm != 5) return 0;
     Mesh *m = S.mesh[mesh]; if ((uint64_t)first + count > m->count) return 0;
     for (int i = 0; i < 5; i++) if (maps[i] >= TEXTURES || !S.tv[maps[i]]) return 0;
     if (m->parts == m->room) { uint32_t more = m->room ? m->room * 2 : 4; Part *q = realloc(m->part, more * sizeof *q); if (!q) return 0; m->part = q; m->room = more; }
@@ -625,6 +626,15 @@ static int hand_over(Slot *s, WGPUCommandEncoder e, uint32_t w, uint32_t h) { //
     wgpuCommandEncoderCopyTextureToBuffer(e, &from, &to, &ex); submit(e); atomic_store(&s->state, 1); WGPUBufferMapCallbackInfo mi = WGPU_BUFFER_MAP_CALLBACK_INFO_INIT; mi.mode = WGPUCallbackMode_AllowSpontaneous; mi.callback = mapped; mi.userdata1 = s;
     wgpuBufferMapAsync(s->buf, WGPUMapMode_Read, 0, (size_t)((s->w * 4 + 255) & ~255u) * s->h, mi); S.next++; return atomic_load(&S.broken) ? 0 : 1;
 }
+int32_t stage_paint(uint32_t w, uint32_t h, StagePaint paint, void *context) {
+    if (!S.dev || atomic_load(&S.broken) || !paint || !w || !h || w>8192 || h>8192) return 0;
+    if (S.next-S.taken >= RING) return -1;
+    if (!target(w,h,0)) return 0;
+    WGPUCommandEncoder e = wgpuDeviceCreateCommandEncoder(S.dev,NULL);
+    if (!e) return 0;
+    if (!paint(S.dev,S.q,e,S.color,w,h,context)) { wgpuCommandEncoderRelease(e); return 0; }
+    return hand_over(&S.ring[S.next%RING],e,w,h);
+}
 static void trace_free(void);
 static void room_for(size_t items) { if (items > S.item_cap || !S.items) { if (S.items) wgpuBufferRelease(S.items); S.item_cap = items < 64 ? 64 : (uint32_t)items * 2; S.items = buffer((uint64_t)S.item_cap * ITEM, WGPUBufferUsage_Storage, NULL); S.sky = NULL; } }
 static WGPUBindGroup eye_for(const float *view) { // what S.view shows
@@ -657,7 +667,7 @@ int32_t stage_draw(const float *told, size_t nv, const float *items, size_t ni, 
         if (without >= 0) cube_ready();
         memcpy(view + PROBE, F.at, 16); fills(NULL, view, items, which, n, 0); // which lamp uses what
     }
-    if (!light || over) make(&S.ms_t, &S.ms, w, h, WGPUTextureFormat_RGBA8Unorm, WGPUTextureUsage_RenderAttachment, 4);
+    if (!light || over || (what & 2)) make(&S.ms_t, &S.ms, w, h, WGPUTextureFormat_RGBA8Unorm, WGPUTextureUsage_RenderAttachment, 4);
     if (crisp && !S.crisp) { // the sun's shadow of a scene
         S.crisp_t = texture(CRISP, CRISP, WGPUTextureFormat_Depth32Float, WGPUTextureUsage_TextureBinding | WGPUTextureUsage_RenderAttachment, 1, 1); S.crisp = wgpuTextureCreateView(S.crisp_t, NULL);
         sheets_for(S.sheets);

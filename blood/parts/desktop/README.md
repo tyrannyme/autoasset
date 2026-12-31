@@ -78,6 +78,17 @@ match auto.desktop.launch("org.example.viewer",file) {     // before you open a 
 screen, 10 to 17 resize from left, right, top, bottom and the four corners. 20 asks whether it is maximized. `Desktop.still()` isn't 0 when the person asked their
 computer for less motion.
 
+## Workers and the command line
+
+Pass only the window's `host_handle()` to a worker. Provide the shareable `auto.desktop.Wake` there and call
+`auto.desktop.wake(host)` after putting data in your channel. Join workers before closing the window.
+
+Provide `auto.desktop.Launcher` before opening a window. Call `auto.desktop.hand_on(path)` with the absolute path to a
+companion command to pass on the arguments, streams, working folder and exit status. It returns −1 only on failure.
+`join_terminal()` attaches a Windows GUI app to the calling console, keeping redirected streams. For diagnostics
+`Launcher.keeps(path,line)` redirects unattended stderr to an append log and `Launcher.says(title,message)` shows a
+Windows message or writes to stderr elsewhere. These two take UTF-8 bytes.
+
 ## On each system
 
 | | |

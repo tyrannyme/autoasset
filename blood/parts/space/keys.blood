@@ -100,7 +100,7 @@ fn Space.navigate(mut s: Space, k: auto.look.Look, a: u32) {
             items.clear()
             for i in 0..s.set.items.len() { if !s.background.contains(i) { items.push(i) } }
         }
-        if items.len() > 0 { s.look_at(k,items) } else if a == HOME { s.fit(k) }
+        if items.len() > 0 { s.look_at(k,items) } else if a == HOME && s.set.items.is_empty() { s.fit(k) }
         return
     }
     if a == FLAT {

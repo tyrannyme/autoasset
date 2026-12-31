@@ -21,7 +21,7 @@ def mem():
     s = open(f"/proc/{p.pid}/smaps_rollup").read(); return [int(re.search(k + r":\s+(\d+)", s)[1]) // 1024 for k in ("Pss", "Pss_Anon")]
 held = sp.Popen(["build/inject", "5,5", "w40000"])      # the desktop has a keyboard only while someone holds it
 def hand(*a): sp.run(["build/inject", *a], check=True)
-def see(n): sp.run(["tests/desktop/picture", f"{out}-{n}.png"], stdout=sp.DEVNULL)
+def see(n): sp.run(["tools/picture", f"{out}-{n}.png"], stdout=sp.DEVNULL)
 def quiet(ms=400, most=6000):
     """Wait until no new picture came for so long; when the last one came."""
     end = time.monotonic() + most / 1000

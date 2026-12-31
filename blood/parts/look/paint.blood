@@ -4,6 +4,9 @@ namespace auto.look.icon
 @derive(Copy) pub struct Mark { face: u8, sheet: u32, fold: u32 }
 
 namespace auto.look
+pub shareable extern service TypeBytes {
+    fn type_bytes(n: i32,mut out: [u8]) -> i32 = "look_type_bytes"
+}
 pub extern service Fonts {
     fn font(n: i32,mut out: [u8]) -> i32 = "look_font"
     fn font_of(bytes: [u8],n: i32,mut out: [u8]) -> i32 = "look_font_of"

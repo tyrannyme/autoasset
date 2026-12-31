@@ -1,0 +1,208 @@
+namespace auto.look
+// The search in the bar: every command with its key, and what the tool finds.
+//
+// What someone reads there holds still. While the words stay the same, every row keeps its place: what is new comes after what stood there,
+// and the lit row is one thing, not a place in the list. So Enter opens what was lit, whatever arrived meanwhile, and nothing if that went away.
+
+enum Line { Head { name: str }, Row { c: Command }, Thing { f: Found }, More { c: Command }, None { words: str } }
+// What a row stands for. The name is in it, so that a tool whose numbers move with its list opens nothing rather than another thing.
+struct Hit { id: u32, n: u64 = 0, name: str = "", own: bool = false }
+fn Hit.is(a: Hit, b: Hit) -> bool { a.id == b.id && a.n == b.n && a.own == b.own && a.name == b.name }
+const COMMANDS: u64 = 9         // so many of each at first
+const THINGS: u64 = 14
+// `order`: the rows as they stood last, while the words stay. `gone`: the lit one went away, so nothing is until someone picks again.
+// `more`: they asked for more than names.
+struct Finds { order: Vec<Hit> = [], lit: Option<Hit> = .None, gone: bool = false, more: bool = false, at: u64 = 0, y: f32 = 0.0 }
+
+fn Found.tall(f: Found) -> f32 { if f.picture.is_none() { auto.look.size.ROW } else { auto.look.size.PICTURE_ROW } }
+fn Line.tall(l: Line) -> f32 { match l { .Head { name: _ } => 27.0, .Row { c: _ } | .More { c: _ } => 24.0, .Thing { f } => f.tall(), .None { words: _ } => 40.0 } }
+fn Line.hit(l: Line) -> Option<Hit> {
+    match l {
+        .Row { c } => .Some(Hit { id: c.id })
+        .More { c } => .Some(Hit { id: c.id, n: 1 })
+        .Thing { f } => .Some(Hit { id: f.id, n: f.n, name: f.name.clone(), own: true })
+        _ => .None
+    }
+}
+// Without a word the search says what can be done now. The rest is found by its name.
+fn Command.waits_here(c: Command) -> bool { c.group.len() > 0 && c.away.len() == 0 && !c.off && c.id != auto.look.SEARCH }
+// Who stood here keeps the place, and who is new comes after. Of `all`, the best first, only the first `most` are new.
+fn settled_in<A>(all: Vec<A>, order: Vec<Hit>, most: u64, hit: |A| -> Hit) -> Vec<u64> {
+    let l: Vec<u64> = []; for h in order { for i in 0..all.len() { if hit(all[i]).is(h) { l.push(i); break } } }
+    for i in 0..std.num.min<u64>(most,all.len()) { if !l.contains(i) { l.push(i) } }
+    l
+}
+fn exact(name: str, q: str) -> bool { std.text.ascii_lower_str(name) == q }
+// The one whose name it is first, then what was opened lately, then the rest as the tool gave them. Groups stay together.
+fn ranked(things: Vec<Found>, q: str) -> Vec<Found> {
+    let groups: Vec<str> = []
+    for f in things { if (f.exact || exact(f.name,q)) && !groups.contains(f.group) { groups.push(f.group.clone()) } }
+    for f in things { if !groups.contains(f.group) { groups.push(f.group.clone()) } }
+    let out: Vec<Found> = []; let seen: Vec<(u32,u64)> = []
+    for g in groups {
+        for f in things { if f.group == g && (f.exact || exact(f.name,q)) && !seen.contains((f.id,f.n)) { seen.push((f.id,f.n)); out.push(f.clone()) } }
+        let late: Vec<Found> = []; for f in things { if f.group == g && f.lately > 0 && !seen.contains((f.id,f.n)) { seen.push((f.id,f.n)); late.push(f.clone()) } }
+        late.sort_by_key { f => u64.MAX-f.lately }; for f in late { out.push(f.clone()) }
+        let left: u64 = THINGS*2; for f in things { if left > 0 && f.group == g && f.lately == 0 && !seen.contains((f.id,f.n)) { seen.push((f.id,f.n)); out.push(f.clone()); left -= 1 } }
+    }
+    out
+}
+fn hits<T: Tool>(t: T, k: Look) -> Vec<Line> {
+    let out: Vec<Line> = []; let q = std.text.ascii_lower_str(k.text.trim())
+    if q.len() == 0 {
+        let groups: Vec<str> = []
+        for c in k.commands { if c.waits_here() && !groups.contains(c.group) { groups.push(c.group.clone()) } }
+        for g in groups { out.push(.Head { name: g.clone() }); for c in k.commands { if c.waits_here() && c.group == g { out.push(.Row { c: c.clone() }) } } }
+        return out
+    }
+    // a name that is just what they wrote, then what can be done here, and names that begin with the words first
+    let does: Vec<Command> = []; let named = false
+    for pass in 0..5u64 {
+        for c in k.commands {
+            if c.group.len() == 0 { continue }
+            let here = c.away.len() == 0 && !c.off; let just = exact(c.name,q)
+            if pass != (if just { 0u64 } else { (if here { 1u64 } else { 3 })+(if std.text.ascii_lower_str(c.name).starts_with(q) { 0u64 } else { 1 }) }) { continue }
+            if says("${c.name} ${c.group} ${c.aliases}",q) { does.push(c.clone()); if just { named = true } }
+        }
+    }
+    let things = ranked(t.find(k.text.trim()),q); let bar = t.bar(k); let wider: Option<Command> = .None; if bar.wider != 0 && !k.finds.more { wider = .Some(k.command(bar.wider)) }
+    let mine: Vec<Hit> = []; let own: Vec<Hit> = []; for h in k.finds.order { if h.own { own.push(h.clone()) } else if h.n == 0 { mine.push(h.clone()) } }
+    let first = if k.finds.order.len() > 0 { k.finds.order[0].own } else { !named && things.len() > 0 && (things[0].exact || exact(things[0].name,q)) }
+    for part in 0..2u64 {
+        if (part == 0) == first {
+            // the groups in the order they stood in, too
+            let l = settled_in(things,own,THINGS) { f => Hit { id: f.id, n: f.n, name: f.name.clone(), own: true } }; let groups: Vec<str> = []; for i in l { if !groups.contains(things[i].group) { groups.push(things[i].group.clone()) } }
+            for g in groups { out.push(.Head { name: if g.len() > 0 { g.clone() } else { bar.things.clone() } }); for i in l { if things[i].group == g { out.push(.Thing { f: things[i].clone() }) } } }
+        } else {
+            let l = settled_in(does,mine,COMMANDS) { c => Hit { id: c.id } }; if l.len() > 0 { out.push(.Head { name: "Commands" }) }; for i in l { out.push(.Row { c: does[i].clone() }) }
+        }
+    }
+    if out.len() == 0 { out.push(.None { words: k.text.clone() }) }
+    if wider is .Some(c) { out.push(.More { c: c.clone() }) }
+    out
+}
+// The rows as they stand now, which row is lit, and how far down it is.
+fn Finds.keeps(mut s: Finds, all: Vec<Line>) -> f32 {
+    let was = std.mem.replace(mut s.order,[]); let was_y = s.y; let y: f32 = 0.0; let at: Option<(u64,f32)> = .None; let fresh: Option<(Hit,u64,f32)> = .None
+    for l in all {
+        if l.hit() is .Some(h) {
+            let n = s.order.len()
+            if s.lit is .Some(q) { if q.is(h) { at = .Some((n,y)) } }
+            // the first one is lit by itself. After they asked for more it is the first that is new
+            if fresh is .None { let old = false; for q in was { if q.is(h) { old = true; break } }; if !old || !s.more { fresh = .Some((h.clone(),n,y)) } }
+            s.order.push(h.clone())
+        }
+        y += l.tall()
+    }
+    if at is .Some((n,y)) { s.at = n; s.y = y; return y-was_y }
+    if s.lit is .Some(_) { s.lit = .None; s.gone = true }
+    else if !s.gone { if fresh is .Some((h,n,y)) { s.lit = .Some(h.clone()); s.at = n; s.y = y } }
+    0.0
+}
+// Ask the tool again, and keep what someone looks at where it is.
+fn Both.finds_on<T: Tool>(mut a: Both<T>) {
+    if !a.look.finding { return }
+    let by = a.look.finds.keeps(hits(a.tool,a.look)); if by != 0.0 { a.look.scroll_along(find_list(),by) }
+}
+// Another one is lit now. The list stays where it is.
+fn Both.finds_lit<T: Tool>(mut a: Both<T>) { let _ = a.look.finds.keeps(hits(a.tool,a.look)) }
+fn Look.finds_new(mut k: Look, text: str) { k.text = text.clone(); k.finds = Finds {}; k.typed_x = k.x; k.typed_y = k.y; k.want.push(.Top { id: find_list(), y: 0.0 }) }
+fn find_list() -> ui.Id { ui.key("window").child("find at").child("find").child("in").child("rows").child("list") }
+fn find_field() -> ui.Id { ui.key("window").child("find at").child("find").child("in").child("look at").child("box").child("look") }
+// Open what is lit.
+fn take<T: Tool>(mut a: Both<T>) {
+    a.finds_on(); let .Some(lit) = a.look.finds.lit else { return }; let h = lit.clone()
+    for l in hits(a.tool,a.look) {
+        let .Some(q) = l.hit() else { continue }; if !q.is(h) { continue }
+        match l {
+            .Row { c } => { a.look.finding = false; a.look.by_key = true; run(mut a,c.id); a.look.by_key = false }
+            .Thing { f } => { a.look.finding = false; a.look.told = .None; a.tool.on(mut a.look,.Nth { id: f.id, n: f.n }) }
+            // the search stays open: what is found now comes after what is there
+            .More { c } => { a.look.finds.more = true; a.look.finds.lit = .None; if a.look.focus != find_field() { a.look.asked = .Some(find_field()) }; a.tool.on(mut a.look,.Write { id: c.id, text: a.look.text.trim().clone() }); a.finds_on() }
+            _ => ()
+        }
+        return
+    }
+}
+/// The part of a longer text that the search is about, for `Found.detail`: it begins a little before the first of the words, and is one line.
+pub fn around(text: str, words: str) -> str {
+    let all = text.replace("\n"," "); let low = std.text.ascii_lower_str(all); let at: u64 = 0
+    for w in std.text.ascii_lower_str(words.trim()).split(" ") { let i = low.find(w) ?? low.len(); if i < low.len() { at = i; break } }
+    if at < 20 { return all }
+    let from: u64 = 0; let n: u64 = 0; for w in all.split(" ") { if n+14 >= at { from = n; break }; n += w.len()+1 }
+    if from == 0 { all } else { "…${all[from..all.len()]}" }
+}
+// The next row, or the one before. After the lit one went away it goes on from where that stood.
+fn Finds.step(mut s: Finds, down: bool) {
+    let n = s.order.len(); if n == 0 { return }
+    let to = if s.lit is .None { std.num.min<u64>(s.at,n-1) } else if down { (s.at+1)%n } else { (s.at+n-1)%n }
+    s.at = to; s.lit = .Some(s.order[to].clone()); s.gone = false
+}
+fn find<T: Tool>(mut v: ui.View<Do>, k: Look, t: T, room: f32) {
+    let all = hits(t,k); let ground = auto.look.color.ground(); let W = auto.look.size.FIND; let H: f32 = 6.0; let first = true
+    for l in all { H += l.tall() }
+    let tall = std.num.min<f32>(H,std.num.min<f32>(auto.look.size.FIND_TALL,k.h-44.0-16.0)-42.0)
+    let m = if k.cuts { 1.0f32 } else { k.moves.find.is }
+    at_seen(mut v,"find at",std.f32.round((room-W)*0.5)-1.0,44.0+8.0-1.0,m,if k.still { 1.0 } else { 0.98 },(room*0.5,44.0),(W+2.0,44.0+tall),!k.finding) { mut v =>
+        floats_on(mut v,"find",.Fixed(W),.Fixed(42.0+tall),auto.look.corner.FLOAT,auto.look.color.rim(),ground,auto.look.shade.FLOAT,ui.NO_KEY,!k.finding,false,1.0) { mut v =>
+            // on its way out it hears nothing any more, and what is under it does
+            if !k.finding { v.row("look at",ui.Box { h: .Fixed(42.0), align: .Center, gap: 8.0, pad: ui.Insets { left: 15.0 } }) { mut v => icon(mut v,"i",auto.look.icon.SEARCH,auto.look.size.ICON_ROW,auto.look.color.soft()); words(mut v,"t",k.text,auto.look.type.BODY,auto.look.color.text()) } }
+            else { search_box(mut v,k,"look",0,if t.bar(k).things.len() > 0 { "Search commands and ${std.text.ascii_lower_str(t.bar(k).things)}" } else { "Search commands" },k.text,W-16.0,8.0,|move s| Do.Base { act: .Find { text: s } }) }
+            let way = if H > tall { auto.look.size.WAY } else { 0.0 }
+            let pale = v.style(ui.Style { opacity: if k.finding { within(m) } else { 1.0 } })
+            v.stack("rows",ui.Box { h: .Fixed(tall), style: pale }) { mut v =>
+                v.scroll("list",ui.Box { h: .Fill, pad: ui.Insets { right: way } }) { mut v =>
+                    let row: u64 = 0
+                    for j in 0..all.len() {
+                        match all[j] {
+                            .Head { name } => at_ix(mut v,j,27.0,ui.Insets { left: 14.0, top: 8.0 }) { mut v => words(mut v,"h",name,auto.look.type.HEAD,auto.look.color.soft()) }
+                            .None { words: w } => at_ix(mut v,j,40.0,ui.Insets { left: 14.0, top: 12.0 }) { mut v => let room = W-28.0-v.measure_text("Nothing called “”.",font(auto.look.type.BODY)); let s = cut(mut v,w,auto.look.type.BODY,room); words(mut v,"h","Nothing called “$s”.",auto.look.type.BODY,auto.look.color.soft()) }
+                            .Row { c } => {
+                                let off = c.away.len() > 0 || c.off
+                                found_row(mut v,k,row,Hit { id: c.id },24.0,off) { mut v, ink, faint =>
+                                    words(mut v,"t",c.name,auto.look.type.BODY,ink); v.space()
+                                    if off { let no = if c.away.len() > 0 { c.away.clone() } else { c.first.clone() }; let left = W-50.0-way-v.measure_text(c.name,font(auto.look.type.BODY))-v.measure_text(c.key,font(auto.look.type.KEY)); let s = cut(mut v,no,auto.look.type.SMALL,left); words(mut v,"w",s,auto.look.type.SMALL,faint) }
+                                    if c.key.len() > 0 { words(mut v,"k",if c.hold { "Hold ${c.key}" } else { c.key.clone() },auto.look.type.KEY,faint) }
+                                }
+                                row += 1
+                            }
+                            .More { c } => {
+                                found_row(mut v,k,row,Hit { id: c.id, n: 1 },24.0,false) { mut v, ink, _faint => icon(mut v,"i",auto.look.icon.SEARCH,auto.look.size.ICON_TINY,ink); words(mut v,"t",c.name,auto.look.type.BODY,ink) }
+                                row += 1
+                            }
+                            .Thing { f } => {
+                                found_row(mut v,k,row,Hit { id: f.id, n: f.n, name: f.name.clone(), own: true },f.tall(),false) { mut v, ink, faint =>
+                                    let pic = !f.picture.is_none(); if pic { picture(mut v,"p",f.picture,32.0,32.0,auto.look.corner.KEY) }
+                                    let room = W-46.0-way-(if pic { 40.0 } else { 0.0 })
+                                    let note = cut(mut v,f.detail,auto.look.type.SMALL,std.num.max<f32>(room*0.5,room-v.measure_text(f.name,font(auto.look.type.BODY)))); let left = room-v.measure_text(note,font(auto.look.type.SMALL))
+                                    let s = cut(mut v,f.name,auto.look.type.BODY,left); words(mut v,"t",s,auto.look.type.BODY,ink); v.space()
+                                    words(mut v,"w",note,auto.look.type.SMALL,faint)
+                                }
+                                row += 1
+                            }
+                        }
+                    }
+                    v.spacer("end",.Fill,.Fixed(6.0))
+                }
+                thumb(mut v,k)
+            }
+        }
+    }
+}
+fn at_ix(mut v: ui.View<Do>, i: u64, h: f32, pad: ui.Insets, body: |mut ui.View<Do>| -> ()) { v.row_ix(100000+i,ui.Box { h: .Fixed(h), pad }) { mut v => body(mut v) } }
+fn found_row(mut v: ui.View<Do>, k: Look, row: u64, hit: Hit, h: f32, off: bool, body: |mut ui.View<Do>, ui.Color, ui.Color| -> ()) {
+    let on = if k.finds.lit is .Some(l) { l.is(hit) } else { false }; let ink = if on { auto.look.color.on_answer() } else if off { auto.look.color.soft() } else { auto.look.color.text() }
+    let faint = if on { auto.look.color.part(auto.look.color.answer(),ink,0.7) } else { auto.look.color.soft() }
+    v.row("r$row",ui.Box { h: .Fixed(h), pad: ui.Insets.xy(4.0,0.0) }) { mut v =>
+        // light things linger while they fade, so on the way out the lit row goes first
+        let lit = if k.finding { 1.0f32 } else { seen(k.moves.find.is*2.0-1.0) }
+        let lit_as = ui.Color.mix_srgb(auto.look.color.answer(),auto.look.color.down(auto.look.color.answer()),k.sunk(v.scope_id()))
+        let st = v.style(ui.Style { bg: if on { .Some(auto.look.color.part(auto.look.color.ground(),lit_as,lit)) } else { .None }, radius: 4.0 })
+        v.row("in",ui.Box { h: .Fill, align: .Center, gap: 8.0, style: st, pad: ui.Insets { left: 10.0, right: 12.0 } }) { mut v => body(mut v,ink,faint) }
+    }
+    if k.finding { v.on_input_masked(ui.InputMask.of(.Move).with(.Down),|move e| match e.kind {
+        .Move => if on { .Pass } else { .Send(Do.Base { act: .Mark { hit: hit.clone() } }) }
+        .Down { button: .Left, clicks: _ } => .Send(Do.Base { act: .Take { hit: hit.clone() } })
+        _ => .Pass
+    }) }
+}

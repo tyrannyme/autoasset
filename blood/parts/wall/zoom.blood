@@ -6,8 +6,8 @@ namespace auto.wall
 /// The smallest and the largest a picture can be made.
 pub const LEAST: f32 = 48.0
 pub const MOST: f32 = 960.0
-const UNNAMED: f32 = 62.0        // up to here a tile has no room for a name one can read
-const NAMED: f32 = 78.0          // from here on it is there in full
+const NAMED: f32 = 70.0          // from here on a tile has room for a name one can read
+const TWO: f32 = 92.0            // and from here on for one in two lines. A smaller one gives the room to the picture
 const REST: u64 = 140000000      // so long after the last turn the hand is through
 // So many in a row: each step is seen, and none is a leap.
 const STEPS: [u64; 19] = [1,2,3,4,5,6,7,8,10,12,14,17,20,24,28,33,40,50,60]
@@ -36,7 +36,7 @@ struct Between { z: f32, f: f32, a: f32, b: f32, heads: Vec<(u64,f32)> = [], cel
 fn mix(a: f32, b: f32, f: f32) -> f32 { a+(b-a)*f }
 fn clamp(x: f32, a: f32, b: f32) -> f32 { std.num.max<f32>(a,std.num.min<f32>(b,x)) }
 // How much of the names shows at this size.
-fn named(z: f32) -> f32 { clamp((z-UNNAMED)/(NAMED-UNNAMED),0.0,1.0) }
+fn named(z: f32) -> f32 { if z >= NAMED { 1.0 } else { 0.0 } }
 // The size that gives so many in a row, also when the window gets a little wider or narrower.
 fn sized(c: u64, w: f32) -> f32 { w/(c.to_f32()+0.5) }
 

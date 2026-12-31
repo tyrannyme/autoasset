@@ -2,7 +2,6 @@ Package {
     name: "autoasset.window"
     version: "0.2.0"
     entry: "autoasset.window.main"
-    ffi: .Some { value: Ffi { symbols: ["window_*"], common: Link { c_sources: ["wake.c", "terminal.c"] } } }
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "image", source: .Blood }

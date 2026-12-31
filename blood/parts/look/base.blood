@@ -88,8 +88,8 @@ pub enum Act {
     Focus { id: ui.Id }
     Number { id: u32, me: ui.Id, was: str, text: str }
     Empty { id: u32, words: ui.Id }
-    Mark { n: u64 }
-    Take { n: u64 }
+    Mark { hit: Hit }
+    Take { hit: Hit }
     Word
     Writing { id: ui.Id, on: bool }
     Nothing
@@ -119,9 +119,10 @@ pub struct Item {
     pub line: bool = false
 }
 pub fn line() -> Item { Item { line: true } }
-/// Something of the tool's own that the search finds: a model, a clip. Taking it sends Do.Nth.
+/// Something of the tool's own that the search finds: a model, a clip. Taking it sends Do.Nth. `n` is its own number, which stays the same when others come.
+/// `lately`: when it was last opened, any number that grows, and 0 for never. `exact`: the words are just what it's called, for something with a second name.
 /// `group` is the heading it stands under, for a tool that finds things of several kinds: send those of one kind together. Without it that is `Bar.things`.
-pub struct Found { pub id: u32, pub n: u64, pub name: str, pub detail: str = "", pub picture: ui.ImageId = ui.ImageId.none(), pub group: str = "" }
+pub struct Found { pub id: u32, pub n: u64, pub name: str, pub detail: str = "", pub picture: ui.ImageId = ui.ImageId.none(), pub group: str = "", pub lately: u64 = 0, pub exact: bool = false }
 
 @derive(Copy) pub struct Level { menu: u32, at: Option<u64>, x: f32, y: f32, right: bool = false, up: bool = false, least: f32 = 0.0, sub: bool = false }
 pub struct Told { pub text: str, pub word: str, pub id: u32, until: u64, about: str = "" }
@@ -147,6 +148,7 @@ pub struct Bar {
     pub news: str = ""               // something arrived; `show` opens it
     pub show: u32 = 0
     pub things: str = ""             // what the search finds beside commands: "Models"
+    pub wider: u32 = 0               // a command such as "Search remarks", the last row of the search. It gets the words as Do.Write, and `find` has more from then on
     pub types: ui.Id = ui.NO_KEY     // unclaimed typing starts a new search in this field
     pub types_in: u32 = 0            // its Do.Write or Do.Edit id
     pub asks: u32 = 0                // a dialog is open, and this command closes it
@@ -200,6 +202,7 @@ pub struct Look {
     pub space: bool = false          // the space bar is down, and nobody is writing
     pub held: bool = false           // the left mouse button is down
     held_other: bool = false
+    at_end: ui.Id = ui.NO_KEY        // and there goes on after the words
     given: ui.Id = ui.NO_KEY         // the program just gave this the keyboard
     stirred: bool = false            // the last event reached the tool
     focus: ui.Id = ui.NO_KEY
@@ -210,7 +213,8 @@ pub struct Look {
     from: ui.Id = ui.NO_KEY
     finding: bool = false
     text: str = ""
-    at: u64 = 0
+    finds: Finds = Finds {}
+    missed: bool = false             // what is let go is not what was pressed
     pub over: ui.Id = ui.NO_KEY              // what the mouse is on, of all that has a tip
     over_rect: ui.Rect = ui.Rect.new(0.0,0.0,0.0,0.0)
     tip: str = ""
@@ -295,7 +299,8 @@ fn Look.heard(mut k: Look) -> u32 {
 pub fn Look.open_at(mut k: Look, menu: u32, x: f32, y: f32) { k.want.push(.At { menu, x, y }) }
 /// Put the keyboard on a thing. `auto.look.id("ask")` is the part whose key is "ask" and
 /// that stands straight in the tool's own drawing.
-pub fn Look.focus_on(mut k: Look, id: ui.Id) { k.asked = .Some(id) }
+/// In a field of one line all its words are picked then. With `at_end` the next letter goes on after them.
+pub fn Look.focus_on(mut k: Look, id: ui.Id, at_end: bool = false) { k.asked = .Some(id); k.at_end = if at_end { id } else { ui.NO_KEY } }
 pub fn Look.let_go(mut k: Look) { k.asked = .Some(ui.NO_KEY) }
 pub fn Look.has_focus(k: Look, id: ui.Id) -> bool { k.focus == id }
 /// Someone is writing in a field or a box.

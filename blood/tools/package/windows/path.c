@@ -1,0 +1,71 @@
+// NSIS strings are too short for a user's PATH. Work on full entries,
+// preserve the registry value type and leave pre-existing entries alone.
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <shellapi.h>
+static WCHAR value[32768], next[32768];
+// The commit pointer must never reach storage before the new payload.
+// The staging directory is private, freshly extracted and bounded by NSIS.
+static int flush_tree(int length) {
+    WIN32_FIND_DATAW item;
+    if (length > 32000) return 0;
+    lstrcpyW(value+length,L"\\*");
+    HANDLE h=FindFirstFileW(value,&item);
+    if (h==INVALID_HANDLE_VALUE) return 0;
+    int ok=1;
+    do {
+        if (!lstrcmpW(item.cFileName,L".") || !lstrcmpW(item.cFileName,L"..")) continue;
+        if (item.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) { ok=0; break; }
+        lstrcpyW(value+length+1,item.cFileName);
+        if (item.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            ok=flush_tree(lstrlenW(value));
+        } else {
+            HANDLE f=CreateFileW(value,GENERIC_WRITE,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
+            ok=f!=INVALID_HANDLE_VALUE && FlushFileBuffers(f);
+            if (f!=INVALID_HANDLE_VALUE) CloseHandle(f);
+        }
+        if (!ok) break;
+    } while (FindNextFileW(h,&item));
+    ok=ok && GetLastError()==ERROR_NO_MORE_FILES;
+    FindClose(h);
+    return ok;
+}
+static DWORD change(int argc, WCHAR **argv) {
+    if (argc==3 && !lstrcmpW(argv[1],L"sync")) {
+        lstrcpyW(value,argv[2]);
+        return flush_tree(lstrlenW(value)) ? 0 : 7;
+    }
+    if (argc!=4 || !*argv[3]) return 2;
+    HKEY key;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER,argv[2],0,NULL,0,KEY_QUERY_VALUE|KEY_SET_VALUE,NULL,&key,NULL)) return 3;
+    DWORD type=REG_EXPAND_SZ, bytes=sizeof(value)-sizeof(WCHAR);
+    LONG r=RegQueryValueExW(key,L"Path",NULL,&type,(BYTE*)value,&bytes);
+    if (r==ERROR_FILE_NOT_FOUND) { value[0]=0; type=REG_EXPAND_SZ; }
+    else if (r || (type!=REG_SZ && type!=REG_EXPAND_SZ)) return 4;
+    int add=!lstrcmpW(argv[1],L"add"), found=0, kept=0;
+    for (WCHAR *p=value;;) {
+        WCHAR *q=p;
+        while (*q && *q!=L';') q++;
+        int more=*q!=0;
+        *q=0;
+        if (!lstrcmpiW(p,argv[3])) found=1;
+        else {
+            if (kept++) lstrcatW(next,L";");
+            lstrcatW(next,p);
+        }
+        if (!more) break;
+        p=q+1;
+    }
+    if (found==add) return 0;
+    if (add) {
+        if (lstrlenW(next)+lstrlenW(argv[3])+2>32768) return 5;
+        if (*next) lstrcatW(next,L";");
+        lstrcatW(next,argv[3]);
+    }
+    return RegSetValueExW(key,L"Path",0,type,(BYTE*)next,(lstrlenW(next)+1)*sizeof(WCHAR)) ? 6 : 0;
+}
+void entry(void) {
+    int argc;
+    WCHAR **argv=CommandLineToArgvW(GetCommandLineW(),&argc);
+    ExitProcess(argv ? change(argc,argv) : 1);
+}

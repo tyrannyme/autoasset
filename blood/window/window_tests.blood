@@ -85,9 +85,10 @@ test "Ctrl K finds packs, lists and things, and a thing opens among what was fou
     t.take(mut k,.Looked { seq: asked, all: l }); let got = t.looked("crate"); assert got.len() == 9 && t.look_got[got[0]].id == "m" && t.look_got[got[1]].id == "p0" && t.look_got[got[8]].id == "s1"
     // someone types on: what no longer fits is gone at once
     assert t.looked("crate sou").len() == 1 && t.looked("cratex").is_empty()
-    t.kept.shortlists = [List { name: "Crates and more", items: [] }]; let f = t.find("crate"); assert f[0].id == FOUND_THING && f[0].name == "Crate" && f[f.len()-1].id == FOUND_LIST
-    f = t.find("crat"); assert f[0].id == FOUND_LIST && f[1].id == FOUND_THING
-    t.nth(mut k,FOUND_THING,got[1]); assert t.is_open() && t.words == "crate" && t.place == LIBRARY; if t.open is .Some(o) { assert o.thing.id == "p0" && o.order.len() > 9 }
+    t.kept.shortlists = [List { name: "Crates and more", items: [] }]; // what is called just that says so, and stands first in the search
+    let f = t.find("crate"); assert f[0].id == FOUND_LIST && !f[0].exact && f[1].id == FOUND_THING && f[1].name == "Crate" && f[1].exact
+    f = t.find("crat"); assert f.find_index({ x => x.exact }) is .None
+    t.nth(mut k,FOUND_THING,mark_of("p0")); assert t.is_open() && t.words == "crate" && t.place == LIBRARY; if t.open is .Some(o) { assert o.thing.id == "p0" && o.order.len() > 9 }
     k.finding = false; let _ = t.looks(k); assert t.look_got.is_empty()
 }
 test "in Ctrl K the name that fits best is first, and its kind counts only among equals" {
@@ -95,8 +96,9 @@ test "in Ctrl K the name that fits best is first, and its kind counts only among
     let l: Vec<Asset> = [Asset { id: "far", name: "Robot", kind: .Model, thumb: "a", of: "Babbling" }, Asset { id: "in", name: "Old robot babbling", kind: .Picture, thumb: "b" }, Asset { id: "on", name: "Robot babbling 2", kind: .Sound, thumb: "c" }, Asset { id: "it", name: "Robot_Babbling", kind: .Sound }, Asset { id: "on m", name: "Robot babbling toy", kind: .Model, thumb: "d" }]
     t.take(mut k,.Looked { seq: t.look_asked, all: l }); let got = t.looked("robot babbling"); assert [t.look_got[n].id.clone() for n in got] == ["it","on m","on","in","far"]
     // a pack that is only called something like it comes after the thing that is called just that
-    t.packs[0].name = "Robot babbling sounds"; let f = t.find("robot babbling"); assert f[0].id == FOUND_THING && f[0].name == "Robot_Babbling" && f[f.len()-1].id == FOUND_PACK
-    t.packs[1].name = "Robot Babbling"; f = t.find("robot babbling"); assert f[0].id == FOUND_PACK && f[0].name == "Robot Babbling"
+    t.packs[0].name = "Robot babbling sounds"; let f = t.find("robot babbling"); assert [x.name.clone() for x in f if x.exact] == ["Robot_Babbling"] && f[0].id == FOUND_PACK
+    t.packs[1].name = "Robot Babbling"; f = t.find("robot babbling"); assert [x.name.clone() for x in f if x.exact] == ["Robot Babbling","Robot_Babbling"]
+    t.kept.opened.insert("a",7); f = t.find("robot babbling"); for x in f { assert (x.lately == 7) == (x.name == "Robot babbling sounds") }
 }
 test "every row of every menu has a picture before it, and the smallest window has room for all of them" {
     let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; k.commands = all_commands(t); t.kept.shortlists = [List { name: "One", items: [] }]; t.own.recent = ["/a"]

@@ -1,0 +1,21 @@
+#!/bin/bash
+# window/take ARCHIVE VERSION: put a new kit of Auto parts in, whole folders and only those Autoasset uses, and note it in
+# kit.lock. The copies are never changed here: see AGENTS.md. `tools/whole kit.lock --archives FOLDER` checks that.
+set -eu
+cd "$(dirname "$0")/.."; archive=$(realpath "${1:?the archive of a kit}"); version=${2:?its version}
+work=$(mktemp -d); trap 'rm -rf "$work"' EXIT; tar xzf "$archive" -C "$work" --strip-components=1
+[[ $(<"$work/VERSION") == "$version" ]] || { echo "The archive holds another version." >&2; exit 1; }
+python3 - "$archive" "$version" "$work" <<'PY'
+import hashlib, json, shutil, sys
+from pathlib import Path
+archive, version, kit = Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3])
+packages = "audio command desktop formats look space stage time update wall".split()
+copy = {**{f"pkg/{p}": f"parts/{p}" for p in packages}, "VERSION": "parts/VERSION", "LICENSE": "parts/LICENSE", "patches/blood": "patches/blood", "tools": "tools"}
+for source, target in copy.items():
+    a, b = kit/source, Path(target)
+    if b.is_dir(): shutil.rmtree(b)
+    if a.is_dir(): shutil.copytree(a, b)
+    else: shutil.copy2(a, b)
+Path("kit.lock").write_text(json.dumps([dict(version=version, archive=archive.name, sha256=hashlib.sha256(archive.read_bytes()).hexdigest(), copy=copy)], indent=2)+"\n")
+PY
+blood pkg lock --offline

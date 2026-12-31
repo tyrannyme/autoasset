@@ -7,6 +7,9 @@ namespace auto.look
 /// A hint may end with a word to press: see `hinted`.
 /// `news: false` where something else tells the news, like the time bar: it is told once in a window.
 pub fn dock(mut v: ui.View<Do>, k: Look, hint: str, body: |mut ui.View<Do>| -> (), news: bool = true) { hinted(mut v,k,hint,"",Does { what: .Base { act: .Nothing } },body,news) }
+/// How much room the answers take at the foot of the work, with the line of words over them: keep that free, so that nothing lies under them.
+/// `above`: the tools for one thing stand over the answers too.
+pub fn room_under(above: bool = false) -> f32 { auto.look.gap.DOCK+auto.look.size.ANSWER+auto.look.gap.LINE+auto.look.type.HINT.line+(if above { auto.look.size.TILES+auto.look.gap.EDGE } else { 0.0 }) }
 /// A dock whose hint ends with a word to press: "Copies into My Game." and "Change".
 pub fn hinted(mut v: ui.View<Do>, k: Look, hint: str, word: str, d: Does, body: |mut ui.View<Do>| -> (), news: bool = true) {
     v.col("dock",ui.Box { h: .Fill, align: .Center, justify: .End, gap: if k.news() is .Some(_) || k.on_picture { auto.look.gap.LINE-1.0 } else { auto.look.gap.LINE }, pad: ui.Insets { bottom: auto.look.gap.DOCK } }) { mut v =>
@@ -56,23 +59,23 @@ pub fn shaded<M>(mut v: ui.View<M>, key: str, text: str, t: auto.look.type.Type,
 }
 // a small blur, as copies: how far off, and how dark
 const SOFT: [(f32,f32,f32); 13] = [(0.0f32,0.0f32,0.16f32),(1.0,0.0,0.12),(-1.0,0.0,0.12),(0.0,1.0,0.12),(0.0,-1.0,0.12),(1.0,1.0,0.09),(-1.0,1.0,0.09),(1.0,-1.0,0.09),(-1.0,-1.0,0.09),(2.0,0.0,0.05),(-2.0,0.0,0.05),(0.0,2.0,0.05),(0.0,-2.0,0.05)]
-/// Underlined words you press.
-pub fn link(mut v: ui.View<Do>, k: Look, key: str, name: str, t: auto.look.type.Type, d: Does, rest: ui.Color = auto.look.color.text(), tall: f32 = 0.0) {
+/// Underlined words you press. Without `line` they are quiet words that light up, for a page where many can be pressed.
+pub fn link(mut v: ui.View<Do>, k: Look, key: str, name: str, t: auto.look.type.Type, d: Does, rest: ui.Color = auto.look.color.text(), tall: f32 = 0.0, line: bool = true) {
     let w = v.measure_text(name,font(t)); let h = std.num.max<f32>(tall,t.line); let y = std.f32.round((h-t.line)*0.5)
     press(mut v,k,key,ui.Box { w: .Hug, h: .Fixed(h) },Face { ring: 0.0, radii: round(auto.look.corner.TOOL) },d) { mut v =>
         let over = is_over(mut v,k); let c = lit_ink(mut v,k,rest,auto.look.color.text())
-        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,y+std.f32.round(t.line*0.5+t.size*0.36)+2.0,w,if over { 2.0 } else { 1.0 }), fill: c })
+        if line { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,y+std.f32.round(t.line*0.5+t.size*0.36)+2.0,w,if over { 2.0 } else { 1.0 }), fill: c }) }
         words(mut v,"t",name,t,c)
     }
 }
 
-/// How a big answer looks: the first one asks for a mark, the last was already given.
-@derive(Copy, Eq) pub enum Kind { Plain, Mark, Given }
+/// How a big answer looks. `Mark` asks for words. `Given` was already given. `Later` isn't due yet, like an export before the yes: it stands there grey, and still says why when it's pressed.
+@derive(Copy, Eq) pub enum Kind { Plain, Mark, Given, Later }
 /// One of the big answers under the work. Two at most, and what comes after them. `small` is for a small window, and then for all of them.
 /// `others` are the other names it can have, like "Exporting…": it is wide enough for each, so that nothing moves.
 pub fn answer(mut v: ui.View<Do>, k: Look, key: str, i: auto.look.icon.Icon, name: str, kind: Kind, d: Does, small: bool = false, others: Vec<str> = []) {
     let (tall,side,t,gap,right) = answer_size(small)
-    let given = kind is .Given
+    let given = kind is .Given || kind is .Later
     let ink = if given { auto.look.color.text() } else { auto.look.color.on_answer() }
     let f = Face {
         ground: .Some(if given { auto.look.color.button() } else { auto.look.color.answer() })
@@ -133,13 +136,19 @@ pub fn few(mut v: ui.View<Do>, k: Look, key: str, all: Vec<Few>) {
     }
 }
 /// An everyday button, 24 high. `first` is the one Enter means. `others` are the other names it can have, as in `answer`.
-pub fn button(mut v: ui.View<Do>, k: Look, key: str, name: str, first: bool, d: Does, others: Vec<str> = []) {
-    wide_button(mut v,k,key,name,first,10.0,d,others)
+/// `sign` stands before the word, or after it with `after`. `tall` is for a page with large words or a bar of its own, up to 32: the letters grow with it.
+/// `done`, from 0 to 1, is how much of its work is: the button fills up. Then its name says it too, and `others` hold every name it can have.
+pub fn button(mut v: ui.View<Do>, k: Look, key: str, name: str, first: bool, d: Does, others: Vec<str> = [], sign: auto.look.icon.Icon = auto.look.icon.NONE, tall: f32 = auto.look.size.BUTTON, after: bool = false, done: Option<f32> = .None) {
+    wide_button(mut v,k,key,name,first,if tall > 26.0 { 12.0 } else { 10.0 },d,others,sign,tall,after,done)
 }
-fn wide_button(mut v: ui.View<Do>, k: Look, key: str, name: str, first: bool, side: f32, d: Does, others: Vec<str> = []) {
-    let w = if others.len() > 0 { widest(mut v,name,others,auto.look.type.STRONG)+2.0*side } else { 0.0 }
+fn wide_button(mut v: ui.View<Do>, k: Look, key: str, name: str, first: bool, side: f32, d: Does, others: Vec<str> = [], sign: auto.look.icon.Icon = auto.look.icon.NONE, tall: f32 = auto.look.size.BUTTON, after: bool = false, done: Option<f32> = .None) {
+    let t = if tall > 26.0 { auto.look.type.TOOL } else { auto.look.type.STRONG }; let z: f32 = if tall > 26.0 { auto.look.size.ICON } else { auto.look.size.ICON_ROW }; let signed = sign.ink != 0
+    let w = if others.len() > 0 || done is .Some(_) { widest(mut v,name,others,t)+2.0*side+(if signed { z+7.0 } else { 0.0 }) } else { 0.0 }; let c = if first { auto.look.color.on_answer() } else { auto.look.color.text() }
     let f = if first { Face { ground: .Some(auto.look.color.answer()), over: .Some(auto.look.color.answer_over()), radii: round(auto.look.corner.TOOL) } } else { Face { ground: .Some(auto.look.color.button()), over: .Some(auto.look.color.button_over()), radii: round(auto.look.corner.TOOL) } }
-    press(mut v,k,key,ui.Box { w: if w > 0.0 { .Fixed(w) } else { .Hug }, h: .Fixed(auto.look.size.BUTTON), justify: .Center, pad: ui.Insets.xy(side,0.0) },f,d) { mut v => words(mut v,"t",name,auto.look.type.STRONG,if first { auto.look.color.on_answer() } else { auto.look.color.text() }) }
+    press(mut v,k,key,ui.Box { w: if w > 0.0 { .Fixed(w) } else { .Hug }, h: .Fixed(tall), justify: .Center, gap: 7.0, pad: ui.Insets.xy(side,0.0) },f,d) { mut v =>
+        if done is .Some(q) { let part = std.f32.clamp(q,0.0,1.0)*w; if part >= 1.0 { let g = if first { auto.look.color.answer() } else { auto.look.color.button() }; let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,0.0,part,tall), fill: auto.look.color.part(g,c,0.2), radius: std.num.min<f32>(auto.look.corner.TOOL,part*0.5) }) } }
+        if signed && !after { icon(mut v,"i",sign,z,c) }; words(mut v,"t",name,t,c); if signed && after { icon(mut v,"i",sign,z,c) }
+    }
 }
 /// The way back, at the top left of the work: "‹ Library". It names where it leads. `id` is the command,
 /// and Escape and Backspace should run it too. On a picture it stands in the same spot as in the wall's `strip`.
@@ -153,8 +162,10 @@ pub fn back(mut v: ui.View<Do>, k: Look, key: str, id: u32, name: str, w: f32 = 
 }
 /// How wide `back` is, with the room at its left.
 pub fn back_wide<M>(mut v: ui.View<M>, name: str, w: f32 = 180.0) -> f32 { let s = cut(mut v,name,auto.look.type.STRONG,w-35.0); std.f32.ceil(v.measure_text(s,font(auto.look.type.STRONG)))+43.0 }
-/// A small button with only an icon.
-pub fn small(mut v: ui.View<Do>, k: Look, key: str, i: auto.look.icon.Icon, size: f32, ground: ui.Color, d: Does) { icon_button(mut v,k,key,i,d,if size < 15.0 { 26.0 } else { 28.0 },if size < 15.0 { 24.0 } else { 26.0 },size,ground) }
+/// A small button with only an icon. `w` and `h` when it stands beside something with a height of its own.
+pub fn small(mut v: ui.View<Do>, k: Look, key: str, i: auto.look.icon.Icon, size: f32, ground: ui.Color, d: Does, w: f32 = 0.0, h: f32 = 0.0) {
+    icon_button(mut v,k,key,i,d,if w > 0.0 { w } else if size < 15.0 { 26.0 } else { 28.0 },if h > 0.0 { h } else if size < 15.0 { 24.0 } else { 26.0 },size,ground)
+}
 
 /// One instrument of a song on a card `z` wide and high: its drawing from `auto.look.instrument`, its name, and how loud it is
 /// now, 0 to 1. One that doesn't play just now is dim. `on`: it is picked. Load the drawings first, see `icons`.
@@ -291,13 +302,14 @@ pub fn section(mut v: ui.View<Do>, key: str, name: str, last: bool, body: |mut u
 /// How a row that you press looks: straight, and lit when it is the one.
 pub fn lane(on: bool) -> Face { let g = auto.look.color.ground(); if on { Face { ground: .Some(auto.look.color.picked()), over: .Some(auto.look.color.picked()), slides: true } } else { Face { over: .Some(auto.look.color.over(g)), slides: true } } }
 /// One line of a list: an icon, a name, and a number or a word at the right. `state` puts a dot
-/// in the icon's place. `deep` is for what belongs to the row over it.
-pub fn row(mut v: ui.View<Do>, k: Look, key: str, i: auto.look.icon.Icon, name: str, detail: str, on: bool, w: f32, d: Does, state: Option<State> = .None, deep: bool = false) {
+/// in the icon's place. `deep` is for what belongs to the row over it. `tall` is for a list on a page: from 28 on the letters are larger too.
+/// A small `cover` stands in the icon's place.
+pub fn row(mut v: ui.View<Do>, k: Look, key: str, i: auto.look.icon.Icon, name: str, detail: str, on: bool, w: f32, d: Does, state: Option<State> = .None, deep: bool = false, tall: f32 = auto.look.size.ROW, cover: ui.ImageId = ui.ImageId.none()) {
     let onto = k.onto == v.scope_id().child(key); let f = if onto { Face { ground: .Some(auto.look.color.answer()) } } else { lane(on) }
-    press(mut v,k,key,ui.Box { h: .Fixed(auto.look.size.ROW), gap: 8.0, pad: ui.Insets { left: if deep { 32.0 } else { 10.0 }, right: 10.0 } },f,d) { mut v =>
+    press(mut v,k,key,ui.Box { h: .Fixed(tall), gap: 8.0, pad: ui.Insets { left: if deep { 32.0 } else { 10.0 }, right: 10.0 } },f,d) { mut v =>
         let ink = if onto { auto.look.color.on_answer() } else { auto.look.color.text() }
-        let faint = if on || onto { ink } else { auto.look.color.soft() }; let body = auto.look.type.BODY; let left: f32 = if deep { 42.0 } else { 20.0 }
-        if state is .Some(s) { v.row("s",ui.Box { w: .Fixed(14.0), h: .Fixed(8.0), justify: .Center }) { mut v => dot(mut v,"d",s) }; left += 22.0 } else if i.ink != 0 && !deep { icon(mut v,"i",i,auto.look.size.ICON_ROW,faint); left += 22.0 }
+        let faint = if on || onto { ink } else { auto.look.color.soft() }; let body = if tall >= 28.0 { auto.look.type.NOTE } else { auto.look.type.BODY }; let left: f32 = if deep { 42.0 } else { 20.0 }
+        if state is .Some(s) { v.row("s",ui.Box { w: .Fixed(14.0), h: .Fixed(8.0), justify: .Center }) { mut v => dot(mut v,"d",s) }; left += 22.0 } else if !cover.is_none() { let z = tall-6.0; picture(mut v,"c",cover,z,z,auto.look.corner.KEY); left += z+8.0 } else if i.ink != 0 && !deep { icon(mut v,"i",i,auto.look.size.ICON_ROW,faint); left += 22.0 }
         let room = w-left-(if detail.len() > 0 { v.measure_text(detail,font(body))+8.0 } else { 0.0 })
         let s = cut(mut v,name,body,room); words(mut v,"t",s,body,ink); v.space()
         if detail.len() > 0 { words(mut v,"d",detail,body,faint) }
@@ -345,8 +357,8 @@ pub fn fact(mut v: ui.View<Do>, key: str, name: str, body: |mut ui.View<Do>| -> 
         body(mut v)
     }
 }
-/// A name and a value that is only read.
-pub fn told(mut v: ui.View<Do>, key: str, name: str, value: str) { fact(mut v,key,name) { mut v => words(mut v,"v",value,auto.look.type.BODY,auto.look.color.text()) } }
+/// A name and a value that is only read. With `w`, the width of the list, a long value is cut.
+pub fn told(mut v: ui.View<Do>, key: str, name: str, value: str, w: f32 = 0.0) { let s = if w > 0.0 { cut(mut v,value,auto.look.type.BODY,w-102.0) } else { value.clone() }; fact(mut v,key,name) { mut v => words(mut v,"v",s,auto.look.type.BODY,auto.look.color.text()) } }
 
 // ---- fields
 fn field_box(k: Look, me: ui.Id, r: f32) -> ui.Style { ui.Style { bg: .Some(auto.look.color.field()), radius: r, border_w: 1.0, border: .Some(if k.focus == me { auto.look.color.soft() } else { auto.look.color.line() }) } }
@@ -379,14 +391,16 @@ pub fn choice(mut v: ui.View<Do>, k: Look, key: str, value: str, menu: u32, w: f
     }
 }
 /// A box for several lines, in a panel `w` wide. `body` is its type, for words that are the work itself, and `side` the room beside it.
-pub fn paper(mut v: ui.View<Do>, k: Look, key: str, id: u32, t: Text, hint: str, w: f32, rows: u64, body: auto.look.type.Type = auto.look.type.PAPER, side: f32 = 10.0) {
+/// With `send`, Enter comes as Edit.Enter and Shift Enter makes a new line. `before` and `after` are commands that ← and → run while it's empty,
+/// to go from one thing one writes about to the next.
+pub fn paper(mut v: ui.View<Do>, k: Look, key: str, id: u32, t: Text, hint: str, w: f32, rows: u64, body: auto.look.type.Type = auto.look.type.PAPER, side: f32 = 10.0, send: bool = false, before: u32 = 0, after: u32 = 0) {
     let me = v.scope_id().child(key).child("box").child("in").child("words"); let line = body.line; let inner = w-2.0*side-16.0
     let h = if t.tall > 0.0 { t.tall } else { rows.to_f32()*line+15.0 }
     v.row(key,ui.Box { h: .Hug, pad: ui.Insets { left: side, right: side, bottom: 6.0 } }) { mut v =>
         let st = field_box(k,me,auto.look.corner.TOOL); st.clip_children = true; let st = v.style(st)
         v.stack("box",ui.Box { w: .Fixed(w-2.0*side), h: .Fixed(h), style: st }) { mut v =>
             let most = std.num.max<f32>(1.0,(h-14.0)/line).to_u64()
-            v.row("in",ui.Box { pad: ui.Insets.xy(8.0,7.0) }) { mut v => area(mut v,k,"words",id,t,hint,body,inner,1,most,false,true) }
+            v.row("in",ui.Box { pad: ui.Insets.xy(8.0,7.0) }) { mut v => area(mut v,k,"words",id,t,hint,body,inner,1,most,send,true,before,after) }
             area_bar(mut v,k,me,id,t,body,inner,most,h-12.0,auto.look.color.field())
             // the corner you pull to make it higher
             v.col("pull at",ui.Box { h: .Fill, align: .End, justify: .End }) { mut v =>
@@ -555,16 +569,29 @@ pub fn ask(mut v: ui.View<Do>, k: Look, key: str, a: Ask) {
 }
 /// The keyboard's place in the `ask` box whose key is `key`, drawn where `at` put it.
 pub fn ask_words(at: ui.Id, key: str) -> ui.Id { at.child(key).child("in").child("all").child("box").child("words") }
-/// What was said, opened: its number, its words, small lines, and buttons.
-pub fn said_tall<M>(mut v: ui.View<M>, n: u64, text: str, under: Vec<str>) -> f32 {
-    20.0+breaks(mut v,text,auto.look.type.NOTE,auto.look.size.NOTE-24.0,chip_wide(mut v,n)+8.0).len().to_f32()*18.0+under.len().to_f32()*19.0+5.0+24.0
+/// Which one of several is open, with the commands that open the one before and the one after.
+@derive(Copy) pub struct Which { pub at: u64, pub of: u64, pub before: u32, pub after: u32 }
+/// What was said, opened: its number, its words, what came of it, and buttons. In `under` the first line says how things stand and takes one row.
+/// What follows is an answer, and takes up to five. `which`, for several that are gone through: "2 of 5", back and on.
+pub fn said_tall<M>(mut v: ui.View<M>, n: u64, text: str, under: Vec<str>, which: Option<Which> = .None) -> f32 {
+    let h: f32 = 20.0+breaks(mut v,text,auto.look.type.NOTE,auto.look.size.NOTE-24.0,chip_wide(mut v,n)+8.0).len().to_f32()*18.0+5.0+24.0
+    for i in 0..under.len() { h += 5.0+(if i == 0 { auto.look.type.SMALL.line } else { auto.look.type.PLAIN.line*std.num.min<u64>(5,breaks(mut v,under[i],auto.look.type.PLAIN,auto.look.size.NOTE-24.0).len()).to_f32() }) }
+    if which is .Some(_) { h += 29.0 }
+    h
 }
-pub fn opened(mut v: ui.View<Do>, k: Look, key: str, n: u64, text: str, under: Vec<str>, acts: Vec<Few>, close: u32) {
-    let w = auto.look.size.NOTE-24.0
+pub fn opened(mut v: ui.View<Do>, k: Look, key: str, n: u64, text: str, under: Vec<str>, acts: Vec<Few>, close: u32, which: Option<Which> = .None) {
+    let w = auto.look.size.NOTE-24.0; let small = auto.look.type.SMALL; let soft = auto.look.color.soft()
     note(mut v,key,5.0) { mut v =>
+        if which is .Some(q) {
+            v.row("which",ui.Box { w: .Fixed(w), h: .Fixed(24.0), align: .Center, gap: 2.0 }) { mut v =>
+                words(mut v,"t","${q.at+1} of ${q.of}",small,soft); v.space(); let g = auto.look.color.ground()
+                let back = does(k,q.before); back.off = q.at == 0; let on = does(k,q.after); on.off = q.at+1 >= q.of
+                icon_button(mut v,k,"before",auto.look.icon.LEFT,back,28.0,24.0,auto.look.size.ICON,g); icon_button(mut v,k,"after",auto.look.icon.RIGHT,on,28.0,24.0,auto.look.size.ICON,g)
+            }
+        }
         let wide = chip_wide(mut v,n)
         v.stack("p",ui.Box { w: .Fixed(w), h: .Hug }) { mut v => let _ = lines(mut v,"t",text,auto.look.type.NOTE,auto.look.color.text(),w,0,wide+8.0); chip(mut v,"n",n) }
-        for i in 0..under.len() { words(mut v,"u$i",under[i],auto.look.type.SMALL,auto.look.color.soft()) }
+        for i in 0..under.len() { if i == 0 { let s = cut(mut v,under[i],small,w); words(mut v,"u$i",s,small,soft) } else { let _ = lines(mut v,"u$i",under[i],auto.look.type.PLAIN,auto.look.color.text(),w,5) } }
         v.row("acts",ui.Box { w: .Fixed(w), h: .Fixed(24.0), gap: 6.0 }) { mut v =>
             for i in 0..acts.len() { button(mut v,k,"b$i",acts[i].name,false,acts[i].does.clone()) }
             v.space(); icon_button(mut v,k,"x",auto.look.icon.CLOSE,Does { what: .Run { id: close }, tip: "Close||Esc" },28.0,24.0,auto.look.size.ICON,auto.look.color.ground())

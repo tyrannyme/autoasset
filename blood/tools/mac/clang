@@ -6,7 +6,7 @@ for arg in "$@"; do
         exec /usr/bin/clang -Wno-unused-command-line-argument -I"$AUTO_WGPU_LIB/../include" "$@"
     fi
 done
-exec /usr/bin/clang "$@" -L"$AUTO_WGPU_LIB" -lwgpu_native -Wl,-rpath,@loader_path/lib \
+exec /usr/bin/clang "$@" ${AUTO_LIBS:-} -L"$AUTO_WGPU_LIB" -lwgpu_native -Wl,-rpath,@loader_path/lib \
     -framework AppKit -framework Security -framework Metal -framework QuartzCore -framework CoreText \
     -framework CoreGraphics -framework ImageIO -framework UniformTypeIdentifiers \
     -framework Carbon -framework CoreVideo -framework IOSurface -framework AudioToolbox -lcurl

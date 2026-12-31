@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+"""Compare an app's copies to pinned kits, then look for edits made during the build."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import sys
+import tarfile
+
+RULE = "Never edit, patch, override, rewrite or rebuild any part of Auto Blood or Autobody inside an app."
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("lock", type=Path, help="JSON list of version, archive, sha256 and copy maps")
+parser.add_argument("--root", type=Path, default=Path.cwd(), help="app folder, the base for copy destinations")
+parser.add_argument("--archives", type=Path, help="base for archive names (default: lock's folder)")
+args = parser.parse_args()
+root = args.root.resolve()
+checked, folders = set(), set()
+errors = 0
+
+
+def error(path, line, why):
+    global errors
+    errors += 1
+    print(f"{path}:{line}: {RULE} {why}", file=sys.stderr)
+
+
+def safe(name):
+    p = PurePosixPath(name)
+    if not name or p.is_absolute() or ".." in p.parts:
+        raise ValueError(f"expected a relative path, got {name!r}")
+    return p
+
+
+def check_file(path, member, tar):
+    checked.add(path)
+    if path.is_symlink() or not path.is_file() or path.resolve() != path:
+        error(path, 1, "Missing file or link in the copy.")
+        return
+    if path.stat().st_mode & 0o111 != member.mode & 0o111:
+        error(path, 1, "Executable permissions differ.")
+    with path.open("rb") as got, tar.extractfile(member) as want:
+        n = 1
+        while True:
+            block = want.read(65536)
+            other = got.read(65536)
+            if block != other:
+                at = next((i for i, (a,b) in enumerate(zip(block,other)) if a != b), min(len(block),len(other)))
+                error(path, n+block.count(b"\n",0,at), "Content differs from the archive.")
+                break
+            if not block:
+                break
+            n += block.count(b"\n")
+
+
+def check(kit):
+    path = (args.archives or args.lock.parent) / kit["archive"]
+    if hashlib.sha256(path.read_bytes()).hexdigest() != kit["sha256"]:
+        raise ValueError(f"{path} does not match its SHA256")
+    with tarfile.open(path) as tar:
+        files = {}
+        for entry in tar:
+            if entry.isdir():
+                continue
+            parts = safe(entry.name).parts
+            if not entry.isfile() or len(parts)<2 or parts[1:] in files:
+                raise ValueError(f"unexpected entry {entry.name}")
+            files[parts[1:]] = entry
+        version = tar.extractfile(files[("VERSION",)]).read().decode().strip()
+        if version != kit["version"] or not kit["copy"]:
+            raise ValueError(f"expected a copy of {kit['version']}, archive is {version}")
+        for source, dest in kit["copy"].items():
+            prefix = safe(source).parts
+            base = root / safe(dest)
+            paths = {base.joinpath(*key[len(prefix):]): item for key,item in files.items()
+                     if key[:len(prefix)] == prefix}
+            if not paths:
+                raise ValueError(f"{path} has no {source}")
+            if base == root:
+                raise ValueError("keep the kit or selected folders below the app root")
+            if base not in paths:
+                folders.add(base)
+            for target, item in paths.items():
+                if target in checked:
+                    raise ValueError(f"more than one pin for {target}")
+                check_file(target, item, tar)
+
+
+def extra_files():
+    for folder in folders:
+        if folder.resolve() != folder:
+            error(folder,1,"A copied folder is a link.")
+            continue
+        for path in folder.rglob("*"):
+            if path not in checked and (path.is_symlink() or not path.is_dir()):
+                error(path,1,"Extra file in a kit folder.")
+
+
+# Check recipes too. A build may patch a temporary extraction and discard it.
+write = re.compile(r"\b(?:sed|perl)\b.*\s-\w*i|\b(?:cp|mv|install|patch|tee|truncate)\s|>>?|\.(?:write_text|write_bytes|writeFileSync)\(|\bopen\(.*['\"](?:w|a)")
+generated = re.compile(r"\bbootstrap\.(?:sh|ps1)|AUTO_STAGE_SHARED_DX12|\bMANIFEST\.txt")
+known = re.compile(r"(?:^|[/\s\"'])(?:pkg/(?:audio|look|stage|desktop|space|wall|time|models|formats|update|command|webp)/|tools/build\b|patches/blood/)")
+def scan():
+    mapped = [re.escape(str(p.relative_to(root))) for p in folders if p != root]
+    mapped += [re.escape(str(p.relative_to(root))) for p in checked if p.parent not in folders and not any(q in folders for q in p.parents)]
+    owned = re.compile(r"(?:^|[/\s\"'])("+"|".join(mapped)+r")(?:/|$|[\s\"'])") if mapped else None
+    for base, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in {".git","node_modules","target",".cache","out","dist","build","__pycache__"} and Path(base,d) not in folders]
+        for name in files:
+            p = Path(base,name)
+            if p in checked or p.is_symlink() or not p.is_file() or p.resolve()==Path(__file__).resolve():
+                continue
+            if p.suffix.lower() not in {"",".sh",".bash",".ps1",".py",".js",".mjs",".ts",".cmd",".bat",".blood",".mk",".c",".h"}:
+                continue
+            text = p.read_bytes()
+            if b"\0" in text[:4096]:
+                continue
+            for n, line in enumerate(text.decode(errors="replace").splitlines(),1):
+                if line.lstrip().startswith(("# ","//")):
+                    continue
+                if name == "digits.blood" and "DIGIT" in line:
+                    error(p,n,"Use auto.space.picture_marks for the numbered marks.")
+                    break
+                if p.suffix in {".blood",".h",".c"}:
+                    continue
+                if not write.search(line):
+                    continue
+                # For a copy, examine the destination. Reading from the kit is fine.
+                target = line
+                if re.search(r"\b(cp|mv|install)\s",line):
+                    target = line.split()[-1]
+                elif ">" in line and not re.search(r"\b(sed|perl|tee|patch)\b",line):
+                    target = line.partition(">")[2].lstrip("> ")
+                if generated.search(target) or known.search(target) or (owned and owned.search(target)):
+                    error(p,n,"Build edits kit files or generated link commands. Use tools/build.")
+
+
+try:
+    kits = json.loads(args.lock.read_text())
+    if not isinstance(kits,list) or not kits:
+        raise ValueError("name at least one kit")
+    for kit in kits:
+        check(kit)
+    extra_files()
+    scan()
+except (OSError, tarfile.TarError, KeyError, TypeError, ValueError, AttributeError) as problem:
+    error(args.lock, getattr(problem, "lineno",1), str(problem))
+if errors:
+    sys.exit(1)
+print(f"{len(checked)} files agree with {len(kits)} pinned kits.")

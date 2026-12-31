@@ -22,7 +22,7 @@ cat > "$XDG_CONFIG_HOME/kwinrulesrc" <<DOC
 [General]
 rules=source,dest,desk
 [desk]
-title=Test window
+title=${AUTO_WINDOW_TITLE:-Test window}
 titlematch=2
 position=60,120
 positionrule=3

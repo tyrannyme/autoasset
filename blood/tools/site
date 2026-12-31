@@ -1,0 +1,16 @@
+#!/bin/bash
+# Build locally. Only the comparison page uses a native reference picture.
+set -euo pipefail
+site/wasm
+tools/build toybox toybox.main
+mkdir -p build/toy-pictures
+build/toybox build/toy-pictures
+cp build/toy-pictures/*.webp build/site/
+cp site/stills/share.png build/site/
+for f in site/stills/*.webp; do n=${f##*/}; [[ $n == part-* ]] || n=still-$n; cp "$f" "build/site/$n"; done
+tools/build gallery
+build/gallery --proof build/site/native.png
+bun site/pages.js
+blood build autobody.main -o build/pages
+build/pages
+bun site/public.js

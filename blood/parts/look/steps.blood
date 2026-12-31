@@ -29,6 +29,13 @@ pub fn Steps.redo<S: std.Clone + std.Storable>(mut s: Steps<S>, move now: S) -> 
     let q = try { s.forth.pop()? } catch { _ => return .None }
     s.open = 0; s.back.push(Step<S> { what: q.what.clone(), was: move now }); .Some((q.what,q.was))
 }
+/// Somebody else changed something meanwhile: an agent, another window, a file. Make the same change in every state that is kept, so that
+/// Undo and Redo take back what the person did and nothing else.
+pub fn Steps.meanwhile<S: std.Clone + std.Storable>(mut s: Steps<S>, change: |mut S| -> ()) {
+    for i in 0..s.back.len() { change(mut s.back[i].was) }
+    for i in 0..s.forth.len() { change(mut s.forth[i].was) }
+    for i in 0..s.lost.len() { change(mut s.lost[i].was) }
+}
 pub fn Steps.can_undo<S: std.Clone + std.Storable>(s: Steps<S>) -> bool { s.back.len() > 0 }
 pub fn Steps.can_redo<S: std.Clone + std.Storable>(s: Steps<S>) -> bool { s.forth.len() > 0 }
 
@@ -42,3 +49,6 @@ pub fn Drafts.take<T: std.Clone + std.Storable>(mut d: Drafts<T>, about: str) ->
 }
 /// Then the button that opens the box says "Go on writing".
 pub fn Drafts.has<T: std.Clone + std.Storable>(d: Drafts<T>, about: str) -> bool { for q in d.all { if q.0 == about { return true } }; false }
+/// All of them, each with what it's about, to keep on the disk and to `keep` again when the tool opens. For two about one thing put both
+/// into the name: "Boat, remark" and "Boat, answer 3".
+pub fn Drafts.all<T: std.Clone + std.Storable>(d: Drafts<T>) -> Vec<(str,T)> { d.all.clone() }

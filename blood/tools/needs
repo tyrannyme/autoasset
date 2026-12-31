@@ -1,0 +1,39 @@
+#!/bin/bash
+# tools/needs: say what this computer still needs before it can build a window, one line for each thing.
+set -u
+missing=0
+lacks() { missing=1; echo "$1 is missing. $2" >&2; }
+if ! command -v blood >/dev/null; then
+    lacks "Blood" "Install it with: curl -fsSL https://blood-lang.org/install.sh | sh"
+fi
+if [[ $(uname) == Darwin ]]; then
+    [[ $(uname -m) == arm64 ]] || lacks "Apple silicon" "The parts have only been built for it."
+    xcode-select -p >/dev/null 2>&1 || lacks "Apple's compiler" "Install it with: xcode-select --install"
+    command -v python3 >/dev/null || lacks "Python 3" "It comes with Apple's command line tools."
+    exit $missing
+fi
+command -v rpm >/dev/null && ! command -v dpkg >/dev/null && dnf=1 || dnf=0
+# what we look for | its package on Fedora | on Debian and Ubuntu
+need() {
+    if [[ $dnf == 1 ]]; then lacks "$1" "Install it with: sudo dnf install $2"; else lacks "$1" "Install it with: sudo apt install $3"; fi
+}
+commands=("clang|clang|clang" "ld.lld|lld|lld" "patch|patch|patch" "curl|curl|curl" "unzip|unzip|unzip")
+if [[ ${1:-} == --release ]]; then
+    commands+=("ar|binutils|binutils" "readelf|binutils|binutils" "sha256sum|coreutils|coreutils"
+               "tar|tar|tar" "xz|xz|xz-utils" "zstd|zstd|zstd" "python3|python3|python3")
+else
+    commands+=("pkg-config|pkgconf-pkg-config|pkg-config")
+fi
+for row in "${commands[@]}"; do
+    IFS='|' read -r what fedora debian <<<"$row"
+    command -v "$what" >/dev/null || need "$what" "$fedora" "$debian"
+done
+if [[ ${1:-} != --release ]] && command -v pkg-config >/dev/null; then
+    for row in "wayland-client|wayland-devel|libwayland-dev" "xcb-randr|libxcb-devel|libxcb-randr0-dev" "x11|libX11-devel|libx11-dev" \
+        "xkbcommon|libxkbcommon-devel|libxkbcommon-dev" "freetype2|freetype-devel|libfreetype-dev" "harfbuzz|harfbuzz-devel|libharfbuzz-dev" \
+        "fontconfig|fontconfig-devel|libfontconfig-dev" "gio-2.0|glib2-devel|libglib2.0-dev" "alsa|alsa-lib-devel|libasound2-dev"; do
+        IFS='|' read -r what fedora debian <<<"$row"
+        pkg-config --exists "$what" || need "$what" "$fedora" "$debian"
+    done
+fi
+exit $missing

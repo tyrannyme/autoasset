@@ -59,6 +59,13 @@ In your package: `Dep { name: "auto.space", allow_ffi: true }`, `Dep { name: "au
 - On a slow card the picture has fewer dots while the hand moves, and is sharp again when it rests.
 - [The model viewer](../../examples/viewer/main.blood) is the smallest whole tool with it. [The gallery](../../examples/gallery/main.blood) has a scene with everything.
 
+## Numbered remarks
+
+Call `auto.space.mark_numbers(mut v,key,space,marks)` after `marks` in the window. For a saved picture call
+`auto.space.picture_marks(mut pixels,lens,marks)` on the RGBA bytes returned by the stage. Provide the shareable
+`auto.look.TypeBytes`. The picture uses the lens in pixels and draws all supplied marks, numbering them when there is
+more than one. Pass just the marks for that view. Check its boolean result before saving.
+
 ## On each system
 
 The same everywhere, wherever [`auto.stage`](../stage#on-each-system) finds something to draw with.

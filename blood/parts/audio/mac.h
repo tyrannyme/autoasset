@@ -37,7 +37,7 @@ void studio_stop(void) {
     AudioQueueDispose(queue, true);
     queue = NULL;
   }
-  free(pcm);
+  release_pcm(pcm);
   pcm = NULL;
   atomic_store(&reason, SOUND_OK);
 }

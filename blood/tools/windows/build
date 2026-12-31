@@ -1,0 +1,58 @@
+#!/bin/bash
+# tools/windows/build NAME [ENTRY]: build one program for Windows to build/NAME.exe, from Linux.
+# Blood turns the program into LLVM's language here. clang on a Windows PC, reached with ssh, makes the exe.
+#   WINDOWS_HOST  the PC's name in your ssh settings
+#   WINDOWS_DIR   a folder in your home there, auto-blood unless you say. clang comes from its llvm\bin or from the PATH.
+#   SYSTEM_BAR=1  leaves Windows' own title bar on the window
+set -eu
+name=${1:?give a name: tools/windows/build start}
+[[ $name =~ ^[a-zA-Z0-9_-]+$ ]] || { echo "A name has letters, digits, - and _." >&2; exit 2; }
+tools=$(cd "$(dirname "$0")/.." && pwd)
+out=${AUTO_OUT:-build}
+patches=${AUTO_PATCH_DIR:-"$tools/../patches/blood"}
+if [[ ${AUTO_EMIT:-0} != 1 ]]; then host=${WINDOWS_HOST:?set WINDOWS_HOST to the name of a Windows PC you reach with ssh}; fi
+folder=${WINDOWS_DIR:-auto-blood}
+if [[ -n ${2:-} ]]; then entry=$2; elif [[ -d examples/$name ]]; then entry=$name.main; else entry=tests.$name.main; fi
+if (( $# >= 2 )); then shift 2; else shift; fi
+[[ " $* " == *" --release "* || " $* " == *" --dev "* ]] || set -- --release "$@"
+dir=$out/win-$name
+BLOOD_JOBS=${BLOOD_JOBS:-10} nice -n 19 blood build "$entry" "$@" --target x86_64-pc-windows-msvc --emit ir -o "$dir"
+"$tools/stage-headers" "$dir"
+# Our changes to Blood's window code go in here: see patches/README.md.
+for shell in "$dir"/native/p*/win/shell_win.c; do
+    [[ -f $shell ]] || continue
+    bash "$patches/apply" windows "$(dirname "$(dirname "$shell")")"
+done
+libs="-ldcomp -ld3d12 -ldxgi -ldwrite -ldwmapi -luiautomationcore -limm32 -lole32 -loleaut32 -ldxguid -luser32 -lgdi32 -lshell32 -luuid -lwinmm -lcomctl32 -lcomdlg32"
+if grep -qE "^native-src: native/[^/]+/transfer\.c " "$dir/MANIFEST.txt"; then libs="$libs -lwinhttp -lcrypt32"; fi
+dll=
+# auto.stage draws with wgpu-native: Blood has it in its cache, and the program needs its DLL beside it.
+if grep -qE '^native-src: native/[^/]+/stage\.c ' "$dir/MANIFEST.txt"; then
+    hash=7e67d7445c42aeb85e30f88930fd8d7d83ee769e3390aeb1ada75ebf3cf78132
+    lib="${XDG_CACHE_HOME:-$HOME/.cache}/blood/v1/pkgs/native/$hash/lib"
+    dll="$lib/wgpu_native.dll"
+    if [[ -n ${AUTO_DEVICE_DIR:-} ]]; then     # the build from patches/wgpu, which shares one device with the window
+        dll="$AUTO_DEVICE_DIR/wgpu_native.dll"
+        echo "fe4e81366a5ba0b5a7c9faf0db798f505cf408d8b64b596228c9c2e3fda659ec  $dll" | sha256sum -c
+        if grep -qE '^native-src: native/[^/]+/win/d3d12_win\.c ' "$dir/MANIFEST.txt"; then
+            sed -i "1i#define AUTO_STAGE_SHARED_DX12 1" "$dir"/native/p*/stage.c
+        fi
+    fi
+    "$tools/replace-file" "$dir/wgpu_native.dll" install -m755 "$dll"
+    cp "$lib/wgpu_native.dll.lib" "$dir/"
+    libs="wgpu_native.dll.lib @sysLibs $libs"
+else
+    libs="@sysLibs $libs"
+fi
+libs+="${AUTO_LIBS:-}"
+if [[ ${AUTO_GUI:-0} == 1 ]]; then libs+=" -Wl,/SUBSYSTEM:WINDOWS -Wl,/ENTRY:mainCRTStartup"; fi
+grep -q 'blood0.res @sysLibs' "$dir/bootstrap.ps1" || { echo "Unknown Windows linker command" >&2; exit 1; }
+sed -i "s|blood0.res @sysLibs|blood0.res $libs|" "$dir/bootstrap.ps1"
+cp "$tools/windows/finish.ps1" "$dir/"
+if [[ ${AUTO_EMIT:-0} == 1 ]]; then echo "$dir"; exit; fi
+tar czf "build/win-$name.tar.gz" -C "$dir" .
+timeout 20 ssh "$host" "powershell -NoProfile -Command \"New-Item -ItemType Directory -Force '$folder/$name' | Out-Null\""
+timeout 60 scp -q "build/win-$name.tar.gz" "$host:$folder/$name/source.tar.gz"
+timeout 120 ssh "$host" "powershell -NoProfile -Command \"Set-Location '$folder/$name'; tar xf source.tar.gz; powershell -NoProfile -ExecutionPolicy Bypass -File finish.ps1; exit \$LASTEXITCODE\""
+"$tools/replace-file" "$out/$name.exe" timeout 30 scp -q "$host:$folder/$name/blood0.exe"
+if [[ -n $dll ]]; then "$tools/replace-file" "$out/wgpu_native.dll" install -m755 "$dll"; fi

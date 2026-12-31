@@ -166,8 +166,8 @@ fn area_bar(mut v: ui.View<Do>, k: Look, me: ui.Id, id: u32, t: Text, f: auto.lo
     if last > 0 { rail(mut v,k,h,skip.to_f32()*f.line,last.to_f32()*f.line,ground,|y| Do.Edit { id, edit: .Top { line: std.f32.round(std.f32.clamp(y/f.line,0.0,last.to_f32())).to_u64(), loose: true, write: me } }) }
 }
 /// The box itself. It grows with its words between `least` and `most` lines. Enter sends
-/// Edit.Enter when `send` is set, and Shift Enter makes a new line; without it Enter does.
-pub fn area(mut v: ui.View<Do>, k: Look, key: str, id: u32, t: Text, hint: str, f: auto.look.type.Type, w: f32, least: u64, most: u64, send: bool, fixed: bool = false) {
+/// Edit.Enter when `send` is set, and Shift Enter makes a new line; without it Enter does. `before` and `after` as in `paper`.
+pub fn area(mut v: ui.View<Do>, k: Look, key: str, id: u32, t: Text, hint: str, f: auto.look.type.Type, w: f32, least: u64, most: u64, send: bool, fixed: bool = false, before: u32 = 0, after: u32 = 0) {
     let me = v.scope_id().child(key); let on = k.focus == me
     let at = broken(mut v,t.text,f,w,most); let n = at.len()
     let show = if fixed { most } else if n < least { least } else if n > most { most } else { n }
@@ -227,6 +227,7 @@ pub fn area(mut v: ui.View<Do>, k: Look, key: str, id: u32, t: Text, hint: str, 
             .Wheel { dx: _, dy, precise: _ } => { let to = std.num.max<f32>(0.0,std.num.min<f32>(last.to_f32(),skip.to_f32()+std.f32.round(dy/40.0))).to_u64(); if to == skip { .Pass } else { .Send(Do.Edit { id, edit: .Top { line: to, loose: true, write: ui.NO_KEY } }) } }
             .Text { text } => .Send(Do.Edit { id, edit: .Put { text } })
             .Key { key, repeat: _ } => {
+                if t.text.len() == 0 && !shift && !ctrl { if key is .Left && before != 0 { return .Send(Do.Run { id: before }) }; if key is .Right && after != 0 { return .Send(Do.Run { id: after }) } }
                 let some = t.low() < t.high(); let unit: ui.CaretUnit = if ctrl { .Word } else { .Grapheme }
                 let before = ui.edit_step(t.text,0,t.text.len(),t.at,false,unit); let after = ui.edit_step(t.text,0,t.text.len(),t.at,true,unit)
                 let (a,b) = at[here]

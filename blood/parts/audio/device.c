@@ -2,6 +2,7 @@
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
+#include "stream.h"
 
 // One output per process. The owner calls play, clock and stop from one thread.
 // Keep a private copy because Blood may release the input as soon as play
@@ -38,6 +39,38 @@ static size_t fill(short *dst, size_t frames) {
 }
 static int start(uint32_t rate);
 void studio_stop(void);
+
+static int begin_output(uint32_t rate) {
+  atomic_store(&reason, SOUND_OK);
+  if (start(rate))
+    return 1;
+  if (studio_reason() == SOUND_OK) atomic_store(&reason, SOUND_ERROR);
+  int why = studio_reason();
+  studio_stop();
+  atomic_store(&reason, why);
+  return 0;
+}
+
+// First 64 bytes identify the exact score. Only the audio owner replaces pcm.
+int studio_stream(const uint8_t *path,size_t n,const uint8_t *stamp,size_t bytes,
+                  uint64_t frames,uint64_t offset,int check) {
+    if (bytes!=64 || frames>43200000 || offset>=frames) return 0;
+    size_t size=64+frames*4;
+    void *p=map_mix(path,n,size);
+    if (!p) return 0;
+    int valid=!memcmp(p,stamp,64);
+    if (check || !valid) {
+        unmap_mix(p,size);
+        return valid;
+    }
+    studio_stop();
+    mapped=p; mapped_size=size;
+    pcm=(short *)((uint8_t *)p+64)+offset*2;
+    base=latest=offset; length=end=frames-offset; submitted=0;
+    channels=2; once=1; ramp=240;
+    atomic_store(&stopping,0);
+    return begin_output(48000);
+}
 
 static int play(const short *src, size_t n, uint32_t ch, uint64_t offset,
                 uint32_t rate, int single, int fade) {
@@ -76,14 +109,7 @@ static int play(const short *src, size_t n, uint32_t ch, uint64_t offset,
     }
     if (length == 1) memset(pcm, 0, count * sizeof(short));
   }
-  atomic_store(&reason, SOUND_OK);
-  if (start(rate))
-    return 1;
-  if (studio_reason() == SOUND_OK) atomic_store(&reason, SOUND_ERROR);
-  int why = studio_reason();
-  studio_stop();
-  atomic_store(&reason, why);
-  return 0;
+  return begin_output(rate);
 }
 
 int studio_play(const short *src, size_t n, uint32_t offset) {
@@ -180,7 +206,7 @@ void studio_stop(void) {
   prepared = completed = 0;
   free(buffers);
   buffers = NULL;
-  free(pcm);
+  release_pcm(pcm);
   pcm = NULL;
   atomic_store(&reason, SOUND_OK);
 }
@@ -364,7 +390,7 @@ void studio_stop(void) {
     snd_pcm_close(device);
     device = NULL;
   }
-  free(pcm);
+  release_pcm(pcm);
   pcm = NULL;
   atomic_store(&reason, SOUND_OK);
 }

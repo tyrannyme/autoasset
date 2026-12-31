@@ -3,7 +3,7 @@ namespace autoasset.window
 
 const EDGE: f32 = 64.0            // left and right of a picture
 const TOP: f32 = 18.0
-const UNDER: f32 = 122.0
+const UNDER: f32 = auto.look.gap.UNDER
 /// A thing's own typeface, where the window keeps it.
 const FACE: u8 = 24
 
@@ -133,7 +133,7 @@ fn Auto.list_rows(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: f
 /// A length in the model's own measure, with no more places than it needs.
 fn side(x: f32) -> str { if x >= 10.0 { return auto.look.thousands(std.f32.round(x).to_u64()) }; let n = std.f32.round(x*100.0).to_u64(); if n%100 == 0 { "${n/100}" } else if n%10 == 0 { "${n/100}.${n%100/10}" } else { "${n/100}.${if n%100 < 10 { "0" } else { "" }}${n%100}" } }
 /// One line of facts, cut to what fits.
-fn tell(mut v: ui.View<auto.look.Do>, key: str, name: str, value: str, w: f32) { if value == "" { return }; let s = auto.look.cut(mut v,value,auto.look.type.BODY,w-102.0); auto.look.told(mut v,key,name,s) }
+fn tell(mut v: ui.View<auto.look.Do>, key: str, name: str, value: str, w: f32) { if value == "" { return }; auto.look.told(mut v,key,name,value,w) }
 fn day(at: i64) -> str {
     // days since 1970 to a date, by the civil calendar
     let z = at/86400+719468; let era = z/146097; let d = z-era*146097; let y = (d-d/1460+d/36524-d/146096)/365; let doy = d-(365*y+y/4-y/100); let m = (5*doy+2)/153
@@ -190,7 +190,7 @@ fn Auto.tools(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
     let l: Vec<Vec<auto.look.Handle>> = []; if t.solid() { l.push([auto.look.Handle { id: WIRE, on: t.lines },auto.look.Handle { id: FIT, name: "Fit" }]) }
     l.push([auto.look.Handle { id: FACTS, on: t.facts },auto.look.Handle { id: IN_FOLDER, name: "Folder" }])
     if t.above_answers(k) {
-        v.col("tools",ui.Box { h: .Fill, justify: .End, pad: ui.Insets { left: auto.look.gap.AWAY, right: auto.look.gap.AWAY, bottom: UNDER } }) { mut v =>
+        v.col("tools",ui.Box { h: .Fill, justify: .End, pad: ui.Insets { left: auto.look.gap.AWAY, right: auto.look.gap.AWAY, bottom: auto.look.room_under()+auto.look.gap.EDGE } }) { mut v =>
             v.row("in",ui.Box { h: .Hug, align: .End }) { mut v =>
                 auto.look.tiles(mut v,k,"left",l,true)
                 if t.solid() { v.spacer("space",.Fill,.Fixed(1.0)); auto.space.cube(mut v,k,"cube",CUBE,t.stage) } else if t.sounds() { v.spacer("space",.Fill,.Fixed(1.0)); t.player(k,mut v) }

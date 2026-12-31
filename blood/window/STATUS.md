@@ -7,10 +7,11 @@ The program `autoasset`: without a command it opens the window, with one it does
 ```sh
 window/build                                    # Linux from Ubuntu 22.04 on: build/autoasset, with build/wgpu beside it
 window/mac                                      # Apple silicon: build/autoasset and build/lib
-WINDOWS=host WINDOWS_DIR=C:/folder window/windows   # Windows: build/autoasset.exe and wgpu_native.dll
+WINDOWS_HOST=host WINDOWS_DIR=folder window/windows   # Windows: build/autoasset.exe and wgpu_native.dll
 build/autoasset [--home FOLDER] [--mute]        # the window
 build/autoasset [--home FOLDER] search tree     # a command
 tools/test autoasset.window
+tools/whole kit.lock --archives FOLDER          # before a copy is handed to anyone: the parts are as they came
 ```
 
 ## The catalog

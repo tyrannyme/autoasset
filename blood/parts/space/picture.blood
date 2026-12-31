@@ -1,0 +1,79 @@
+namespace auto.space
+
+const SIGN: f32 = 11.0           // half as tall as it is, on the stage
+const SIGN_THERE: f32 = 17.0     // and on the picture
+/// The middle of the sign that is so large.
+fn beside_mark(l: auto.stage.Lens, s: Shape, p: Vec<(f32,f32)>, r: f32) -> (f32,f32) {
+    let b = box_of(p); let far = (r+4.0)*0.707; let at = (b.x+b.w*0.854+far,b.y+b.h*0.146-far)
+    if s == .Pin { at = (p[0].0+far+r*0.8,p[0].1-far-r*0.8) }
+    if s == .Line { at = (p[0].0+far+2.0,p[0].1-far-2.0) }
+    if s == .Arrow && p.len() > 1 { let long = std.num.max<f32>(1.0,away(p[0],p[1])); at = (p[0].0+(p[0].0-p[1].0)/long*(r+6.0),p[0].1+(p[0].1-p[1].1)/long*(r+6.0)) }
+    if l.w<r*3.0 || l.h<r*2.0+4.0 { return (l.w*0.5,l.h*0.5) }
+    (std.f32.clamp(at.0,r*1.5,l.w-r*1.5),std.f32.clamp(at.1,r+2.0,l.h-r-2.0))
+}
+/// The signs on the stage, beside the marks of what is being said or read.
+pub fn mark_numbers(mut v: ui.View<auto.look.Do>, key: str, s: Space, all: Vec<Mark>) {
+    if all.len() < 2 || s.here <= 0.0 { return }; let l = s.lens(); let st = v.style(ui.Style { clip_children: true, opacity: s.here })
+    v.stack(key,ui.Box { h: .Fill, style: st }) { mut v => for i in 0..all.len() {
+        if all[i].points.is_empty() || !s.faces(all[i]) { continue }; let n = "${i+1}"; let (x,y) = beside_mark(l,all[i].shape,s.points(all[i]),SIGN)
+        let w = std.num.max<f32>(SIGN*2.0,std.f32.ceil(v.measure_text(n,auto.look.font(auto.look.type.MARK_BIG)))+12.0); let edge = v.style(ui.Style { bg: .Some(auto.look.color.mark_edge()), radii: .Some(auto.look.round(SIGN)) })
+        auto.look.at(mut v,"n$i",std.f32.round(x-w*0.5),std.f32.round(y-SIGN)) { mut v => v.row("sign",ui.Box { w: .Fixed(w), h: .Fixed(SIGN*2.0), align: .Center, justify: .Center, style: edge }) { mut v =>
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(1.0,1.0,w-2.0,SIGN*2.0-2.0), fill: auto.look.color.mark(), radius: SIGN-1.0 })
+            auto.look.words(mut v,"t",n,auto.look.type.MARK_BIG,auto.look.color.on_answer())
+        } }
+    } }
+}
+// A line through these points, as wide as `wide`, with round ends.
+fn stroke(mut px: Vec<u8>, w: u64, h: u64, s: Vec<(f32,f32)>, wide: f32, c: ui.Color) {
+    let half = wide*0.5
+    for i in 1..s.len() {
+        let (ax,ay) = s[i-1]; let (bx,by) = s[i]; let dx = bx-ax; let dy = by-ay; let len = dx*dx+dy*dy
+        let x0 = held(std.num.min<f32>(ax,bx)-half-1.0,w); let x1 = held(std.num.max<f32>(ax,bx)+half+2.0,w); let y0 = held(std.num.min<f32>(ay,by)-half-1.0,h); let y1 = held(std.num.max<f32>(ay,by)+half+2.0,h)
+        for y in y0..y1 { for x in x0..x1 {
+            let qx = x.to_f32()+0.5; let qy = y.to_f32()+0.5; let t = if len > 0.0 { std.num.min<f32>(1.0,std.num.max<f32>(0.0,((qx-ax)*dx+(qy-ay)*dy)/len)) } else { 0.0 }
+            let d = std.f32.hypot(qx-ax-dx*t,qy-ay-dy*t); auto.look.dab(mut px,(y*w+x)*4,c,half+0.5-d)
+        } }
+    }
+}
+fn held(v: f32, most: u64) -> u64 { std.num.min<f32>(most.to_f32(),std.num.max<f32>(0.0,v)).to_u64() }
+fn tip(a: (f32,f32), b: (f32,f32), d: f32) -> (f32,f32) { let t = std.f32.atan2(b.1-a.1,b.0-a.0)+d; let n = std.num.min<f32>(36.0,away(a,b)); (b.0-n*std.f32.cos(t),b.1-n*std.f32.sin(t)) }
+fn inked(s: Shape, p: Vec<(f32,f32)>) -> Vec<Vec<(f32,f32)>> {
+    match s {
+        .Pin => { let o = oval(p[0].0,p[0].1,14.0,14.0); o.push(o[0]); [o] }
+        .Ring => { let o = p.clone(); if o.len() > 0 { o.push(o[0]) }; [o] }
+        .Line => [p.clone()]
+        .Arrow => { let (a,b) = (p[0],p[1]); [p.clone(),[tip(a,b,0.55),b,tip(a,b,-0.55)]] }
+    }
+}
+
+/// Add the same strokes and numbered signs to the RGBA picture sent for review.
+pub fn picture_marks(mut px: Vec<u8>, l: auto.stage.Lens, all: Vec<Mark>) -> bool needs { auto.look.TypeBytes } {
+    if !(l.w>=1.0 && l.h>=1.0 && l.w<=32768.0 && l.h<=32768.0) { return false }
+    let w=l.w.to_u64(); let h=l.h.to_u64()
+    if px.len()!=w*h*4 { return false }
+    let strokes: Vec<Vec<(f32,f32)>>=[]; let signs: Vec<(u64,(f32,f32))>=[]
+    for i in 0..all.len() {
+        let m=all[i]; let p: Vec<(f32,f32)>=[]
+        if m.points.is_empty() || (m.shape == .Arrow && m.points.len()<2) { return false }
+        let dot=l.pixel(m.at); let g=l.grain(m.at)
+        if dot.z<=0.0 && l.tall==0.0 { continue }
+        for (x,y) in m.points { p.push((dot.x+x*g,dot.y+y*g)) }
+        for s in inked(m.shape,p) { strokes.push(s.clone()) }
+        if all.len()>1 { signs.push((i+1,beside_mark(l,m.shape,p,SIGN_THERE))) }
+    }
+    for s in strokes { stroke(mut px,w,h,s,8.8,auto.look.color.mark_edge()) }
+    for s in strokes { stroke(mut px,w,h,s,4.8,auto.look.color.mark()) }
+    for (n,(x,y)) in signs {
+        let t=auto.look.type.Type { size:18.0,line:24.0,..auto.look.type.MARK_BIG }
+        let words="$n"; let r=SIGN_THERE; let half=std.num.max<f32>(0.0,words.len().to_f32()*6.0+8.0-r)
+        let cx=std.f32.clamp(x,std.num.min<f32>(w.to_f32()*0.5,r+half),std.num.max<f32>(w.to_f32()*0.5,l.w-r-half))
+        let cy=std.f32.clamp(y,std.num.min<f32>(l.h*0.5,r),std.num.max<f32>(l.h*0.5,l.h-r))
+        for j in held(cy-r-1.0,h)..held(cy+r+2.0,h) { for i in held(cx-half-r-1.0,w)..held(cx+half+r+2.0,w) {
+            let d=std.f32.hypot(std.num.max<f32>(0.0,std.f32.abs(i.to_f32()+0.5-cx)-half),j.to_f32()+0.5-cy)
+            auto.look.dab(mut px,(j*w+i)*4,auto.look.color.mark_edge(),r+0.5-d)
+            auto.look.dab(mut px,(j*w+i)*4,auto.look.color.mark(),r-1.5-d)
+        } }
+        if !auto.look.picture_words(mut px,w,h,cx,cy,words,t,auto.look.color.on_answer()) { return false }
+    }
+    true
+}

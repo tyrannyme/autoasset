@@ -6,12 +6,13 @@
 4. **Build and stage.** Write a few lines of what is new to a file. People read them before they update.
 
    ```sh
-   WINDOWS=host WINDOWS_DIR=C:/folder AUTO_DEVICE_DIR=/path/to/device window/release /path/to/stage --notes /path/to/notes
+   WINDOWS_HOST=host WINDOWS_DIR=folder AUTO_DEVICE_DIR=/path/to/device window/release /path/to/stage --notes /path/to/notes
    ```
 
-5. **Package** with `tools/package/linux-windows.py STAGE OUT` of Auto parts (its version is in [parts/NOTICE.md](parts/NOTICE.md)). It refuses a Linux program that needs more than glibc 2.35, and `window/build` keeps to that. It makes the AppImage, the setup and the two files that installed programs look at.
-6. **Try the update** before anyone gets it: `window/release STAGE --trial 0.2.0 --built`, the same with a higher version, and both through `tools/package/linux-windows.py --test-feed http://127.0.0.1:39721/asset`. The trial has a name and a place of its own.
-7. **Publish** all four files under one tag `vVERSION`. The workflow `release.yml` still builds the Rust version for each `v*` tag, so replace it before the first tag from here.
+5. **Check the parts**: `tools/whole kit.lock --archives FOLDER`, where FOLDER holds the archive `kit.lock` names. If it doesn't end with 0, nothing goes out.
+6. **Package** with `tools/package/linux-windows.py STAGE OUT` of Auto parts (its version is in [parts/NOTICE.md](parts/NOTICE.md)). It refuses a Linux program that needs more than glibc 2.35, and `window/build` keeps to that. It makes the AppImage, the setup and the two files that installed programs look at.
+7. **Try the update** before anyone gets it: `window/release STAGE --trial 0.2.0 --built`, the same with a higher version, and both through `tools/package/linux-windows.py --test-feed http://127.0.0.1:39721/asset`. The trial has a name and a place of its own.
+8. **Publish** all four files under one tag `vVERSION`. The workflow `release.yml` still builds the Rust version for each `v*` tag, so replace it before the first tag from here.
 
 People with 0.1.1 have no updater. They install this one by hand once, and the release notes say so.
 

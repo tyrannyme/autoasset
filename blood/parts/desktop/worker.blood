@@ -1,0 +1,18 @@
+namespace auto.desktop
+/// Only the window owner closes it. Join workers before that.
+pub shareable extern service Wake {
+    fn wake(host: u64) = "studio_wake"
+}
+pub fn wake(host: u64) needs { Wake } { Wake.wake(host) }
+
+pub extern service Launcher {
+    fn hand_on(path: [u8]) -> i32 = "studio_hand_on"
+    fn join_terminal() = "studio_terminal"
+    fn keeps(path: [u8], line: [u8]) -> i32 = "studio_keeps"
+    fn says(title: [u8], message: [u8]) -> i32 = "studio_says"
+}
+pub fn join_terminal() needs { Launcher } { Launcher.join_terminal() }
+pub fn hand_on(path: str) -> i32 needs { Launcher } {
+    let bytes = ui.engine.shell_bytes(path)
+    Launcher.hand_on(bytes.view_of())
+}

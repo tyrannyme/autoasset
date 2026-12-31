@@ -128,3 +128,9 @@ test "replacement in the same slot cancels without restoring over the replacemen
     assert s.finish() is .Cancelled
     assert s.set.items[0].place[12] == 3.0 && s.set.items[1].place[12] == 1.0
 }
+test "Home leaves the camera alone when only the background is present" {
+    let (s,k)=editing()
+    s.background=[0,1,2]
+    s.navigate(k,HOME)
+    assert s.turn.is_none() && s.cam.eye.z==8.0
+}

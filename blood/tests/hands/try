@@ -1,6 +1,6 @@
 #!/bin/bash
 # tests/hands/try SCRIPT LIBRARY OUT [x11]: use the window as a person does, on a desktop nobody sees.
-# Run it as: tools/hidden tests/hands/try …  SCRIPT is sourced: it calls `hand` (tests/desktop/input's words) and `see NAME`.
+# Run it as: tools/hidden tests/hands/try …  SCRIPT is sourced: it calls `hand` (tools/input's words) and `see NAME`.
 set -eu
 [[ $XDG_RUNTIME_DIR == /tmp/ab.* ]]
 script=$1; library=$2; export OUT=$3; shift 3; x11=${1:-}
@@ -33,7 +33,7 @@ say() {
     hand "${out[@]}"
 }
 # wait until something stands at X,Y, where nothing was
-lit() { until tests/desktop/picture "$HOME/d.png" >/dev/null; [[ $(magick "$HOME/d.png[1x1+${1/,/+}]" -format "%[fx:u.r+u.g+u.b>0.05]" info:) == 1 ]]; do sleep .1; done; }
+lit() { until tools/picture "$HOME/d.png" >/dev/null; [[ $(magick "$HOME/d.png[1x1+${1/,/+}]" -format "%[fx:u.r+u.g+u.b>0.05]" info:) == 1 ]]; do sleep .1; done; }
 # choose this folder in the computer's own dialog
 pick() {
     wl-copy "$1"; lit 1200,500; sleep .6   # it stands beside the window
@@ -41,7 +41,7 @@ pick() {
 }
 # the first copy asks for the project in the window itself: paste it there, and say yes
 into() { wl-copy "$1"; sleep .3; hand ctrl1 k47 ctrl0 w200 k28 w300; }
-see() { tests/desktop/picture "$OUT/$1.png" >/dev/null; }
+see() { tools/picture "$OUT/$1.png" >/dev/null; }
 files() { ( if [[ $x11 == x11 ]]; then unset WAYLAND_DISPLAY; export QT_QPA_PLATFORM=xcb; fi; exec dolphin --new-window "$TO" ) >/dev/null 2>&1 & fm=$!; }
 ( if [[ $x11 == x11 ]]; then unset WAYLAND_DISPLAY; fi; exec build/autoasset --home "$AT" --mute ) > "$OUT/window.log" 2>&1 & app=$!
 trap 'kill "$app" ${fm:-} 2>/dev/null || true; wait || true' EXIT
