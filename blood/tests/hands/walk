@@ -1,0 +1,9 @@
+# from nothing to a copied file: add a folder, find a boat, copy it, undo
+hand 525,715 w200 down w60 up w200          # "Add a folder"
+mkdir "$TO/assets"; pick "$HOME/library" a0; sleep 3; see a1
+hand k53 w100; say boat; hand w700; see a2
+hand k28 w1000; see a3
+hand k46 w100; pick "$TO/assets"; sleep 1; see a4
+(cd "$TO" && find . -type f | sort); echo --
+hand ctrl1 k44 ctrl0 w900; see a5
+(cd "$TO" && find . -type f | sort); echo --; cat "$AT/window.json"; echo

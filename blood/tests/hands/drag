@@ -1,0 +1,12 @@
+# drag out of a pack into the computer's file window: one thing, then three
+files; sleep 1.5
+hand 120,230 w200 down w60 up w900          # open the first pack
+path="135,270 w100 180,280 w50 300,300 w50 600,320 w100 900,330 w100 1010,340 w100 1060,350 w50 1150,380 w50 1300,420 w50 1400,450 w400"
+hand 120,260 w200 down w100 $path ctrl1 w200 up w100 ctrl0 w900
+see one; rm "$TO"/*; sleep .4
+hand 30,190 w200 down w60 up w200 280,190 w200 down w60 up w200 440,350 w200 ctrl1 down w60 up ctrl0 w300
+see picked
+hand 120,260 w200 down w100 $path ctrl1 w200 up w100 ctrl0 w1200
+see three
+(cd "$TO" && find . -type f | sort)
+hand 440,600 w200 down w60 up w600; see after

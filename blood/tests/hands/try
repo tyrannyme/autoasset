@@ -1,0 +1,43 @@
+#!/bin/bash
+# tests/hands/try SCRIPT LIBRARY OUT [x11]: use the window as a person does, on a desktop nobody sees.
+# Run it as: tools/hidden tests/hands/try …  SCRIPT is sourced: it calls `hand` (tools/input's words) and `see NAME`.
+set -eu
+[[ $XDG_RUNTIME_DIR == /tmp/ab.* ]]
+script=$1; library=$2; export OUT=$3; shift 3; x11=${1:-}
+export QT_QUICK_BACKEND=software QT_WAYLAND_DISABLE_WINDOWDECORATION=1 TO=$HOME/project AT=$HOME/catalog
+cat > "$XDG_CONFIG_HOME/kwinrulesrc" <<DOC
+[General]
+rules=app,files
+[app]
+title=Autoasset
+titlematch=2
+position=20,60
+positionrule=2
+size=${SIZE:-1000,700}
+sizerule=3
+[files]
+wmclass=dolphin
+wmclassmatch=2
+position=1060,60
+positionrule=2
+size=740,700
+sizerule=2
+DOC
+qdbus-qt6 org.kde.KWin /KWin reconfigure
+mkdir -p "$TO" "$AT"; cp -R "$library" "$HOME/library"; if [[ -z ${EMPTY:-} ]]; then build/autoasset --home "$AT" add "$HOME/library" >/dev/null; build/autoasset --home "$AT" scan -j 6 >/dev/null; fi
+hand() { build/inject "$@"; }
+# words as key presses, on a US keyboard
+say() {
+    local rows='qwertyuiop:16 asdfghjkl:30 zxcvbnm:44 1234567890:2 -:12 .:52 /:53 _:57' c i r out=() word=${1// /_}
+    for ((i=0;i<${#word};i++)); do c=${word:i:1}; for r in $rows; do local set=${r%:*} at=${r##*:}; if [[ $set == *"$c"* ]]; then local head=${set%%"$c"*}; out+=("k$((at+${#head}))"); fi; done; done
+    hand "${out[@]}"
+}
+# choose this folder in the computer's own dialog
+pick() { wl-copy "$1"; sleep 2.8; if [[ -n ${2:-} ]]; then see "$2"; fi; hand ctrl1 k38 ctrl0 w150 ctrl1 k30 k47 ctrl0 w150 k28 w450 hold56 k24 let56 w300; }
+see() { tools/picture "$OUT/$1.png" >/dev/null; }
+files() { ( if [[ $x11 == x11 ]]; then unset WAYLAND_DISPLAY; export QT_QPA_PLATFORM=xcb; fi; exec dolphin --new-window "$TO" ) >/dev/null 2>&1 & fm=$!; }
+( if [[ $x11 == x11 ]]; then unset WAYLAND_DISPLAY; fi; exec build/autoasset-window --home "$AT" --mute ) > "$OUT/window.log" 2>&1 & app=$!
+trap 'kill "$app" ${fm:-} 2>/dev/null || true; wait || true' EXIT
+sleep 1.5
+. "$script"
+sleep .3; kill -0 "$app" && echo "window still runs"

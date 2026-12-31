@@ -13,10 +13,19 @@ fn Auto.to_list(t: Auto, k: auto.look.Look) -> auto.look.Does { if t.kept.shortl
 /// The answers for what is meant: into the project, or aside.
 fn Auto.answers(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
     auto.look.answer(mut v,k,"copy",auto.look.icon.FOLDER,"Copy to project",.Plain,a(k,COPY))
-    if t.own.project != "" { auto.look.few(mut v,k,"other",[auto.look.Few { name: "Other folder", does: auto.look.opens(M_TO,.Above,"Copy to another folder||Shift C") }]) }
     auto.look.answer(mut v,k,"list",auto.look.icon.ADD,"Add to list",.Plain,t.to_list(k))
 }
-fn Auto.into(t: Auto) -> str { if t.own.project == "" { "" } else { "Copies into ${short(t.own.project)}" } }
+/// The dock with where a copy goes over it, and a word to change that. The kit is to get such a line of its own.
+fn Auto.docked(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, copies: bool, body: |mut ui.View<auto.look.Do>| -> ()) {
+    if !copies || t.own.project == "" || k.news() is .Some(_) { auto.look.dock(mut v,k,"") { mut v => body(mut v) }; return }
+    v.col("into",ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: auto.look.gap.DOCK+auto.look.size.ANSWER+auto.look.gap.LINE-1.0 } }) { mut v =>
+        let st = v.style(ui.Style { bg: .Some(auto.look.color.ground()), radius: 7.0 })
+        v.row("in",ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 8.0, style: st, pad: ui.Insets.xy(12.0,0.0) }) { mut v =>
+            auto.look.words(mut v,"t","Copies into ${short(t.own.project)}",auto.look.type.TOOL,auto.look.color.text()); auto.look.link(mut v,k,"change","Change",auto.look.type.TOOL,auto.look.opens(M_CHANGE,.Above,"Choose where copies go||"))
+        }
+    }
+    auto.look.dock(mut v,k,"") { mut v => body(mut v) }
+}
 
 // ---- the wall
 fn Auto.many(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
@@ -24,18 +33,18 @@ fn Auto.many(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
     if !lists && t.ready && t.packs.len() == 0 { t.first(k,mut v); return }
     v.col("all",ui.Box { h: .Fill }) { mut v =>
         let hint = if lists { "Find in your lists" } else if t.other != "" { "Find in both packs" } else if t.pack != "" { "Find in this pack" } else { "Find models, pictures, sounds" }
-        auto.wall.strip(mut v,k,"strip",WORDS,hint,t.words,w,auto.look.Handle { id: PANEL, sub: t.narrowed(), on: t.panel }); typing(mut v,k,strip_id(),.Down,DOWN); typing(mut v,k,strip_id(),.Enter,TAKE_FIRST)
+        auto.wall.strip(mut v,k,"strip",WORDS,hint,t.words,w,auto.look.Handle { id: PANEL, sub: t.narrowed(), on: t.panel, icon: if lists || t.pack != "" { auto.look.icon.NONE } else { auto.look.icon.TOOLS } }); typing(mut v,k,strip_id(),.Down,DOWN); typing(mut v,k,strip_id(),.Enter,TAKE_FIRST)
         let (none,clear) = t.nothing(k); auto.wall.wall(mut v,k,"wall",HUNG,t.wall,none,clear)
     }
     let n = t.wall.chosen.len(); let packs = false; for c in t.wall.chosen { if c >= PACK { packs = true } }
     if n > 0 {
-        auto.look.dock(mut v,k,if packs { "" } else { t.into() }) { mut v =>
+        t.docked(k,mut v,!packs) { mut v =>
             if packs { if n == 2 && t.wall.chosen[0] >= PACK && t.wall.chosen[1] >= PACK { auto.look.answer(mut v,k,"both",auto.look.icon.COMPARE,"Compare",.Plain,a(k,COMPARE)) } else if n == 1 { auto.look.answer(mut v,k,"open",auto.look.icon.MODELS,"Open pack",.Plain,a(k,OPEN)) }; auto.look.answer(mut v,k,"list",auto.look.icon.ADD,"Add to list",.Plain,t.to_list(k)) }
             else { t.answers(k,mut v) }
             let l: Vec<auto.look.Few> = []; if lists { l.push(auto.look.Few { name: "Take out", does: a(k,TAKE_OUT) }) }; l.push(auto.look.Few { name: "Pick none", does: a(k,NONE) }); auto.look.few(mut v,k,"rest",l)
         }
     } else if lists && t.things.len() > 0 && t.words == "" {
-        auto.look.dock(mut v,k,t.into()) { mut v => auto.look.answer(mut v,k,"copy",auto.look.icon.FOLDER,if t.one_list() is .Some(_) { "Copy the list to project" } else { "Copy all to project" },.Plain,a(k,COPY_LIST)) }
+        t.docked(k,mut v,true) { mut v => auto.look.answer(mut v,k,"copy",auto.look.icon.FOLDER,if t.one_list() is .Some(_) { "Copy the list to project" } else { "Copy all to project" },.Plain,a(k,COPY_LIST)) }
     } else {
         // what to click, until it was done once
         let hint = if lists { "" } else if t.pack == "" && t.kept.opened.is_empty() && t.words == "" { "Click a pack to see what is in it" } else if t.pack != "" && t.own.project == "" && t.kept.shortlists.len() == 0 { "Click one to see it, tick more to copy them" } else { "" }
@@ -57,7 +66,7 @@ fn Auto.nothing(t: Auto, k: auto.look.Look) -> (str,auto.look.Few) {
 /// Before there is anything: the one thing to do.
 fn Auto.first(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
     let big = auto.look.type.Type { face: 17, size: 18.0, line: 24.0 }
-    v.col("first",ui.Box { h: .Fill, align: .Center, gap: 8.0, pad: ui.Insets { top: std.f32.round(k.h*0.32) } }) { mut v =>
+    ground(mut v); v.col("first",ui.Box { h: .Fill, align: .Center, gap: 8.0, pad: ui.Insets { top: std.f32.round(k.h*0.32) } }) { mut v =>
         let (one,two) = if t.scanning { ("Looking through your folders",if t.scan_line == "" { "Your packs appear here when it is done." } else { t.scan_line.clone() }) } else if t.sources.len() > 0 { ("No packs found","There are no models, pictures, sounds or fonts in ${short(t.sources[0].path)}.") } else { ("Find the packs you already own","Models, pictures, sounds and fonts, also inside ZIP files.") }
         auto.look.words(mut v,"one",one,big,auto.look.color.text()); auto.look.words(mut v,"two",two,auto.look.type.HINT,auto.look.color.soft())
     }
@@ -69,7 +78,7 @@ fn nth(id: u32, n: u64) -> auto.look.Does { auto.look.Does { what: .Nth { id, n 
 fn Auto.show_panel(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: f32) {
     let lists = t.place == LISTS
     if t.reading is .Some(r) { t.read_panel(k,mut v,w,r.0,r.1); return }
-    auto.look.head(mut v,k,if lists { "Lists" } else if t.other != "" { "Two packs" } else if t.pack != "" { "About this pack" } else { "Show" },"",w,PANEL)
+    auto.look.head(mut v,k,if lists { "Lists" } else if t.other != "" { "Two packs" } else if t.pack != "" { "About this pack" } else { "Kinds" },"",w,PANEL)
     auto.look.list(mut v,k,"show") { mut v =>
         if lists { t.list_rows(k,mut v,w); return }
         if t.pack != "" { t.about_pack(k,mut v,w) }
@@ -153,13 +162,15 @@ fn Auto.one(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
         .Waits => { v.stack("stage",ui.Box { h: .Fill }) { mut v => ground(mut v); if k.now > o.since+400000000 { v.col("why",ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top: std.f32.round(h*0.4) } }) { mut v => auto.look.words(mut v,"t","Opening…",auto.look.type.HINT,auto.look.color.soft()) } } }; auto.look.touched(mut v,k,PLAIN_STAGE) }
     }
     if t.sounds() { v.col("left",ui.Box { h: .Fill, justify: .Center }) { mut v => auto.look.edge(mut v,k,"e",.Left,[[auto.look.Handle { id: PLAY, on: t.play is .Some(_) }]]) } }
-    v.col("right",ui.Box { h: .Fill, justify: .Center, align: .End }) { mut v =>
-        let first = auto.look.Handle { id: TOOLS, on: t.tools }; if !t.tools { auto.look.edge(mut v,k,"e",.Right,[[first]]); return }
+    v.col("right",ui.Box { h: .Fill, align: .End, pad: ui.Insets { top: 8.0 } }) { mut v =>
+        let first = auto.look.Handle { id: TOOLS, on: t.tools, sub: if t.tools { "" } else if t.solid() { "Wireframe, facts, folder" } else { "Facts, folder" } }; if !t.tools { auto.look.edge(mut v,k,"e",.Right,[[first]]); return }
         let see: Vec<auto.look.Handle> = []; if t.solid() { see.push(auto.look.Handle { id: WIRE, on: t.lines }); see.push(auto.look.Handle { id: FIT }) }
         let l: Vec<Vec<auto.look.Handle>> = [[first]]; if see.len() > 0 { l.push(see) }
-        l.push([auto.look.Handle { id: FACTS, on: t.facts },auto.look.Handle { id: TO_PACK, sub: short_name(o.thing.of) },auto.look.Handle { id: IN_FOLDER }]); auto.look.edge(mut v,k,"e",.Right,l)
+        l.push([auto.look.Handle { id: FACTS, on: t.facts },auto.look.Handle { id: IN_FOLDER }]); auto.look.edge(mut v,k,"e",.Right,l)
     }
-    auto.look.dock(mut v,k,t.into()) { mut v => t.answers(k,mut v) }
+    t.docked(k,mut v,true) { mut v => t.answers(k,mut v) }
+    // whose it is, right under its name
+    if o.thing.of != "" { v.col("of",ui.Box { h: .Hug, align: .Center, pad: ui.Insets { top: 8.0 } }) { mut v => v.row("in",ui.Box { w: .Hug, h: .Hug, gap: 5.0 }) { mut v => auto.look.words(mut v,"t","From",auto.look.type.TOOL,auto.look.color.soft()); auto.look.link(mut v,k,"pack",short_name(o.thing.of),auto.look.type.TOOL,a(k,TO_PACK)) } } }
 }
 fn short_name(s: str) -> str { if s.char_count() <= 22 { return s.clone() }; let out = ""; let n: u64 = 0; for c in s.chars() { if n >= 20 { break }; out.push_char(c); n += 1 }; "${out.trim()}…" }
 fn ground(mut v: ui.View<auto.look.Do>) { let st = v.style(ui.Style { bg: .Some(auto.look.color.work()) }); v.rect("ground",ui.Box { h: .Fill, style: st }) }

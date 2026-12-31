@@ -1,0 +1,8 @@
+# put things aside, look at them, take one out, undo, close and open again
+hand 120,230 w200 down w60 up w900
+hand k38 w300; see b0; hand k1 w200          # nothing is picked: it says so
+hand 30,190 w200 down w60 up w200 280,190 w200 down w60 up w200 k38 w500; say "my game"; see b1; hand k28 w500; see b2
+hand k60 w700; see b3
+hand 30,190 w200 down w60 up w200 k111 w500; see b4
+hand ctrl1 k44 ctrl0 w500; see b5
+cat "$AT/app.json"; echo

@@ -25,7 +25,7 @@ fn go(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks, autoasset.Dig
     let home = home_of(given); let _ = try std.sys.Fs.make_dir_all(home)
     let t = Auto { home: home.clone(), own: Own.read("$home/window.json"), now: std.sys.Clock.wall().ns/1000000000 }; t.wall.size = std.num.clamp(t.own.size.to_f32(),84.0,280.0); t.panel = t.own.panel
     if Kept.read("$home/app.json") is .Some(x) { t.kept = x } else { t.keeps = false; t.trouble = "Your lists can’t be read: $home/app.json is damaged. It is left as it is." }
-    t.stage.pads = auto.stage.Pads { top: TOP, bottom: UNDER-26.0 }; t.asks.push(.Packs)
+    t.stage.pads = auto.stage.Pads { top: TOP+16.0, bottom: UNDER-26.0 }; t.asks.push(.Packs)
     // Two of them at once on an empty folder would each make the catalog
     try { let db = autoasset.catalog(home,false)?; db.close(); let store = autoasset.catalog(home,true)?; store.close() } catch { autoasset.Failed { message, .. } => t.trouble = "The catalog can’t be opened: $message." }
     empty_out("$home/drag")
@@ -118,7 +118,7 @@ fn Live.model(mut l: Live, mut w: auto.look.Opened<Auto>, seq: u64, move s: Shap
     let .Some(m) = auto.stage.load(move corners,move order,true) else { for x in paints { if x > 1 { auto.stage.Card.drop_texture(x) } }; w.app.tool.show_as(seq,.Shut { why: "This model is too big for the graphics card. You can still copy it" }); return }
     for p in parts { let _ = m.part(p.first.to_u32(),p.count.to_u32(),auto.stage.Skin { r: p.r, g: p.g, b: p.b, rough: 0.85, cut: if p.cut { 0.5 } else { 0.0 }, both: true, paint: if p.paint is .Some(i) { paints[i] } else { auto.stage.WHITE } }) }
     let t = w.app.tool; t.paints = move paints
-    t.stage.set.items = [auto.stage.Item { mesh: m.id, place: auto.stage.still() }]; let b = m.bounds; t.stage.meshes.push(move m); t.stage.aim_at(b,auto.stage.studio(b),false); t.show_as(seq,.Model); w.app.tool = move t
+    t.stage.set.items = [auto.stage.Item { mesh: m.id, place: auto.stage.still() }]; let b = m.bounds; t.stage.meshes.push(move m); t.stage.aim_at(b,auto.stage.studio(b),false); t.turned = false; t.show_as(seq,.Model); w.app.tool = move t
 }
 /// Take the last model off the card.
 fn Live.clear(mut l: Live, mut t: Auto) needs { auto.stage.Card } {
@@ -162,7 +162,7 @@ fn Live.round(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channel
     let k = w.app.look.clone(); if w.app.tool.dress(k) || l.wall_painted { l.wall_painted = false; w.changed() }
     for p in w.app.tool.too_many() { w.sh.release_image(p); w.changed() }
     l.plays(mut w); l.scan(mut w,signal)
-    if w.app.tool.solid() { let r = w.place(auto.look.work().child("stage")); if w.app.tool.stage.draw(mut w.sh,k,r) { w.changed() } }
+    if w.app.tool.solid() { let r = w.place(auto.look.work().child("stage")); if w.app.tool.stage.draw(mut w.sh,k,r) { w.changed() }; let a = w.app.tool.stage.w; let b = w.app.tool.stage.h; if a != w.app.tool.fit_w || b != w.app.tool.fit_h { if w.app.tool.fit_w > 0.0 && !w.app.tool.turned { w.app.tool.stage.fit(k); w.changed() }; w.app.tool.fit_w = a; w.app.tool.fit_h = b } }
     else if w.app.tool.stage.meshes.len() > 0 && !w.app.tool.is_open() { l.clear(mut w.app.tool) }
     if w.app.tool.open is .Some(o) { if o.shown is .Waits { w.app.look.again(100); if k.now > o.since+300000000 { w.changed() } } }
     if w.app.tool.trouble != "" { let s = std.mem.replace(mut w.app.tool.trouble,""); w.app.look.keep(s); w.changed() }

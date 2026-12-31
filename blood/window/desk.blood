@@ -48,6 +48,8 @@ enum Ask {
 enum Job {
     /// Small pictures, by the hash of their file. `kind` says how to tint them.
     Thumbs { all: Vec<(str,Kind)> }
+    /// A few letters of a font, by its ID.
+    Letters { id: str }
     /// The picture of a pack: its own, or four of its things.
     Face { pack: str, preview: str, faces: Vec<str> }
     Open { seq: u64, id: str, kind: Kind }
@@ -202,6 +204,7 @@ fn hand(home: str, host: u64, jobs: std.sync.Channel<Job>, got: std.sync.Channel
             .Thumbs { all } => for (hash,kind) in all {
                 let _ = got.send(if small(mut store,hash) is .Some(i) { .Picture { key: hash.clone(), px: squared(tinted(i,kind),SMALL) } } else { .NoPicture { key: hash.clone() } }); Wake.wake(host)
             }
+            .Letters { id } => { let px = try { let f = autoasset.asset_file(mut db,id)?; letters(autoasset.load(f.root,f.path)?,SMALL) } catch { _ => .None }; let _ = got.send(if px is .Some(p) { .Picture { key: "font $id", px: p } } else { .NoPicture { key: "font $id" } }); Wake.wake(host) }
             .Face { pack, preview, faces } => { let _ = got.send(if face(mut db,mut store,preview,faces) is .Some(px) { .Picture { key: "pack $pack", px } } else { .NoPicture { key: "pack $pack" } }); Wake.wake(host) }
             .Open { seq, id, kind } => {
                 let g = try { opened(mut db,seq,id,kind)? } catch { autoasset.Failed { message, .. } => Got.Shut { seq, why: message } }
@@ -284,11 +287,13 @@ fn laid(mut out: Vec<u8>, wide: u64, left: u64, top: u64, side: u64, i: image.Im
         let q = ((dy+y)*wide+dx+x)*4; if sum[3] > 0 { for c in 0..3u64 { out[q+c] = (sum[c]/sum[3]).to_u8() }; out[q+3] = (sum[3]/n).to_u8() }
     } }
 }
-fn face(mut db: autoasset.Db, mut store: autoasset.Db, preview: str, faces: Vec<str>) -> Option<Vec<u8>> needs { autoasset.Sqlite } {
+fn face(mut db: autoasset.Db, mut store: autoasset.Db, preview: str, faces: Vec<str>) -> Option<Vec<u8>> needs { autoasset.Sqlite, std.sys.Fs } {
     if preview != "" { if small(mut store,preview) is .Some(i) { return .Some(squared(i,SMALL)) } }
     let all: Vec<image.Image> = []
     for id in faces {
-        let row = db.first("SELECT kind||' '||lower(hex(thumb_hash)) FROM assets WHERE id=? AND thumb_hash NOT NULL",[autoasset.txt(id)]) ?? ""; if row == "" { continue }
+        let row = db.first("SELECT kind||' '||coalesce(lower(hex(thumb_hash)),'') FROM assets WHERE id=?",[autoasset.txt(id)]) ?? ""
+        if row.starts_with("font ") { if (try { let f = autoasset.asset_file(mut db,id)?; letters(autoasset.load(f.root,f.path)?,SMALL) } catch { _ => .None }) is .Some(px) { all.push(image.Image { w: SMALL.to_u32(), h: SMALL.to_u32(), pixels: px }) }; continue }
+        if row == "" || row.ends_with(" ") { continue }
         let l = row.split(" "); if small(mut store,l[1]) is .Some(i) { all.push(tinted(i,kind_of(l[0],0.0))) }
     }
     if all.len() == 0 { return .None }

@@ -1,0 +1,35 @@
+namespace autoasset.window
+
+fn sample() -> Auto {
+    let t = Auto { home: "/nowhere", now: 1800000000, ready: true }
+    t.packs = [PackRow { id: "a", name: "Harbor", kind: .Model, things: 2, bytes: 1, license: "", added: 0, counts: [2,0,0,0] }, PackRow { id: "b", name: "Meadow", kind: .Model, things: 1, bytes: 1, license: "", added: 0, counts: [1,0,0,0] }]
+    t.things = [Asset { id: "1", name: "Barrel", kind: .Model, pack: "a", of: "Harbor", path: "Harbor/barrel.glb" }, Asset { id: "2", name: "Crate", kind: .Model, pack: "a", of: "Harbor", path: "Harbor/crate.glb" }]
+    t.total = 3; t
+}
+test "every command can be found, and every menu leads somewhere" {
+    let l = auto.look.faults(sample())
+    assert std.text.join(l," ") == ""
+}
+test "after a scan the same things are picked and open" {
+    let t = sample(); t.wall.chosen = [1,PACK+1]; t.wall.last = .Some(1)
+    t.open = .Some(Opened { thing: t.things[1].clone(), order: [0,1], at: 1 })
+    let was = std.mem.replace(mut t.things,[]); t.things = [Asset { id: "0", name: "Anchor", kind: .Model }, was[1].clone(), was[0].clone()]; t.moved(was)
+    assert t.wall.chosen == [1,PACK+1]
+    if t.open is .Some(o) { assert o.order == [2,1]; assert o.at == 1 } else { assert false }
+    let gone = std.mem.replace(mut t.things,[]); t.moved(gone)
+    assert t.wall.chosen == [PACK+1]
+    if t.open is .Some(o) { assert o.order.is_empty() } else { assert false }
+    t.packs = [t.packs[1].clone()]; t.packs_moved(["a","b"]); assert t.wall.chosen == [PACK]
+}
+test "a pack is called so by its first letters, not by what it holds" {
+    assert named_so("Low-Poly Trees","tree") && named_so("Tree pack","trees") && named_so("sea_boats","boat")
+    assert !named_so("Street props","tree") && !named_so("Harbor Props","boat") && !named_so("Anything","")
+}
+test "a font is drawn with letters of its own" {
+    let b: Vec<u8> = []; provide { std.sys.SystemFs } { b = std.sys.Fs.read("parts/look/fonts/text-600.ttf")? }
+    let .Some(px) = letters(b,64) else { assert false; return }
+    let ink: u64 = 0; let edge: u64 = 0
+    for y in 0..64u64 { for x in 0..64u64 { let a = px[(y*64+x)*4+3]; if a > 128 { ink += 1; if x < 7 || x > 56 { edge += 1 } } } }
+    assert ink > 300 && ink < 1600 && edge == 0
+    assert letters([],64) is .None
+}

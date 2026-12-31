@@ -1,0 +1,8 @@
+#!/bin/bash
+# blood test, with test programs that find the drawing library. tools/test [package ...]
+set -eu
+lib=$PWD/build/wgpu
+test -x "$lib/bin/wgpu-clang" || window/build
+printf '#!/bin/bash\nexec clang -fuse-ld=lld -Wno-unused-command-line-argument -DUI_LINUX_HAS_WGPU=1 -I"%s/include" -L"%s/lib" "-Wl,-rpath,%s/lib" "$@"\n' "$lib" "$lib" "$lib" > "$lib/bin/test-clang"
+chmod +x "$lib/bin/test-clang"
+BLOOD_CC="$lib/bin/test-clang" exec blood test "$@"

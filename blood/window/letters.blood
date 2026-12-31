@@ -1,0 +1,117 @@
+// A small picture of a font: a few of its own letters. TrueType outlines only; other kinds say so on the wall.
+namespace autoasset.window
+
+struct Face { b: Vec<u8>, glyf: u64 = 0, loca: u64 = 0, long: bool = false, cmap: u64 = 0, hmtx: u64 = 0, wide: u64 = 1, glyphs: u64 = 0, em: f32 = 1000.0 }
+fn u16_at(b: [u8], i: u64) -> u64 { if i+2 > b.len() { 0 } else { b[i].to_u64()*256+b[i+1].to_u64() } }
+fn i16_at(b: [u8], i: u64) -> f32 { let n = u16_at(b,i).to_i64(); (if n > 32767 { n-65536 } else { n }).to_f32() }
+fn signed(n: u8) -> f32 { let v = n.to_i64(); (if v > 127 { v-256 } else { v }).to_f32() }
+fn u32_at(b: [u8], i: u64) -> u64 { u16_at(b,i)*65536+u16_at(b,i+2) }
+fn Face.of(b: [u8]) -> Option<Face> {
+    let at = if b.len() > 16 && u32_at(b,0) == 0x74746366 { u32_at(b,12) } else { 0u64 }; let f = Face { b: b.to_vec() }; let head: u64 = 0
+    for i in 0..std.num.min<u64>(64,u16_at(b,at+4)) {
+        let e = at+12+i*16; let o = u32_at(b,e+8); if o >= b.len() { continue }
+        match u32_at(b,e) { 0x68656164 => { head = o; f.em = std.num.max<f32>(16.0,i16_at(b,o+18)) }, 0x676c7966 => f.glyf = o, 0x6c6f6361 => f.loca = o, 0x686d7478 => f.hmtx = o, 0x68686561 => f.wide = std.num.max<u64>(1,u16_at(b,o+34)), 0x6d617870 => f.glyphs = u16_at(b,o+4), 0x636d6170 => f.cmap = o, _ => () }
+    }
+    if head == 0 || f.glyf == 0 || f.loca == 0 || f.hmtx == 0 || f.cmap == 0 || f.glyphs == 0 { return .None }
+    f.long = u16_at(b,head+50) != 0; .Some(f)
+}
+/// The number of the shape for a letter, 0 for none.
+fn Face.shape(f: Face, c: u64) -> u64 {
+    let b = f.b.view_of(); let best: u64 = 0; let four = false
+    for i in 0..std.num.min<u64>(64,u16_at(b,f.cmap+2)) {
+        let e = f.cmap+4+i*8; let t = f.cmap+u32_at(b,e+4); let format = u16_at(b,t)
+        if format == 4 && !four { best = t; four = true } else if format == 0 && best == 0 { best = t } else if format == 12 && best == 0 { best = t }
+    }
+    if best == 0 { return 0 }
+    match u16_at(b,best) {
+        0 => if c < 256 && best+6+c < b.len() { b[best+6+c].to_u64() } else { 0 }
+        12 => { for i in 0..std.num.min<u64>(100000,u32_at(b,best+12)) { let g = best+16+i*12; if c >= u32_at(b,g) && c <= u32_at(b,g+4) { return u32_at(b,g+8)+c-u32_at(b,g) } }; 0 }
+        _ => {
+            let n = u16_at(b,best+6)/2
+            for i in 0..n {
+                if c > u16_at(b,best+14+i*2) { continue }
+                let from = u16_at(b,best+16+n*2+i*2); if c < from { break }
+                let step = u16_at(b,best+16+n*4+i*2); let o = best+16+n*6+i*2; let far = u16_at(b,o)
+                if far == 0 { return (c+step)%65536 }
+                let g = u16_at(b,o+far+(c-from)*2); return if g == 0 { 0 } else { (g+step)%65536 }
+            }
+            // letters of a symbol font stand in a place of their own
+            if c < 256 { f.shape(0xf000+c) } else { 0 }
+        }
+    }
+}
+fn Face.step(f: Face, g: u64) -> f32 { i16_at(f.b,f.hmtx+std.num.min<u64>(g,f.wide-1)*4) }
+/// The straight pieces round a shape, curves cut in eight.
+fn Face.lines(f: Face, g: u64, x: f32, y: f32, m: [f32; 4], deep: u64, mut out: Vec<[f32; 4]>) {
+    let b = f.b.view_of(); if g >= f.glyphs || deep > 5 { return }
+    let a = if f.long { u32_at(b,f.loca+g*4) } else { u16_at(b,f.loca+g*2)*2 }; let e = if f.long { u32_at(b,f.loca+g*4+4) } else { u16_at(b,f.loca+g*2+2)*2 }
+    if e <= a || f.glyf+e > b.len() { return }
+    let p = f.glyf+a; let many = i16_at(b,p); p += 10
+    if many < 0.0 {
+        for _ in 0..32u64 {
+            let flags = u16_at(b,p); let part = u16_at(b,p+2); p += 4; let dx: f32 = 0.0; let dy: f32 = 0.0
+            if flags&1 != 0 { dx = i16_at(b,p); dy = i16_at(b,p+2); p += 4 } else { if p+2 > b.len() { return }; dx = signed(b[p]); dy = signed(b[p+1]); p += 2 }
+            if flags&2 == 0 { dx = 0.0; dy = 0.0 }
+            let q = [1.0f32,0.0f32,0.0f32,1.0f32]
+            if flags&8 != 0 { q[0] = i16_at(b,p)/16384.0; q[3] = q[0]; p += 2 } else if flags&64 != 0 { q[0] = i16_at(b,p)/16384.0; q[3] = i16_at(b,p+2)/16384.0; p += 4 } else if flags&128 != 0 { for k in 0..4u64 { q[k] = i16_at(b,p+k*2)/16384.0 }; p += 8 }
+            f.lines(part,x+m[0]*dx+m[2]*dy,y+m[1]*dx+m[3]*dy,[m[0]*q[0]+m[2]*q[1],m[1]*q[0]+m[3]*q[1],m[0]*q[2]+m[2]*q[3],m[1]*q[2]+m[3]*q[3]],deep+1,mut out)
+            if flags&32 == 0 { break }
+        }
+        return
+    }
+    let n = many.to_u64(); if n == 0 { return }; let ends: Vec<u64> = []; for i in 0..n { ends.push(u16_at(b,p+i*2)) }; let all = ends[n-1]+1; if all > 20000 { return }
+    p += n*2; p += 2+u16_at(b,p); let flags: Vec<u8> = []
+    while flags.len() < all { if p >= b.len() { return }; let v = b[p]; p += 1; flags.push(v); if v&8 != 0 { if p >= b.len() { return }; let again = b[p].to_u64(); p += 1; for _ in 0..again { if flags.len() < all { flags.push(v) } } } }
+    let xs: Vec<f32> = []; let ys: Vec<f32> = []
+    for turn in 0..2u64 {
+        let small: u8 = if turn == 0 { 2 } else { 4 }; let same: u8 = if turn == 0 { 16 } else { 32 }; let at: f32 = 0.0
+        for v in flags { if v&small != 0 { if p >= b.len() { return }; let d = b[p].to_f32(); p += 1; at += if v&same != 0 { d } else { -d } } else if v&same == 0 { at += i16_at(b,p); p += 2 }; if turn == 0 { xs.push(at) } else { ys.push(at) } }
+    }
+    let first: u64 = 0
+    for end in ends {
+        if end < first || end >= all { return }
+        let long = end-first+1; let points: Vec<(f32,f32,bool)> = []; for j in first..end+1 { points.push((x+m[0]*xs[j]+m[2]*ys[j],y+m[1]*xs[j]+m[3]*ys[j],flags[j]&1 != 0)) }
+        // begin on a point of the line; between two that pull, the line passes halfway
+        let begin: u64 = 0; let found = false; for i in 0..long { if points[i].2 { begin = i; found = true; break } }
+        let (px,py,_) = points[begin]; if !found { let (qx,qy,_) = points[long-1]; px = (px+qx)*0.5; py = (py+qy)*0.5 }
+        let i: u64 = if found { 1 } else { 0 }; let last = if found { long+1 } else { long }
+        while i < last {
+            let (cx,cy,on) = points[(begin+i)%long]
+            if on { out.push([px,py,cx,cy]); px = cx; py = cy; i += 1; continue }
+            let (ex,ey,whole) = points[(begin+i+1)%long]; if !whole { ex = (cx+ex)*0.5; ey = (cy+ey)*0.5 }
+            let (ox,oy) = (px,py); for k in 1..9u64 { let t = k.to_f32()/8.0; let u = 1.0-t; let nx = u*u*ox+2.0*u*t*cx+t*t*ex; let ny = u*u*oy+2.0*u*t*cy+t*t*ey; out.push([px,py,nx,ny]); px = nx; py = ny }
+            i += if whole { 2 } else { 1 }
+        }
+        first = end+1
+    }
+}
+/// "Aa", or whatever letters it has, in a picture `side` wide and high.
+fn letters(b: [u8], side: u64) -> Option<Vec<u8>> {
+    let f = Face.of(b)?; let shapes: Vec<u64> = []
+    for c in [65u64,97] { let g = f.shape(c); if g != 0 { shapes.push(g) } }
+    if shapes.len() < 2 { for c in 33..0x250u64 { let g = f.shape(c); if g != 0 && !shapes.contains(g) { shapes.push(g) }; if shapes.len() == 2 { break } } }
+    if shapes.is_empty() { for c in 1..std.num.min<u64>(f.glyphs,3) { shapes.push(c) } }
+    let l: Vec<[f32; 4]> = []; let x: f32 = 0.0; for g in shapes { f.lines(g,x,0.0,[1.0,0.0,0.0,1.0],0,mut l); x += f.step(g) }
+    if l.is_empty() { return .None }
+    let x0 = l[0][0]; let x1 = x0; let y0 = l[0][1]; let y1 = y0
+    for q in l { for k in 0..2u64 { x0 = std.num.min<f32>(x0,q[k*2]); x1 = std.num.max<f32>(x1,q[k*2]); y0 = std.num.min<f32>(y0,q[k*2+1]); y1 = std.num.max<f32>(y1,q[k*2+1]) } }
+    let big = std.num.max<f32>((x1-x0)/0.72,(y1-y0)/0.72); if big < 1.0 || !std.f32.is_finite(big) { return .None }
+    let s = side.to_f32()/big; let dx = (side.to_f32()-(x1-x0)*s)*0.5; let dy = (side.to_f32()-(y1-y0)*s)*0.5
+    let much = Vec.filled(side*side,0u32)
+    for row in 0..side*4 {
+        let y = (row.to_f32()+0.5)/4.0; let cuts: Vec<(f32,i64)> = []
+        for q in l {
+            let ya = dy+(y1-q[1])*s; let yb = dy+(y1-q[3])*s; if (ya <= y) == (yb <= y) { continue }
+            cuts.push((dx+(q[0]-x0+(q[2]-q[0])*(y-ya)/(yb-ya))*s,if ya <= y { 1 } else { -1 }))
+        }
+        cuts.sort_by { a, b => (a.0*64.0).to_i64().cmp((b.0*64.0).to_i64()) }
+        let turn: i64 = 0
+        for i in 0..cuts.len() {
+            turn += cuts[i].1; if turn == 0 || i+1 >= cuts.len() { continue }
+            let a = std.num.clamp(cuts[i].0*4.0+0.5,0.0,side.to_f32()*4.0).to_u64(); let e = std.num.clamp(cuts[i+1].0*4.0+0.5,0.0,side.to_f32()*4.0).to_u64()
+            for k in a..e { much[(row/4)*side+k/4] += 1 }
+        }
+    }
+    let out = Vec.filled(side*side*4,0u8); for i in 0..side*side { for c in 0..3u64 { out[i*4+c] = 0xd6 }; out[i*4+3] = std.num.min<u32>(255,much[i]*16).to_u8() }
+    .Some(out)
+}
