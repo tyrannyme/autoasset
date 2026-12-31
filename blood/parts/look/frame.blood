@@ -138,7 +138,7 @@ fn place_wide(mut v: ui.View<Do>, k: Look, id: u32, bare: bool) -> f32 { if bare
 // When the bar gets tight, the places lose their words first, all but the one you are in. Then the name loses what stands behind it.
 // The name has at least 230 of its own, so that little changes with each thing that is opened.
 fn bar_tight(mut v: ui.View<Do>, k: Look, b: Bar) -> (bool,bool) {
-    let f = font(auto.look.type.BAR); let w = 110.0+v.measure_text("Menu",f)+(if std.os.macos() { 80.0 } else { 3.0*auto.look.size.WINDOW_BUTTON }); let long: f32 = 0.0; let short: f32 = 0.0
+    let f = font(auto.look.type.BAR); let w = 110.0+v.measure_text("Menu",f)+(if k.framed { 0.0 } else if std.os.macos() { 80.0 } else { 3.0*auto.look.size.WINDOW_BUTTON }); let long: f32 = 0.0; let short: f32 = 0.0
     if b.home != 0 && !k.command(b.home).on { w += 35.0+v.measure_text(k.command(b.home).name,f) }
     if b.places.len() > 0 { w += 20.0; for id in b.places { long += place_wide(mut v,k,id,false); short += place_wide(mut v,k,id,!k.command(id).on) } }
     if b.news.len() > 0 { w += 41.0+v.measure_text(b.news,font(auto.look.type.BODY))+v.measure_text("Show",font(auto.look.type.STRONG)) }
@@ -206,7 +206,7 @@ fn bar(mut v: ui.View<Do>, k: Look, b: Bar) {
             }
             v.spacer("g2",.Fixed(6.0),.Fixed(1.0))
         }
-        if !std.os.macos() { v.row("win",ui.Box { w: .Hug, h: .Fixed(44.0) }) { mut v =>
+        if !std.os.macos() && !k.framed { v.row("win",ui.Box { w: .Hug, h: .Fixed(44.0) }) { mut v =>
             window_button(mut v,k,"min",auto.look.icon.MIN,3,false)
             window_button(mut v,k,"max",if k.big { auto.look.icon.UNMAX } else { auto.look.icon.MAX },4,false)
             window_button(mut v,k,"close",auto.look.icon.CLOSE,5,true)

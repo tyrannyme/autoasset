@@ -81,21 +81,26 @@ int studio_result(void *out, size_t cap) {
     return result;
 }
 
-int studio_file_over(uint64_t host) {
+int studio_files_over(uint64_t host) {
     NSView *v = view(host);
-    return v && objc_getAssociatedObject(v, @selector(draggingEntered:)) != nil;
+    return v ? [objc_getAssociatedObject(v, @selector(draggingEntered:)) intValue] : 0;
 }
+int studio_file_over(uint64_t host) { return studio_files_over(host) > 0; }
 
-int studio_take(uint64_t host, void *out, size_t cap) {
+static int take_drop(uint64_t host, void *out, size_t cap, BOOL many) {
     NSView *v = view(host);
     if (!v) return 0;
-    SEL key = @selector(performDragOperation:);
-    NSString *path = objc_getAssociatedObject(v, key);
-    if (!path) return 0;
-    int result = path_bytes(path, out, cap);
-    if (result > 0) objc_setAssociatedObject(v, key, nil, OBJC_ASSOCIATION_COPY_NONATOMIC);
-    return result;
+    NSMutableArray *queue = objc_getAssociatedObject(v, @selector(performDragOperation:));
+    NSData *group = queue.firstObject;
+    if (!group) return 0;
+    size_t size = many ? group.length : strlen(group.bytes);
+    if (!out || size > cap) return -(int)size;
+    memcpy(out, group.bytes, size);
+    [queue removeObjectAtIndex:0];
+    return (int)size;
 }
+int studio_take(uint64_t host, void *out, size_t cap) { return take_drop(host, out, cap, NO); }
+int studio_take_many(uint64_t host, void *out, size_t cap) { return take_drop(host, out, cap, YES); }
 
 int studio_drag_many(uint64_t host, const char *data, size_t size) {
     NSView<AutoSource> *v = (id)view(host);

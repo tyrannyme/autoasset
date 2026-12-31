@@ -1,0 +1,27 @@
+--- a/pkg/ui/linux/shaders.wgsl.inc
++++ b/pkg/ui/linux/shaders.wgsl.inc
+@@ -493,6 +493,12 @@
+     return clamp((target_lin - bg_lin) / denom, 0.0, 1.0);
+ }
+ 
++// Light letters on dark get a little more of their edges, as browsers give them; without it they look thinner than
++// dark letters of the same weight. 0.16 is the middle of the dark grounds they stand on.
++fn txb_light_cov(a: f32, ink_lin: f32, ink_srgb: f32) -> f32 {
++    return txb_srgb_cov(a + 0.39 * max(ink_srgb - 0.45, 0.0) * a * (1.0 - a), ink_lin, ink_srgb, 0.16);
++}
++
+ // Linear-light *_sRGB coverage transfer (matches mac/shaders.metal.inc): analytical IEC 61966-2-1
+ // sRGB-blend inverse across light backdrops (pol == 1) and dark backdrops (pol == 2).
+ fn txb_text_coverage(cov: f32, luminance: f32, pol: u32) -> f32 {
+@@ -500,9 +506,9 @@
+     let ink_lin = clamp(luminance, 0.0, 1.0);
+     let ink_srgb = txb_srgb_encode(ink_lin);
+     if (pol == 1u) { return txb_srgb_cov(a, ink_lin, ink_srgb, 0.94); }
+-    if (pol == 2u) { return txb_srgb_cov(a, ink_lin, ink_srgb, 0.06); }
++    if (pol == 2u) { return txb_light_cov(a, ink_lin, ink_srgb); }
+     let t = smoothstep(0.35, 0.65, ink_srgb);
+-    return mix(txb_srgb_cov(a, ink_lin, ink_srgb, 0.94), txb_srgb_cov(a, ink_lin, ink_srgb, 0.06), t);
++    return mix(txb_srgb_cov(a, ink_lin, ink_srgb, 0.94), txb_light_cov(a, ink_lin, ink_srgb), t);
+ }
+ 
+ @fragment

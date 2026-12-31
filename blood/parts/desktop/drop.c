@@ -239,117 +239,52 @@ int studio_window(uint64_t handle, int action) {
 }
 #endif
 
+// One bounded FIFO per window. The size probe and copy always refer to the
+// oldest complete gesture. A failed allocation or a short read cannot pop it.
+enum { LIMIT = 256000, SLOTS = 8 };
+typedef struct {
+  char *data;
+  int size, count;
+} Group;
+typedef struct {
+  Group ready[SLOTS];
+  unsigned used;
+} Queue;
+static void clear_queue(Queue *q) {
+  while (q->used)
+    free(q->ready[--q->used].data);
+}
+static int take(Queue *q, char *out, size_t cap, int many) {
+  if (!q || !q->used)
+    return 0;
+  Group g = q->ready[0];
+  size_t size = many ? (size_t)g.size : strlen(g.data);
+  if (size > cap || !out)
+    return -(int)size;
+  memcpy(out, g.data, size);
+  if (size < cap)
+    out[size] = 0;
+  free(g.data);
+  q->used--;
+  memmove(q->ready, q->ready + 1, q->used * sizeof(Group));
+  return (int)size;
+}
+
 #ifndef _WIN32
+#include <errno.h>
+#include <glib.h>
 #include <xcb/xcb.h>
-__attribute__((weak)) extern int studio_inbox(uint64_t, char *, size_t,
-                                              uint32_t *);
-static struct {
+__attribute__((weak)) extern void **studio_inbox(uint64_t, uint32_t *);
+typedef struct {
+  Queue q;
+  Group hover;
+  int pipe, released, bytes, requested, accepted;
+  char *raw;
   Display *d;
   Window window, sender;
   Atom enter, leave, position, drop, status, finished, copy, selection, mime,
       property;
-  int accepted, bytes;
-  char data[16384];
-} inbox;
-void studio_x11_event(uint32_t window, const void *event) {
-  Display *d = inbox.d;
-  if (!d || window != inbox.window)
-    return;
-  const xcb_generic_event_t *e = event;
-  if ((e->response_type & 127) == XCB_CLIENT_MESSAGE) {
-    const xcb_client_message_event_t *m = event;
-    const uint32_t *v = m->data.data32;
-    if (m->format != 32 || m->window != window)
-      return;
-    if (m->type == inbox.enter) {
-      inbox.sender = v[0];
-      inbox.accepted = 0;
-      if (v[1] & 1) {
-        Atom type;
-        int format;
-        unsigned long n, remaining;
-        unsigned char *raw = NULL;
-        if (!XGetWindowProperty(d, v[0], ATOM("XdndTypeList"), 0, 256, False,
-                                XA_ATOM, &type, &format, &n, &remaining,
-                                &raw) &&
-            format == 32)
-          for (unsigned k = 0; k < n; k++)
-            if (((Atom *)raw)[k] == inbox.mime)
-              inbox.accepted = 1;
-        if (raw)
-          XFree(raw);
-      } else
-        inbox.accepted =
-            v[2] == inbox.mime || v[3] == inbox.mime || v[4] == inbox.mime;
-    } else if (v[0] == inbox.sender) {
-      if (m->type == inbox.leave)
-        inbox.sender = 0;
-      if (m->type == inbox.position)
-        message(d, v[0], inbox.status, window, inbox.accepted, 0, 0,
-                inbox.copy);
-      if (m->type == inbox.drop && inbox.accepted) {
-        inbox.accepted = 0;
-        XConvertSelection(d, inbox.selection, inbox.mime, inbox.property,
-                          window, v[2]);
-      }
-    }
-  } else {
-    const xcb_selection_notify_event_t *notice = event;
-    if (!inbox.sender || notice->selection != inbox.selection ||
-        notice->requestor != window)
-      return;
-    Atom type;
-    int format;
-    unsigned long n, left;
-    unsigned char *raw = NULL;
-    int ok = notice->property == inbox.property &&
-             !XGetWindowProperty(d, window, inbox.property, 0,
-                                 sizeof inbox.data / 4, True, inbox.mime, &type,
-                                 &format, &n, &left, &raw) &&
-             format == 8 && !left && n && n <= sizeof inbox.data;
-    if (ok) {
-      memcpy(inbox.data, raw, n);
-      inbox.bytes = (int)n;
-    }
-    if (raw)
-      XFree(raw);
-    message(d, inbox.sender, inbox.finished, window, ok, ok ? inbox.copy : 0, 0,
-            0);
-    inbox.sender = 0;
-  }
-  XFlush(d);
-}
-static int x11_inbox(Window window, char *out, int cap) {
-  Display *d = inbox.d;
-  if (!d) {
-    d = inbox.d = XOpenDisplay(NULL);
-    if (!d)
-      return 0;
-    inbox.enter = ATOM("XdndEnter");
-    inbox.leave = ATOM("XdndLeave");
-    inbox.position = ATOM("XdndPosition");
-    inbox.drop = ATOM("XdndDrop");
-    inbox.status = ATOM("XdndStatus");
-    inbox.finished = ATOM("XdndFinished");
-    inbox.copy = ATOM("XdndActionCopy");
-    inbox.mime = ATOM("text/uri-list");
-    inbox.selection = ATOM("XdndSelection");
-    inbox.property = ATOM("AUTO_URI");
-  }
-  if (inbox.window != window) {
-    inbox.sender = inbox.accepted = inbox.bytes = 0;
-    inbox.window = window;
-    long version = 5;
-    XChangeProperty(d, window, ATOM("XdndAware"), XA_ATOM, 32, PropModeReplace,
-                    (unsigned char *)&version, 1);
-    XFlush(d);
-  }
-  int n = inbox.bytes;
-  if (n > 0 && n <= cap)
-    memcpy(out, inbox.data, n);
-  inbox.bytes = 0;
-  return n <= cap ? n : 0;
-}
+} Inbox;
 static int digit(unsigned char c) {
   if (c >= '0' && c <= '9')
     return c - '0';
@@ -389,25 +324,244 @@ int studio_uri(const char *src, size_t n, char *out, size_t cap) {
   }
   return (int)j;
 }
-int studio_file_over(uint64_t host) {
-  uint32_t window = 0;
-  if (!host || !studio_inbox)
-    return 0;
-  int offer = studio_inbox(host, NULL, 0, &window);
-  if (offer < 0)
-    return window == inbox.window && inbox.sender && inbox.accepted;
-  return offer;
-}
 
-int studio_take(uint64_t host, char *out, size_t cap) {
-  char raw[16384];
+static Group decode(const char *raw, size_t size) {
+  Group g = {0};
+  g.data = malloc(size + 1);
+  if (!g.data)
+    return g;
+  for (size_t i = 0; i < size;) {
+    size_t start = i;
+    while (i < size && raw[i] != '\n' && raw[i] != '\r')
+      ++i;
+    size_t n = i - start;
+    ++i;
+    if (!n || raw[start] == '#')
+      continue;
+    int len = studio_uri(raw + start, n, g.data + g.size, size - g.size);
+    if (!len || len > 131068 || g.size + len + 1 > LIMIT ||
+        !g_utf8_validate(g.data + g.size, len, NULL)) {
+      free(g.data);
+      return (Group){0};
+    }
+    g.size += len;
+    g.data[g.size++] = 0;
+    g.count++;
+  }
+  if (!g.count) {
+    free(g.data);
+    return (Group){0};
+  }
+  return g;
+}
+static void leave(Inbox *in) {
+  free(in->hover.data);
+  in->hover = (Group){0};
+  if (in->pipe)
+    close(in->pipe - 1);
+  free(in->raw);
+  in->raw = NULL;
+  in->pipe = in->released = in->bytes = in->requested = in->accepted = 0;
+  in->sender = 0;
+}
+static void finish(Inbox *in) {
+  if (!in->released || in->pipe || in->requested == 1)
+    return;
+  int ok = in->hover.count && in->q.used < SLOTS;
+  if (ok) {
+    in->q.ready[in->q.used++] = in->hover;
+    in->hover = (Group){0};
+  }
+  if (in->d && in->sender)
+    message(in->d, in->sender, in->finished, in->window, ok, ok ? in->copy : 0,
+            0, 0);
+  leave(in);
+}
+void studio_free_drops(void *state) {
+  Inbox *in = state;
+  leave(in);
+  clear_queue(&in->q);
+  if (in->d)
+    XCloseDisplay(in->d);
+  free(in);
+}
+// Read through EOF. A pipe read can split a URI anywhere, even inside %xx.
+static void pump(Inbox *in) {
+  while (in->pipe) {
+    ssize_t n = read(in->pipe - 1, in->raw + in->bytes, LIMIT + 1 - in->bytes);
+    if (n < 0 && errno == EINTR)
+      continue;
+    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+      return;
+    if (n > 0 && (in->bytes += n) <= LIMIT)
+      continue;
+    if (n == 0)
+      in->hover = decode(in->raw, in->bytes);
+    close(in->pipe - 1);
+    in->pipe = 0;
+    free(in->raw);
+    in->raw = NULL;
+    if (!in->hover.count)
+      in->accepted = 0;
+    finish(in);
+  }
+}
+void studio_wl_offer(void *state, int fd) {
+  Inbox *in = state;
+  pump(in);
+  if (fd >= 0) {
+    if (in->released || in->q.used == SLOTS) {
+      close(fd);
+      return;
+    }
+    leave(in);
+    in->raw = malloc(LIMIT + 1);
+    if (!in->raw) {
+      close(fd);
+      return;
+    }
+    in->pipe = fd + 1;
+    in->accepted = 1;
+  } else if (fd == -1) {
+    if (!in->released)
+      leave(in);
+  } else {
+    in->released = 1;
+    finish(in);
+  }
+}
+void studio_x11_event(void *state, const void *event) {
+  Inbox *in = state;
+  if (!in || !in->d)
+    return;
+  Display *d = in->d;
+  Window window = in->window;
+  const xcb_generic_event_t *e = event;
+  if ((e->response_type & 127) == XCB_CLIENT_MESSAGE) {
+    const xcb_client_message_event_t *m = event;
+    const uint32_t *v = m->data.data32;
+    if (m->format != 32 || m->window != window)
+      return;
+    if (m->type == in->enter) {
+      if (in->released)
+        return;
+      leave(in);
+      in->sender = v[0];
+      in->accepted = 0;
+      if (v[1] & 1) {
+        Atom type;
+        int format;
+        unsigned long n, remaining;
+        unsigned char *raw = NULL;
+        if (!XGetWindowProperty(d, v[0], ATOM("XdndTypeList"), 0, 256, False,
+                                XA_ATOM, &type, &format, &n, &remaining,
+                                &raw) &&
+            format == 32)
+          for (unsigned k = 0; k < n; k++)
+            if (((Atom *)raw)[k] == in->mime)
+              in->accepted = 1;
+        if (raw)
+          XFree(raw);
+      } else
+        in->accepted = v[2] == in->mime || v[3] == in->mime || v[4] == in->mime;
+      if (in->q.used == SLOTS)
+        in->accepted = 0;
+    } else if (v[0] == in->sender) {
+
+      if (m->type == in->leave && !in->released)
+        leave(in);
+      if (m->type == in->position) {
+        message(d, v[0], in->status, window, in->accepted, 0, 0, in->copy);
+        if (in->accepted && !in->requested) {
+          in->requested = 1;
+          XConvertSelection(d, in->selection, in->mime, in->property, window,
+                            v[3]);
+        }
+      }
+      if (m->type == in->drop) {
+        in->released = 1;
+        finish(in);
+      }
+    }
+  } else {
+    const xcb_selection_notify_event_t *notice = event;
+    if (in->requested != 1 || notice->selection != in->selection ||
+        notice->target != in->mime || notice->requestor != window)
+      return;
+    Atom type;
+    int format;
+    unsigned long n, left;
+    unsigned char *raw = NULL;
+    if (notice->property == in->property &&
+        !XGetWindowProperty(d, window, in->property, 0, LIMIT / 4, True,
+                            in->mime, &type, &format, &n, &left, &raw) &&
+        format == 8 && !left && n && n <= LIMIT)
+      in->hover = decode((char *)raw, n);
+    if (raw)
+      XFree(raw);
+    in->requested = 2;
+    if (!in->hover.count)
+      in->accepted = 0;
+    finish(in);
+  }
+  XFlush(d);
+}
+static Inbox *inbox(uint64_t host, int create) {
   uint32_t window = 0;
-  if (!studio_inbox)
-    return 0;
-  int n = studio_inbox(host, raw, sizeof raw, &window);
-  if (n < 0)
-    n = x11_inbox(window, raw, sizeof raw);
-  return n > 0 ? studio_uri(raw, n, out, cap) : 0;
+  void **slot = host && studio_inbox ? studio_inbox(host, &window) : NULL;
+  if (!slot)
+    return NULL;
+  Inbox *in = *slot;
+  if (in) {
+    pump(in);
+    return in;
+  }
+  if (!create)
+    return NULL;
+  in = calloc(1, sizeof *in);
+  if (!in)
+    return NULL;
+  if (window) {
+    Display *d = in->d = XOpenDisplay(NULL);
+    if (!d) {
+      free(in);
+      return NULL;
+    }
+    in->enter = ATOM("XdndEnter");
+    in->leave = ATOM("XdndLeave");
+    in->position = ATOM("XdndPosition");
+    in->drop = ATOM("XdndDrop");
+    in->status = ATOM("XdndStatus");
+    in->finished = ATOM("XdndFinished");
+    in->copy = ATOM("XdndActionCopy");
+    in->mime = ATOM("text/uri-list");
+    in->selection = ATOM("XdndSelection");
+    in->property = ATOM("AUTO_URI");
+    in->window = window;
+    long version = 5;
+    XChangeProperty(d, window, ATOM("XdndAware"), XA_ATOM, 32, PropModeReplace,
+                    (unsigned char *)&version, 1);
+    XFlush(d);
+  }
+
+  *slot = in;
+  return in;
+}
+int studio_files_over(uint64_t host) {
+  Inbox *in = inbox(host, 0);
+  return in && !in->released ? in->hover.count : 0;
+}
+int studio_file_over(uint64_t host) {
+  Inbox *in = inbox(host, 0);
+  return in && !in->released && in->accepted;
+}
+int studio_take_many(uint64_t host, char *out, size_t cap) {
+  Inbox *in = inbox(host, 1);
+  return take(in ? &in->q : NULL, out, cap, 1);
+}
+int studio_take(uint64_t host, char *out, size_t cap) {
+  Inbox *in = inbox(host, 1);
+  return take(in ? &in->q : NULL, out, cap, 0);
 }
 #else
 #include <commctrl.h>
@@ -419,7 +573,7 @@ typedef struct {
   IDropTarget target;
   LONG refs;
   int registered, over;
-  WCHAR incoming[32768];
+  Queue q;
 } Receiver;
 
 static ULONG STDMETHODCALLTYPE retain_receiver(IDropTarget *t) {
@@ -427,11 +581,16 @@ static ULONG STDMETHODCALLTYPE retain_receiver(IDropTarget *t) {
 }
 static ULONG STDMETHODCALLTYPE release_receiver(IDropTarget *t) {
   LONG n = InterlockedDecrement(&((Receiver *)t)->refs);
-  if (!n) free(t);
+  if (!n) {
+    clear_queue(&((Receiver *)t)->q);
+    free(t);
+  }
   return n;
 }
-static HRESULT STDMETHODCALLTYPE query_receiver(IDropTarget *t, REFIID id, void **out) {
-  if (!out) return E_POINTER;
+static HRESULT STDMETHODCALLTYPE query_receiver(IDropTarget *t, REFIID id,
+                                                void **out) {
+  if (!out)
+    return E_POINTER;
   *out = NULL;
   if (!IsEqualIID(id, &IID_IUnknown) && !IsEqualIID(id, &IID_IDropTarget))
     return E_NOINTERFACE;
@@ -439,41 +598,76 @@ static HRESULT STDMETHODCALLTYPE query_receiver(IDropTarget *t, REFIID id, void 
   retain_receiver(t);
   return S_OK;
 }
-static HRESULT STDMETHODCALLTYPE drag_over(IDropTarget *t, DWORD keys, POINTL pt, DWORD *effect) {
+static HRESULT STDMETHODCALLTYPE drag_over(IDropTarget *t, DWORD keys,
+                                           POINTL pt, DWORD *effect) {
   *effect &= ((Receiver *)t)->over ? DROPEFFECT_COPY : DROPEFFECT_NONE;
   return S_OK;
 }
-static HRESULT STDMETHODCALLTYPE drag_enter(IDropTarget *t, IDataObject *obj, DWORD keys, POINTL pt, DWORD *effect) {
+static int receive_drop(Receiver *r, HDROP h, int commit) {
+  UINT count = DragQueryFileW(h, 0xffffffff, NULL, 0);
+  if (!count || count > LIMIT / 2 || r->q.used == SLOTS)
+    return 0;
+  if (!commit)
+    return (int)count;
+  WCHAR path[32768];
+  Group g = {malloc(LIMIT), 0, (int)count};
+  if (!g.data)
+    return 0;
+  for (UINT i = 0; i < count; ++i) {
+    UINT n = DragQueryFileW(h, i, NULL, 0);
+    if (!n || n >= 32768 || DragQueryFileW(h, i, path, 32768) != n)
+      goto fail;
+    int bytes =
+        WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, path, -1,
+                            g.data + g.size, LIMIT - g.size, NULL, NULL);
+    if (!bytes || g.size + bytes > LIMIT)
+      goto fail;
+    g.size += bytes;
+  }
+  r->q.ready[r->q.used++] = g;
+  return g.count;
+fail:
+  free(g.data);
+  return 0;
+}
+static int read_object(Receiver *r, IDataObject *obj, int commit) {
   FORMATETC fmt = {CF_HDROP, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
-  ((Receiver *)t)->over = (*effect & DROPEFFECT_COPY) && IDataObject_QueryGetData(obj, &fmt) == S_OK;
+  STGMEDIUM data = {0};
+  if (FAILED(IDataObject_GetData(obj, &fmt, &data)))
+    return 0;
+  int count = receive_drop(r, (HDROP)data.hGlobal, commit);
+  ReleaseStgMedium(&data);
+  return count;
+}
+static HRESULT STDMETHODCALLTYPE drag_enter(IDropTarget *t, IDataObject *obj,
+                                            DWORD keys, POINTL pt,
+                                            DWORD *effect) {
+  Receiver *r = (Receiver *)t;
+  r->over = (*effect & DROPEFFECT_COPY) ? read_object(r, obj, 0) : 0;
   return drag_over(t, keys, pt, effect);
 }
 static HRESULT STDMETHODCALLTYPE drag_leave(IDropTarget *t) {
   ((Receiver *)t)->over = 0;
   return S_OK;
 }
-static HRESULT STDMETHODCALLTYPE drop_files(IDropTarget *t, IDataObject *obj, DWORD keys, POINTL pt, DWORD *effect) {
+static HRESULT STDMETHODCALLTYPE drop_files(IDropTarget *t, IDataObject *obj,
+                                            DWORD keys, POINTL pt,
+                                            DWORD *effect) {
   drag_over(t, keys, pt, effect);
   drag_leave(t);
-  if (!*effect) return S_OK;
-  FORMATETC fmt = {CF_HDROP, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
-  STGMEDIUM data = {0};
-  *effect = DROPEFFECT_NONE;
-  if (SUCCEEDED(IDataObject_GetData(obj, &fmt, &data))) {
-    if (DragQueryFileW((HDROP)data.hGlobal, 0, ((Receiver *)t)->incoming, 32768))
-      *effect = DROPEFFECT_COPY;
-    ReleaseStgMedium(&data);
-  }
+  if (*effect && !read_object((Receiver *)t, obj, 1))
+    *effect = DROPEFFECT_NONE;
   return S_OK;
 }
-static IDropTargetVtbl methods = {query_receiver, retain_receiver, release_receiver,
-                                  drag_enter, drag_over, drag_leave, drop_files};
+static IDropTargetVtbl methods = {
+    query_receiver, retain_receiver, release_receiver, drag_enter,
+    drag_over,      drag_leave,      drop_files};
 
 static LRESULT CALLBACK accept_file(HWND h, UINT msg, WPARAM w, LPARAM l,
                                     UINT_PTR id, DWORD_PTR data) {
   Receiver *r = (Receiver *)data;
   if (msg == WM_DROPFILES) {
-    DragQueryFileW((HDROP)w, 0, r->incoming, 32768);
+    receive_drop(r, (HDROP)w, 1);
     DragFinish((HDROP)w);
     return 0;
   }
@@ -488,14 +682,19 @@ static LRESULT CALLBACK accept_file(HWND h, UINT msg, WPARAM w, LPARAM l,
   return DefSubclassProc(h, msg, w, l);
 }
 static Receiver *receiver(uint64_t host, int create) {
-  if (!host) return NULL;
+  if (!host)
+    return NULL;
   HWND h = studio_hwnd(host);
-  if (!h) return NULL;
+  if (!h)
+    return NULL;
   DWORD_PTR data = 0;
-  if (GetWindowSubclass(h, accept_file, 1, &data)) return (Receiver *)data;
-  if (!create) return NULL;
+  if (GetWindowSubclass(h, accept_file, 1, &data))
+    return (Receiver *)data;
+  if (!create)
+    return NULL;
   Receiver *r = calloc(1, sizeof *r);
-  if (!r) return NULL;
+  if (!r)
+    return NULL;
   r->target.lpVtbl = &methods;
   r->refs = 1;
   if (!SetWindowSubclass(h, accept_file, 1, (DWORD_PTR)r)) {
@@ -504,21 +703,27 @@ static Receiver *receiver(uint64_t host, int create) {
   }
   if (SUCCEEDED(OleInitialize(NULL))) {
     r->registered = SUCCEEDED(RegisterDragDrop(h, &r->target));
-    if (!r->registered) OleUninitialize();
+    if (!r->registered)
+      OleUninitialize();
   }
-  if (!r->registered) DragAcceptFiles(h, TRUE);
+  if (!r->registered)
+    DragAcceptFiles(h, TRUE);
   return r;
 }
 int studio_file_over(uint64_t host) {
   Receiver *r = receiver(host, 0);
   return r && r->over;
 }
+int studio_files_over(uint64_t host) {
+  Receiver *r = receiver(host, 0);
+  return r ? r->over : 0;
+}
+int studio_take_many(uint64_t host, char *out, size_t cap) {
+  Receiver *r = receiver(host, 1);
+  return take(r ? &r->q : NULL, out, cap, 1);
+}
 int studio_take(uint64_t host, char *out, size_t cap) {
   Receiver *r = receiver(host, 1);
-  if (!r || !r->incoming[0]) return 0;
-  int n = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, r->incoming, -1, out,
-                              (int)cap, NULL, NULL);
-  r->incoming[0] = 0;
-  return n > 0 ? n - 1 : 0;
+  return take(r ? &r->q : NULL, out, cap, 0);
 }
 #endif

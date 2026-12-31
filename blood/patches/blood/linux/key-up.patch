@@ -94,9 +94,9 @@
 +            const xcb_key_press_event_t *kp = (const xcb_key_press_event_t *)ev;
 +            studio_next_key(s, type == XCB_KEY_PRESS && !synthetic, kp->detail, kp->time);
 +        }
-         extern void studio_x11_event(uint32_t, const void *) __attribute__((weak));
+         extern void studio_x11_event(void *, const void *) __attribute__((weak));
          if (studio_x11_event && (type == XCB_CLIENT_MESSAGE || type == XCB_SELECTION_NOTIFY))
-             studio_x11_event(s->xwin,ev);
+             studio_x11_event(s->studio_drops,ev);
 @@ -1534,6 +1559,7 @@
              x11_repeat_record_release(
                  &s->x11_has_rel, &s->x11_last_rel_detail, &s->x11_last_rel_time,

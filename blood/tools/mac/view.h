@@ -32,9 +32,12 @@ NSView *studio_mac_view(uint64_t handle) {
     return NSDragOperationCopy;
 }
 - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)info {
-    BOOL file = [info draggingSource] != self &&
-        [[info draggingPasteboard] availableTypeFromArray:@[NSPasteboardTypeFileURL]];
-    objc_setAssociatedObject(self, @selector(draggingEntered:), file ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    NSArray *queue = objc_getAssociatedObject(self, @selector(performDragOperation:));
+    NSArray *items = info.draggingPasteboard.pasteboardItems;
+    BOOL file = info.draggingSource != self && queue.count < 8 && items.count > 0;
+    for (NSPasteboardItem *item in items)
+        if (![item.types containsObject:NSPasteboardTypeFileURL]) { file = NO; break; }
+    objc_setAssociatedObject(self, @selector(draggingEntered:), file ? @(items.count) : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [self autoRefresh:nil];
     return file ? NSDragOperationCopy : NSDragOperationNone;
 }
@@ -44,11 +47,27 @@ NSView *studio_mac_view(uint64_t handle) {
 }
 - (BOOL)performDragOperation:(id<NSDraggingInfo>)info {
     [self draggingExited:info];
-    NSArray *files = [info.draggingPasteboard readObjectsForClasses:@[NSURL.class]
-        options:@{NSPasteboardURLReadingFileURLsOnlyKey:@YES}];
-    NSURL *file = files.firstObject;
-    if (!file.isFileURL || !file.path.length) return NO;
-    objc_setAssociatedObject(self, @selector(performDragOperation:), file.path, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    SEL key = @selector(performDragOperation:);
+    NSMutableArray *queue = objc_getAssociatedObject(self, key);
+    if (info.draggingSource == self || queue.count >= 8) return NO;
+    NSMutableData *group = [NSMutableData data];
+    for (NSPasteboardItem *item in info.draggingPasteboard.pasteboardItems) {
+        NSString *name = [item stringForType:NSPasteboardTypeFileURL];
+        NSURL *file = name ? [NSURL URLWithString:name] : nil;
+        NSData *bytes = [file.path dataUsingEncoding:NSUTF8StringEncoding];
+        if (!file.isFileURL || !file.path.isAbsolutePath || !bytes.length ||
+            (file.host.length && [file.host caseInsensitiveCompare:@"localhost"] != NSOrderedSame) ||
+            bytes.length > 131068 || group.length + bytes.length + 1 > 256000 ||
+            memchr(bytes.bytes, 0, bytes.length)) return NO;
+        [group appendData:bytes];
+        [group appendBytes:"" length:1];
+    }
+    if (!group.length) return NO;
+    if (!queue) {
+        queue = [NSMutableArray array];
+        objc_setAssociatedObject(self, key, queue, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    [queue addObject:group];
     [self autoRefresh:nil];
     return YES;
 }

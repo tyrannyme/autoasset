@@ -158,7 +158,7 @@ fn Space.shown_parts(s: Space) -> Vec<(Part,[f32; 16])> {
     out
 }
 /// Load the handles once, and lay them, and the outlines, over the work as it stands now.
-fn Space.lay(mut s: Space) needs { auto.stage.Card } {
+pub fn Space.lay(mut s: Space) needs { auto.stage.Card } {
     s.set.over.clear(); s.set.picked.clear()
     for i in s.chosen { if i < s.set.items.len() { s.set.picked.push(auto.stage.Item { a: 1.0, ..s.set.items[i] }) } }
     if s.beneath is .Some(i) { if i < s.set.items.len() && !s.chosen.contains(i) { s.set.picked.push(auto.stage.Item { a: 0.4, ..s.set.items[i] }) } }

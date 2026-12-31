@@ -71,20 +71,27 @@ fn shortcut(s: str) -> str { if s.starts_with("Ctrl ") { "⌘ ${s[5..]}" } else 
 fn has(all: Vec<Command>, id: u32) -> bool { for c in all { if c.id == id { return true } }; false }
 fn draw<T: Tool>(a: Both<T>, mut v: ui.View<Do>) {
     let k = a.look
+    if k.part { v.stack("window",ui.Box { h: .Fill }) { mut v => v.stack("tool",ui.Box { h: .Fill }) { mut v => a.tool.draw(k,mut v) }; overlays(a,mut v) }; return }
     let st = v.style(ui.Style { bg: .Some(auto.look.color.line()) })
     v.stack("window",ui.Box { h: .Fill, style: st }) { mut v =>
         let b = a.tool.bar(k); let w = k.w*(if k.cuts || b.done <= 0.0 { b.done } else { glide(mut v,k,"done",b.done) })
         v.col("top",ui.Box { h: .Fixed(auto.look.size.BAR) }) { mut v => bar(mut v,k,b) }
         v.col("tool",ui.Box { h: .Fill, pad: ui.Insets { top: auto.look.size.BAR } }) { mut v => a.tool.draw(k,mut v) }
-        a.tool.ask(k,mut v)
-        if w > 0.0 { at(mut v,"done",0.0,43.0) { mut v => let st = v.style(ui.Style { bg: .Some(auto.look.color.answer()) }); v.rect("it",ui.Box { w: .Fixed(w), h: .Fixed(2.0), style: st }) } }
-        for f in k.moves.flights { flying(mut v,f) }
-        let m = k.moves; if k.finding || m.find.is > 0.0 { find(mut v,k,a.tool,k.w) }
-        for i in 0..m.left.len() { menu(mut v,k,"left$i",m.left[i].l,m.left[i].items,m.left[i].g.is,true) }
-        for i in 0..k.menus.len() { let l = k.menus[i]; menu(mut v,k,"at$i",l,a.tool.menu(k,l.menu),if i < m.menus.len() { m.menus[i].g.is } else { 0.0 },false) }
-        if (k.shown && k.menus.len() == 0) || m.tip.is > 0.0 { tip(mut v,k) }
-        if k.load is .Some(l) { ghost(mut v,k,l) }
+        overlays(a,mut v,w)
     }
+}
+/// Draw the window on an embedded surface without a desktop host.
+pub fn window_view<T: Tool>(a: Both<T>, mut v: ui.View<Do>) { draw(a,mut v) }
+pub fn overlays<T: Tool>(a: Both<T>, mut v: ui.View<Do>, w: f32 = 0.0) {
+    let k = a.look
+    a.tool.ask(k,mut v)
+    if w > 0.0 { at(mut v,"done",0.0,43.0) { mut v => let st = v.style(ui.Style { bg: .Some(auto.look.color.answer()) }); v.rect("it",ui.Box { w: .Fixed(w), h: .Fixed(2.0), style: st }) } }
+    for f in k.moves.flights { flying(mut v,f) }
+    let m = k.moves; if k.finding || m.find.is > 0.0 { find(mut v,k,a.tool,k.w) }
+    for i in 0..m.left.len() { menu(mut v,k,"left$i",m.left[i].l,m.left[i].items,m.left[i].g.is,true) }
+    for i in 0..k.menus.len() { let l = k.menus[i]; menu(mut v,k,"at$i",l,a.tool.menu(k,l.menu),if i < m.menus.len() { m.menus[i].g.is } else { 0.0 },false) }
+    if (k.shown && k.menus.len() == 0) || m.tip.is > 0.0 { tip(mut v,k) }
+    if k.load is .Some(l) { ghost(mut v,k,l) }
 }
 // A part heard the mouse move from a window drawn before: whether a button is down is said now.
 fn held_now(k: Look, t: Touch) -> Touch { let q = t; if q.hand is .Move || q.hand is .Drag { q.hand = if k.held || k.held_other { .Drag } else { .Move } }; q }
@@ -100,7 +107,7 @@ fn on<T: Tool>(mut a: Both<T>, move d: Do) {
     }
     a.look.commands = commands(a.tool)
 }
-fn on_with<T: Tool>(mut a: Both<T>, move d: Do, move c: ui.Cmds<Do>) -> ui.Cmds<Do> {
+pub fn on_with<T: Tool>(mut a: Both<T>, move d: Do, move c: ui.Cmds<Do>) -> ui.Cmds<Do> {
     on(mut a,move d); dialogs(mut a)
     if a.look.asked is .Some(id) { a.look.asked = .None; a.look.given = id; c.focus(id) }
     c
@@ -118,7 +125,7 @@ fn run<T: Tool>(mut a: Both<T>, id: u32) {
     a.look.menus.clear()
     if c.off || c.away.len() > 0 { if c.first.len() > 0 { a.look.tell(c.first,"",0) }; return }
     match id {
-        SEARCH => { a.look.finding = !a.look.finding; if a.look.finding { a.look.text = ""; a.look.at = 0 }; a.look.asked = .Some(if a.look.finding { find_field() } else { ui.NO_KEY }) }
+        SEARCH => { a.look.finding = !a.look.finding; if a.look.finding { a.look.text = ""; a.look.at = 0; a.look.typed_x = a.look.x; a.look.typed_y = a.look.y }; a.look.asked = .Some(if a.look.finding { find_field() } else { ui.NO_KEY }) }
         FULL => a.look.want.push(.Window { what: 6 })
         CLOSE => a.look.want.push(.Window { what: 5 })
         SMALLER => a.look.want.push(.Window { what: 3 })
@@ -657,7 +664,7 @@ pub fn Opened.next<T: Tool>(mut o: Opened<T>) -> bool needs { ui.WindowHost, aut
 }
 /// Draw the window, if anything in it changed.
 pub fn Opened.show<T: Tool>(mut o: Opened<T>) needs { ui.WindowHost, auto.desktop.Desktop } {
-    o.glides(); if o.fresh { o.scene.invalidate(); o.fresh = false }
+    o.app.glides(mut o.scene,mut o.fresh); if o.fresh { o.scene.invalidate(); o.fresh = false }
     let kind = o.scene.step_host_with(o.app,mut o.sh,|a, mut v| draw(a,mut v))
     let active = o.scene.wants_frame()
     let px = o.sh.pixel_size(); if px.w > 0 && o.app.look.w > 0.0 { let q = std.f32.round(px.w.to_f32()/o.app.look.w*24.0)/24.0; if q != o.app.look.scale { o.app.look.scale = q; o.fresh = true } }
@@ -665,8 +672,7 @@ pub fn Opened.show<T: Tool>(mut o: Opened<T>) needs { ui.WindowHost, auto.deskto
     else if !(kind is .Idle) || o.sh.has_pending_submit() || o.sh.needs_active_disarm(active) {
         let _ = o.sh.present(mut o.scene,kind,active)
     }
-    let all = std.mem.replace(mut o.later,[])
-    for (q,n) in all { let id = match q.clone() { .Top { id, y: _ } => id, .See { id, y: _, h: _ } => id, _ => ui.NO_KEY }; if o.scene.scroll_range_of(id) is .Some(_) { o.app.look.want.push(q.clone()) } else if n < 3 { o.later.push((q.clone(),n+1)) }; o.fresh = true }
+    o.look_again()
     if !o.opening.is_none() {
         let id = o.opening; o.opening = ui.NO_KEY
         if id == o.app.look.given && o.app.look.asked is .None && o.scene.rect_of(id) is .Some(_) {
@@ -674,6 +680,11 @@ pub fn Opened.show<T: Tool>(mut o: Opened<T>) needs { ui.WindowHost, auto.deskto
         }
     }
     o.learns(); o.look_at_scrolls(); o.focus_at()
+}
+// Lists that were not drawn yet when something in them was asked for.
+fn Opened.look_again<T: Tool>(mut o: Opened<T>) {
+    let all = std.mem.replace(mut o.later,[])
+    for (q,n) in all { let id = match q.clone() { .Top { id, y: _ } => id, .See { id, y: _, h: _ } => id, _ => ui.NO_KEY }; if o.scene.scroll_range_of(id) is .Some(_) { o.app.look.want.push(q.clone()) } else if n < 3 { o.later.push((q.clone(),n+1)) }; o.fresh = true }
 }
 /// The tool's own icons, made with icons/icons.py for face 20. Call it once, before the first picture.
 /// The instruments are drawn already: `w.icons(auto.look.instrument.FONT,21)`.

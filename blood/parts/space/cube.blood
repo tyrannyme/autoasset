@@ -47,10 +47,16 @@ pub fn cube(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, id: u32, 
     auto.look.touched(mut v,k,id)
 }
 fn Space.draw_cube(mut s: Space, mut sh: ui.Window) -> bool needs { ui.WindowHost } {
+    let .Some((pixels,n)) = s.cube_pixels() else { return false }
+    s.cube_picture = sh.replace_image(s.cube_picture,pixels,n,n)
+    true
+}
+/// The new face of the cube, when its direction or highlight changed.
+pub fn Space.cube_pixels(mut s: Space) -> Option<(Vec<u8>,u64)> {
     let d = s.cam.eye.minus(s.cam.at).unit(); let over: f32 = 0.0
     for f in planes() { if s.cube_over == .Some(f.side) { over = f.word.to_f32()+1.0 } }
     let now = [d.x,d.y,d.z,over*10.0+s.scale]
-    if now == s.cube_sig && !s.cube_picture.is_none() { return false }
+    if now == s.cube_sig && !s.cube_picture.is_none() { return .None }
     s.cube_sig = now
     let n = std.f32.round((auto.look.size.CUBE+OUT*2.0)*s.scale).to_u64(); let p = Sheet { n, k: s.scale, dots: Vec.filled(n*n*4,0.0f32) }
     let m = s.cam.view(); let S = auto.look.size.CUBE_HALF; let o = auto.stage.turned(m,auto.stage.v3(-1.0,-1.0,-1.0))
@@ -70,8 +76,7 @@ fn Space.draw_cube(mut s: Space, mut sh: ui.Window) -> bool needs { ui.WindowHos
         let z = auto.look.type.CUBE.size
         p.write(f.word,(r.x*z,-(r.y*z),-(u.x*z),u.y*z,c.x*S+MID,MID-c.y*S),if on { auto.look.color.on_answer() } else { auto.look.color.answer_over() })
     }
-    s.cube_picture = sh.replace_image(s.cube_picture,p.bytes(),n,n)
-    true
+    .Some((p.bytes(),n))
 }
 
 // A small sheet that shapes with soft edges are drawn on, the way a browser would.

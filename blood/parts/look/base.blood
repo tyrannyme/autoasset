@@ -168,7 +168,9 @@ pub struct Look {
     pub cuts: bool = false           // nothing moves at all, as in a script: everything is where it ends
     moves: Moves = Moves {}
     pub commands: Vec<Command> = []
+    pub framed: bool = false         // it stands in something else's window, so the bar has no buttons for one
     pub big: bool = false            // the window fills the screen
+    pub part: bool = false             // only the tool's own drawing, without the bar: one part on a page
     pub at_foot: bool = false            // the mouse is on something along the window's lower edge: only the very last point there makes the window higher
     pub on_picture: bool = false     // the work is bright or many-coloured: what stands on it needs a ground
     pub capture: bool = false        // route the next events to Do.Input

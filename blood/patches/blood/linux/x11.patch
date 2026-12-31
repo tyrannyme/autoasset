@@ -1,6 +1,6 @@
 --- a/pkg/ui/linux/shell_linux.h
 +++ b/pkg/ui/linux/shell_linux.h
-@@ -181,6 +181,11 @@
+@@ -181,6 +181,12 @@
      double                ptr_x, ptr_y;
      bool                  axis_fine;
      int32_t               axis_discrete_y;
@@ -9,10 +9,11 @@
 +    uint32_t              studio_axes, studio_gestures;
 +    bool                  studio_stopping;
 +    void                 *studio_pinch;
++    void                 *studio_drops;
 
      // Keyboard: xkbcommon state, and key repeat on Wayland (X11 repeats on its own).
      struct xkb_context   *xkb_ctx;
-@@ -247,6 +252,10 @@
+@@ -247,6 +253,10 @@
      uint8_t           x11_above_mode;     // 0 = default (panel/override-redirect), 1 = off, 2 = on
      uint8_t           x11_withdraw_state; // 0 = idle, 1 = pending, 2 = show pending
      bool              x11_mapped;         // non-synthetic MapNotify seen since open or last hide
@@ -21,7 +22,7 @@
 +    bool              studio_maximized;
 +    bool              studio_pending_max;
      bool              x11_acked_full;     // last WM-observed _NET_WM_STATE_FULLSCREEN while mapped
- 
+
      pthread_mutex_t mu;
 --- a/pkg/ui/linux/x11_linux.c
 +++ b/pkg/ui/linux/x11_linux.c
@@ -68,9 +69,9 @@
      while ((ev = xcb_poll_for_event(s->xcb)) != NULL) {
          uint8_t type = ev->response_type & 0x7Fu;
          bool synthetic = (ev->response_type & 0x80u) != 0u;
-+        extern void studio_x11_event(uint32_t, const void *) __attribute__((weak));
++        extern void studio_x11_event(void *, const void *) __attribute__((weak));
 +        if (studio_x11_event && (type == XCB_CLIENT_MESSAGE || type == XCB_SELECTION_NOTIFY))
-+            studio_x11_event(s->xwin,ev);
++            studio_x11_event(s->studio_drops,ev);
          if (type == XCB_CLIENT_MESSAGE) {
              const xcb_client_message_event_t *cm = (const xcb_client_message_event_t *)ev;
              if (s->wm_protocols != XCB_ATOM_NONE && s->wm_delete != XCB_ATOM_NONE
@@ -101,3 +102,13 @@
                      x11_observe_fullscreen(s, false);
                  } else if (pn->state == XCB_PROPERTY_NEW_VALUE) {
                      x11_sync_net_wm_state(s);
+@@ -1926,6 +1934,9 @@
+             if (s->x11_cursors[i] != XCB_CURSOR_NONE) xcb_free_cursor(s->xcb, s->x11_cursors[i]);
+         }
+         if (s->x11_cursor_font != (xcb_font_t)XCB_NONE) xcb_close_font(s->xcb, s->x11_cursor_font);
++        extern void studio_free_drops(void *) __attribute__((weak));
++        if (s->studio_drops && studio_free_drops) studio_free_drops(s->studio_drops);
++        s->studio_drops = NULL;
+         if (s->xwin) { xcb_destroy_window(s->xcb, s->xwin); s->xwin = 0; }
+         if (s->x11_argb_colormap) xcb_free_colormap(s->xcb, s->x11_argb_colormap);
+         xcb_disconnect(s->xcb);

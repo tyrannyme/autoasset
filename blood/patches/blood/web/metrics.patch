@@ -1,0 +1,21 @@
+--- a/pkg/ui/view.blood
++++ b/pkg/ui/view.blood
+@@ -361,6 +361,7 @@
+     let size_pt = font.effective_pt()
+     if !(sc > 0.0) || !(size_pt > 0.0) { return 0.0 }
+     v.reads_measure = true
++    if font.face >= 16 && font.face <= 20 { return web_width(text, font) }
+     let (w, missed) = v.measure.lookup_or_queue(text, size_pt, sc, font.face, font.feature_bits())
+     if missed { v.measure_miss = true }
+     w
+--- a/pkg/ui/inspect/tape.blood
++++ b/pkg/ui/inspect/tape.blood
+@@ -74,7 +74,7 @@
+         for i in from..to { if ui.utf8_is_lead(bytes[i]) { scalars = scalars + 1 } }
+         let sc = font.effective_scale()
+         let advance = tracked_advance(t.advance * sc, font.letter_spacing)
+-        let w = tracked_span_width(advance, scalars)
++        let w = if font.face >= 16 && font.face <= 20 { web_width(bytes[from..to],font) } else { tracked_span_width(advance, scalars) }
+         font.set_lines(ui.engine.GlyphMetrics {
+             w, h: t.line * sc, base: t.ascent * sc, cap: t.cap * sc,
+         }, 1u64)

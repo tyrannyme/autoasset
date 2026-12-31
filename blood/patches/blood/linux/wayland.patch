@@ -1,6 +1,6 @@
 --- a/pkg/ui/linux/shell_linux.c
 +++ b/pkg/ui/linux/shell_linux.c
-@@ -3088,3 +3088,132 @@
+@@ -3088,3 +3088,118 @@
      (void)host; (void)text; (void)len; (void)size; (void)face; (void)bytes; (void)count; (void)out; (void)cap;
      return 0uLL;
  }
@@ -111,31 +111,22 @@
 +#endif
 +
 +#if UI_LINUX_HAS_SHELL
-+int studio_inbox(uint64_t host, char *out, size_t cap, uint32_t *xwin) {
++void **studio_inbox(uint64_t host, uint32_t *xwin) {
 +    BORROW_SHELL(s, host);
-+    if (!s) return 0;
-+    if (s->xcb) { *xwin=s->xwin; return -1; }
++    if (!s) return NULL;
++    if (s->xcb) { *xwin=s->xwin; return &s->studio_drops; }
 +    WlClipState *cs=wl_clip_find(s);
-+    if (!cs) return 0;
-+    if (!out) return cs->dnd_offer && cs->file_offered;
-+    cs->accepts_file=true;
-+    if (!cs->file_pipe) return 0;
-+    int fd=cs->file_pipe-1;
-+    struct pollfd f={.fd=fd,.events=POLLIN};
-+    if (poll(&f,1,0)<=0) return 0;
-+    size_t n=0;
-+    uint8_t *data=wl_clip_read_fd(fd,&n);
-+    close(fd);
-+    cs->file_pipe=0;
-+    if (!data || n>cap) n=0;
-+    if (n) memcpy(out,data,n);
-+    free(data);
-+    return (int)n;
++    return cs ? &cs->studio_drops : NULL;
 +}
 +#endif
 --- a/pkg/ui/linux/wayland_linux.c
 +++ b/pkg/ui/linux/wayland_linux.c
-@@ -71,6 +71,7 @@
+@@ -68,9 +68,12 @@
+ #define WL_CLIP_MIME_CAP         128u
+ #define WL_CLIP_PENDING_CAP      8u
+
++extern void studio_wl_offer(void *, int) __attribute__((weak));
++extern void studio_free_drops(void *) __attribute__((weak));
  typedef struct WlClipOffer {
      struct wl_data_offer *offer;
      char                  mime[WL_CLIP_MIME_CAP];
@@ -143,24 +134,24 @@
      int                   rank;
      uint64_t              self_token;
  } WlClipOffer;
-@@ -89,6 +90,8 @@
+@@ -89,6 +92,8 @@
      char                           sel_mime[WL_CLIP_MIME_CAP];
      int                            sel_rank;
      struct wl_data_offer          *dnd_offer;
-+    bool                           accepts_file, file_offered;
-+    int                            file_pipe; // fd + 1 or zero
++    void                          *studio_drops;
++    bool                           file_offered;
      WlClipOffer                    pending_offers[WL_CLIP_PENDING_CAP];
      uint32_t                       last_serial;
      bool                           has_serial;
-@@ -152,6 +155,7 @@
+@@ -152,6 +157,7 @@
          cs->dev = NULL;
      }
      if (cs->mgr) { wl_data_device_manager_destroy(cs->mgr); cs->mgr = NULL; }
-+    if (cs->file_pipe) close(cs->file_pipe-1);
++    if (cs->studio_drops && studio_free_drops) studio_free_drops(cs->studio_drops);
      free(cs->buf);
      free(cs->pend);
      memset(cs, 0, sizeof(*cs));
-@@ -354,6 +358,7 @@
+@@ -354,6 +360,7 @@
      uint64_t tok = wl_clip_parse_self_mime(mime);
      for (uint32_t i = 0u; i < WL_CLIP_PENDING_CAP; i++) {
          if (cs->pending_offers[i].offer == offer) {
@@ -168,23 +159,46 @@
              if (tok != 0uLL) cs->pending_offers[i].self_token = tok;
              else wl_clip_record_mime(
                  cs->pending_offers[i].mime, WL_CLIP_MIME_CAP, &cs->pending_offers[i].rank, mime
-@@ -415,8 +420,14 @@
+@@ -413,16 +420,37 @@
+     WlClipState *cs = (WlClipState *)d;
+     if (!cs) { if (id) wl_data_offer_destroy(id); return; }
      if (cs->dnd_offer && cs->dnd_offer != id) wl_data_offer_destroy(cs->dnd_offer);
++    if (cs->file_offered) studio_wl_offer(cs->studio_drops, -1);
++    cs->file_offered=false;
      cs->dnd_offer = id;
      if (id) {
-+        cs->file_offered=false;
 +        for (unsigned i=0; i<WL_CLIP_PENDING_CAP; i++)
 +            if (cs->pending_offers[i].offer==id)
-+                cs->file_offered=cs->accepts_file && cs->pending_offers[i].file;
++                cs->file_offered=cs->studio_drops && studio_wl_offer && cs->pending_offers[i].file;
          (void)wl_clip_take_pending(cs, id, NULL, NULL, NULL);
 -        wl_data_offer_accept(id, ser, NULL);
 +        if (cs->file_offered && cs->mgr_ver>=3)
 +            wl_data_offer_set_actions(id,WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY,WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
++        int fds[2];
++        if (cs->file_offered && pipe(fds)) cs->file_offered=false;
 +        wl_data_offer_accept(id, ser, cs->file_offered ? "text/uri-list" : NULL);
++        if (cs->file_offered) {
++            fcntl(fds[0],F_SETFL,O_NONBLOCK);
++            fcntl(fds[0],F_SETFD,FD_CLOEXEC);
++            studio_wl_offer(cs->studio_drops, fds[0]);
++            wl_data_offer_receive(id,"text/uri-list",fds[1]);
++            close(fds[1]);
++            wl_display_flush(cs->owner_dpy);
++        }
      }
  }
- 
-@@ -431,7 +442,22 @@
+
+ static void wl_clip_dd_leave(void *d, struct wl_data_device *dev) {
+     (void)dev;
+     WlClipState *cs = (WlClipState *)d;
++    if (cs && cs->file_offered) {
++        studio_wl_offer(cs->studio_drops, -1);
++        cs->file_offered=false;
++    }
+     if (cs && cs->dnd_offer) {
+         wl_data_offer_destroy(cs->dnd_offer);
+         cs->dnd_offer = NULL;
+@@ -431,7 +459,15 @@
  static void wl_clip_dd_motion(void *d, struct wl_data_device *dev, uint32_t tm, wl_fixed_t x, wl_fixed_t y) {
      (void)d; (void)dev; (void)tm; (void)x; (void)y;
  }
@@ -192,23 +206,16 @@
 +static void wl_clip_dd_drop(void *d, struct wl_data_device *dev) {
 +    (void)dev;
 +    WlClipState *cs=d;
-+    int fds[2];
 +    if (!cs || !cs->dnd_offer || !cs->file_offered) return;
 +    cs->file_offered=false;
-+    if (pipe(fds)) return;
-+    if (cs->file_pipe) close(cs->file_pipe-1);
-+    cs->file_pipe=fds[0]+1;
-+    fcntl(fds[0],F_SETFL,O_NONBLOCK);
-+    fcntl(fds[0],F_SETFD,FD_CLOEXEC);
-+    wl_data_offer_receive(cs->dnd_offer,"text/uri-list",fds[1]);
-+    close(fds[1]);
++    studio_wl_offer(cs->studio_drops,-2);
 +    if (cs->mgr_ver>=3) wl_data_offer_finish(cs->dnd_offer);
 +    wl_display_flush(cs->owner_dpy);
 +}
- 
+
  static void wl_clip_dd_selection(void *d, struct wl_data_device *dev, struct wl_data_offer *id) {
      (void)dev;
-@@ -894,31 +918,64 @@
+@@ -894,31 +930,64 @@
          push_point(s, pressed ? EV_DOWN : EV_UP, xkb_mods(s->xkb_st) | (btn << UI_BUTTON_SHIFT), s->ptr_x, s->ptr_y);
      }
  }
@@ -291,7 +298,7 @@
  }
  static const struct wl_pointer_listener ptr_l = {
      .enter = ptr_enter, .leave = ptr_leave, .motion = ptr_motion, .button = ptr_button, .axis = ptr_axis,
-@@ -938,6 +995,12 @@
+@@ -938,6 +1007,12 @@
      if (s->ptr_inside) pointer_left(s);
      if (s->cur_dev) { wp_cursor_shape_device_v1_destroy(s->cur_dev); s->cur_dev = NULL; }
      if (!s->wl_ptr) return;
@@ -304,7 +311,7 @@
      if (s->wl_seat_ver >= 3u) wl_pointer_release(s->wl_ptr);
      else wl_pointer_destroy(s->wl_ptr);
      s->wl_ptr = NULL;
-@@ -957,6 +1020,7 @@
+@@ -957,6 +1032,7 @@
          if (!s->wl_ptr) {
              s->wl_ptr = wl_seat_get_pointer(seat);
              if (s->wl_ptr) wl_pointer_add_listener(s->wl_ptr, &ptr_l, s);
@@ -312,7 +319,7 @@
          }
      } else if (s->wl_ptr) {
          release_wl_pointer(s);
-@@ -1050,9 +1114,11 @@
+@@ -1050,9 +1126,11 @@
      s->pending_w = w;
      s->pending_h = h;
      s->pending_full = false;
@@ -324,7 +331,7 @@
      }
  }
  static void top_close(void *d, struct xdg_toplevel *t) {
-@@ -1069,6 +1135,7 @@
+@@ -1069,6 +1147,7 @@
  static void surf_configure(void *d, struct xdg_surface *xs, uint32_t ser) {
      LinuxShell *s = d;
      xdg_surface_ack_configure(xs, ser);
@@ -332,7 +339,7 @@
      // Only a change is news: a configure sent before a fullscreen request repeats the old state.
      if (s->acked_full != s->pending_full) s->fullscreen = s->acked_full = s->pending_full;
      s->configured = true;
-@@ -1325,10 +1392,15 @@
+@@ -1325,10 +1404,15 @@
      } else if (strcmp(iface, zwp_text_input_manager_v3_interface.name) == 0 && !s->ti_mgr) {
          s->ti_mgr = wl_registry_bind(reg, name, &zwp_text_input_manager_v3_interface, 1);
  #endif
@@ -349,11 +356,11 @@
              cs->mgr = wl_registry_bind(reg, name, &wl_data_device_manager_interface, bind_ver);
              if (cs->mgr) {
                  cs->mgr_ver = bind_ver;
-@@ -1404,6 +1476,7 @@
+@@ -1404,6 +1488,7 @@
      s->pending_w = 0;
      s->pending_h = 0;
      s->pending_full = false;
 +    s->studio_pending_max = false;
      s->acked_full = false;
  }
- 
+

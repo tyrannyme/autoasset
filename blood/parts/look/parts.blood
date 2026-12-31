@@ -68,7 +68,8 @@ pub fn link(mut v: ui.View<Do>, k: Look, key: str, name: str, t: auto.look.type.
 /// How a big answer looks: the first one asks for a mark, the last was already given.
 @derive(Copy, Eq) pub enum Kind { Plain, Mark, Given }
 /// One of the big answers under the work. Two at most, and what comes after them. `small` is for a small window, and then for all of them.
-pub fn answer(mut v: ui.View<Do>, k: Look, key: str, i: auto.look.icon.Icon, name: str, kind: Kind, d: Does, small: bool = false) {
+/// `others` are the other names it can have, like "Exporting…": it is wide enough for each, so that nothing moves.
+pub fn answer(mut v: ui.View<Do>, k: Look, key: str, i: auto.look.icon.Icon, name: str, kind: Kind, d: Does, small: bool = false, others: Vec<str> = []) {
     let (tall,side,t,gap,right) = answer_size(small)
     let given = kind is .Given
     let ink = if given { auto.look.color.text() } else { auto.look.color.on_answer() }
@@ -81,9 +82,10 @@ pub fn answer(mut v: ui.View<Do>, k: Look, key: str, i: auto.look.icon.Icon, nam
     press(mut v,k,key,ui.Box { w: .Hug, h: .Fixed(tall), gap, pad: ui.Insets { right } },f,d) { mut v =>
         let square = v.style(ui.Style { bg: .Some(if kind is .Mark { auto.look.color.mark() } else { ui.Color.clear().with_alpha(dark(0.059)) }), radii: .Some(ui.CornerRadii.new(auto.look.corner.BIG,0.0,0.0,auto.look.corner.BIG)) })
         v.row("i",ui.Box { w: .Fixed(side), h: .Fixed(tall), align: .Center, justify: .Center, style: square }) { mut v => icon(mut v,"i",i,auto.look.size.ICON_ANSWER,if given { auto.look.color.mark() } else { ink }) }
-        words(mut v,"t",name,t,ink)
+        if others.len() > 0 { v.row("w",ui.Box { w: .Fixed(widest(mut v,name,others,t)), h: .Fixed(tall), align: .Center }) { mut v => words(mut v,"t",name,t,ink) } } else { words(mut v,"t",name,t,ink) }
     }
 }
+fn widest<M>(mut v: ui.View<M>, name: str, others: Vec<str>, t: auto.look.type.Type) -> f32 { let w = v.measure_text(name,font(t)); for o in others { w = std.num.max<f32>(w,v.measure_text(o,font(t))) }; std.f32.ceil(w) }
 /// How wide an answer with this name is. They stand 6 apart: where they don't fit, give them shorter names.
 pub fn answer_wide<M>(mut v: ui.View<M>, name: str, small: bool = false) -> f32 { let (_,side,t,gap,right) = answer_size(small); std.f32.ceil(side+gap+right+v.measure_text(name,font(t))) }
 fn answer_size(small: bool) -> (f32,f32,auto.look.type.Type,f32,f32) { if small { (auto.look.size.ANSWER_SMALL,auto.look.size.ANSWER_SMALL_ICON,auto.look.type.TOOL,10.0,13.0) } else { (auto.look.size.ANSWER,auto.look.size.ANSWER_ICON,auto.look.type.ANSWER,14.0,22.0) } }
@@ -101,13 +103,14 @@ pub fn few(mut v: ui.View<Do>, k: Look, key: str, all: Vec<Few>) {
         }
     }
 }
-/// An everyday button, 24 high. `first` is the one Enter means.
-pub fn button(mut v: ui.View<Do>, k: Look, key: str, name: str, first: bool, d: Does) {
-    wide_button(mut v,k,key,name,first,10.0,d)
+/// An everyday button, 24 high. `first` is the one Enter means. `others` are the other names it can have, as in `answer`.
+pub fn button(mut v: ui.View<Do>, k: Look, key: str, name: str, first: bool, d: Does, others: Vec<str> = []) {
+    wide_button(mut v,k,key,name,first,10.0,d,others)
 }
-fn wide_button(mut v: ui.View<Do>, k: Look, key: str, name: str, first: bool, side: f32, d: Does) {
+fn wide_button(mut v: ui.View<Do>, k: Look, key: str, name: str, first: bool, side: f32, d: Does, others: Vec<str> = []) {
+    let w = if others.len() > 0 { widest(mut v,name,others,auto.look.type.STRONG)+2.0*side } else { 0.0 }
     let f = if first { Face { ground: .Some(auto.look.color.answer()), radii: round(auto.look.corner.TOOL) } } else { Face { ground: .Some(auto.look.color.button()), over: .Some(auto.look.color.button_over()), radii: round(auto.look.corner.TOOL) } }
-    press(mut v,k,key,ui.Box { w: .Hug, h: .Fixed(auto.look.size.BUTTON), pad: ui.Insets.xy(side,0.0) },f,d) { mut v => words(mut v,"t",name,auto.look.type.STRONG,if first { auto.look.color.on_answer() } else { auto.look.color.text() }) }
+    press(mut v,k,key,ui.Box { w: if w > 0.0 { .Fixed(w) } else { .Hug }, h: .Fixed(auto.look.size.BUTTON), justify: .Center, pad: ui.Insets.xy(side,0.0) },f,d) { mut v => words(mut v,"t",name,auto.look.type.STRONG,if first { auto.look.color.on_answer() } else { auto.look.color.text() }) }
 }
 /// The way back, at the top left of the work: "‹ Library". It names where it leads. `id` is the command,
 /// and Escape and Backspace should run it too. On a picture it stands in the same spot as in the wall's `strip`.
@@ -538,8 +541,9 @@ pub fn dialog(mut v: ui.View<Do>, k: Look, title: str, close: u32, body: |mut ui
     let far = if k.still { 0.0 } else { 1.0-m }; dx = std.f32.round(dx*far)*2.0; dy = std.f32.round(dy*far)*2.0
     let veil = v.style(ui.Style { bg: .Some(ui.Color.clear().with_alpha(dark(0.4)*m)), overlay: true, fade_exit: true }); let pale = v.style(ui.Style { opacity: within(m) })
     v.col("dialog",ui.Box { h: .Fill, align: .Center, justify: .Center, style: veil, pad: ui.Insets { left: std.num.max<f32>(0.0,dx), right: std.num.max<f32>(0.0,-dx), top: std.num.max<f32>(0.0,dy), bottom: std.num.max<f32>(0.0,-dy) } }) { mut v =>
-        floats_on(mut v,"box",.Fixed(auto.look.size.DIALOG),.Hug,auto.look.corner.FLOAT,auto.look.color.rim(),auto.look.color.ground(),auto.look.shade.FLOAT,ui.NO_KEY,false,false,1.0-far) { mut v =>
-            let ground = auto.look.color.head(); let st = v.style(ui.Style { bg: .Some(ground) }); let w = auto.look.size.DIALOG
+        let w = std.f32.min(auto.look.size.DIALOG,k.w-16.0)
+        floats_on(mut v,"box",.Fixed(w),.Hug,auto.look.corner.FLOAT,auto.look.color.rim(),auto.look.color.ground(),auto.look.shade.FLOAT,ui.NO_KEY,false,false,1.0-far) { mut v =>
+            let ground = auto.look.color.head(); let st = v.style(ui.Style { bg: .Some(ground) })
             v.row("head",ui.Box { w: .Fixed(w), h: .Fixed(auto.look.size.HEAD), align: .Center, style: st, pad: ui.Insets { left: 10.0, right: 2.0 } }) { mut v =>
                 let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,29.0,w,1.0), fill: auto.look.color.line() })
                 words(mut v,"t",title,auto.look.type.STRONG,auto.look.color.text()); v.space()

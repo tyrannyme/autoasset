@@ -350,11 +350,7 @@ fn Space.stand(mut s: Space, mut sh: ui.Window, k: auto.look.Look, at: Option<ui
     if news && s.points_at && k.x >= 0.0 && r.contains(k.x,k.y) { s.aim((k.x-r.x,k.y-r.y)) }      // the mouse may have come to stand on it
     // the ground first, and the work's own picture next time round: it doesn't show before the small one has landed
     if s.empty is .Bare { s.empty = .No; if s.bare(mut sh,false) { return true } }
-    if s.turn is .Some(t) {
-        let more = s.going.step(k,1.0,auto.look.time.GO); let q = s.going.is; s.cam = t.at(q); s.stale = true
-        if s.tall > 0.0 { s.tall = s.tall_to+(s.tall_from-s.tall_to)*(1.0-q) }
-        s.by_hand = k.now; if !more { s.turn = .None; s.by_hand = 0 }
-    }
+    let _ = s.advance(k)
     let cube = s.cube && s.draw_cube(mut sh)
     let held = s.by_hand > 0 && k.now < s.by_hand+HELD
     if s.few < 1.0 && !held { s.stale = true } // the hand rests: sharp again
@@ -473,3 +469,24 @@ fn open(mut c: ui.canvas.Ctx, p: Vec<(f32,f32)>, width: f32, ink: ui.Color) {
     for i in 1..p.len() { c.line(pt(p[i-1]),pt(p[i]),ui.canvas.StrokeStyle { width, ink, caps: ui.CAP_ROUND }) }
 }
 fn closed(mut c: ui.canvas.Ctx, p: Vec<(f32,f32)>, width: f32, ink: ui.Color) { open(mut c,p,width,ink); if p.len() > 1 { c.line(pt(p[p.len()-1]),pt(p[0]),ui.canvas.StrokeStyle { width, ink, caps: ui.CAP_ROUND }) } }
+
+/// For a stage that something else draws, such as a page in a browser: where it stands, what moves by itself, and whether the travelling picture has landed.
+/// True while another frame is due. It draws when `stale` says so, `wide` by `h`, without the work while `gone`.
+pub fn Space.embedded(mut s: Space, k: auto.look.Look, r: ui.Rect) -> bool {
+    let was = s.here; s.here = if s.me.is_none() { 1.0 } else { k.lands(spot(s.me)) }; s.empty = .No
+    let (w,h) = (s.w,s.h); s.stands(k,r)
+    // a page gives its parts their size late, and turns with the phone
+    if (s.w != w || s.h != h) && s.fits && !s.follows { s.cam = s.fitted(s.cam.eye.minus(s.cam.at).unit()) }
+    if s.here >= 1.0 && was < 1.0 && s.points_at && k.x >= 0.0 && r.contains(k.x,k.y) { s.aim((k.x-r.x,k.y-r.y)) }
+    let on = s.advance(k); on || was != s.here
+}
+pub fn Space.gone(s: Space) -> bool { s.empty == .Shadow }
+/// Advance a turn on a host clock. True while another frame is due.
+pub fn Space.advance(mut s: Space, k: auto.look.Look) -> bool {
+    if s.turn is .Some(t) {
+        let more = s.going.step(k,1.0,auto.look.time.GO); let q = s.going.is; s.cam = t.at(q); s.stale = true
+        if s.tall > 0.0 { s.tall = s.tall_to+(s.tall_from-s.tall_to)*(1.0-q) }
+        s.by_hand = k.now; if !more { s.turn = .None; s.by_hand = 0 }
+    }
+    s.turn is .Some(_)
+}

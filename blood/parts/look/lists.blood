@@ -115,10 +115,10 @@ fn mini(mut v: ui.View<Do>, k: Look, key: str, id: u32, n: u64, m: Mini, w: f32,
     v.stack(key,ui.Box { w: .Fixed(w), h: .Fixed(h), style: st }) { mut v =>
         let over = is_over(mut v,k)
         if over && k.pose != .Live { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,0.0,w,h), fill: auto.look.color.tile_on() }) }
+        if (k.ring && k.focus == me) || k.pose == .Focus { rings(mut v,k,Face {}) }
         if !m.picture.is_none() { let z = std.num.min<f32>(w*0.8,h*0.77); at(mut v,"p",(w-z)*0.5,h*0.03+(h*0.77-z)*0.5) { mut v => v.image("i",ui.Size { w: z, h: z },m.picture) } }
         let t = auto.look.type.TINY; let s = cut(mut v,m.name,t,w-8.0); let long = v.measure_text(s,font(t))
         at(mut v,"n",std.f32.round((w-long)*0.5),h-16.0) { mut v => words(mut v,"t",s,t,ui.Color.mix_srgb(auto.look.color.soft(),auto.look.color.text(),if k.pose == .Live { q } else if over { 1.0 } else { 0.0 })) }
-        if (k.ring && k.focus == me) || k.pose == .Focus { rings(mut v,k,Face {}) }
     }
     hears(mut v,k,id,n,true,me,m.name)
 }

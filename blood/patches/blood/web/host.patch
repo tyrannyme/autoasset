@@ -1,0 +1,281 @@
+--- a/host.js
++++ b/host.js
+@@ -1,3 +1,4 @@
++import { connect } from './input.js'
+ import { EV, A11Y_ACT, ROLE, A11Y_FLAG, CTRL_OVERLAY, EDIT_OP, STRIDE } from './abi.js'
+ import { bindEditor } from './editor.js'
+ import { openWindow } from './window.js'
+@@ -499,8 +500,9 @@
+     }
+   }
+
+-  function create(id, input) {
+-    const b = document.createElement(input ? 'input' : 'button')
++  function create(id, input, idx, name) {
++    const area = (location.hash === '#paper' && idx === 0) || (location.hash === '#ask' && idx === 1) || (['#window','#answers'].includes(location.hash) && !input && !name)
++    const b = document.createElement(input ? 'input' : area ? 'textarea' : 'button')
+     if (input) {
+       b.syncEditor = bindEditor(
+         b,
+@@ -531,7 +533,7 @@
+           scheduleBlurDrop(id, b)
+         }
+       }
+-    } else b.type = 'button'
++    } else if (!area) b.type = 'button'
+     b.dataset.id = id.toString(16).padStart(16, '0')
+     b.onfocus = () => {
+       if (syncing) return
+@@ -564,7 +566,7 @@
+         commit(id, EDIT_OP.select, selectAll ? 0 : end, end, '', b.syncEditor.rev())
+       }
+     }
+-    if (!input) b.onclick = () => action(press, id)
++    if (!input && !area) b.onclick = () => action(press, id)
+     nodes.set(id, b)
+     return b
+   }
+@@ -675,7 +677,7 @@
+         const input = c.role === ROLE.textField
+         let b = nodes.get(c.id)
+         if (b && input !== isInputElement(b)) { dropNode(c.id, b); b = null }
+-        b ??= create(c.id, input)
++        b ??= create(c.id, input, idx, c.name)
+         if (parked.delete(c.id)) {
+           clearBlurDrop(b)
+           unparkNode(b)
+@@ -694,7 +696,8 @@
+           const placeholder = readOnly ? '' : (c.name ?? '')
+           if (b.placeholder !== placeholder) b.placeholder = placeholder
+         }
+-        if (b.ariaLabel !== c.name) b.ariaLabel = c.name
++        const label = c.name || (b.tagName === 'TEXTAREA' ? 'What should change?' : frameElement?.title || location.hash.slice(1))
++        if (b.ariaLabel !== label) b.ariaLabel = label
+         if (input) b.syncEditor(c, frame)
+         const isPlainButton = !input && c.role !== ROLE.switch
+         if (isPlainButton && (c.flags & A11Y_FLAG.selectable)) b.ariaPressed = String(!!(c.flags & A11Y_FLAG.selected))
+@@ -1005,6 +1008,7 @@
+   }
+   runtimeReady = true
+
++  let active = true
+   function clearSchedule() {
+     if (raf) { cancelAnimationFrame(raf); raf = 0 }
+     if (timer) { clearTimeout(timer); timer = 0 }
+@@ -1105,6 +1109,7 @@
+     setText('counter', `${++serial} · ${state}`)
+     setText('stats', `${frame.count} shapes · ${frame.runs.length} labels · ${frame.controls.length} HTML controls`)
+     clearSchedule()
++    if (!active || document.hidden) return frame
+     if (frame.wakeup.kind === 'now') {
+       raf = requestAnimationFrame(() => { raf = 0; send() })
+     } else if (frame.wakeup.kind === 'at') {
+@@ -1218,6 +1223,16 @@
+     }, () => lastInputWasPointer, resolveFocusMode)
+     setText('status', `Blood / Wasm / ${kind}`)
+     setText('renderer', kind === 'WebGPU' ? 'WebGPU uses the shared WGSL shader' : 'Canvas 2D draws the shapes here')
++    const visible = () => {
++      active = !document.hidden && frameElement?.dataset.visible !== 'false'
++      if (active) send()
++      else clearSchedule()
++    }
++    listen(document, 'visibilitychange', visible)
++    listen(window, 'message', e => {
++      if (e.source === parent && e.origin === location.origin && e.data === 'visibility') visible()
++    })
++    connect(listen, surface, ui, send, ev)
+     const onPointerUp = e => {
+       if (pointer === null || pointer !== e.pointerId) return
+       releasePointer()
+@@ -1407,6 +1422,3 @@
+   }
+ }
+
+-if (typeof document !== 'undefined' && document.getElementById('surface')) {
+-  start().catch(fail)
+-}
+--- a/render.js
++++ b/render.js
+@@ -1,3 +1,4 @@
++import { imageBands } from './bridge.js'
+ import {
+   STRIDE, QUAD, QUAD_KIND, STROKE, STROKE_KIND, CAP_ROUND, CAP_DASH, RUN, CLIP, BINDING, FACE, ROLE,
+   CTRL_OVERLAY, QUAD_OVERLAY, QUAD_CLIP_INDEX, QUAD_FIELD_MARK, QUAD_OVERLAY_BAND_SHIFT, QUAD_OVERLAY_BAND_MASK, RUN_BANDED, RUN_CLIP_INDEX, RUN_OVERLAY, NO_CLIP,
+@@ -6,6 +7,8 @@
+ const decoder = new TextDecoder('utf-8', { ignoreBOM: true })
+
+ const FACES = {
++  16: '500 {s}px Instrument', 17: '600 {s}px Instrument',
++  18: '700 {s}px Instrument', 19: '400 {s}px Icons', 21: '400 {s}px Instruments',
+   [FACE.regular]: '400 {s}px system-ui,sans-serif',
+   [FACE.medium]: '500 {s}px system-ui,sans-serif',
+   [FACE.semibold]: '600 {s}px system-ui,sans-serif',
+@@ -887,7 +890,7 @@
+ }
+
+ export async function renderer(back, fail, overlay = null) {
+-  if (typeof navigator !== 'undefined' && navigator.gpu) {
++  if (back.dataset.webgpu && navigator.gpu) {
+     let device = null
+     let destroyed = false
+     try {
+@@ -1127,11 +1130,13 @@
+       }
+       return strokeBuckets
+     }
++    const bands = imageBands(frame,readClipSlot,clip,decodeHalf)
+     const composite2dLayer = (target, wantOverlay, runsInfo = null, runBuckets = null) => {
+       const qTotal = wantOverlay ? part.overlayCount : part.baseCount
+       const sTotal = wantOverlay ? strokePart.overlayCount : strokePart.baseCount
+       const hasRuns = !!(runsInfo && runsInfo.count > 0)
+-      if (!qTotal && !sTotal && !hasRuns) return
++      const media = bands[+wantOverlay]
++      if (!media.length && !qTotal && !sTotal && !hasRuns) return
+       const qBase = wantOverlay ? part.baseCount : 0
+       const sBase = wantOverlay ? strokePart.baseCount : 0
+       const drawQuad = qTotal ? createQuadPainter(target, frame, data, fbClipCount, field, pointerFocus, scale) : null
+@@ -1147,11 +1152,11 @@
+           drawStroke(sOrder ? sOrder[start + k] : (start + k) * STRIDE.stroke)
+         }
+       }
+-      if (!sTotal && !hasRuns) {
++      if (!media.length && !sTotal && !hasRuns) {
+         emitQuads(part.direct ? null : ensureQuadBuckets().order, qBase, qTotal)
+         return
+       }
+-      if (!qTotal && !hasRuns) {
++      if (!media.length && !qTotal && !hasRuns) {
+         emitStrokes(strokePart.direct ? null : ensureStrokeBuckets().order, sBase, sTotal)
+         return
+       }
+@@ -1165,10 +1170,11 @@
+       const sOrder = sb?.order ?? null
+       const qMax = qTotal ? (wantOverlay ? part.ovMaxBand : part.baseMaxBand) : 0
+       const sMax = sTotal ? (wantOverlay ? strokePart.ovMaxBand : strokePart.baseMaxBand) : 0
+-      const top = Math.max(qMax, sMax, hasRuns ? runsInfo.maxBand : 0)
++      const top = Math.max(qMax, sMax, media.length-1, hasRuns ? runsInfo.maxBand : 0)
+       for (let b = 0; b <= top; b++) {
+         const qn = bandCount(qCounts, qTotal, b)
+         if (qn > 0) emitQuads(qOrder, qFirst ? qFirst[b] : qBase, qn)
++        for (const paint of media[b] ?? []) paint(target, scale)
+         const sn = bandCount(sCounts, sTotal, b)
+         if (sn > 0) emitStrokes(sOrder, sFirst ? sFirst[b] : sBase, sn)
+         if (hasRuns && hasRunBand(runsInfo, b)) paintRunBand(target, runBuckets?.[b], scale)
+@@ -1183,8 +1189,8 @@
+     if (ovCtx) {
+       const baseRuns = baseInk ? scanRuns(frame.runs, false) : null
+       const ovRuns = overlayInk ? scanRuns(frame.runs, true) : null
+-      const baseInterleave = needsInterleave(baseShapeCount, baseBandMax, baseRuns)
+-      const ovInterleave = needsInterleave(ovShapeCount, ovBandMax, ovRuns)
++      const baseInterleave = bands[0].length > 0 || needsInterleave(baseShapeCount, baseBandMax, baseRuns)
++      const ovInterleave = bands[1].length > 0 || needsInterleave(ovShapeCount, ovBandMax, ovRuns)
+       if (showShapes && showLabels && baseInterleave) {
+         if (baseDirty) {
+           ctx.setTransform(scale, 0, 0, scale, 0, 0)
+@@ -1260,22 +1266,36 @@
+     reset2dPaintState(ink)
+     const clipState = clip(ink, bounds, radii)
+     if (clipState === 'empty') return
+-    // Intersect with the shifted screen-space run box (before scaleY) instead of passing `w`
+-    // as fillText's maxWidth, which horizontally squeezes overflowing text.
+-    if (
+-      clipState === 'none' ||
+-      bounds[0] < x || bounds[1] < y ||
+-      endExceeds(bounds[0], bounds[2], x, w) || endExceeds(bounds[1], bounds[3], y, h)
+-    ) {
+-      ink.beginPath()
+-      ink.rect(x, y, w, h)
+-      ink.clip()
+-    }
++    ink.textRendering = "geometricPrecision"
+     ink.font = (FACES[face] ?? FACES[0]).replace('{s}', String(size))
+     ink.textAlign = ['left', 'center', 'right'][align] ?? 'left'
+     ink.fillStyle = fill
+     const tx = x + (align & 3) * w / 2
+-    const cy = Math.round((y + h / 2) * scale) / scale
++    let cy = Math.round((y + h / 2) * scale) / scale
++    // Native ui_single_line_baseline uses the run's explicit line pitch and
++    // FreeType's whole-pixel ascender and descender. Canvas "middle" uses the em box.
++    if (face >= 16 && face <= 18) {
++      ink.textBaseline = 'alphabetic'
++      const ascent = Math.ceil(size * .97 * scale)
++      const descent = Math.ceil(size * .25 * scale)
++      const natural = ascent + descent
++      const pitch = r.pitch ? r.pitch * scale : natural
++      const leading = pitch - natural
++      const inset = leading * (leading >= 0 ? ascent : descent) / natural
++      cy = Math.round((y + h / 2) * scale - pitch / 2 + inset + ascent) / scale
++    }
++    // Like ui_apply_run_vspan, union the line box with the ink before
++    // intersecting it with the parent. A compact pitch can be shorter than
++    // the glyphs, particularly in the playing clock.
++    let top = y, bottom = y + h
++    if (face >= 16 && face <= 18) {
++      const metrics = ink.measureText(text)
++      top = Math.min(top,cy-Math.ceil(metrics.actualBoundingBoxAscent*scaleY))
++      bottom = Math.max(bottom,cy+Math.ceil(metrics.actualBoundingBoxDescent*scaleY))
++    }
++    ink.beginPath()
++    ink.rect(x,top,w+(face>=16?1:0),bottom-top)
++    ink.clip()
+     if (scaleY !== 1) {
+       ink.translate(0, cy)
+       ink.scale(1, scaleY)
+@@ -1370,12 +1390,13 @@
+     const rawScaleY = banded ? data.getFloat32(p + RUN.clip + 12, true) : 0
+     const runScaleY = Number.isFinite(rawScaleY) && rawScaleY > 0 ? rawScaleY : runScale
+     const face = data.getUint8(p + RUN.face)
++    const pitchBits = banded ? data.getUint32(p + RUN.clip + 4, true) : 0
+     runs.push({
+       x: x + data.getFloat32(p + RUN.shift, true), y: y + data.getFloat32(p + RUN.shift + 4, true), w, h,
+       bounds, radii, band,
+       size: (sizeMilli / 64) * runScale,
+       scaleY: runScaleY / runScale,
+-      face,
++      face, pitch: (pitchBits & 0x80000000) ? ((pitchBits >>> 19) & 0xfff) / 16 : 0,
+       weight: face === 1 ? 500 : face === 2 ? 600 : face === 3 ? 700 : face === 5 ? 300 : 400,
+       align: rawAlign & 3,
+       overlay: (rawAlign & RUN_OVERLAY) !== 0,
+--- a/window.js
++++ b/window.js
+@@ -1,3 +1,4 @@
++import { instantiate, part } from './bridge.js'
+ import {
+   ABI_VERSION, HEADER_WORDS, HEADER_BYTES, MAX_EDIT_BYTES,
+   FLAG_RING, FLAG_QUIT, FLAG_HAS_FOCUS_VALUE, FLAG_MODAL, SURFACE_VISIBLE, SURFACE_OVERLAY, CTRL_OVERLAY,
+@@ -38,8 +39,7 @@
+ // Every plane buffer grows lazily on demand via `blood_alloc` / `blood_free` so no
+ // fixed item cap exists and unused planes allocate nothing.
+ export async function openWindow(bytes, width, height, reduced) {
+-  const { module, instance: { exports: e } } = await WebAssembly.instantiate(bytes, {})
+-  if (WebAssembly.Module.imports(module).length) throw Error('Unexpected imports')
++  const e = await instantiate(bytes)
+   let dead = false
+   let lastFocus = 0n
+   let lastFocusRev = 0n
+@@ -116,7 +116,11 @@
+   }
+
+   if (typeof e.__wasm_call_ctors === 'function') callExport(() => e.__wasm_call_ctors())
+-  const handle = callExport(() => e.open_surface(width, height, reduced ? 1 : 0))
++  const name = encoder.encode(part)
++  const ptr = alloc(name.length)
++  new Uint8Array(e.memory.buffer,ptr,name.length).set(name)
++  const handle = callExport(() => e.open_surface(width, height, reduced ? 1 : 0, ptr, name.length, Math.min(devicePixelRatio,3)))
++  e.blood_free(ptr,name.length)
+   if (!handle) throw Error('Failed to open window')
+
+   let headerPtr
+@@ -196,6 +200,12 @@
+
+   return {
+     get dead() { return dead },
++    receive(name) {
++      const payload = encoder.encode(name)
++      ensurePlane(planes.input, Math.max(payload.length,1))
++      new Uint8Array(e.memory.buffer,planes.input.ptr,payload.length).set(payload)
++      return callExport(() => e.receive_text(handle,planes.input.ptr,payload.length))
++    },
+     edit(now, id, command, anchor, caret, data = '', basis = undefined) {
+       const payload = encoder.encode(data)
+       if (payload.length > MAX_EDIT_BYTES) return false

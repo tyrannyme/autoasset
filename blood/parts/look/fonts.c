@@ -1,3 +1,5 @@
+// Browser faces are loaded from the same files through FontFace.
+#ifndef __wasm__
 #define _GNU_SOURCE
 // DirectWrite accepts embedded bytes. Linux uses an anonymous file
 // descriptor since FreeType may reopen the face long after registration.
@@ -51,3 +53,4 @@ int32_t look_font(int32_t n, char *out, uint64_t cap) {
 int32_t look_font_of(const char *at, uint64_t size, int32_t n, char *out, uint64_t cap) {
   return keep((const unsigned char *)at, size, 100 + n, out, cap);
 }
+#endif

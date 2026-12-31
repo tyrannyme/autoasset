@@ -1,0 +1,27 @@
+// A window inside something else, such as a page in a browser: that one has the clock, the events and the screen, and here is all the rest.
+namespace auto.look
+
+/// A tool without a window of its own. Hand each event to `hear`, route what comes back, then call `heard`.
+/// `part`: only what the tool draws, without the bar.
+pub fn embed<T: Tool>(move app: Both<T>, part: bool) -> Opened<T> {
+    app.look.part = part; app.look.framed = true; app.look.commands = commands(app.tool)
+    let scene = ui.Scene.open<Do>(8,app.look.w,app.look.h)
+    Opened<T> { sh: ui.Window.headless(.Dark), scene: move scene, app: move app, off: true, steps: [] }
+}
+/// What the person did. The base takes what is its own, such as a menu's keys. What it gives back goes to the parts.
+pub fn Opened.hear<T: Tool>(mut o: Opened<T>, ev: ui.engine.HostEvent) -> Option<ui.engine.HostEvent> needs { ui.WindowHost, auto.desktop.Desktop } {
+    if ev.t_ns > o.app.look.now { o.app.look.now = ev.t_ns }
+    if ev.kind == ui.engine.EV_RESIZE { o.sized(ev.a.to_f32()/16.0,ev.b.to_f32()/16.0) }
+    if ev.kind == 0 { return .None }
+    o.fresh = true
+    if o.before(ev) { return .None }
+    .Some(if (ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_UP) && o.app.look.menus.len() == 0 { o.near_button(ev) } else { ev })
+}
+/// After an event, and after each picture. Says in how many milliseconds to come back; 0: at once, with a new picture. .None: when something happens.
+pub fn Opened.heard<T: Tool>(mut o: Opened<T>) -> Option<u64> needs { ui.WindowHost, auto.desktop.Desktop } {
+    o.settle(); o.learns(); o.look_at_scrolls(); o.focus_at(); o.look_again()
+    let wait = o.clock(); o.app.glides(mut o.scene,mut o.fresh)
+    if o.fresh || o.app.look.want.len() > 0 { o.fresh = false; o.scene.invalidate(); return .Some(0) }
+    let k = o.app.look
+    if o.aim is .Some(_) || (!k.over.is_none() && !k.shown) || k.told is .Some(_) || k.is_writing() || k.wake != 0 { .Some(wait) } else { .None }
+}

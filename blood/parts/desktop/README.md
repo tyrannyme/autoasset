@@ -36,7 +36,10 @@ A tool made with [`auto.look`](../look) already has the window buttons, the clip
 
 - **Dropped on the window:** ask `receive` each time round. You get one path, the first when there were several.
   In the same loop, `file_over(sh)` tells you when to show a drop hint. It clears on leave or release and never takes the path.
-  A drag can offer a list of URLs. Wait for `receive` before using the first local file.
+  To take the whole group, call `receive_many(sh)` instead. It returns an empty list or one complete list of local paths in source order.
+  Check every path before changing the document. Make the group one undo step.
+  Up to eight drops wait per window. A ninth never displaces an earlier one. A list can use 256,000 bytes including separators
+  (on Linux this also bounds the encoded URI list). While hovering, `files_over(sh)` gives the count. Show a generic hint while the count is still zero.
 - **Dragged out:** `send` with one path, or `send_many`, while the button is down. Other programs get copies.
 - **Open and save:** `choose(false,"")` opens a file, `choose(true,"Name.txt")` saves one, `choose_folder()` picks a folder. Then ask `poll` each time round until
   it says `.Path`, `.Cancelled` or `.Failed`. Open it once your window is there, or the window can take the keyboard from it.

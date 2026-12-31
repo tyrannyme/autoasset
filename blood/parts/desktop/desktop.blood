@@ -8,6 +8,8 @@ pub extern service Desktop {
     fn drag(host: u64, file: [u8]) -> i32 = "studio_drag"
     fn drag_many(host: u64, files: [u8]) -> i32 = "studio_drag_many"
     fn file_over(host: u64) -> i32 = "studio_file_over"
+    fn files_over(host: u64) -> i32 = "studio_files_over"
+    fn take_many(host: u64, mut out: [u8]) -> i32 = "studio_take_many"
     fn take(host: u64, mut out: [u8]) -> i32 = "studio_take"
     fn portal(save: i32, name: [u8]) -> i32 = "studio_portal"
     fn result(mut out: [u8]) -> i32 = "studio_result"
@@ -22,6 +24,28 @@ pub fn receive(sh: ui.Window,mut buffer: [u8]) -> Option<str> needs { Desktop } 
     let n = Desktop.take(sh.host_handle(),mut buffer)
     if n<=0 { return .None }
     try { .Some(std.bytes.to_str(buffer[0..n.to_u64()])?) } catch { _ => .None }
+}
+/// Zero while the source is still preparing the list. file_over remains true.
+pub fn files_over(sh: ui.Window) -> i32 needs { Desktop } { Desktop.files_over(sh.host_handle()) }
+
+/// The oldest whole drop in source order, or an empty list. Poll once per frame.
+pub fn receive_many(sh: ui.Window) -> Vec<str> needs { Desktop } {
+    let host = sh.host_handle()
+    let empty: Vec<u8> = []
+    let size = Desktop.take_many(host,mut empty)
+    if size>=0 || size< -256000 { return [] }
+    let bytes = Vec.filled((-size).to_u64(),0u8)
+    if Desktop.take_many(host,mut bytes)!= -size { return [] }
+    let paths: Vec<str> = []
+    let begin = 0u64
+    for i in 0..bytes.len() {
+        if bytes[i]==0 {
+            let path = try { std.bytes.to_str(bytes[begin..i])? } catch { _ => return [] }
+            paths.push(path.clone())
+            begin = i+1
+        }
+    }
+    move paths
 }
 pub fn send(sh: ui.Window, path: str) -> bool needs { Desktop } {
     let file = ui.engine.shell_bytes(path)
