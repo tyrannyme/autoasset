@@ -45,7 +45,7 @@ else
     libs="@sysLibs $libs"
 fi
 libs+="${AUTO_LIBS:-}"
-if [[ ${AUTO_GUI:-0} == 1 ]]; then libs+=" -Wl,/SUBSYSTEM:WINDOWS -Wl,/ENTRY:mainCRTStartup"; fi
+if [[ ${AUTO_GUI:-0} == 1 ]]; then libs+=' "-Wl,/SUBSYSTEM:WINDOWS" "-Wl,/ENTRY:mainCRTStartup"'; fi
 grep -q 'blood0.res @sysLibs' "$dir/bootstrap.ps1" || { echo "Unknown Windows linker command" >&2; exit 1; }
 sed -i "s|blood0.res @sysLibs|blood0.res $libs|" "$dir/bootstrap.ps1"
 cp "$tools/windows/finish.ps1" "$dir/"
@@ -53,6 +53,6 @@ if [[ ${AUTO_EMIT:-0} == 1 ]]; then echo "$dir"; exit; fi
 tar czf "build/win-$name.tar.gz" -C "$dir" .
 timeout 20 ssh "$host" "powershell -NoProfile -Command \"New-Item -ItemType Directory -Force '$folder/$name' | Out-Null\""
 timeout 60 scp -q "build/win-$name.tar.gz" "$host:$folder/$name/source.tar.gz"
-timeout 120 ssh "$host" "powershell -NoProfile -Command \"Set-Location '$folder/$name'; tar xf source.tar.gz; powershell -NoProfile -ExecutionPolicy Bypass -File finish.ps1; exit \$LASTEXITCODE\""
+timeout "${WINDOWS_BUILD_TIMEOUT:-300}" ssh "$host" "powershell -NoProfile -Command \"Set-Location '$folder/$name'; tar xf source.tar.gz; powershell -NoProfile -ExecutionPolicy Bypass -File finish.ps1; exit \$LASTEXITCODE\""
 "$tools/replace-file" "$out/$name.exe" timeout 30 scp -q "$host:$folder/$name/blood0.exe"
 if [[ -n $dll ]]; then "$tools/replace-file" "$out/wgpu_native.dll" install -m755 "$dll"; fi

@@ -1,5 +1,5 @@
-The directories here, `../patches/blood` and `../tools` are copies from Auto parts 0.4.24 at commit
-bf31b3c, under the MIT license in [LICENSE](LICENSE). Nothing in them is changed. `../kit.lock` names
+The directories here, `../patches/blood` and `../tools` are copies from Auto parts 0.4.25 at commit
+9344a74, under the MIT license in [LICENSE](LICENSE). Nothing in them is changed. `../kit.lock` names
 the archive and its SHA-256, `../window/take` puts a newer one in, and `../tools/whole` checks the copy.
 
 The format readers include ufbx (see [LICENSE](formats/vendor/LICENSE)), cgltf, dr_mp3 and
