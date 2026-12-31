@@ -12,7 +12,8 @@ fn a(k: auto.look.Look, id: u32) -> auto.look.Does { auto.look.does(k,id) }
 fn Auto.to_list(t: Auto, k: auto.look.Look) -> auto.look.Does { if t.kept.shortlists.len() == 0 { auto.look.does_as(k,NEW_LIST,"Add to list") } else { auto.look.opens(M_LISTS,.Above,"Add to list|Put it aside for a game|L") } }
 /// The answers for what is meant: into the project, or aside.
 fn Auto.answers(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
-    auto.look.answer(mut v,k,"copy",auto.look.icon.FOLDER,"Copy to project",.Plain,a(k,COPY))
+    let compact = t.is_open() && k.work_wide(t.facts,true) < 740.0 && (t.solid() || k.work_wide(t.facts,true) < 580.0)
+    auto.look.answer(mut v,k,"copy",auto.look.icon.FOLDER,if compact { "Copy" } else { "Copy to project" },.Plain,a(k,COPY))
     auto.look.answer(mut v,k,"list",auto.look.icon.ADD,"Add to list",.Plain,t.to_list(k))
 }
 /// The dock with where a copy goes over it, and a word to change that.
@@ -156,11 +157,23 @@ fn Auto.one(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
     t.tools(k,mut v)
     t.docked(k,mut v,true) { mut v => t.answers(k,mut v) }
 }
+// Below these widths even the icon tiles would have to share the line that names the project.
+fn Auto.above_answers(t: Auto, k: auto.look.Look) -> bool { k.work_wide(t.facts,true) < (if t.solid() { 660.0 } else { 510.0 }) }
+
 /// What stands in the corners over a thing: the way back, unless the bar has it, its tools, and the view cube of a model.
 fn Auto.tools(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
     if t.leads() != "" { auto.look.back(mut v,k,"out",OUT,t.leads()) }
     let l: Vec<Vec<auto.look.Handle>> = []; if t.solid() { l.push([auto.look.Handle { id: WIRE, on: t.lines },auto.look.Handle { id: FIT, name: "Fit" }]) }
     l.push([auto.look.Handle { id: FACTS, on: t.facts },auto.look.Handle { id: IN_FOLDER, name: "Folder" }])
+    if t.above_answers(k) {
+        v.col("tools",ui.Box { h: .Fill, justify: .End, pad: ui.Insets { left: auto.look.gap.AWAY, right: auto.look.gap.AWAY, bottom: UNDER } }) { mut v =>
+            v.row("in",ui.Box { h: .Hug, align: .End }) { mut v =>
+                auto.look.tiles(mut v,k,"left",l,true)
+                if t.solid() { v.spacer("space",.Fill,.Fixed(1.0)); auto.space.cube(mut v,k,"cube",CUBE,t.stage) }
+            }
+        }
+        return
+    }
     auto.look.tools(mut v,k,"tools",auto.look.Tools { left: l, middle: if t.sounds() { t.row_w } else { 0.0 } }) { mut v => if t.solid() { auto.space.cube(mut v,k,"cube",CUBE,t.stage) } }
 }
 /// How big a picture is shown on a stage: whole steps up, so dots stay sharp; anything down.
@@ -187,9 +200,12 @@ const ROW_WIDE: f32 = 880.0
 /// A sound: what is heard, over its tape.
 fn Auto.heard(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: f32, h: f32) {
     let loud = if t.time.playing && t.time.waves.len() > 0 { t.time.waves[0].high(t.time.now-0.03,t.time.now+0.03) } else { 0.0 }
+    let work = h-t.time.tall(k)
+    let room = work-(if w >= ROW_WIDE { 0.0 } else if t.above_answers(k) { UNDER+auto.look.size.TILES+auto.look.gap.EDGE } else { UNDER })
+    let size = std.f32.round(std.f32.min(120.0+80.0*loud,room))
     v.col("one",ui.Box { h: .Fill }) { mut v =>
-        v.stack("work",ui.Box { h: .Fixed(h-t.time.tall(k)) }) { mut v =>
-            v.stack("stage",ui.Box { h: .Fill }) { mut v => ground(mut v); v.col("middle",ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => auto.look.icon(mut v,"loud",auto.look.icon.SOUND,std.f32.round(120.0+80.0*loud),if t.time.playing { auto.look.color.text() } else { auto.look.color.soft() }) } }
+        v.stack("work",ui.Box { h: .Fixed(work) }) { mut v =>
+            v.stack("stage",ui.Box { h: .Fill }) { mut v => ground(mut v); v.col("middle",ui.Box { h: .Fixed(room), align: .Center, justify: .Center }) { mut v => auto.look.icon(mut v,"loud",auto.look.icon.SOUND,size,if t.time.playing { auto.look.color.text() } else { auto.look.color.soft() }) } }
             auto.look.touched(mut v,k,PLAIN_STAGE); t.tools(k,mut v); if w < ROW_WIDE { t.docked(k,mut v,true) { mut v => t.answers(k,mut v) } }
         }
         if w < ROW_WIDE { auto.time.tape(mut v,k,"time",TAPE,TIME,t.time) } else { auto.time.answered(mut v,k,"time",TAPE,TIME,t.time,t.goes_where()) { mut v => t.answers(k,mut v) } }
