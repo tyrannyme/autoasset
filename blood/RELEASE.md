@@ -18,7 +18,7 @@ People with 0.1.1 have no updater. They install this one by hand once, and the r
 
 ## Apple silicon
 
-From blood/, run `window/mac` with Blood 0.0.28 and Xcode Command Line
+From blood/, run `window/build` with Blood 0.0.28 and Xcode Command Line
 Tools. Keep build/lib/libwgpu_native.dylib next to build/autoasset in its
 lib subdirectory. The native archive pinned by parts/stage/package.blood
 is wgpu-native v29.0.1.1. For an unpacked archive, set AUTO_WGPU_LIB to

@@ -1,10 +1,12 @@
 """The window without a window: each walk presses words, and fails when what should stand there doesn't.
-tests/walk.py PROGRAM [NAME...]"""
+tests/walk.py PROGRAM [--library FOLDER] [NAME...]. FOLDER is one that window_library.py made; without it one is made."""
 import json, shutil, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 binary = Path(sys.argv[1]).resolve(); here = Path(__file__).resolve().parent
+names = sys.argv[2:]; ready = None
+if names[:1] == ["--library"]: ready = Path(names[1]).resolve(); names = names[2:]
 START = "size 1280 800\nwait 600\n"
 WALKS = {
     # what a pack is called, what is in it, and the way back
@@ -68,8 +70,8 @@ def play(home, steps, name):
     return subprocess.run([binary, "--home", home, "--script", file], capture_output=True, text=True, timeout=60)
 
 with tempfile.TemporaryDirectory() as temp:
-    base = Path(temp).resolve(); library = base/"library"
-    subprocess.run([sys.executable, here/"window_library.py", library], check=True, capture_output=True)
+    base = Path(temp).resolve(); library = ready or base/"library"
+    if not ready: subprocess.run([sys.executable, here/"window_library.py", library], check=True, capture_output=True)
     def walk(name):
         home = base/name/"home"; home.parent.mkdir()
         for a in (["add", library], ["scan"]): subprocess.run([binary, "--home", home, *a, "--json"], check=True, capture_output=True)
@@ -88,7 +90,7 @@ with tempfile.TemporaryDirectory() as temp:
         assert run("packs")["items"][0]["id"] == id
         p = play(home, RENAMED, "renamed"); kept = json.loads((home/"app.json").read_text())["shortlists"][0]["items"][0]
         return "renamed", p.returncode or int(kept["name"] != "HARBOR PROPS" or kept["asset"] != id), p.stderr.strip()[-300:], None
-    with ThreadPoolExecutor(4) as pool: done = list(pool.map(lambda n: renamed() if n == "renamed" else walk(n), sys.argv[2:] or [*WALKS, "renamed"]))
+    with ThreadPoolExecutor(4) as pool: done = list(pool.map(lambda n: renamed() if n == "renamed" else walk(n), names or [*WALKS, "renamed"]))
 bad = [d for d in done if d[1] != 0 or d[3] not in (None, 1)]
 for d in bad: print(d)
 if bad: sys.exit(1)

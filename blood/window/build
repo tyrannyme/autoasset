@@ -1,6 +1,6 @@
 #!/bin/bash
-# window/build [--dev]: build Autoasset for Linux to build/autoasset, with build/wgpu beside it: the window, and every command.
-# It starts on any Linux from Ubuntu 22.04 on. --dev takes this computer's own libraries.
+# window/build [--dev]: build Autoasset to build/autoasset: the window, and every command. On Linux build/wgpu stands beside
+# it, and it starts on any Linux from Ubuntu 22.04 on; --dev takes this computer's own libraries. On Apple silicon it is build/lib.
 set -eu
 cd "$(dirname "$0")/.."
 BLOOD_JOBS=${BLOOD_JOBS:-6} exec tools/build autoasset autoasset.window.main "${1:---release}"

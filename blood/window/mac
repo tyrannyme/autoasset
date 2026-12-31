@@ -1,5 +1,0 @@
-#!/bin/bash
-# Apple silicon. The same executable accepts window, command and MCP arguments.
-set -eu
-cd "$(dirname "$0")/.."
-exec tools/mac/build autoasset autoasset.window.main

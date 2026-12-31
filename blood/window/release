@@ -33,11 +33,8 @@ if root.exists() and any(root.iterdir()): no(f"{root} is not empty")
 device = Path(os.environ.get("AUTO_DEVICE_DIR") or no("AUTO_DEVICE_DIR is the device bundle of Auto parts, with its licenses"))
 mac = sys.platform == "darwin"
 if not a.built:
-    if mac:
-        subprocess.run(["window/mac"], check=True)
-    else:
-        subprocess.run(["window/build"], check=True)
-        subprocess.run(["window/windows"], check=True)
+    subprocess.run(["window/build"], check=True)
+    if not mac: subprocess.run(["window/windows"], check=True)
 
 files = {"build/autoasset": "macos/window", "build/lib/libwgpu_native.dylib": "macos/lib/libwgpu_native.dylib"} if mac else {"build/autoasset": "linux/window", "build/wgpu/lib/libwgpu_native.so": "linux/wgpu/lib/libwgpu_native.so", "build/autoasset.exe": "windows/window.exe", "build/wgpu_native.dll": "windows/wgpu_native.dll"}
 # what was built counts, not only what the source says now

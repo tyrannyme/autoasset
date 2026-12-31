@@ -5,8 +5,7 @@ The program `autoasset`: without a command it opens the window, with one it does
 ## Build and try it
 
 ```sh
-window/build                                    # Linux from Ubuntu 22.04 on: build/autoasset, with build/wgpu beside it
-window/mac                                      # Apple silicon: build/autoasset and build/lib
+window/build                                    # Linux from Ubuntu 22.04 on: build/autoasset, with build/wgpu beside it. Apple silicon: with build/lib
 WINDOWS_HOST=host WINDOWS_DIR=folder window/windows   # Windows: build/autoasset.exe and wgpu_native.dll
 build/autoasset [--home FOLDER] [--mute]        # the window
 build/autoasset [--home FOLDER] search tree     # a command
