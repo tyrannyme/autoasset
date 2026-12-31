@@ -40,7 +40,9 @@ with tempfile.TemporaryDirectory() as temp:
     assert short["license"]["name"] == "MIT" and "Permission is hereby granted" in short["license"]["words"]
     assert sorted(short["needs"]) == ["OBJ/ship.mtl", "Textures/sail.png"] and short["copies"]["files"] == 3
     assert short["id"] == data("show", "SHIP", "--brief")["id"]
-    assert short["file"] == str(base/"library/Ship Kit/OBJ/ship.obj"), short["file"]
+    # A temporary directory can sit behind a symlink. The catalog stores resolved source paths.
+    kit = (base/"library/Ship Kit").resolve()
+    assert short["file"] == str(kit/"OBJ/ship.obj"), short["file"]
     assert cli("show", ship["id"], "--brief", "--text").count("\n") < 12
     dry = data("materialize", ship["id"], "assets", "--license", "--dry-run")
     assert dry["dry_run"] and not list(project.iterdir())
@@ -56,7 +58,7 @@ with tempfile.TemporaryDirectory() as temp:
     assert sorted(project.rglob("*")) == before
     assert data("list")["items"] == data("packs")["items"]
     pack = data("list", "ship")["items"][0]
-    assert data("show", pack["id"], "--brief")["locations"] == [str(base/"library/Ship Kit")]
+    assert data("show", pack["id"], "--brief")["locations"] == [str(kit)]
     assert "next: --offset 1" in cli("search", "--limit", "1", "--text")
 
     # slips of the pen
