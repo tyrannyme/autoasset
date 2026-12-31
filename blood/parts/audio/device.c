@@ -1,4 +1,5 @@
 #include <stdint.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -9,11 +10,32 @@ static short *pcm;
 static uint64_t base, length, latest;
 static uint32_t channels;
 static int once;
+
+// Only the producer advances submitted and sets the end of the release.
+// Keep the PCM untouched: subsequent laps must not repeat the attack.
+static uint64_t submitted, end;
+static uint32_t ramp;
+static atomic_int stopping;
+static size_t fill(short *dst, size_t frames) {
+  int release = atomic_load(&stopping);
+  if (release && end - submitted > ramp)
+    end = submitted + ramp;
+  if (frames > end - submitted) frames = end - submitted;
+  for (size_t i = 0; i < frames; i++) {
+    uint64_t t = submitted + i;
+    uint32_t gain = base && t < ramp ? (uint32_t)t : ramp;
+    if (release && end - t - 1 < gain)
+      gain = (uint32_t)(end - t - 1);
+    for (unsigned c = 0; c < channels; c++)
+      dst[i*channels+c] = pcm[(t%length)*channels+c] * (int64_t)gain / ramp;
+  }
+  return frames;
+}
 static int start(uint32_t rate);
 void studio_stop(void);
 
 static int play(const short *src, size_t n, uint32_t ch, uint64_t offset,
-                uint32_t rate, int single) {
+                uint32_t rate, int single, int fade) {
   studio_stop();
   if (!src || (ch != 1 && ch != 2) || n % ch || offset >= n / ch ||
       n > SIZE_MAX / sizeof(short) || !rate || rate > UINT32_MAX / (2 * ch))
@@ -30,6 +52,10 @@ static int play(const short *src, size_t n, uint32_t ch, uint64_t offset,
   length = count / ch;
   channels = ch;
   once = single;
+  submitted = 0;
+  end = once ? length : UINT64_MAX;
+  ramp = fade ? rate / 200 : 0;
+  atomic_store(&stopping, 0);
   if (single == 2) {
     // Apply a five millisecond envelope to our copy. Never change the source
     // or overlap the ramps on a very short preview.
@@ -51,19 +77,24 @@ static int play(const short *src, size_t n, uint32_t ch, uint64_t offset,
 }
 
 int studio_play(const short *src, size_t n, uint32_t offset) {
-  return play(src, n, 1, offset, 48000, 0);
+  return play(src, n, 1, offset, 48000, 0, 0);
 }
 int studio_play_once(const short *src, size_t n, uint32_t ch, uint64_t offset,
                      uint32_t rate) {
-  return play(src, n, ch, offset, rate, 1);
+  return play(src, n, ch, offset, rate, 1, 0);
 }
 
 int studio_stereo(const short *src, size_t n, uint64_t offset, uint32_t rate) {
-  return play(src, n, 2, offset, rate, 0);
+  return play(src, n, 2, offset, rate, 0, 0);
 }
 int studio_preview(const short *src, size_t n, uint32_t ch, uint64_t offset,
                    uint32_t rate) {
-  return play(src, n, ch, offset, rate, 2);
+  return play(src, n, ch, offset, rate, 2, 0);
+}
+
+int studio_faded(const short *src, size_t n, uint32_t ch, uint64_t offset,
+                 uint32_t rate, int single) {
+  return play(src, n, ch, offset, rate, single != 0, 1);
 }
 
 #ifdef _WIN32
@@ -75,7 +106,53 @@ static WAVEHDR *buffers;
 static size_t prepared, completed;
 // Keep each buffer well below waveOut's DWORD byte count and frame counter.
 #define BLOCK_FRAMES (1u << 24)
+// waveOut cannot change an already queued loop. For faded playback keep
+// three short buffers in flight and give the release its own last block.
+static HANDLE ready, worker;
+static atomic_int done, quit;
+static short blocks[3][480 * 2];
+static size_t quantum;
+static int send_block(size_t i) {
+  WAVEHDR *b = buffers + i;
+  size_t count = fill(blocks[i], quantum);
+  if (!count) return 1;
+  b->dwBufferLength = (DWORD)(count * channels * sizeof(short));
+  if (waveOutWrite(device, b, sizeof *b)) return 0;
+  submitted += count;
+  return 1;
+}
+static DWORD WINAPI stream(void *unused) {
+  (void)unused;
+  size_t i = 0;
+  while (!atomic_load(&quit)) {
+    if (!(buffers[i].dwFlags & WHDR_DONE)) {
+      WaitForSingleObject(ready, 20);
+      continue;
+    }
+    if (submitted == end) {
+      int left = 0;
+      for (size_t j = 0; j < prepared; j++)
+        if (!(buffers[j].dwFlags & WHDR_DONE)) left++;
+      if (!left) { atomic_store(&done, 1); break; }
+      WaitForSingleObject(ready, 20);
+    } else {
+      if (!send_block(i)) { atomic_store(&done, -1); break; }
+      i = (i + 1) % prepared;
+    }
+  }
+  return 0;
+}
 void studio_stop(void) {
+  if (worker) {
+    atomic_store(&stopping, 1);
+    if (WaitForSingleObject(worker, 100) != WAIT_OBJECT_0) {
+      atomic_store(&quit, 1);
+      SetEvent(ready);
+      WaitForSingleObject(worker, INFINITE);
+    }
+    CloseHandle(worker);
+    worker = NULL;
+  }
   if (device) {
     waveOutReset(device);
     for (size_t i = 0; i < prepared; ++i)
@@ -83,6 +160,7 @@ void studio_stop(void) {
     waveOutClose(device);
     device = NULL;
   }
+  if (ready) { CloseHandle(ready); ready = NULL; }
   prepared = completed = 0;
   free(buffers);
   buffers = NULL;
@@ -94,13 +172,31 @@ static int start(uint32_t rate) {
   WAVEFORMATEX fmt = {
       WAVE_FORMAT_PCM, (WORD)channels, rate, rate * stride, stride, 16, 0};
   HWAVEOUT h = NULL;
-  if (waveOutOpen(&h, WAVE_MAPPER, &fmt, 0, 0, CALLBACK_NULL))
+  if (ramp && !(ready = CreateEvent(NULL, FALSE, FALSE, NULL))) return 0;
+  if (waveOutOpen(&h, WAVE_MAPPER, &fmt, (DWORD_PTR)ready, 0,
+                  ramp ? CALLBACK_EVENT : CALLBACK_NULL))
     return 0;
   device = h;
   size_t count = 1 + (length - 1) / BLOCK_FRAMES;
-  buffers = calloc(count, sizeof(WAVEHDR));
+  buffers = calloc(ramp ? 3 : count, sizeof(WAVEHDR));
   if (!buffers || waveOutPause(device))
     return 0;
+  if (ramp) {
+    atomic_store(&done, 0);
+    atomic_store(&quit, 0);
+    quantum = ramp < 480 ? ramp : 480;
+    for (size_t i = 0; i < 3 && submitted < end; i++) {
+      WAVEHDR *b = buffers + i;
+      b->lpData = (char *)blocks[i];
+      b->dwBufferLength = (DWORD)(quantum * stride);
+      if (waveOutPrepareHeader(device, b, sizeof *b)) return 0;
+      prepared++;
+      if (!send_block(i)) return 0;
+    }
+    if (waveOutRestart(device)) return 0;
+    worker = CreateThread(NULL, 0, stream, NULL, 0, NULL);
+    return worker != NULL;
+  }
   for (size_t i = 0; i < count; ++i) {
     WAVEHDR *b = buffers + i;
     size_t frame = i * BLOCK_FRAMES;
@@ -128,7 +224,11 @@ static int start(uint32_t rate) {
 uint64_t studio_clock(void) {
   if (!device)
     return UINT64_MAX;
-  if (once) {
+  if (ramp) {
+    int state = atomic_load(&done);
+    if (state < 0) return UINT64_MAX;
+    if (state && once) return base + length;
+  } else if (once) {
     while (completed < prepared && (buffers[completed].dwFlags & WHDR_DONE))
       ++completed;
     if (completed == prepared)
@@ -138,7 +238,7 @@ uint64_t studio_clock(void) {
   if (waveOutGetPosition(device, &at, sizeof at) || at.wType != TIME_SAMPLES)
     return UINT64_MAX;
   // Lift the 32-bit device counter using completed blocks on long tracks.
-  uint64_t floor = once ? completed * BLOCK_FRAMES : latest - base;
+  uint64_t floor = once && !ramp ? completed * BLOCK_FRAMES : latest - base;
   uint64_t pos = (floor & ~UINT64_C(0xffffffff)) | at.u.sample;
   if (pos + (UINT64_C(1) << 31) < floor)
     pos += UINT64_C(1) << 32;
@@ -157,7 +257,6 @@ uint64_t studio_clock(void) {
 #include <unistd.h>
 
 static snd_pcm_t *device;
-static uint64_t submitted;
 static pthread_t thread;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 enum { FAILED = -1, STOPPED, PLAYING, ENDED };
@@ -167,7 +266,7 @@ static void *feed(void *unused) {
   (void)unused;
   while (atomic_load(&state) == PLAYING) {
     pthread_mutex_lock(&lock);
-    if (once && submitted == length) {
+    if (submitted == end) {
       // Nonblocking drain starts even a tail shorter than the normal threshold.
       // A previous nonblocking drain may have completed between polls.
       int r = snd_pcm_state(device) == SND_PCM_STATE_SETUP ? 0 : snd_pcm_drain(device);
@@ -182,7 +281,9 @@ static void *feed(void *unused) {
     size_t n = length - at;
     if (n > 480)
       n = 480;
-    snd_pcm_sframes_t wrote = snd_pcm_writei(device, pcm + at * channels, n);
+    short block[480 * 2];
+    if (ramp) n = fill(block, 480);
+    snd_pcm_sframes_t wrote = snd_pcm_writei(device, ramp ? block : pcm + at * channels, n);
     if (wrote > 0)
       submitted += wrote;
     else if (wrote < 0 && wrote != -EAGAIN &&
@@ -195,6 +296,13 @@ static void *feed(void *unused) {
   return NULL;
 }
 void studio_stop(void) {
+  if (ramp && atomic_load(&state) == PLAYING) {
+    atomic_store(&stopping, 1);
+    // Allow the queued audio and release to drain, even on a short clip.
+    // A device that stopped accepting data must not hold up the caller.
+    for (int i = 0; i < 100 && atomic_load(&state) == PLAYING; i++)
+      usleep(1000);
+  }
   if (atomic_exchange(&state, STOPPED) != STOPPED) {
     pthread_join(thread, NULL);
     atomic_store(&state, STOPPED);
@@ -215,7 +323,7 @@ static int start(uint32_t rate) {
   device = opened;
   if (snd_pcm_set_params(device, SND_PCM_FORMAT_S16_LE,
                          SND_PCM_ACCESS_RW_INTERLEAVED, channels, rate, 1,
-                         40000) < 0)
+                         ramp ? 20000 : 40000) < 0)
     return 0;
   submitted = 0;
   atomic_store(&state, PLAYING);

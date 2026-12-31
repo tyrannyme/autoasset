@@ -2,23 +2,34 @@
 #include <AudioToolbox/AudioToolbox.h>
 #include <stdatomic.h>
 static AudioQueueRef queue;
-static uint64_t submitted;
+#include <unistd.h>
+static atomic_uint_fast64_t tail;
+uint64_t studio_clock(void);
 static atomic_int failed;
 static void refill(void *unused, AudioQueueRef q, AudioQueueBufferRef buf) {
-  if (once && submitted == length)
+  if (submitted == end)
     return;
   size_t at = submitted % length;
   size_t frames = buf->mAudioDataBytesCapacity / (channels * sizeof(short));
-  if (frames > length - at)
-    frames = length - at;
+  if (ramp) frames = fill(buf->mAudioData, frames);
+  else if (frames > length - at) frames = length - at;
   buf->mAudioDataByteSize = frames * channels * sizeof(short);
-  memcpy(buf->mAudioData, pcm + at * channels, buf->mAudioDataByteSize);
+  if (!ramp) memcpy(buf->mAudioData, pcm + at * channels, buf->mAudioDataByteSize);
   submitted += frames;
   if (AudioQueueEnqueueBuffer(q, buf, 0, NULL))
     atomic_store(&failed, 1);
+  else if (submitted == end)
+    atomic_store(&tail, base + submitted);
 }
 void studio_stop(void) {
   if (queue) {
+    if (ramp) {
+      atomic_store(&stopping, 1);
+      for (int i = 0; i < 100; i++) {
+        if (studio_clock() >= atomic_load(&tail)) break;
+        usleep(1000);
+      }
+    }
     AudioQueueStop(queue, true);
     AudioQueueDispose(queue, true);
     queue = NULL;
@@ -32,13 +43,13 @@ static int start(uint32_t rate) {
       .mFormatFlags = kLinearPCMFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked,
       .mBytesPerPacket = 2 * channels, .mBytesPerFrame = 2 * channels,
       .mFramesPerPacket = 1, .mChannelsPerFrame = channels, .mBitsPerChannel = 16};
-  submitted = 0;
+  atomic_store(&tail, UINT64_MAX);
   atomic_store(&failed, 0);
   if (AudioQueueNewOutput(&fmt, refill, NULL, NULL, NULL, 0, &queue))
     return 0;
   for (int i = 0; i < 3 && (!once || submitted < length); i++) {
     AudioQueueBufferRef buf;
-    if (AudioQueueAllocateBuffer(queue, 512 * channels * sizeof(short), &buf))
+    if (AudioQueueAllocateBuffer(queue, (ramp && ramp < 512 ? ramp : 512) * channels * sizeof(short), &buf))
       return 0;
     refill(NULL, queue, buf);
   }

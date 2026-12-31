@@ -15,3 +15,12 @@ test "a partial stereo frame, unsupported channels and end offsets never start a
         assert !ended() && Device.clock()==std.u64.MAX
     }
 }
+
+test "faded playback checks the same frame boundaries" {
+    provide { Device } {
+        assert !play([0i16],1,true)
+        assert !play_once([0i16],2,0,48000,true)
+        assert !loop_stereo([0i16,0i16],1,48000,true)
+        assert !ended() && Device.clock()==std.u64.MAX
+    }
+}

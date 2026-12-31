@@ -113,3 +113,23 @@ test "a letter alone never says yes, sends or takes away" {
     assert by_accident("Approve","A") && by_accident("Approve, then next","↵") && by_accident("Export","E") && by_accident("Delete","D")
     assert !by_accident("Approve","Ctrl Enter") && !by_accident("Delete","Del") && !by_accident("Delete","X") && !by_accident("Wireframe","W") && !by_accident("Approve","")
 }
+test "an open box of tools has four rows at most, and four tiles never stand as one over three" {
+    let wide: f32 = 390.0; let whole: f32 = 900.0
+    for (many,columns,up) in [(2u64,2u64,false),(3,3,false),(4,2,false),(5,3,false),(12,3,false),(13,4,true),(16,4,true)] {
+        let l = laid(many,72.0,BARE,wide,whole); assert l == Laid { columns, bare: false, up }
+    }
+    // little room beside the answers: one column of six and two of seven rows go over them
+    assert laid(4,72.0,BARE,80.0,whole) == Laid { columns: 1, bare: false, up: false }
+    assert laid(6,72.0,BARE,80.0,whole) == Laid { columns: 3, bare: false, up: true } && laid(12,72.0,BARE,150.0,whole) == Laid { columns: 3, bare: false, up: true }
+    assert laid(4,72.0,BARE,50.0,whole) == Laid { columns: 1, bare: true, up: false } && laid(6,72.0,BARE,50.0,304.0) == Laid { columns: 3, bare: false, up: true }
+}
+test "an empty search has what can be done now" {
+    let c = Command { id: 9, name: "Grid", group: "View" }; assert c.waits_here()
+    c.off = true; assert !c.waits_here(); c.off = false; c.away = "on a model's page"; assert !c.waits_here(); c.away = ""; c.id = SEARCH; assert !c.waits_here()
+}
+fn e(kind: u32) -> ui.engine.HostEvent { .{ kind, mods: 0, a: 0, b: 0, t_ns: 0 } }
+test "a move between two notches doesn't end a wheel" {
+    let q: Vec<ui.engine.HostEvent> = [e(ui.engine.EV_SCROLL),e(ui.engine.EV_MOVE),e(ui.engine.EV_SCROLL),e(ui.engine.EV_MOVE),e(ui.engine.EV_DOWN)]
+    assert goes_on(q,1,ui.engine.EV_SCROLL) && !goes_on(q,3,ui.engine.EV_SCROLL)                  // a press waits for the picture it was meant for
+    assert !goes_on(q,1,ui.engine.EV_DOWN) && !goes_on(q,1,ui.engine.EV_KEY) && goes_on(q.slice(0,2),1,ui.engine.EV_SCROLL)
+}

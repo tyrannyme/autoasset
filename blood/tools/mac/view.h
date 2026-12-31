@@ -32,11 +32,18 @@ NSView *studio_mac_view(uint64_t handle) {
     return NSDragOperationCopy;
 }
 - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)info {
-    return [info draggingSource] != self &&
-        [[info draggingPasteboard] availableTypeFromArray:@[NSPasteboardTypeFileURL]]
-        ? NSDragOperationCopy : NSDragOperationNone;
+    BOOL file = [info draggingSource] != self &&
+        [[info draggingPasteboard] availableTypeFromArray:@[NSPasteboardTypeFileURL]];
+    objc_setAssociatedObject(self, @selector(draggingEntered:), file ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [self autoRefresh:nil];
+    return file ? NSDragOperationCopy : NSDragOperationNone;
+}
+- (void)draggingExited:(id<NSDraggingInfo>)info {
+    objc_setAssociatedObject(self, @selector(draggingEntered:), nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [self autoRefresh:nil];
 }
 - (BOOL)performDragOperation:(id<NSDraggingInfo>)info {
+    [self draggingExited:info];
     NSArray *files = [info.draggingPasteboard readObjectsForClasses:@[NSURL.class]
         options:@{NSPasteboardURLReadingFileURLsOnlyKey:@YES}];
     NSURL *file = files.firstObject;

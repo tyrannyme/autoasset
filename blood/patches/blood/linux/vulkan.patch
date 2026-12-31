@@ -1,0 +1,11 @@
+--- a/pkg/ui/linux/wgpu_linux.c
++++ b/pkg/ui/linux/wgpu_linux.c
+@@ -795,6 +795,8 @@
+             .backends = WGPUInstanceBackend_Vulkan,
+         };
+         if (wgpuInstanceEnumerateAdapters(g->instance, &enumerate_options, NULL) == 0u) {
++            extern void studio_no_vulkan(void) __attribute__((weak));
++            if (studio_no_vulkan) studio_no_vulkan();
+             fprintf(stderr, "ui wgpu: no Vulkan graphics adapter; install a Vulkan driver and "
+                             "loader (libvulkan.so.1)\n");
+             ui_gpu_destroy(g);

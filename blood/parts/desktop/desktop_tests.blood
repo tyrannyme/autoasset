@@ -7,6 +7,7 @@ test "no portal result before request" {
 }
 test "window controls require a valid host" {
     provide { Desktop } {
+        assert Desktop.file_over(0)==0
         assert Desktop.window(0,4)==0
         assert Desktop.window(0,20)==0
     }

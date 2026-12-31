@@ -4,6 +4,7 @@ pub extern service Device {
     fn once(samples: [i16], channels: u32, offset: u64, rate: u32) -> i32 = "studio_play_once"
     fn stereo(samples: [i16], offset: u64, rate: u32) -> i32 = "studio_stereo"
     fn preview(samples: [i16], channels: u32, offset: u64, rate: u32) -> i32 = "studio_preview"
+    fn faded(samples: [i16], channels: u32, offset: u64, rate: u32, single: i32) -> i32 = "studio_faded"
     fn ended() -> i32 = "studio_ended"
     fn clock() -> u64 = "studio_clock"
     fn stop() = "studio_stop"
@@ -19,13 +20,15 @@ pub fn frame(fps: u64, loop_samples: u64) -> Option<u64> needs { Device } {
     if sample==std.u64.MAX || loop_samples==0 { return .None }
     .Some(picture(sample%loop_samples,RATE,fps))
 }
-pub fn play(pcm: [i16], sample: u32) -> bool needs { Device } {
+pub fn play(pcm: [i16], sample: u32, fade: bool = false) -> bool needs { Device } {
+    if fade { return Device.faded(pcm,1,sample.to_u64(),48000,0)==1 }
     Device.play(pcm,sample)==1
 }
 
 /// Signed 16-bit mono or interleaved stereo. Offset and clock count frames per channel.
 /// At natural completion the clock holds pcm.len()/channels until stop or another play.
-pub fn play_once(pcm: [i16], channels: u32, offset: u64, rate: u32 = 48000) -> bool needs { Device } {
+pub fn play_once(pcm: [i16], channels: u32, offset: u64, rate: u32 = 48000, fade: bool = false) -> bool needs { Device } {
+    if fade { return Device.faded(pcm,channels,offset,rate,1)==1 }
     Device.once(pcm,channels,offset,rate)==1
 }
 pub fn ended() -> bool needs { Device } { Device.ended()==1 }
@@ -37,6 +40,7 @@ pub fn preview(pcm: [i16], channels: u32, offset: u64, rate: u32 = 48000) -> boo
 }
 
 /// Loop interleaved left and right channels. The offset and unwrapped clock count stereo frames.
-pub fn loop_stereo(pcm: [i16], offset: u64, rate: u32 = 48000) -> bool needs { Device } {
+pub fn loop_stereo(pcm: [i16], offset: u64, rate: u32 = 48000, fade: bool = false) -> bool needs { Device } {
+    if fade { return Device.faded(pcm,2,offset,rate,0)==1 }
     Device.stereo(pcm,offset,rate)==1
 }

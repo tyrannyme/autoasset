@@ -19,7 +19,17 @@ pub struct Tools {
     pub middle: f32 = 0.0            // how wide what stands between them is. A `dock` straight in the work is measured by itself
 }
 const BARE: f32 = 40.0               // a tile without its word
-const COLUMNS: u64 = 3               // side by side in an open box, at most
+const COLUMNS: u64 = 3               // side by side in an open box, where four rows take them all
+const ROWS: u64 = 4                  // in an open box, at most
+// How the `many` tiles of an open box stand, each `cell` wide and `tight` without its word. `room` is what the answers leave beside them, `whole` what there is over them.
+@derive(Copy, Eq) struct Laid { columns: u64, bare: bool, up: bool }
+fn laid(many: u64, cell: f32, tight: f32, room: f32, whole: f32) -> Laid {
+    let bare = cell+2.0 > room; let n = across(many,COLUMNS,if bare { tight } else { cell },room)
+    if (!bare || tight+2.0 <= room) && rows(many,n) <= ROWS { return Laid { columns: n, bare, up: false } }
+    Laid { columns: across(many,std.num.max<u64>(COLUMNS,rows(many,ROWS)),cell,whole), bare: false, up: true }
+}
+fn across(many: u64, most: u64, cell: f32, room: f32) -> u64 { let n = std.num.min<u64>(most,many); while n > 1 && n.to_f32()*cell+2.0 > room { n -= 1 }; if many == 4 && n == 3 { 2 } else { n } }      // one alone over three looks left over
+fn rows(many: u64, columns: u64) -> u64 { (many+columns-1)/columns }
 fn named(k: Look, t: Handle) -> str { if t.name.len() > 0 { t.name.clone() } else { k.command(t.id).name.clone() } }
 fn tile_wide(mut v: ui.View<Do>, k: Look, t: Handle, bare: bool) -> f32 { if bare { BARE } else { std.num.max<f32>(60.0,std.f32.ceil(v.measure_text(named(k,t),font(auto.look.type.HEAD)))+18.0) } }
 /// How wide `tiles` is, with its rim.
@@ -82,10 +92,10 @@ pub fn tools(mut v: ui.View<Do>, k: Look, key: str, t: Tools, over: |mut ui.View
         }
         // the box that grows: `m` of the way open
         let m = if k.cuts { if t.open { 1.0f32 } else { 0.0 } } else { let q = glide(mut v,k,"open",if t.open { 1.0 } else { 0.0 }); if q < 0.004 { 0.0 } else { std.num.min<f32>(1.0,q) } }
-        let cell = std.num.max<f32>(widest,own-2.0); let need = if t.open { cell+2.0 } else { own }
-        let bare = need > room && BARE+2.0 <= room; let up = lifted(mut v,k,"right up",need > room && !bare); if bare { cell = BARE; own = BARE+2.0 }
-        let columns = std.num.min<u64>(COLUMNS,many); while columns > 1 && columns.to_f32()*cell+2.0 > room && up == 0.0 { columns -= 1 }
-        let lines = (many+columns-1)/columns; let h = auto.look.size.TILES; let full = columns.to_f32()*cell; let tall = lines.to_f32()*h
+        let cell = std.num.max<f32>(widest,own-2.0); let l = laid(many,cell,BARE,room,W-2.0*away); let shut = own > room && BARE+2.0 <= room
+        let up = lifted(mut v,k,"right up",if t.open { l.up } else { own > room && !shut })
+        let bare = if t.open { l.bare } else { shut }; if l.bare { cell = BARE }; if bare { own = BARE+2.0 }
+        let columns = l.columns; let lines = rows(many,columns); let h = auto.look.size.TILES; let full = columns.to_f32()*cell; let tall = lines.to_f32()*h
         let w = std.f32.round(own-2.0+(full-own+2.0)*m); let z = std.f32.round(h+(tall-h)*m)
         v.col("right",ui.Box { h: .Fill, align: .End, justify: .End, gap: auto.look.gap.NOTE, pad: ui.Insets { right: away, bottom: auto.look.gap.DOCK+up } }) { mut v =>
             over(mut v)
@@ -108,5 +118,6 @@ pub fn tools(mut v: ui.View<Do>, k: Look, key: str, t: Tools, over: |mut ui.View
         }
     }
 }
-// How far a box stands over the row of the answers.
-fn lifted(mut v: ui.View<Do>, k: Look, key: str, up: bool) -> f32 { let to = if up { auto.look.size.ANSWER+auto.look.gap.EDGE } else { 0.0 }; if k.cuts { to } else { std.f32.round(glide(mut v,k,key,to)) } }
+// How far a box stands over the row of the answers. The line over them keeps its place, with words or without: a box that goes up and down with the news is never where one aims.
+const NEWS: f32 = 36.0
+fn lifted(mut v: ui.View<Do>, k: Look, key: str, up: bool) -> f32 { let to = if up { auto.look.size.ANSWER+auto.look.gap.LINE+NEWS+auto.look.gap.EDGE } else { 0.0 }; if k.cuts { to } else { std.f32.round(glide(mut v,k,key,to)) } }

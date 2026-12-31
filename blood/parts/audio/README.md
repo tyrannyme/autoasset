@@ -32,6 +32,7 @@ In your package: `Dep { name: "auto.audio", allow_ffi: true }`
 - `loop_stereo` loops interleaved left and right samples. Its offset and clock count frames, one per pair of samples.
 - `preview` fades the first and last 5 ms of a single play. Pass a short slice to hear it while dragging. An early stop cuts the device immediately.
 - To start in the middle, give `offset`. To jump, play again from there.
+- For a player with pause and seek, pass a final `true` to `play`, `play_once` or `loop_stereo`, for example `play_once(samples,2,offset,44100,true)`. This fades in over 5 ms at a nonzero offset and fades out when you stop or replace the sound. Stop waits for queued frames and the fade. A start from zero and each loop seam keep the original samples.
 - One sound plays at a time. Mix yours before you play it.
 - `ended()` is true once it's over. Until you call `stop`, the clock stays at the end. With nothing playing it gives the largest number there is.
 - Call it all from one thread.

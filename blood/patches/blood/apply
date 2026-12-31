@@ -1,0 +1,20 @@
+#!/bin/bash
+# Apply the ordered changes to one emitted copy of Blood's native ui.
+set -eu
+platform=$1 into=$2
+if [[ $platform == linux ]]; then
+    series=(wayland x11 key-up vulkan)
+    if [[ ${3:-} == stage ]]; then series+=(shared-device); fi
+else
+    series=(files-and-frame glyph-memory fonts-from-memory)
+fi
+if [[ ${SYSTEM_BAR:-0} != 1 ]]; then series+=(own-title-bar); fi
+failed=0
+for name in "${series[@]}"; do
+    file="$(dirname "$0")/$platform/$name.patch"
+    if ! report=$(patch -p3 -d "$into" --forward --batch --fuzz=0 --no-backup-if-mismatch <"$file" 2>&1); then
+        printf 'Failed to apply %s in %s\n%s\n' "$file" "$into" "$report" >&2
+        failed=1
+    fi
+done
+exit "$failed"

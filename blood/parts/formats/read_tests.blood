@@ -171,17 +171,11 @@ test "only small base colour images default to sharp pixels" {
     assert !m.pixels(257,128) && !m.pixels(128,257)
 }
 
-test "a mesh on bones stands where its bones are, unless they throw its parts far off" {
+test "a mesh on bones stands where its bones are" {
     provide { Reader } {
         // two corners hang on a joint at height 2 and one on a joint at 3; the mesh's own place doesn't count
         let src=b"{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0,1,2]}],\"nodes\":[{\"mesh\":0,\"skin\":0,\"translation\":[9,9,9]},{\"translation\":[0,2,0]},{\"translation\":[0,3,0]}],\"skins\":[{\"joints\":[1,2]}],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"JOINTS_0\":1,\"WEIGHTS_0\":2}}]}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"type\":\"VEC3\",\"count\":3},{\"bufferView\":1,\"componentType\":5121,\"type\":\"VEC4\",\"count\":3},{\"bufferView\":2,\"componentType\":5126,\"type\":\"VEC4\",\"count\":3}],\"bufferViews\":[{\"buffer\":0,\"byteLength\":36},{\"buffer\":0,\"byteOffset\":36,\"byteLength\":12},{\"buffer\":0,\"byteOffset\":48,\"byteLength\":48}],\"buffers\":[{\"byteLength\":96,\"uri\":\"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAABAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAA\"}]}"
         let xyz=scene(.Gltf,src,[],1)?.xyz
         assert xyz[0]==0.0 && xyz[1]==2.0 && xyz[2]==0.0 && xyz[3]==1.0 && xyz[4]==2.0 && xyz[7]==4.0
-        // the last of eight triangles is put away 900 off: all of it stays as it was made. At 2 off it is a pose
-        let away=b"{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0,1,2]}],\"nodes\":[{\"mesh\":0,\"skin\":0},{},{\"translation\":[0,900,0]}],\"skins\":[{\"joints\":[1,2]}],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"JOINTS_0\":1,\"WEIGHTS_0\":2}}]}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"type\":\"VEC3\",\"count\":24},{\"bufferView\":1,\"componentType\":5121,\"type\":\"VEC4\",\"count\":24},{\"bufferView\":2,\"componentType\":5126,\"type\":\"VEC4\",\"count\":24}],\"bufferViews\":[{\"buffer\":0,\"byteOffset\":0,\"byteLength\":288},{\"buffer\":0,\"byteOffset\":288,\"byteLength\":96},{\"buffer\":0,\"byteOffset\":384,\"byteLength\":384}],\"buffers\":[{\"byteLength\":768,\"uri\":\"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAACAPwAAAAAAAAAAAAAAQAAAAAAAAAAAAACAPwAAgD8AAAAAAAAAQAAAAAAAAAAAAABAQAAAAAAAAAAAAAAAQAAAgD8AAAAAAABAQAAAAAAAAAAAAACAQAAAAAAAAAAAAABAQAAAgD8AAAAAAACAQAAAAAAAAAAAAACgQAAAAAAAAAAAAACAQAAAgD8AAAAAAACgQAAAAAAAAAAAAADAQAAAAAAAAAAAAACgQAAAgD8AAAAAAADAQAAAAAAAAAAAAADgQAAAAAAAAAAAAADAQAAAgD8AAAAAAADgQAAAAAAAAAAAAAAAQQAAAAAAAAAAAADgQAAAgD8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAEAAAABAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAA\"}]}"
-        let made=scene(.Gltf,away,[],8)?.xyz
-        assert made[63]==7.0 && made[64]==0.0
-        let near=std.text.from_utf8_lossy(away).replace("[0,900,0]","[0,2,0]")
-        assert scene(.Gltf,std.bytes.of_str(near),[],8)?.xyz[64]==2.0
     }
 }

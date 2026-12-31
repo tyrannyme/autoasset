@@ -287,9 +287,11 @@ void studio_x11_event(uint32_t window, const void *event) {
       if (m->type == inbox.position)
         message(d, v[0], inbox.status, window, inbox.accepted, 0, 0,
                 inbox.copy);
-      if (m->type == inbox.drop && inbox.accepted)
+      if (m->type == inbox.drop && inbox.accepted) {
+        inbox.accepted = 0;
         XConvertSelection(d, inbox.selection, inbox.mime, inbox.property,
                           window, v[2]);
+      }
     }
   } else {
     const xcb_selection_notify_event_t *notice = event;
@@ -335,6 +337,7 @@ static int x11_inbox(Window window, char *out, int cap) {
     inbox.property = ATOM("AUTO_URI");
   }
   if (inbox.window != window) {
+    inbox.sender = inbox.accepted = inbox.bytes = 0;
     inbox.window = window;
     long version = 5;
     XChangeProperty(d, window, ATOM("XdndAware"), XA_ATOM, 32, PropModeReplace,
@@ -386,6 +389,16 @@ int studio_uri(const char *src, size_t n, char *out, size_t cap) {
   }
   return (int)j;
 }
+int studio_file_over(uint64_t host) {
+  uint32_t window = 0;
+  if (!host || !studio_inbox)
+    return 0;
+  int offer = studio_inbox(host, NULL, 0, &window);
+  if (offer < 0)
+    return window == inbox.window && inbox.sender && inbox.accepted;
+  return offer;
+}
+
 int studio_take(uint64_t host, char *out, size_t cap) {
   char raw[16384];
   uint32_t window = 0;
@@ -398,27 +411,114 @@ int studio_take(uint64_t host, char *out, size_t cap) {
 }
 #else
 #include <commctrl.h>
-static WCHAR incoming[32768];
+extern HWND studio_hwnd(uint64_t host);
+
+// WM_DROPFILES only arrives on release. An OLE target sees the offer too.
+// Keep a reference for the window and one for each COM client.
+typedef struct {
+  IDropTarget target;
+  LONG refs;
+  int registered, over;
+  WCHAR incoming[32768];
+} Receiver;
+
+static ULONG STDMETHODCALLTYPE retain_receiver(IDropTarget *t) {
+  return InterlockedIncrement(&((Receiver *)t)->refs);
+}
+static ULONG STDMETHODCALLTYPE release_receiver(IDropTarget *t) {
+  LONG n = InterlockedDecrement(&((Receiver *)t)->refs);
+  if (!n) free(t);
+  return n;
+}
+static HRESULT STDMETHODCALLTYPE query_receiver(IDropTarget *t, REFIID id, void **out) {
+  if (!out) return E_POINTER;
+  *out = NULL;
+  if (!IsEqualIID(id, &IID_IUnknown) && !IsEqualIID(id, &IID_IDropTarget))
+    return E_NOINTERFACE;
+  *out = t;
+  retain_receiver(t);
+  return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE drag_over(IDropTarget *t, DWORD keys, POINTL pt, DWORD *effect) {
+  *effect &= ((Receiver *)t)->over ? DROPEFFECT_COPY : DROPEFFECT_NONE;
+  return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE drag_enter(IDropTarget *t, IDataObject *obj, DWORD keys, POINTL pt, DWORD *effect) {
+  FORMATETC fmt = {CF_HDROP, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+  ((Receiver *)t)->over = (*effect & DROPEFFECT_COPY) && IDataObject_QueryGetData(obj, &fmt) == S_OK;
+  return drag_over(t, keys, pt, effect);
+}
+static HRESULT STDMETHODCALLTYPE drag_leave(IDropTarget *t) {
+  ((Receiver *)t)->over = 0;
+  return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE drop_files(IDropTarget *t, IDataObject *obj, DWORD keys, POINTL pt, DWORD *effect) {
+  drag_over(t, keys, pt, effect);
+  drag_leave(t);
+  if (!*effect) return S_OK;
+  FORMATETC fmt = {CF_HDROP, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+  STGMEDIUM data = {0};
+  *effect = DROPEFFECT_NONE;
+  if (SUCCEEDED(IDataObject_GetData(obj, &fmt, &data))) {
+    if (DragQueryFileW((HDROP)data.hGlobal, 0, ((Receiver *)t)->incoming, 32768))
+      *effect = DROPEFFECT_COPY;
+    ReleaseStgMedium(&data);
+  }
+  return S_OK;
+}
+static IDropTargetVtbl methods = {query_receiver, retain_receiver, release_receiver,
+                                  drag_enter, drag_over, drag_leave, drop_files};
+
 static LRESULT CALLBACK accept_file(HWND h, UINT msg, WPARAM w, LPARAM l,
                                     UINT_PTR id, DWORD_PTR data) {
+  Receiver *r = (Receiver *)data;
   if (msg == WM_DROPFILES) {
-    DragQueryFileW((HDROP)w, 0, incoming, 32768);
+    DragQueryFileW((HDROP)w, 0, r->incoming, 32768);
     DragFinish((HDROP)w);
     return 0;
   }
-  if (msg == WM_NCDESTROY)
+  if (msg == WM_NCDESTROY) {
     RemoveWindowSubclass(h, accept_file, id);
+    if (r->registered) {
+      RevokeDragDrop(h);
+      OleUninitialize();
+    }
+    release_receiver(&r->target);
+  }
   return DefSubclassProc(h, msg, w, l);
 }
+static Receiver *receiver(uint64_t host, int create) {
+  if (!host) return NULL;
+  HWND h = studio_hwnd(host);
+  if (!h) return NULL;
+  DWORD_PTR data = 0;
+  if (GetWindowSubclass(h, accept_file, 1, &data)) return (Receiver *)data;
+  if (!create) return NULL;
+  Receiver *r = calloc(1, sizeof *r);
+  if (!r) return NULL;
+  r->target.lpVtbl = &methods;
+  r->refs = 1;
+  if (!SetWindowSubclass(h, accept_file, 1, (DWORD_PTR)r)) {
+    free(r);
+    return NULL;
+  }
+  if (SUCCEEDED(OleInitialize(NULL))) {
+    r->registered = SUCCEEDED(RegisterDragDrop(h, &r->target));
+    if (!r->registered) OleUninitialize();
+  }
+  if (!r->registered) DragAcceptFiles(h, TRUE);
+  return r;
+}
+int studio_file_over(uint64_t host) {
+  Receiver *r = receiver(host, 0);
+  return r && r->over;
+}
 int studio_take(uint64_t host, char *out, size_t cap) {
-  HWND h = GetActiveWindow();
-  if (h && SetWindowSubclass(h, accept_file, 1, 0))
-    DragAcceptFiles(h, TRUE);
-  if (!incoming[0])
-    return 0;
-  int n = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, incoming, -1, out,
+  Receiver *r = receiver(host, 1);
+  if (!r || !r->incoming[0]) return 0;
+  int n = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, r->incoming, -1, out,
                               (int)cap, NULL, NULL);
-  incoming[0] = 0;
+  r->incoming[0] = 0;
   return n > 0 ? n - 1 : 0;
 }
 #endif

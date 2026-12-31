@@ -339,12 +339,18 @@ static int hung(const cgltf_skin *s, const float *bones, const cgltf_accessor *j
 }
 // Each joint's place now, from where the mesh was when it was bound to it.
 static float *bones_of(const cgltf_skin *s) {
-  float *out = s->joints_count ? malloc(s->joints_count * 16 * sizeof(*out)) : NULL;
+  const cgltf_accessor *bind = s->inverse_bind_matrices;
+  if (bind && (bind->type != cgltf_type_mat4 || bind->count < s->joints_count))
+    return NULL;
+  if (s->joints_count > SIZE_MAX / (16 * sizeof(float))) return NULL;
+  float *out = malloc(s->joints_count * 16 * sizeof(*out));
   for (size_t i = 0; out && i < s->joints_count; i++) {
     float a[16], b[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     cgltf_node_transform_world(s->joints[i], a);
-    if (s->inverse_bind_matrices && i < s->inverse_bind_matrices->count)
-      cgltf_accessor_read_float(s->inverse_bind_matrices, i, b, 16);
+    if (bind && !cgltf_accessor_read_float(bind, i, b, 16)) {
+      free(out);
+      return NULL;
+    }
     for (int c = 0; c < 4; c++)
       for (int r = 0; r < 4; r++)
         out[16 * i + 4 * c + r] = a[r] * b[4 * c] + a[4 + r] * b[4 * c + 1] +
@@ -438,7 +444,11 @@ static int draw_parts(preview *p, cgltf_node *node, const float *bones, float *x
 }
 static int draw_mesh(preview *p, cgltf_node *node, float *xyz, uint32_t *ids,
                      size_t *at) {
-  float *bones = xyz && node->skin && !p->still ? bones_of(node->skin) : NULL;
+  float *bones = NULL;
+  if (xyz && node->skin && node->skin->joints_count && !p->still) {
+    bones = bones_of(node->skin);
+    if (!bones) return 0;
+  }
   int ok = draw_parts(p, node, bones, xyz, ids, at);
   free(bones);
   return ok;
@@ -668,7 +678,8 @@ static int draw(preview *p, float *xyz, uint32_t *ids) {
 }
 // How far everything reaches, measured in its own triangles, so that the scale doesn't count.
 static double spread(const float *xyz, size_t n) {
-  double lo[3] = {1e30, 1e30, 1e30}, hi[3] = {-1e30, -1e30, -1e30}, sides = 0, all = 0;
+  double lo[3], hi[3], sides = 0, all = 0;
+  for (int r = 0; r < 3; r++) lo[r] = hi[r] = xyz[r];
   for (size_t t = 0; t < n; t++) {
     const float *q = xyz + 9 * t;
     for (int k = 0; k < 3; k++) {
@@ -683,6 +694,7 @@ static double spread(const float *xyz, size_t n) {
     }
   }
   for (int r = 0; r < 3; r++) all += (hi[r] - lo[r]) * (hi[r] - lo[r]);
+  if (!isfinite(sides)) return NAN;
   return sides > 0 ? sqrt(all) * n / sides : 0;
 }
 static int hangs(const preview *p) {
@@ -699,12 +711,16 @@ int studio_expand(uint64_t key, float *xyz, size_t floats, uint32_t *ids,
     // Some files put away what isn't needed, such as spare bullets, by moving it
     // far off. Such a pose would show a dot, so the shape stays as it was made.
     p->still = 1;
+    float *attributes = p->attributes;
+    p->attributes = NULL;
     int ok = draw(p, xyz, ids);
+    p->attributes = attributes;
     double made = ok ? spread(xyz, n) : 0;
     p->still = 0;
     if (!ok || !draw(p, xyz, ids)) return 0;
     if (!(spread(xyz, n) <= 4 * made)) {
       p->still = 1;
+      if (attributes) memset(attributes, 0, n * 27 * sizeof(float));
       ok = draw(p, xyz, ids);
       p->still = 0;
       if (!ok) return 0;

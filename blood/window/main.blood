@@ -213,7 +213,7 @@ fn Live.plays(mut l: Live, mut t: Auto, mut look: auto.look.Look) -> bool needs 
         if over || (at >= t.time.long && !l.rounds) { l.sounding = false; if !l.mute { auto.audio.Device.stop() }; t.time.go(0.0); t.time.playing = t.time.loops } else { t.time.go(at%t.time.long) }
     } else if wants {
         l.began = look.now; l.began_at = t.time.now; let from = (t.time.now*rate).to_u64(); l.rounds = t.time.loops
-        l.sounding = l.mute || (if l.rounds { if t.sides == 2 { auto.audio.loop_stereo(t.pcm,from,t.rate) } else { auto.audio.loop_stereo(both(t.pcm),from,t.rate) } } else { auto.audio.play_once(t.pcm,t.sides,from,t.rate) })
+        l.sounding = l.mute || (if l.rounds { if t.sides == 2 { auto.audio.loop_stereo(t.pcm,from,t.rate,true) } else { auto.audio.loop_stereo(both(t.pcm),from,t.rate,true) } } else { auto.audio.play_once(t.pcm,t.sides,from,t.rate,true) })
         if !l.mute { l.began_at = 0.0 }      // the clock counts from the start of the sound
         if !l.sounding { t.time.playing = false; t.trouble = "Sound can’t be played on this computer now." }
     }

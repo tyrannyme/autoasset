@@ -33,6 +33,7 @@ In your package: `Dep { name: "auto.formats", allow_ffi: true }`
 | `render_scene` | The same with normals, texture places, colours and the pictures inside the file: all a 3D view needs |
 | `fbx_materials`, `fbx_texture_refs` | An FBX file's materials and pictures, without its shapes |
 
+- FBX and glTF meshes follow their joints in the saved pose. glTF uses the first four weights per vertex. If posing spreads parts more than four times as far apart relative to their triangle sizes, the reader keeps the original shape so the model stays visible.
 - **It opens no files itself.** You pass the bytes. For a `.gltf` or `.obj` ask `external` first, read those files, and pass them as `External`. A `.glb` needs none.
 - `max_triangles` is your limit. A bigger model fails with `.Limit` instead of filling the memory.
 - A model comes in its resting pose. It says how many animations and bones there are, and plays none.

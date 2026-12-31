@@ -22,6 +22,7 @@ pub struct Opened<T> {
     rests: bool = false                      // once round without them: the tool sees where things stand now
     later: Vec<(Want,u32)> = []              // lists to scroll once they are drawn
     aim: Option<Aim> = .None
+    menu_drag: bool = false
     coast_stopped: bool = false
     swallow_up: bool = false         // the down finished a modal operation
     pub quit: bool = false
@@ -213,14 +214,27 @@ fn rows_of(items: Vec<Item>) -> u64 { let r: u64 = 0; for i in items { if !i.lin
 
 fn Opened.items<T: Tool>(o: Opened<T>, level: u64) -> Vec<Item> { o.app.tool.menu(o.app.look,o.app.look.menus[level].menu) }
 fn menu_box(level: u64) -> ui.Id { ui.key("window").child("at$level").child("menu") }
+fn menu_list(level: u64) -> ui.Id { menu_box(level).child("in").child("rows").child("list") }
+// A reused popup should start at its first row, even if the last one
+// at this depth was left scrolled to the end.
+fn Opened.reset_menu<T: Tool>(mut o: Opened<T>, level: u64) {
+    let id = menu_list(level)
+    if o.scene.scroll_of(id) > 0.0 { let _ = o.scene.eph.scroll_by(id,0.0,0.0,o.app.look.now) }
+    for i in 0..o.app.look.scrolls.len() { if o.app.look.scrolls[i].id == id { o.app.look.scrolls[i].off = 0.0 } }
+}
 // The menu and the row under a spot. A row of .None is the menu's edge.
 fn Opened.under<T: Tool>(o: Opened<T>, x: f32, y: f32) -> Option<(u64,Option<u64>)> {
     let i = o.app.look.menus.len()
     while i > 0 {
         i -= 1
-        let n = rows_of(o.items(i))      // the rows first: a menu that still opens is not as high as it will be
-        for j in 0..n { if o.scene.rect_of(menu_box(i).child("in").child("lane$j")) is .Some(q) { if q.contains(x,y) { return .Some((i,.Some(j))) } } }
-        if o.scene.rect_of(menu_box(i)) is .Some(r) { if r.contains(x,y) { return .Some((i,.None)) } }
+        let .Some(r) = o.scene.rect_of(menu_box(i)) else { continue }
+        if !r.contains(x,y) { continue }
+        let list = menu_list(i)
+        let rows = if o.scene.rect_of(list) is .Some(_) { list } else { menu_box(i).child("in") }
+        if rows == list && x >= r.x+r.w-auto.look.size.WAY-1.0 { return .Some((i,.None)) }
+        let n = rows_of(o.items(i))
+        for j in 0..n { if o.scene.rect_of(rows.child("lane$j")) is .Some(q) { if q.contains(x,y) { return .Some((i,.Some(j))) } } }
+        return .Some((i,.None))
     }
     .None
 }
@@ -228,7 +242,10 @@ fn Opened.sub<T: Tool>(mut o: Opened<T>, level: u64, n: u64, first: bool) {
     let items = o.items(level); let .Some(i) = row_of(items,n) else { return }
     o.app.look.menus = o.app.look.menus.slice(0,level+1); o.app.look.menus[level].at = .Some(n)
     if i.sub == 0 || i.off { return }
-    let .Some(r) = o.scene.rect_of(menu_box(level).child("in").child("lane$n").child("row")) else { return }
+    let id = menu_list(level)
+    let rows = if o.scene.rect_of(id) is .Some(_) { id } else { menu_box(level).child("in") }
+    let .Some(r) = o.scene.rect_of(rows.child("lane$n").child("row")) else { return }
+    o.reset_menu(level+1)
     o.app.look.menus.push(Level { menu: i.sub, at: if first { .Some(0) } else { .None }, x: r.x+r.w-2.0, y: r.y-4.0, sub: true })
 }
 // The base's own share of what comes in. True: it is used up.
@@ -245,7 +262,7 @@ fn Opened.before<T: Tool>(mut o: Opened<T>, ev: ui.engine.HostEvent) -> bool nee
         }
     }
     if kind == ui.engine.EV_BLUR {
-        o.swallow_up = false; o.app.look.quiet = ui.NO_KEY; o.app.look.value = .None
+        o.menu_drag = false; o.swallow_up = false; o.app.look.quiet = ui.NO_KEY; o.app.look.value = .None
         o.app.tool.on(mut o.app.look,.Input { event: ev })
         o.app.look.capture = false; o.app.look.mods = ui.Mods {}
     }
@@ -272,7 +289,10 @@ fn Opened.before<T: Tool>(mut o: Opened<T>, ev: ui.engine.HostEvent) -> bool nee
         if left { o.app.look.held = true } else { o.app.look.held_other = true }
         untip(mut o.app.look)
         if o.app.look.menus.len() > 0 {
-            if o.under(o.x,o.y) is .Some(_) { return true }
+            if o.under(o.x,o.y) is .Some((l,_)) {
+                if o.scene.rect_of(menu_list(l)) is .Some(r) && o.x >= r.x+r.w-auto.look.size.WAY { o.menu_drag = left; return false }
+                return true
+            }
             let from = o.app.look.from; o.app.look.menus.clear(); o.fresh = true
             // a second press on what opened it only closes it
             if o.scene.rect_of(from) is .Some(r) { if r.contains(o.x,o.y) { return true } }
@@ -281,10 +301,23 @@ fn Opened.before<T: Tool>(mut o: Opened<T>, ev: ui.engine.HostEvent) -> bool nee
         return false
     }
     if kind == ui.engine.EV_UP { if !o.app.look.lets { o.app.look.space = false }; if left { o.app.look.held = false } else { o.app.look.held_other = false } }
+    if o.menu_drag && (kind == ui.engine.EV_UP || kind == ui.engine.EV_MOVE) {
+        if kind == ui.engine.EV_UP { o.menu_drag = false }
+        return false
+    }
     if kind == ui.engine.EV_SCROLL {
         o.app.look.fingers = ui.engine.wheel_phase(ev.mods); o.app.look.rolling = ui.engine.wheel_momentum_phase(ev.mods)
         untip(mut o.app.look); o.fresh = true
         let mods = ui.engine.mac_mods(ev.mods)
+        if o.app.look.menus.len() > 0 {
+            let .Some((l,_)) = o.under(o.x,o.y) else { return true }
+            let id = menu_list(l)
+            if o.scene.rect_of(id) is .None { return true }
+            o.app.look.menus = o.app.look.menus.slice(0,l+1)
+            o.app.look.menus[l].at = .None
+            o.app.look.want.push(.Top { id, y: o.scene.scroll_of(id)-ev.b.to_f32()/16.0 })
+            return true
+        }
         if o.app.look.rolling is .None { o.coast_stopped = false }
         else if mods.ctrl || mods.cmd || o.coast_stopped { o.coast_stopped = true; return true }
     }        // what it spoke of moves away
@@ -299,6 +332,7 @@ fn Opened.before<T: Tool>(mut o: Opened<T>, ev: ui.engine.HostEvent) -> bool nee
         if o.app.look.mods.ctrl || o.app.look.mods.cmd { o.coast_stopped = true }
     }
     if o.app.look.menus.len() > 0 && (kind == ui.engine.EV_MOVE || kind == ui.engine.EV_UP) {
+        if kind == ui.engine.EV_MOVE && o.app.look.keys { return true }
         let .Some((l,r)) = o.under(o.x,o.y) else { return false }
         if r is .Some(n) {
             if kind == ui.engine.EV_MOVE {
@@ -347,10 +381,22 @@ fn Opened.key<T: Tool>(mut o: Opened<T>, key: ui.KeyIn, mods: ui.Mods) -> bool n
         let l = o.app.look.menus.len()-1; let items = o.items(l); let n = rows_of(items); let now = o.app.look.menus[l].at
         o.fresh = true
         match key {
-            .Down | .Up => {
-                let down = key is .Down; let i = now ?? (if down { n-1 } else { 0 })
+            .Down | .Up | .Home | .End => {
+                if n == 0 { return true }
+                let down = key is .Down || key is .Home
+                let edge = if down { n-1 } else { 0 }
+                let i = if key is .Home || key is .End { edge } else { now ?? edge }
                 for _ in 0..n { i = if down { (i+1)%n } else { (i+n-1)%n }; if row_of(items,i) is .Some(x) { if !x.off { break } } }
                 o.app.look.menus[l].at = .Some(i)
+                let id = menu_list(l)
+                if o.scene.rect_of(id) is .Some(_) {
+                    let (tall,_,_) = menu_row(items); let y = 4.0f32; let row: u64 = 0
+                    for x in items {
+                        let h = item_height(x,tall)
+                        if !x.line && row == i { o.app.look.want.push(.See { id, y: y-4.0, h: h+8.0 }); break }
+                        if !x.line { row += 1 }; y += h
+                    }
+                }
             }
             .Enter | .Space => if now is .Some(i) { if row_of(items,i) is .Some(x) { if x.sub != 0 { o.sub(l,i,true) } else { pick(mut o.app,items,i); o.app.look.commands = commands(o.app.tool) } } }
             .Right => if now is .Some(i) { o.sub(l,i,true) }
@@ -409,10 +455,13 @@ fn Opened.key<T: Tool>(mut o: Opened<T>, key: ui.KeyIn, mods: ui.Mods) -> bool n
         return true
     }
     // Let the field handle the original character once, with its usual editing rules.
-    if key is .Char { ch: _ } && !chord && !mods.opt && !bar.types.is_none() && o.scene.rect_of(bar.types) is .Some(_) {
+    if key is .Char { ch } && !chord && !mods.opt && !bar.types.is_none() && o.scene.rect_of(bar.types) is .Some(_) {
         on(mut o.app,.Write { id: bar.types_in, text: "" })
         o.app.look.focus_on(bar.types)
         o.settle()
+        // A box such as `ask` hears only from its next picture on, so it gets the letter here. Only what has the
+        // keyboard has a route, so this can't be asked before.
+        if o.scene.field_route(bar.types) is .None { let one = ""; std.text.push_scalar(mut one,ch); on(mut o.app,.Edit { id: bar.types_in, edit: .Put { text: one } }); o.fresh = true; return true }
     }
     false
 }
@@ -474,9 +523,9 @@ fn Opened.settle<T: Tool>(mut o: Opened<T>) needs { ui.WindowHost, auto.desktop.
                     let .Some(r) = o.scene.rect_of(from) else { continue }
                     let l = match side { .Below => Level { menu, at: .None, x: r.x, y: r.y+r.h }, .Above => Level { menu, at: .None, x: r.x, y: r.y+r.h, up: true }, .Left => Level { menu, at: .None, x: r.x-4.0, y: r.y, right: true }, .Right => Level { menu, at: .None, x: r.x+r.w+4.0, y: r.y } }
                     if !o.app.look.held { l.at = .Some(0) }
-                    o.app.look.menus = [l]; o.app.look.from = from; untip(mut o.app.look)
+                    o.reset_menu(0); o.app.look.menus = [l]; o.app.look.from = from; untip(mut o.app.look)
                 }
-                .At { menu, x, y } => { o.app.look.menus = [Level { menu, at: .None, x, y }]; o.app.look.from = ui.NO_KEY; untip(mut o.app.look) }
+                .At { menu, x, y } => { o.reset_menu(0); o.app.look.menus = [Level { menu, at: .None, x, y }]; o.app.look.from = ui.NO_KEY; untip(mut o.app.look) }
                 .Run { id } => run(mut o.app,id)
                 .Copy { text } => { let _ = o.sh.clipboard_write(text) }
                 .Paste { id } => { if o.sh.clipboard_read() is .Some(s) { on(mut o.app,.Edit { id, edit: .Put { text: s } }) } }
@@ -492,8 +541,9 @@ fn Opened.settle<T: Tool>(mut o: Opened<T>) needs { ui.WindowHost, auto.desktop.
     if o.app.look.asked is .Some(_) { o.fresh = true; ui.dispatch_with(mut o.scene,mut o.app,Do.Base { act: .Nothing },|a, mut v| draw(a,mut v),|mut a, move d, move c| on_with(mut a,move d,move c)) }
     let f = o.scene.focused(); let r = o.scene.focus_visible()
     // a field that is given the keyboard starts with all its words picked: what you type takes their place
-    let given = o.app.look.given; o.app.look.given = ui.NO_KEY
-    if f == given && f != o.app.look.focus && o.scene.field_route(f) is .Some(_) { o.route(ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 1, a: 97, b: 0, t_ns: o.app.look.now }) }
+    // it may stand there only in the next picture. Someone who goes elsewhere meanwhile has it their way
+    let given = o.app.look.given; if f != given && f != o.app.look.focus && !f.is_none() { o.app.look.given = ui.NO_KEY }
+    if !given.is_none() && f == given && o.scene.field_route(f) is .Some(_) { o.app.look.given = ui.NO_KEY; o.route(ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 1, a: 97, b: 0, t_ns: o.app.look.now }) }
     if f != o.app.look.focus || r != o.app.look.ring { o.app.look.focus = f; o.app.look.ring = r; o.fresh = true }
     if o.app.look.capture {
         untip(mut o.app.look)
@@ -548,6 +598,12 @@ fn Opened.clock<T: Tool>(mut o: Opened<T>) -> u64 {
     if o.app.look.wake != 0 { if o.app.look.now >= o.app.look.wake { o.app.look.wake = 0; o.fresh = true; next = 0 } else { next = std.num.min<u64>(next,(o.app.look.wake-o.app.look.now)/1000000+1) } }
     next
 }
+// One long wheel, one word, one stretch of the window. Windows puts a move before each notch of a wheel: that doesn't end it.
+fn goes_on(queue: Vec<ui.engine.HostEvent>, from: u64, kind: u32) -> bool {
+    if kind != ui.engine.EV_SCROLL && kind != ui.engine.EV_TEXT && kind != ui.engine.EV_RESIZE { return false }
+    let i = from; while i < queue.len() && queue[i].kind == ui.engine.EV_MOVE { i += 1 }
+    i == queue.len() || queue[i].kind == kind
+}
 // Everything lands on what was there when it happened. After a busy moment several things arrive together: what comes
 // after a click, a key or a wheel that changed something waits until that is drawn and the tool went round once more, for
 // a new page may only then know how big it is.
@@ -560,8 +616,7 @@ fn Opened.drain<T: Tool>(mut o: Opened<T>) needs { ui.WindowHost, auto.desktop.D
         // Capture owns subsequent events regardless of layout. Drain a burst
         // such as G X 1 . 2 Enter together, including the key releases.
         if o.app.look.capture || !news || i == n || ev.kind == ui.engine.EV_MOVE || ev.kind == ui.engine.EV_TICK { continue }
-        // one long wheel, one word, one stretch of the window
-        if o.queue[i].kind == ev.kind && (ev.kind == ui.engine.EV_SCROLL || ev.kind == ui.engine.EV_TEXT || ev.kind == ui.engine.EV_RESIZE) { continue }
+        if goes_on(o.queue,i,ev.kind) { continue }
         o.rests = true; break
     }
     o.queue = o.queue.slice(i,n)

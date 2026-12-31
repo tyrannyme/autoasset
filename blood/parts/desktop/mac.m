@@ -81,6 +81,11 @@ int studio_result(void *out, size_t cap) {
     return result;
 }
 
+int studio_file_over(uint64_t host) {
+    NSView *v = view(host);
+    return v && objc_getAssociatedObject(v, @selector(draggingEntered:)) != nil;
+}
+
 int studio_take(uint64_t host, void *out, size_t cap) {
     NSView *v = view(host);
     if (!v) return 0;

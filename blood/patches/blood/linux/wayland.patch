@@ -1,6 +1,6 @@
 --- a/pkg/ui/linux/shell_linux.c
 +++ b/pkg/ui/linux/shell_linux.c
-@@ -3088,3 +3088,131 @@
+@@ -3088,3 +3088,132 @@
      (void)host; (void)text; (void)len; (void)size; (void)face; (void)bytes; (void)count; (void)out; (void)cap;
      return 0uLL;
  }
@@ -117,6 +117,7 @@
 +    if (s->xcb) { *xwin=s->xwin; return -1; }
 +    WlClipState *cs=wl_clip_find(s);
 +    if (!cs) return 0;
++    if (!out) return cs->dnd_offer && cs->file_offered;
 +    cs->accepts_file=true;
 +    if (!cs->file_pipe) return 0;
 +    int fd=cs->file_pipe-1;
@@ -183,7 +184,7 @@
      }
  }
  
-@@ -431,7 +442,20 @@
+@@ -431,7 +442,22 @@
  static void wl_clip_dd_motion(void *d, struct wl_data_device *dev, uint32_t tm, wl_fixed_t x, wl_fixed_t y) {
      (void)d; (void)dev; (void)tm; (void)x; (void)y;
  }
@@ -192,7 +193,9 @@
 +    (void)dev;
 +    WlClipState *cs=d;
 +    int fds[2];
-+    if (!cs || !cs->dnd_offer || !cs->file_offered || pipe(fds)) return;
++    if (!cs || !cs->dnd_offer || !cs->file_offered) return;
++    cs->file_offered=false;
++    if (pipe(fds)) return;
 +    if (cs->file_pipe) close(cs->file_pipe-1);
 +    cs->file_pipe=fds[0]+1;
 +    fcntl(fds[0],F_SETFL,O_NONBLOCK);

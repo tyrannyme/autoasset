@@ -7,6 +7,7 @@ pub extern service Desktop {
     fn still() -> i32 = "studio_still"
     fn drag(host: u64, file: [u8]) -> i32 = "studio_drag"
     fn drag_many(host: u64, files: [u8]) -> i32 = "studio_drag_many"
+    fn file_over(host: u64) -> i32 = "studio_file_over"
     fn take(host: u64, mut out: [u8]) -> i32 = "studio_take"
     fn portal(save: i32, name: [u8]) -> i32 = "studio_portal"
     fn result(mut out: [u8]) -> i32 = "studio_result"
@@ -15,6 +16,8 @@ pub extern service Desktop {
     /// 20 reads maximized state. Other requests return 1 if dispatched, 0 if unavailable.
     fn window(host: u64, action: i32) -> i32 = "studio_window"
 }
+/// A file is held over this window. Ask alongside receive. This never takes the path.
+pub fn file_over(sh: ui.Window) -> bool needs { Desktop } { Desktop.file_over(sh.host_handle()) == 1 }
 pub fn receive(sh: ui.Window,mut buffer: [u8]) -> Option<str> needs { Desktop } {
     let n = Desktop.take(sh.host_handle(),mut buffer)
     if n<=0 { return .None }

@@ -4,6 +4,7 @@ extern uint64_t blood_ui_clipboard_write(uint64_t, const uint8_t *, uint64_t);
 extern int studio_cancel_panel(void);
 extern int studio_portal(int, const char *, size_t);
 extern int studio_result(void *, size_t);
+extern int studio_file_over(uint64_t);
 extern int studio_take(uint64_t, void *, size_t);
 static NSPasteboard *test_board;
 @interface AutoDrop : NSObject
@@ -44,7 +45,10 @@ static void test_console(UiMetalView *view, uint64_t handle) {
         stringByAppendingPathComponent:@"build/console"]];
     [test_board writeObjects:@[url]];
     id drag = [AutoDrop new];
-    if (![view draggingEntered:drag] || ![view performDragOperation:drag]) _exit(43);
+    if (![view draggingEntered:drag] || !studio_file_over(handle)) _exit(43);
+    [view draggingExited:drag];
+    if (studio_file_over(handle) || ![view draggingEntered:drag] ||
+        ![view performDragOperation:drag] || studio_file_over(handle)) _exit(43);
     int n = studio_take(handle,bytes,sizeof bytes);
     if (n!=strlen(url.path.UTF8String) || memcmp(bytes,url.path.UTF8String,n)) _exit(44);
     for (int up=0; up<2; up++) {

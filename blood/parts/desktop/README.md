@@ -35,6 +35,8 @@ A tool made with [`auto.look`](../look) already has the window buttons, the clip
 ## Files
 
 - **Dropped on the window:** ask `receive` each time round. You get one path, the first when there were several.
+  In the same loop, `file_over(sh)` tells you when to show a drop hint. It clears on leave or release and never takes the path.
+  A drag can offer a list of URLs. Wait for `receive` before using the first local file.
 - **Dragged out:** `send` with one path, or `send_many`, while the button is down. Other programs get copies.
 - **Open and save:** `choose(false,"")` opens a file, `choose(true,"Name.txt")` saves one, `choose_folder()` picks a folder. Then ask `poll` each time round until
   it says `.Path`, `.Cancelled` or `.Failed`. Open it once your window is there, or the window can take the keyboard from it.

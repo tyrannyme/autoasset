@@ -32,7 +32,7 @@ export BLOOD_CC="$prefix/bin/wgpu-clang" BLOOD_JOBS=$jobs STUDIO_GIO_FLAGS="$gio
 stage=build/ir-window; rm -rf "$stage"
 nice -n 19 blood build autoasset.window.main $mode --emit ir -o "$stage"
 shell=$(echo "$stage"/native/p*/linux/shell_linux.c); root=$(dirname "$(dirname "$shell")")
-for p in wayland shared-device x11 key-up own-title-bar; do patch -s -p3 -d "$root" < patches/blood/linux/$p.patch; done
+bash patches/blood/apply linux "$root" stage
 sed -i "s/ -lm$/ -lm -lwgpu_native -lwayland-client -lxcb -lxcb-randr -lxkbcommon -lfreetype -lharfbuzz -lfontconfig -lX11 -lgio-2.0 -lglib-2.0 -lgobject-2.0 -lasound -lcrypto -ldl -lpthread/" "$stage/bootstrap.sh"
 # a part that is as it was isn't compiled again: a small change is linked in seconds
 cat > "$prefix/bin/kept-clang" <<'CC'

@@ -100,3 +100,23 @@ int studio_still(void) {
   g_variant_unref(v);
   return still;
 }
+
+// Desktop launchers often discard stderr. Use a separate process so the
+// message needs neither Vulkan nor a running event loop in the failed app.
+#include <unistd.h>
+void studio_no_vulkan(void) {
+  static gint shown;
+  if (isatty(STDERR_FILENO) || !g_atomic_int_compare_and_exchange(&shown, 0, 1)) return;
+  char message[] = "This window needs Vulkan. Install a Vulkan driver and the Vulkan loader (libvulkan.so.1), then open the app again.";
+  char *dialogs[][6] = {
+    {"kdialog", "--error", message, NULL},
+    {"zenity", "--error", "--text", message, NULL},
+    {"xmessage", "-center", message, NULL},
+  };
+  for (size_t i = 0; i < G_N_ELEMENTS(dialogs); i++) {
+    int status;
+    if (g_spawn_sync(NULL, dialogs[i], NULL, G_SPAWN_SEARCH_PATH, NULL, NULL,
+                     NULL, NULL, &status, NULL) && status == 0)
+      return;
+  }
+}
