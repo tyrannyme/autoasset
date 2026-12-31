@@ -21,6 +21,12 @@ Windows was built with `blood build --release --emit ir --target x86_64-pc-windo
 
 [Auto parts 0.1.12](parts/NOTICE.md) supplies the model and audio readers. [BLAKE3 1.8.9](c/blake3/NOTICE.md) hashes file buffers. Both are source copies with notices. SQLite 3.55.0 builds with FTS5. The lockfile pins the Blood packages. The CPU renderer needs no GPU. EXR, Radiance HDR and bitmap-backed ICO thumbnails require FFmpeg on PATH. PNG-backed icons decode directly. Only the optional provider command uses curl, with credentials supplied at runtime.
 
+### Search words and options
+
+In asset and pack searches, `wooden` also matches the word `wood`, and `golden` also matches `gold`. Each pair stays together when combined with other search words. This deliberately changes some Rust rankings. In the generated comparison, `wooden chest` moves Chest Wood from third to first and `golden coin` moves Coin Gold from second to first. Other words ending in `en` keep their normal search behavior.
+
+Use `autoasset search tree --limit 30`. Unknown options such as `-n` produce an error on stderr and exit status 2. Use `--` before a query beginning with a dash, for example `autoasset search -- -n`.
+
 ## Catalog operations for the window
 
 When a source root cannot be listed, its report has `walk.files_seen = 0`, `walk.unreadable = 1` and `deleted_files = 0`. Other sources continue scanning. The last successful scan time, files, packs, assets and search results stay available. Thumbnail generation uses an online copy if available and leaves other pictures pending. A readable empty root still counts as empty. Errors listing subdirectories still abort the scan.
@@ -58,6 +64,7 @@ check_autoasset() {
 }
 check_autoasset tests/catalog.py "$R" "$B"
 check_autoasset tests/parity.py "$R" "$B"
+check_autoasset tests/search_words.py "$R" "$B"
 check_autoasset tests/models.py "$R" "$B"
 check_autoasset tests/studio.py "$B"
 check_autoasset tests/formats.py "$R" "$B"

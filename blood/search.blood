@@ -12,7 +12,12 @@ fn terms(text: str) -> Vec<str> {
         let w = ids.lower(word)
         word = ""
         if STOPWORDS.contains(" $w ") { continue }
-        let term = if w.len()>=3 { "\"$w\"*" } else { "\"$w\"" }
+        // Keep the material and adjective in one FTS clause, so the
+        // adjective never displaces another required word in an AND query.
+        let term = if w is "wooden" | "golden" {
+            let material=w[..w.len()-2].clone()
+            "(\"$w\"* OR \"$material\")"
+        } else if w.len()>=3 { "\"$w\"*" } else { "\"$w\"" }
         if !result.contains(term) { result.push(term) }
     }
     result
