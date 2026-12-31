@@ -24,7 +24,7 @@ tools/hidden tests/hands/try tests/hands/walk /tmp/library /tmp/pictures
 
 ## Compared with the window of 0.1.1
 
-A made-up library of 40,189 things in 400 packs, 31 December 2026. **Bold** is the better one.
+A made-up library of 40,189 things in about 400 packs, 31 December 2026. **Bold** is the better one.
 
 | Linux, integrated AMD graphics | Blood | 0.1.1 |
 | --- | --- | --- |
@@ -61,6 +61,6 @@ On a real library of 210,468 things in 1,635 packs, the window stands after 250 
 - **Linux, real mouse and keyboard:** adding a folder in the computer's dialog and by dropping it, reading and stopping, searching, opening, playing sounds, copying one thing and several, dragging three things out into a file manager, lists, comparing two packs, and a window of 720 × 480.
 - **When something is wrong:** the library's folder gone and back, a broken model, a copy of 17,000 files stopped and undone, other files with the same names in the project, a folder taken out, undone and redone.
 - **Windows, on a hidden desktop or by a script without a window:** starting, searching, scrolling, adding and reading a folder, drawing a model, copying, undo and redo.
-- **Someone who had never seen it** was given the program without a word of explanation. They found and copied a barrel and a wood sound, and took the barrel back. What they stumbled over is fixed.
+- **Someone who had never seen it** was given the program without a word of explanation. They found and copied a barrel and a wood sound, and took the barrel back. Most of what they stumbled over is fixed. Still open: an open thing has no visible way back but “Library” and Escape, and “Stop” shows a pause sign.
 
 Not tried: dragging out of the window on Windows, playing sound aloud, and macOS.
