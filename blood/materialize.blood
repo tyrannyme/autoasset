@@ -20,6 +20,7 @@ fn output_path(mut db: Db, path: str) -> str needs { Sqlite,std.sys.Fs } fails {
 }
 
 fn materialize(mut db: Db,r: Request,progress: Progress=Progress {}) -> str needs { Sqlite,std.sys.Fs } fails { Failed } {
+    if r.get("plan")=="true" { return copy_plan(mut db,r,progress)? }
     let report=Materialized { asset:r.arg(0),name:"",pack:"",license:.None }
     try {
         materialize_item(mut db,r,progress,mut report)?
@@ -47,7 +48,24 @@ fn readable_copy(root: str,path: str) -> bool needs { std.sys.Fs } {
 
 fn materialize_item(mut db: Db,r: Request,progress: Progress,mut report: Materialized) -> str
 needs { Sqlite,std.sys.Fs } fails { Failed } {
-    let id = r.arg(0)
+    if r.arg(1)=="" { fail bad("dest is required") }
+    let dest=output_path(mut db,r.arg(1))?
+    let .Some(item)=asset_selection(mut db,r,progress,mut report)? else {
+        return materialize_pack(mut db,r,progress,mut report)?
+    }
+    let base = classify.parent_of(item.paths[0]).to_owned()
+    for p in item.paths {
+        if !safe_relative(p) { fail bad("unsafe member path") }
+        while base!="" && !p.starts_with("$base/") { base=classify.parent_of(base).to_owned() }
+    }
+    copy_group(mut db,item.root,base,item.paths,item.own,dest,false,r.get("overwrite")=="true",progress,mut report)?
+}
+
+struct Selection { src: i64, root: str, paths: Vec<str>, own: u64 }
+
+fn asset_selection(mut db: Db,r: Request,progress: Progress,mut report: Materialized) -> Option<Selection>
+needs { Sqlite,std.sys.Fs } fails { Failed } {
+    let id=report.asset.clone()
     let q=db.query(r#"SELECT a.name,p.id,p.name,coalesce(p.license_note,p.license),p.license_file,
             f.ext,f.source_id,s.path,f.path
         FROM assets a JOIN asset_files af ON af.asset_id=a.id JOIN files f ON f.id=af.file_id
@@ -56,7 +74,7 @@ needs { Sqlite,std.sys.Fs } fails { Failed } {
         ORDER BY p.id=a.pack_id DESC,instr(f.path,'!/')>0,p.id,f.source_id,f.path"#,[txt(id),txt(r.get("pack"))])?
     if !q.step()? {
         if r.get("pack")!="" { fail bad("asset is not in the requested pack") }
-        return materialize_pack(mut db,r,progress,mut report)?
+        return .None
     }
     errdefer { q.done() }
     // A disconnected preferred drive must not hide another readable copy.
@@ -74,8 +92,6 @@ needs { Sqlite,std.sys.Fs } fails { Failed } {
     let src=q.get_int(6)
     let root=q.get_text(7)
     q.done()
-    if r.arg(1)=="" { fail bad("dest is required") }
-    let dest=output_path(mut db,r.arg(1))?
     let files=db.query(r#"SELECT f.path,f.ext FROM asset_files af JOIN files f ON f.id=af.file_id
         WHERE af.asset_id=? AND f.pack_id=? AND f.source_id=? ORDER BY f.path"#,[txt(id),txt(pack),Val.Int(src)])?
     let copy: Vec<str> = []
@@ -91,8 +107,7 @@ needs { Sqlite,std.sys.Fs } fails { Failed } {
         have.sort()
         fail bad("asset has no ${std.text.join(formats,"/")} file; it has: ${std.text.join(have,", ")}")
     }
-    let paths = db.list("SELECT path FROM files WHERE source_id=? AND pack_id=?",[Val.Int(src),txt(pack)])?
-    let dir=pack_paths(paths)
+    let dir=PackPaths {}
     let own = copy.len()
     let stack = copy.clone()
     while !stack.is_empty() {
@@ -103,18 +118,19 @@ needs { Sqlite,std.sys.Fs } fails { Failed } {
             json_each(a.value) j WHERE f.source_id=? AND f.path=?"#,[Val.Int(src),txt(from)])?
         for ref in refs {
             if ref.starts_with("data:") { continue }
+            if dir.exact.len()==0 {
+                dir=pack_paths(db.list("SELECT path FROM files WHERE source_id=? AND pack_id=?",[Val.Int(src),txt(pack)])?)
+            }
             let p = dir.find(from,ref)
             if p=="" { report.missing_references.push(ref.clone()) }
             else if !copy.contains(p) { copy.push(p.clone()); stack.push(p) }
         }
     }
-    if r.get("license")=="true" && paths.contains(lic) && !copy.contains(lic) { copy.push(lic) }
-    let base = classify.parent_of(copy[0]).to_owned()
-    for p in copy {
-        if !safe_relative(p) { fail bad("unsafe member path") }
-        while base!="" && !p.starts_with("$base/") { base=classify.parent_of(base).to_owned() }
+    if r.get("license")=="true" && lic!="" && !copy.contains(lic) &&
+        db.number("SELECT 1 FROM files WHERE source_id=? AND pack_id=? AND path=?",[Val.Int(src),txt(pack),txt(lic)])?==1 {
+        copy.push(lic)
     }
-    copy_group(mut db,root,base,copy,own,dest,false,r.get("overwrite")=="true",progress,mut report)?
+    .Some(Selection { src,root,paths:copy,own })
 }
 
 fn materialize_pack(mut db: Db,r: Request,progress: Progress,mut report: Materialized) -> str needs { Sqlite,std.sys.Fs } fails { Failed } {

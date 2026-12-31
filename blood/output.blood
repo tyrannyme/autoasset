@@ -29,6 +29,9 @@ fn human(cmd: str,s: str) -> str fails { std.json.Bad } {
     } else if cmd=="thumb" { return field(v,"written") }
     else if cmd=="revert" { return s.clone() }
     else if cmd=="materialize" {
+        if v.bool_or("estimate",false)? {
+            return "Estimated ${count(v,"files")} files, ${count(v,"bytes")} bytes. ${count(v,"free")} bytes free."
+        }
         if field(v,"redirected_to")!="" {
             let conflicts: Vec<str> = std.json.decode(raw(v,"conflicts"))?
             for path in conflicts { lines.push("  ! different contents at $path") }

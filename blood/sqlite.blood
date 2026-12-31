@@ -25,6 +25,8 @@ pub shareable extern service Sqlite {
     fn column_blob(stmt: u64, column: i32) -> u64 = "sqlite3_column_blob";
     fn column_text(stmt: u64, column: i32) -> u64 = "sqlite3_column_text";
     fn column_bytes(stmt: u64, column: i32) -> i32 = "sqlite3_column_bytes";
+    // Native helpers for catalog buffers and project copy destinations.
+    fn free_bytes(path: std.ffi.CStr) -> u64 = "aa_free_bytes";
     fn copy(@ptr mut to: [u8], from: u64, len: std.ffi.CSize) -> u64 = "memcpy";
 }
 

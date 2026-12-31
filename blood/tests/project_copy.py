@@ -1,6 +1,7 @@
 """Check group redirects, repeat copies, explicit replacement and pack layout."""
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -31,6 +32,11 @@ def test(binary):
         ship = asset["id"]
         pack = asset["pack"]["id"]
         model_files = contents(source/"Ship Kit")
+        missing = root/"future"/"new"/"project"
+        plan = run("materialize", "--plan", ship, missing, "--license")
+        assert plan["estimate"] and plan["files"] == 4 and plan["bytes"] == sum(map(len, model_files.values()))
+        assert abs(plan["free"]-shutil.disk_usage(root).free) < 128*1024*1024
+        assert not missing.parent.parent.exists()
         texture = project/"Textures/sail.png"
         texture.parent.mkdir(parents=True)
         payload = model_files["Textures/sail.png"]
@@ -74,6 +80,14 @@ def test(binary):
         with zipfile.ZipFile(source/"fonts.zip") as archive:
             expected = {p.split("/", 1)[1]: archive.read(p) for p in archive.namelist() if "__MACOSX" not in p}
         assert contents(dest/font["name"]) == expected
+        both = run("materialize", "--plan", pack, font["id"], missing)
+        assert both["files"] == 7 and both["bytes"] == plan["bytes"]+sum(map(len, expected.values()))
+        mixed = run("materialize", "--plan", ship, font["id"], dest, "--license")
+        assert mixed["bytes"] == both["bytes"] and mixed["files"] == 7
+        assert not missing.exists()
+        refused = subprocess.run([binary, "--home", home, "materialize", "--plan", pack, source/"project"],
+                                 capture_output=True)
+        assert refused.returncode and b"refusing" in refused.stdout
         assert not list(dest.rglob("*.zip"))
         if sys.platform != "win32":
             child = root/"blocked"/result["pack"]

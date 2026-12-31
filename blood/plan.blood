@@ -1,0 +1,51 @@
+namespace autoasset
+
+fn available_space(dest: str) -> u64 needs { Sqlite,std.sys.Fs } fails { Failed } {
+    let dir=dest.clone()
+    while !(std.sys.Fs.exists(dir) ?? true) {
+        let parent=std.path.parent_in(std.path.host_flavor(),dir) ?? ""
+        if parent=="" || parent==dir { fail bad("no destination volume") }
+        dir=parent
+    }
+    let folder=try { std.sys.Fs.stat(dir)?.kind is .Dir } catch { _ => false }
+    if !folder { fail bad("destination is not a folder") }
+    let bytes=provide { std.mem.Arena } {
+        try { Sqlite.free_bytes(std.ffi.CStr.from_str(dir)?) } catch { _ => std.u64.MAX }
+    }
+    if bytes==std.u64.MAX { fail bad("cannot read destination free space") }
+    bytes
+}
+
+@derive(std.Json) struct CopyPlan {
+    files: u64=0, bytes: u64=0, free: u64, estimate: bool=true
+}
+
+// Use the stored uncompressed size for whole packs. Count each request
+// before deduplication at the destination, including shared dependencies.
+fn copy_plan(mut db: Db,r: Request,progress: Progress) -> str needs { Sqlite,std.sys.Fs } fails { Failed } {
+    if r.args.len()<2 { fail bad("give at least one ID and a destination") }
+    let last=r.args.len()-1
+    if r.args[last]=="" { fail bad("dest is required") }
+    let dest=output_path(mut db,r.args[last])?
+    let plan=CopyPlan { free:available_space(dest)? }
+    let pack=db.prepare("SELECT file_count,bytes FROM packs WHERE id=?")?
+    for i in 0..last {
+        progress.check()?
+        let id=r.args[i]
+        pack.text(1,id)
+        if pack.step()? {
+            plan.files+=pack.get_int(0).to_u64()
+            plan.bytes+=pack.get_int(1).to_u64()
+            pack.done()
+            if !r.formats.is_empty() || r.get("pack")!="" { fail bad("format or pack selection requires an asset ID") }
+            continue
+        }
+        let report=Materialized { asset:id.clone(),name:"",pack:"",license:.None }
+        let .Some(item)=asset_selection(mut db,r,progress,mut report)? else { fail bad("no asset or pack with id $id") }
+        plan.files+=item.paths.len()
+        for path in item.paths {
+            plan.bytes+=db.number("SELECT size FROM files WHERE source_id=? AND path=?",[Val.Int(item.src),txt(path)])?.to_u64()
+        }
+    }
+    std.json.encode(plan)
+}
