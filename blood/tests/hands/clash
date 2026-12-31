@@ -1,0 +1,5 @@
+# something else in the project has the name of what is copied
+hand k53 w100; say boat; hand w700 k28 w900 k46 w100; pick "$TO"; sleep 1; see a0
+for f in $(cd "$TO" && find . -type f | tr ' ' '?'); do echo mine > "$TO"/$f; done
+hand ctrl1 k44 ctrl0 w900; see a1; (cd "$TO" && find . -type f -exec wc -c {} +); echo --
+hand k46 w1200; see a2; (cd "$TO" && find . -type f -exec wc -c {} +)

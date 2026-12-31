@@ -18,6 +18,7 @@ fn Auto.answers(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
 /// The dock with where a copy goes over it, and a word to change that.
 fn Auto.docked(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, copies: bool, body: |mut ui.View<auto.look.Do>| -> ()) {
     if !copies || t.own.project == "" { auto.look.dock(mut v,k,"") { mut v => body(mut v) }; return }
+    if t.its_copy() is .Some(i) { if t.back[i] is .Copy { to, .. } { auto.look.hinted(mut v,k,"In ${short(to)} already","Take back",a(k,TAKE_BACK)) { mut v => body(mut v) }; return } }
     auto.look.hinted(mut v,k,"Copies into ${short(t.own.project)}","Change",auto.look.opens(M_CHANGE,.Above,"Choose where copies go||")) { mut v => body(mut v) }
 }
 
@@ -40,7 +41,7 @@ fn Auto.many(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
         t.docked(k,mut v,true) { mut v => auto.look.answer(mut v,k,"copy",auto.look.icon.FOLDER,if t.one_list() is .Some(_) { "Copy the list to project" } else { "Copy all to project" },.Plain,a(k,COPY_LIST)) }
     } else {
         // what to click, until it was done once
-        let hint = if lists { "" } else if t.pack == "" && t.kept.opened.is_empty() && t.words == "" { "Click a pack to see what is in it" } else if t.pack != "" && t.own.project == "" && t.kept.shortlists.len() == 0 { "Click one to see it, tick more to copy them" } else { "" }
+        let hint = if lists { "" } else if t.pack == "" && t.kept.opened.is_empty() && t.own.project == "" && t.words == "" { "Click a pack to see what is in it" } else if t.pack != "" && t.own.project == "" && t.kept.shortlists.len() == 0 { "Click one to see it, tick more to copy them" } else { "" }
         auto.look.dock(mut v,k,hint) { mut v => let _ = v }
     }
 }

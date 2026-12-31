@@ -11,7 +11,7 @@ const ADD_FOLDER: u32 = 60; const SCAN: u32 = 61; const UNDO: u32 = 70; const RE
 // What only this window's own parts send.
 const STOP_SCAN: u32 = 63
 const HUNG: u32 = 100; const WORDS: u32 = 101; const STAGE: u32 = 102; const WAVE: u32 = 103; const BIG: u32 = 104; const NAMING: u32 = 105; const NAMED: u32 = 106; const CANCEL: u32 = 107
-const KIND: u32 = 108; const LICENSE: u32 = 109; const TO_LIST: u32 = 110; const TO_FOLDER: u32 = 111; const FOUND_PACK: u32 = 112; const ONE_LIST: u32 = 113; const LOSE: u32 = 114; const READ: u32 = 116; const WHOLE: u32 = 117; const PLAIN_STAGE: u32 = 118; const PATH: u32 = 119; const PATHED: u32 = 120; const TAKE_FIRST: u32 = 121; const SET_FOLDER: u32 = 122; const CHANGE: u32 = 123; const COPY_PACK: u32 = 124; const STOP_COPY: u32 = 125
+const KIND: u32 = 108; const LICENSE: u32 = 109; const TO_LIST: u32 = 110; const TO_FOLDER: u32 = 111; const FOUND_PACK: u32 = 112; const ONE_LIST: u32 = 113; const LOSE: u32 = 114; const READ: u32 = 116; const WHOLE: u32 = 117; const PLAIN_STAGE: u32 = 118; const PATH: u32 = 119; const PATHED: u32 = 120; const TAKE_FIRST: u32 = 121; const SET_FOLDER: u32 = 122; const CHANGE: u32 = 123; const COPY_PACK: u32 = 124; const STOP_COPY: u32 = 125; const TAKE_BACK: u32 = 127
 // Menus.
 const M_FILE: u32 = 200; const M_EDIT: u32 = 201; const M_VIEW: u32 = 202; const M_THING: u32 = 203; const M_ORDER: u32 = 204; const M_LISTS: u32 = 205; const M_ONES: u32 = 206; const M_WALL: u32 = 207; const M_FOLDERS: u32 = 208; const M_FOLDER: u32 = 1000; const SHOW_FOLDER: u32 = 126; const M_MINE: u32 = 209; const M_STAGE: u32 = 210; const M_TO: u32 = 211; const M_CHANGE: u32 = 212; const M_MOVE: u32 = 213
 
@@ -24,8 +24,8 @@ const WEEK: i64 = 604800
 enum Step {
     Copy { what: str, ids: Vec<str>, to: str, files: Vec<(str,u64)> }
     Lists { what: str, was: Vec<List>, now: Vec<List> }
-    /// A folder went out of the library, or came in.
-    Folder { path: str, gone: bool }
+    /// A folder went out of the library.
+    Folder { path: str }
 }
 enum Shown {
     Waits
@@ -75,6 +75,8 @@ struct Auto {
     answered: u64 = 0
     // small pictures
     pictures: Map<str,ui.ImageId> = Map.new<str,ui.ImageId>()
+    lent: Option<u64> = .None             // picked by a right click, for as long as its menu is open
+    lent_seen: bool = false
     whole: bool = false                   // the menu of lists is about the open pack itself
     used: Map<str,u64> = Map.new<str,u64>()
     soon: Set<str> = Set.new<str>()
@@ -221,7 +223,7 @@ fn Auto.hang(mut t: Auto) {
         for n in 0..t.things.len() {
             let a = t.things[n]; let g = if t.other != "" { a.of.clone() } else if way { folder(a.path) } else { name_of(a.kind) }
             let i = at.get(g) ?? std.u64.MAX; if i == std.u64.MAX { i = names.len(); at.insert(g.clone(),i); names.push(g); all.push([]) }
-            all[i].push(auto.wall.Tile { n, name: a.name.clone(), about: about(a,t.pack == "") })
+            all[i].push(auto.wall.Tile { n, name: a.name.clone(), about: about(a,t.pack == ""), news: if a.seconds > 0.0 { length(a.seconds) } else { "" } })
         }
         // by folder as they come; by kind always the same way round
         let turn = [i for i in 0..names.len()]
@@ -376,9 +378,9 @@ fn Auto.dress(mut t: Auto, k: auto.look.Look) -> bool {
     if batch.len() > 0 { t.jobs.push(.Thumbs { all: batch }) }
     true
 }
-/// The pictures that were out of sight the longest, once there are too many: twice what is in sight, and some.
+/// The pictures that were out of sight the longest, once there are too many: twice what is in sight, and a few.
 fn Auto.too_many(mut t: Auto) -> Vec<ui.ImageId> {
-    let out: Vec<ui.ImageId> = []; if t.pictures.len() <= t.dressed.len()*2+300 { return out }
+    let out: Vec<ui.ImageId> = []; if t.pictures.len() <= t.dressed.len()*2+60 { return out }
     let l: Vec<(u64,str)> = []; for key in t.pictures.keys_view() { l.push((t.used.get(key) ?? 0,key.clone())) }
     l.sort_by { a, b => a.0.cmp(b.0) }
     for i in 0..std.num.min<u64>(100,l.len()) { let key = l[i].1.clone(); if l[i].0 == t.turn { break }; if t.pictures.remove(key) is .Some(p) { out.push(p) }; let _ = t.used.remove(key) }
@@ -428,13 +430,23 @@ fn Auto.put_in(mut t: Auto, mut k: auto.look.Look, n: u64, l: Vec<Item>) {
     let what = named(add); for x in add { all[n].items.push(x.clone()) }
     t.change_lists("adding $what",all); k.tell("$what added to $name.","Undo",UNDO)
 }
-fn Auto.unstep(mut t: Auto, mut k: auto.look.Look, backwards: bool) {
+/// What a step did, as in "Undone: copying Barrel."
+fn said(s: Step) -> str { match s { .Copy { what, .. } => what.clone(), .Lists { what, .. } => what.clone(), .Folder { path } => "taking out ${short(path)}" } }
+/// The step that copied the one thing in view, if this window made it.
+fn Auto.its_copy(t: Auto) -> Option<u64> {
+    let l = t.meant(); if l.len() != 1 { return .None }
+    for j in 0..t.back.len() { let i = t.back.len()-1-j; if t.back[i] is .Copy { ids, .. } { if ids.len() == 1 && ids[0] == l[0].asset { return .Some(i) } } }
+    .None
+}
+fn Auto.unstep(mut t: Auto, mut k: auto.look.Look, backwards: bool, at: Option<u64> = .None) {
     let l = if backwards { t.back.clone() } else { t.forth.clone() }; if l.len() == 0 { return }
-    let s = l[l.len()-1].clone(); let rest = l.slice(0,l.len()-1); if backwards { t.back = rest } else { t.forth = rest }
+    let i = at ?? l.len()-1; let s = l[i].clone(); let rest = l.slice(0,i); for x in l.slice(i+1,l.len()) { rest.push(x.clone()) }
+    if backwards { t.back = rest; t.forth.push(s.clone()) } else { t.forth = rest }
     match s.clone() {
-        .Lists { what, was, now } => { t.kept.shortlists = if backwards { was } else { now }; t.only_list = .None; t.dirty = true; if t.place == LISTS { t.hang() }; k.tell("${if backwards { "Undone" } else { "Redone" }}: $what.","",0); if backwards { t.forth.push(s) } else { t.back.push(s) } }
-        .Folder { path, gone } => { if gone == backwards { t.chores.push(.Add { path }) } else { for x in t.sources { if x.path == path { t.chores.push(.Remove { id: x.id, path: path.clone() }) } } }; if backwards { t.forth.push(s) } else { t.back.push(s) } }
-        .Copy { what, ids, to, files } => if backwards { t.jobs.push(.Uncopy { files, to }); t.forth.push(s) } else { t.copies(.Copy { seq: 1, what, ids, to }) }
+        .Lists { what, was, now } => { t.kept.shortlists = if backwards { was } else { now }; t.only_list = .None; t.dirty = true; if t.place == LISTS { t.hang() }; k.tell("${if backwards { "Undone" } else { "Redone" }}: $what.","",0); if !backwards { t.back.push(s) } }
+        // once a folder is out, that is a step again
+        .Folder { path } => if backwards { t.chores.push(.Add { path }) } else { for x in t.sources { if x.path == path { t.chores.push(.Remove { id: x.id, path: path.clone() }) } } }
+        .Copy { what, ids, to, files } => if backwards { t.jobs.push(.Uncopy { what, files, to }) } else { t.copies(.Copy { seq: 1, what: what[8..].clone(), ids, to }) }
     }
 }
 fn path_id() -> ui.Id { ui.key("window").child("dialog").child("box").child("in").child("all").child("path").child("words") }
@@ -464,19 +476,19 @@ fn Auto.take(mut t: Auto, mut k: auto.look.Look, move g: Got) {
         }
         .Found { seq, packs, all, total } => if seq == t.seq { t.answered = seq; let was = std.mem.replace(mut t.things,move all); t.moved(was); t.matching = t.also_called(move packs); t.found = total; t.hang() }
         .Text { title, text } => { t.reading = .Some((title,text)); t.panel = true }
-        .Removed { path, why } => if why != "" { t.trouble = "That folder can’t be removed: $why." } else { t.back.push(.Folder { path: path.clone(), gone: true }); t.forth.clear(); t.asks.push(.Packs); k.tell("**${short(path)}** is out of your library. Its files stay.","Undo",UNDO) }
+        .Removed { path, why } => if why != "" { t.trouble = "That folder can’t be removed: $why." } else { t.back.push(.Folder { path: path.clone() }); t.forth.clear(); t.asks.push(.Packs); k.tell("**${short(path)}** is out of your library. Its files stay.","Undo",UNDO) }
         .Detail { id, value } => if t.pack == id && !t.is_open() { t.about = value } else if t.other == id && !t.is_open() { t.about_two = value } else if t.open is .Some(o) { if o.thing.id == id { t.open = .Some(Opened { detail: value, ..o.clone() }) } }
         .NoPicture { key, soon } => { let _ = t.wanted.remove(key); t.none.insert(key.clone()); if soon { t.soon.insert(key) }; t.turn += 1 }
         .Shut { seq, why } => t.show_as(seq,.Shut { why })
         .Copied { seq, what, ids, to, files, there, missing, failed, why, aside, stopped } => {
             t.copying = false; if t.later.len() > 0 { let j = t.later[0].clone(); t.later = t.later.slice(1,t.later.len()); t.copies(j) }; let n = files.len(); let at = short(to)
-            if n > 0 { t.back.push(.Copy { what: "copying $what", ids, to, files }); if seq == 0 { t.forth.clear() } else if t.forth.len() > 0 { t.forth = t.forth.slice(0,t.forth.len()-1) } }
+            if n > 0 { t.back.push(.Copy { what: "copying $what", ids, to, files }); if seq == 0 { t.forth.clear() } }
             if stopped { t.later.clear(); k.tell(if n > 0 { "Stopped. ${many(n,"file is","files are")} in **$at**." } else { "Stopped. What was copied so far stays in **$at**." },if n > 0 { "Undo" } else { "" },UNDO) }
             else if failed > 0 { t.trouble = "${if n > 0 { "Not everything was copied" } else { "$what wasn’t copied" }}: $why." }
             else if n == 0 { k.tell(if there > 0 { "$what is in **$at** already." } else { "Nothing was copied." },"",0) }
             else { k.tell("$what copied to **$at**${if missing > 0 { ", but ${many(missing,"file","files")} it uses can’t be found" } else { "" }}${if there > 0 { ". ${many(there,"file was","files were")} there already and stayed" } else { "" }}${if aside != "" { ". Others had these names, so they are in **${aside.replace("\\","/").split("/")[aside.replace("\\","/").split("/").len()-1]}**" } else { "" }}.","Undo",UNDO) }
         }
-        .Uncopied { taken, kept } => k.tell(if kept > 0 { "${many(taken,"file","files")} taken back. $kept changed since, so ${if kept == 1 { "it stays" } else { "they stay" }}." } else { "Undone: ${many(taken,"file","files")} taken back." },"",0)
+        .Uncopied { what, taken, kept } => k.tell(if taken == 0 && kept > 0 { "${if kept == 1 { "The file was" } else { "The files were" }} changed since the copy, so ${if kept == 1 { "it stays" } else { "they stay" }}." } else if kept > 0 { "Undone: $what. ${many(taken,"file","files")} taken back, $kept changed since, so ${if kept == 1 { "it stays" } else { "they stay" }}." } else { "Undone: $what. ${many(taken,"file","files")} taken back." },"",0)
         .Added { why } => { if why != "" { t.trouble = "That folder can’t be added: $why." } else { t.asks.push(.Packs); t.chores.push(.Scan) } }
         .Scanned { why, gone } => {
             t.scanning = false; t.scan_line = ""; if t.scan_failed { t.scan_failed = false; k.settled() }
@@ -580,11 +592,11 @@ fn Auto.step_back(mut t: Auto, mut k: auto.look.Look) {
     if t.kind is .Some(_) || t.license != "" || t.unseen { t.kind = .None; t.license = ""; t.unseen = false; t.again(mut k) }
 }
 fn Auto.on_wall(mut t: Auto, mut k: auto.look.Look, touch: auto.look.Touch) {
-    let q = k.clone()
+    let q = k.clone(); let was = !t.wall.chosen.is_empty()
     match t.wall.touch(q,wall_id(),touch) {
         .Open { n } => t.open_one(mut k,n)
         .Chosen => k.hush()
-        .Menu { on, left, top } => k.open_at(if on { M_ONES } else { M_WALL },left,top)
+        .Menu { on, left, top } => { t.lent = if on && !was && t.wall.chosen.len() == 1 { .Some(t.wall.chosen[0]) } else { .None }; t.lent_seen = false; k.open_at(if on { M_ONES } else { M_WALL },left,top) }
         .Carry { all } => {
             // out of the window they go as files, which must be there by then
             t.out.clear(); let ids: Vec<str> = []; for n in all { if n < PACK && ids.len() < 200 { ids.push(t.things[n].id.clone()) } }; if ids.len() > 0 { t.outs += 1; t.out_to = "${t.home}/drag/${t.outs}"; t.jobs.push(.Stage { ids, to: t.out_to.clone() }) }
@@ -592,6 +604,11 @@ fn Auto.on_wall(mut t: Auto, mut k: auto.look.Look, touch: auto.look.Touch) {
         .Drop { all } => if k.drop() is .Some(_) { t.wall.chosen = all; t.wall.picking = true; k.open_at(M_LISTS,touch.left+touch.x,touch.top+touch.y) }
         .Nothing => ()
     }
+}
+/// A thing that only a right click picked is let go again once its menu is gone.
+fn Auto.unlend(mut t: Auto, k: auto.look.Look) -> bool {
+    let n = t.lent ?? return false; if k.menu_open() { t.lent_seen = true; return false }; if !t.lent_seen { return false }
+    t.lent = .None; if t.wall.chosen.len() != 1 || t.wall.chosen[0] != n { return false }; t.wall.choose_none(); true
 }
 fn Auto.open_one(mut t: Auto, mut k: auto.look.Look, n: u64) {
     if n >= PACK { t.open_pack(mut k,t.packs[n-PACK].id.clone()); return }
@@ -654,7 +671,7 @@ fn Auto.run(mut t: Auto, mut k: auto.look.Look, id: u32) {
         TOOLS => t.tools = !t.tools, FACTS => t.facts = !t.facts
         PANEL => if t.is_open() { t.facts = !t.facts } else { t.panel = !t.panel }
         TO_PACK => if t.open is .Some(o) { let p = o.thing.pack.clone(); t.open_pack(mut k,p) }
-        IN_FOLDER => if t.open is .Some(o) { let f = rows_of(o.detail,"files_detail"); if f.len() > 0 { t.jobs.push(.Reveal { path: text_of(f[0],"location").split("!/")[0].clone() }) } } else if t.the_pack() is .Some(p) { t.jobs.push(.RevealPack { id: p }) }
+        IN_FOLDER => if t.open is .Some(o) { let f = rows_of(o.detail,"files_detail"); if f.len() > 0 { t.jobs.push(.Reveal { path: text_of(f[0],"location").split("!/")[0].clone() }) } } else { let l = t.meant(); if l.len() == 1 && l[0].kind != "pack" { t.jobs.push(.RevealThing { id: l[0].asset.clone() }) } else if l.len() == 1 { t.jobs.push(.RevealPack { id: l[0].pack.clone() }) } else if t.the_pack() is .Some(p) { t.jobs.push(.RevealPack { id: p }) } }
         COMPARE => { let l = t.chosen(); if l.len() == 2 { let a = t.packs[l[0]-PACK].id.clone(); let b = t.packs[l[1]-PACK].id.clone(); t.asks.push(.Detail { id: a.clone() }); t.asks.push(.Detail { id: b.clone() }); t.about = .Null; t.about_two = .Null; t.pack = a; t.other = b; t.words = ""; t.things.clear(); t.panel = true; t.again(mut k); t.hang() } }
         NEWEST => t.sort(mut k,.New), BIGGEST => t.sort(mut k,.Size), BY_NAME => t.sort(mut k,.Name), BEST => t.sort(mut k,.Usual)
         SHUFFLE => { t.seed += 1; t.order = .Mixed; t.again(mut k) }
@@ -665,6 +682,7 @@ fn Auto.run(mut t: Auto, mut k: auto.look.Look, id: u32) {
         READ => t.reading = .None
         LIST => if t.kept.shortlists.len() == 0 { t.run(mut k,NEW_LIST) } else { k.open_at(M_LISTS,k.w*0.5-60.0,k.h-150.0-24.0*std.num.min<u64>(12,t.kept.shortlists.len()).to_f32()) }
         SCAN => if !t.scanning { t.chores.push(.Scan) }
+        TAKE_BACK => if t.its_copy() is .Some(i) { t.unstep(mut k,true,.Some(i)) }
         UNDO => t.unstep(mut k,true), REDO => t.unstep(mut k,false)
         _ => ()
     }

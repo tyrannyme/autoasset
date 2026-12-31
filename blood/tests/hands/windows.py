@@ -1,7 +1,7 @@
-"""How a window does on Windows, on a desktop nobody sees: pythonw windows.py PROGRAM CATALOG RESULT [WORDS_X,Y] [enter]
+"""How a window does on Windows, on a desktop nobody sees: pythonw windows.py PROGRAM CATALOG RESULT [WORDS_X,Y] [enter] [open]
 It must run where a person is signed in (a scheduled task with an interactive logon), and switches to no other desktop:
 the program opens on one of its own, hears posted mouse and key messages, and is measured by its processor time and memory.
-enter: the program searches only when Enter is pressed.
+enter: the program searches only when Enter is pressed. open: also open two of the things found, from the first row.
 """
 import ctypes as c, ctypes.wintypes as w, os, struct, sys, time
 u = c.WinDLL("user32", use_last_error=True); k = c.WinDLL("kernel32", use_last_error=True); ps = c.WinDLL("psapi")
@@ -50,7 +50,7 @@ try:
     def did(name, f): b = cpu(); t = time.perf_counter(); f(); e = time.perf_counter(); q = quiet(250, 4000); say(f"{name}: at rest {1000*max(0, q-e):.0f} ms after the hand, cpu {cpu()-b:.0f} ms, memory {mem()}")
     def wheel(n, x=500, y=500):
         o = w.POINT(int(x * d), int(y * d)); u.ClientToScreen(w.HWND(hwnd), c.byref(o))
-        for _ in range(n): post(0x20A, (-120 & 0xFFFF) << 16, (o.y & 0xFFFF) << 16 | o.x & 0xFFFF); time.sleep(.025)
+        for _ in range(abs(n)): post(0x20A, ((-120 if n > 0 else 120) & 0xFFFF) << 16, (o.y & 0xFFFF) << 16 | o.x & 0xFFFF); time.sleep(.025)
     def picture(name):
         g = c.WinDLL("gdi32"); u.GetDC.restype = g.CreateCompatibleDC.restype = g.CreateCompatibleBitmap.restype = g.SelectObject.restype = c.c_void_p
         a = c.c_void_p(u.GetDC(None)); m = c.c_void_p(g.CreateCompatibleDC(a)); b = c.c_void_p(g.CreateCompatibleBitmap(a, r.right, r.bottom)); g.SelectObject(m, b)
@@ -61,6 +61,8 @@ try:
     for ch in "CHEST": did(f"type {ch}", lambda: key(ord(ch)))
     if enter: did("press Enter", lambda: key(13))
     picture("found"); post(0x200, 0, at(500, 500)); did("scroll what was found, 40 clicks", lambda: wheel(40)); did("scroll on, 60 clicks", lambda: wheel(60))
+    if "open" in sys.argv[4:]:
+        wheel(-110); did("open a model", lambda: click(90, 200)); picture("open"); did("back", lambda: key(27)); did("open the next", lambda: click(290, 200)); did("back", lambda: key(27))
     b = cpu(); time.sleep(3); say(f"left alone for 3 s: cpu {cpu()-b:.0f} ms, memory {mem()}")
 except Exception as e: say("failed:", repr(e))
 finally:

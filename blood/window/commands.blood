@@ -2,7 +2,7 @@
 namespace autoasset.window
 
 fn all_commands(t: Auto) -> Vec<auto.look.Command> {
-    let one = t.is_open(); let lib = t.place == LIBRARY; let lists = t.place == LISTS; let wall = there(!one,"on the wall"); let look = there(one,"on an open thing"); let hears = there(t.sounds(),"on an open sound"); let turns = there(t.solid(),"on an open model")
+    let one = t.is_open(); let lib = t.place == LIBRARY; let lists = t.place == LISTS; let wall = there(!one,"with nothing open"); let look = there(one,"on an open thing"); let hears = there(t.sounds(),"on an open sound"); let turns = there(t.solid(),"on an open model")
     let n = t.wall.chosen.len(); let any = one || n > 0; let pick = "Pick something first."; let folders = t.sources.len() > 0; let none = "Add a folder first."
     let two = n == 2 && t.wall.chosen[0] >= PACK && t.wall.chosen[1] >= PACK; let list = t.one_list() is .Some(_); let full = false; for l in t.kept.shortlists { if l.items.len() > 0 { full = true } }
     let pack = if one { t.open is .Some(_) } else { t.the_pack() is .Some(_) }; let inside = t.pack != "" && t.other == ""; let step = there(one || inside,"in a pack")
@@ -38,8 +38,8 @@ fn all_commands(t: Auto) -> Vec<auto.look.Command> {
         auto.look.Command { id: TOOLS, name: "More tools", key: "M", tip: "Everything else you can do here", icon: auto.look.icon.TOOLS, group: "View", away: look.clone(), on: t.tools }
         auto.look.Command { id: FACTS, name: "Facts", key: "I", tip: "Size, license, where it is", icon: auto.look.icon.FACTS, group: "View", away: look.clone(), on: t.facts }
         auto.look.Command { id: TO_PACK, name: "Open its pack", key: "P", icon: auto.look.icon.MODELS, group: "Go to", away: look }
-        auto.look.Command { id: IN_FOLDER, name: "Show in folder", key: "O", tip: "In your computer’s own window of files", icon: auto.look.icon.FOLDER, group: "Use", off: !pack, first: "Open a pack or a thing first." }
-        auto.look.Command { id: COMPARE, name: "Compare two packs", tip: "Both on one wall, facts side by side", icon: auto.look.icon.COMPARE, group: "Pick", away: kind.clone(), off: !two, first: "Pick two packs first." }
+        auto.look.Command { id: IN_FOLDER, name: "Show in folder", key: "O", tip: "In your computer’s own window of files", icon: auto.look.icon.FOLDER, group: "Use", off: !pack && t.meant().len() != 1, first: "Pick one thing or a pack first." }
+        auto.look.Command { id: COMPARE, name: "Compare two packs", tip: "Side by side, with their facts", icon: auto.look.icon.COMPARE, group: "Pick", away: kind.clone(), off: !two, first: "Pick two packs first." }
         auto.look.Command { id: PANEL, name: if lists { "Lists" } else if t.pack != "" { "About" } else { "Kinds" }, key: "Ctrl \\", tip: if lists { "One list, or all" } else { "Kind, license and order" }, icon: if lists { auto.look.icon.GROUP } else if t.pack != "" { auto.look.icon.FACTS } else { auto.look.icon.FILTER }, group: "View", away: wall.clone(), on: t.panel }
         auto.look.Command { id: NEWEST, name: "Newest first", group: "Order", away: kind.clone(), on: t.order is .New }
         auto.look.Command { id: BIGGEST, name: "Biggest first", group: "Order", away: kind.clone(), on: t.order is .Size }
@@ -51,7 +51,8 @@ fn all_commands(t: Auto) -> Vec<auto.look.Command> {
         auto.look.Command { id: SCAN, name: "Look for new files", key: "F5", tip: "Looks through your folders again", group: "Folders", off: !folders || t.scanning, first: if t.scanning { "That is going on now." } else { none } }
         auto.look.Command { id: STOP_SCAN, name: "Stop looking", group: "Folders", off: !t.scanning, first: "Nothing is going on." }
         auto.look.Command { id: auto.look.SEARCH, name: "Search", key: "Ctrl K", also: "Ctrl F", tip: "Every command and every pack", icon: auto.look.icon.SEARCH, group: "Help" }
-        auto.look.Command { id: UNDO, name: "Undo", key: "Ctrl Z", icon: auto.look.icon.UNDO, group: "Edit", off: t.back.len() == 0, first: "Nothing to undo." }
+        auto.look.Command { id: UNDO, name: "Undo", key: "Ctrl Z", tip: if t.back.len() > 0 { said(t.back[t.back.len()-1]) } else { "" }, icon: auto.look.icon.UNDO, group: "Edit", off: t.back.len() == 0, first: "Nothing to undo." }
+        auto.look.Command { id: TAKE_BACK, name: "Take back its copy", tip: "Deletes what was copied into your project", group: "Use", off: t.its_copy() is .None, first: "It wasn’t copied since the start." }
         auto.look.Command { id: REDO, name: "Redo", key: "Ctrl Shift Z", also: "Ctrl Y", icon: auto.look.icon.REDO, group: "Edit", off: t.forth.len() == 0, first: "Nothing to redo." }
     ]
 }
@@ -61,16 +62,16 @@ fn menus(t: Auto, k: auto.look.Look, which: u32) -> Vec<auto.look.Item> {
     match which {
         1 => [k.item(auto.look.SEARCH), line.clone(), sub("File",M_FILE), sub("Edit",M_EDIT), sub("View",M_VIEW), sub("Pack or thing",M_THING), sub("Lists",M_MINE)]
         M_FILE => [k.item(ADD_FOLDER), k.item(SCAN), k.item(STOP_SCAN), sub("Remove a folder",M_FOLDERS,t.sources.len() == 0 || t.scanning)]
-        M_EDIT => [k.item(UNDO), k.item(REDO), line.clone(), k.item(ALL), k.item(NONE), sub("Move on the wall",M_MOVE), line, k.item(FIND)]
+        M_EDIT => [k.item(UNDO), k.item(REDO), line.clone(), k.item(ALL), k.item(NONE), sub("Move",M_MOVE), line, k.item(FIND)]
         M_MOVE => [k.item(LEFT), k.item(RIGHT), k.item(UP), k.item(DOWN)]
         M_VIEW => [k.item(LIBRARY), k.item(LISTS), line.clone(), sub("Order",M_ORDER), k.item(CLEAR), line.clone(), k.item(FIT), k.item(WIRE), line, k.item(PANEL), k.item(TOOLS), k.item(FACTS), k.item(auto.look.FULL)]
-        M_THING => [k.item(OPEN), k.item(BEFORE), k.item(AFTER), k.item(BACK), line.clone(), k.item(COPY), k.item(COPY_TO), k.item(COPY_PACK), k.item(STOP_COPY), k.item(LIST), line.clone(), k.item(PLAY), k.item(STEP_BACK), k.item(STEP_ON), line.clone(), k.item(TO_PACK), k.item(IN_FOLDER), line, k.item(COMPARE)]
+        M_THING => [k.item(OPEN), k.item(BEFORE), k.item(AFTER), k.item(BACK), line.clone(), k.item(COPY), k.item(COPY_TO), k.item(COPY_PACK), k.item(TAKE_BACK), k.item(STOP_COPY), k.item(LIST), line.clone(), k.item(PLAY), k.item(STEP_BACK), k.item(STEP_ON), line.clone(), k.item(TO_PACK), k.item(IN_FOLDER), line, k.item(COMPARE)]
         M_ORDER => [k.item(BEST), k.item(NEWEST), k.item(BIGGEST), k.item(BY_NAME), k.item(SHUFFLE), line, k.item(UNSEEN)]
         M_MINE => [k.item(NEW_LIST), k.item(RENAME), k.item(DROP_LIST), line, k.item(COPY_LIST), k.item(TAKE_OUT)]
         M_LISTS => { let out: Vec<auto.look.Item> = []; for i in 0..t.kept.shortlists.len() { out.push(auto.look.Item { id: TO_LIST, n: .Some(i), name: t.kept.shortlists[i].name.clone(), key: "${t.kept.shortlists[i].items.len()}" }) }; if out.len() > 0 { out.push(line) }; out.push(k.item(NEW_LIST)); out }
-        M_ONES => { let l = [k.item(OPEN), line.clone(), k.item(COPY), k.item(COPY_TO), sub("Add to list",M_LISTS)]; if t.place == LISTS { l.push(k.item(TAKE_OUT)) }; l.push(line); if t.wall.chosen.len() == 2 { l.push(k.item(COMPARE)) }; l.push(k.item(IN_FOLDER)); l.push(k.item(ALL)); l }
+        M_ONES => { let l = [k.item(OPEN), line.clone(), k.item(COPY), k.item(COPY_TO), sub("Add to list",M_LISTS)]; if t.place == LISTS { l.push(k.item(TAKE_OUT)) }; l.push(line); if t.wall.chosen.len() == 2 { l.push(k.item(COMPARE)) }; l.push(k.item(IN_FOLDER)); if t.its_copy() is .Some(_) { l.push(k.item(TAKE_BACK)) }; l.push(k.item(ALL)); l }
         M_WALL => if t.place == LISTS { [k.item(NEW_LIST), k.item(COPY_LIST), line, k.item(ALL), k.item(PANEL)] } else { [k.item(ALL), sub("Order",M_ORDER), k.item(PANEL), line, k.item(ADD_FOLDER), k.item(SCAN)] }
-        M_STAGE => [k.item(COPY), k.item(COPY_TO), sub("Add to list",M_LISTS), line.clone(), k.item(PLAY), k.item(FIT), k.item(WIRE), line, k.item(FACTS), k.item(TO_PACK), k.item(IN_FOLDER)]
+        M_STAGE => [k.item(COPY), k.item(COPY_TO), sub("Add to list",M_LISTS), line.clone(), k.item(PLAY), k.item(FIT), k.item(WIRE), line, k.item(FACTS), k.item(TO_PACK), k.item(IN_FOLDER), k.item(TAKE_BACK)]
         M_FOLDERS => { let out: Vec<auto.look.Item> = []; for i in 0..t.sources.len() { out.push(auto.look.Item { id: LOSE, n: .Some(i), name: short(t.sources[i].path) }) }; out }
         M_TO => { let out: Vec<auto.look.Item> = []; for i in 0..t.own.recent.len() { out.push(auto.look.Item { id: TO_FOLDER, n: .Some(i), name: short(t.own.recent[i]), on: t.own.recent[i] == t.own.project }) }; if out.len() > 0 { out.push(line) }; out.push(auto.look.Item { name: "Another folder", ..k.item(COPY_TO) }); out }
         M_CHANGE => { let out: Vec<auto.look.Item> = []; for i in 0..t.own.recent.len() { out.push(auto.look.Item { id: SET_FOLDER, n: .Some(i), name: short(t.own.recent[i]), on: t.own.recent[i] == t.own.project }) }; out.push(line); out.push(auto.look.Item { id: CHANGE, name: "Another folder" }); out }

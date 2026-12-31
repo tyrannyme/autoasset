@@ -56,13 +56,14 @@ enum Job {
     Copy { seq: u64, what: str, ids: Vec<str>, to: str }
     /// Take a copy back: only files that are still as they were copied.
     /// The folders it leaves empty in `to` go too.
-    Uncopy { files: Vec<(str,u64)>, to: str }
+    Uncopy { what: str, files: Vec<(str,u64)>, to: str }
     Save { path: str, text: str }
     /// A copy to drag out of the window.
     Stage { ids: Vec<str>, to: str }
     /// Show a file in the computer's own window of files.
     Reveal { path: str }
     RevealPack { id: str }
+    RevealThing { id: str }
     /// A readme or a license, to be read here.
     Read { pack: str, path: str, title: str }
 }
@@ -84,7 +85,7 @@ enum Got {
     /// It can't be shown.
     Shut { seq: u64, why: str }
     Copied { seq: u64, what: str, ids: Vec<str>, to: str, files: Vec<(str,u64)>, there: u64, missing: u64, failed: u64, why: str, aside: str, stopped: bool }
-    Uncopied { taken: u64, kept: u64 }
+    Uncopied { what: str, taken: u64, kept: u64 }
     Staged { to: str, paths: Vec<str> }
     Text { title: str, text: str }
     Added { why: str }
@@ -222,9 +223,9 @@ fn hand(home: str, host: u64, copy: autoasset.Progress, jobs: std.sync.Channel<J
                 let _ = got.send(move g); Wake.wake(host)
             }
             .Copy { seq, what, ids, to } => { let _ = got.send(copied(mut db,copy,seq,what,ids,to)); Wake.wake(host) }
-            .Uncopy { files, to } => {
+            .Uncopy { what, files, to } => {
                 let (taken,kept) = uncopied(files,to)
-                let _ = got.send(.Uncopied { taken, kept }); Wake.wake(host)
+                let _ = got.send(.Uncopied { what, taken, kept }); Wake.wake(host)
             }
             .Save { path, text } => { let bad = (try std.sys.Fs.write_atomic(path,text)) is .Err(_); if bad { let _ = got.send(.Trouble { why: "Your lists can’t be saved: $path can’t be written." }); Wake.wake(host) } }
             .Read { pack, path, title } => {
@@ -232,6 +233,7 @@ fn hand(home: str, host: u64, copy: autoasset.Progress, jobs: std.sync.Channel<J
                 let _ = got.send(if text == "" { .Trouble { why: "This text can’t be read. Is a drive missing?" } } else { .Text { title, text } }); Wake.wake(host)
             }
             .Reveal { path } => { reveal(path,got); Wake.wake(host) }
+            .RevealThing { id } => { let path = try { let f = autoasset.asset_file(mut db,id)?; "${f.root}/${f.path}" } catch { _ => "" }; if path == "" { let _ = got.send(.Trouble { why: "The file can’t be found. Is a drive missing?" }) } else { reveal(path.split("!/")[0].clone(),got) }; Wake.wake(host) }
             .RevealPack { id } => { let path = db.first("SELECT s.path||'/'||r.root FROM pack_roots r JOIN sources s ON s.id=r.source_id WHERE pack_id=? LIMIT 1",[autoasset.txt(id)]) ?? ""; reveal(path.split("!/")[0].clone(),got); Wake.wake(host) }
             .Stage { ids, to } => {
                 // each in a folder of its own, for a model comes with its pictures beside it: what is offered is what lies on top there
