@@ -219,7 +219,7 @@ needs { Digest,Sqlite, auto.formats.Reader,std.sys.Fs,std.sys.Clock,std.tasks.Ta
     }
     let now = db.number("SELECT unixepoch()")?
     if dirty.len()>0 || files.is_empty() || db.number("SELECT count(*) FROM packs WHERE state!='ready'")? > 0 {
-        update_packs(mut db,src,root,files,packs,dirty,now,mut rep,progress)?
+        update_packs(mut db,src,root,files,packs,previous,dirty,now,mut rep,progress)?
     }
     db.run("UPDATE sources SET scanned_at=? WHERE id=?",[Val.Int(now),Val.Int(src)])?
     db.run("INSERT OR REPLACE INTO meta VALUES(?, '2')",[txt("grouping_version/$src")])?
@@ -234,7 +234,7 @@ needs { Digest,Sqlite, auto.formats.Reader,std.sys.Fs,std.sys.Clock,std.tasks.Ta
     rep
 }
 
-fn update_packs(mut db: Db, src: i64, root: str, files: [Entry], packs: [Pack], dirty: Set<str>, now: i64, mut rep: Report,progress: Progress)
+fn update_packs(mut db: Db, src: i64, root: str, files: [Entry], packs: [Pack], previous: Map<str,Known>, dirty: Set<str>, now: i64, mut rep: Report,progress: Progress)
 needs { Sqlite, std.sys.Fs } fails { Failed } {
     let old = Map.new<str,str>()
     let q = db.query("SELECT root,pack_id FROM pack_roots WHERE source_id=?",[Val.Int(src)])?
@@ -250,13 +250,17 @@ needs { Sqlite, std.sys.Fs } fails { Failed } {
         }
         if date<=0 || date>now { date = now }
         db.run("INSERT OR IGNORE INTO packs(id,name,state,added_at,updated_at,license_note) VALUES(?1,?2,'pending',?3,?4,(SELECT value FROM notes WHERE target='p:'||?1 AND field='license' AND reverted_at IS NULL ORDER BY id DESC LIMIT 1))",[txt(p.id),txt(p.name),Val.Int(date),Val.Int(now)])?
-        if old.lookup(p.root) is .Some(before) && before != p.id { move_notes(mut db,"p:$before","p:${p.id}")? }
+        if old.lookup(p.root) is .Some(before) && before != p.id { moves(mut db,"p:$before","p:${p.id}")? }
         if locations.lookup(p.id) is .Some(i) {
             for f in p.files { todo[i].files.push(f) }
         } else {
             locations.insert(p.id.clone(),todo.len())
             todo.push(p.clone())
         }
+    }
+    for (before,after) in renamed(old,packs,files,previous) {
+        // a copy in another folder of the library may still have the old name
+        if db.first("SELECT 1 FROM pack_roots WHERE pack_id=? LIMIT 1",[txt(before)])?=="" { moves(mut db,"p:$before","p:$after")? }
     }
     todo.sort_by { a,b => if a.files.len()==b.files.len() { a.root.cmp(b.root) } else { a.files.len().cmp(b.files.len()) } }
     progress.packs_total.store(todo.len(),.Relaxed)
@@ -283,9 +287,6 @@ fn tidy(mut db: Db) needs { Sqlite } fails { Failed } {
         DELETE FROM assets WHERE NOT EXISTS (SELECT 1 FROM asset_files WHERE asset_id=assets.id);
         DELETE FROM packs_fts WHERE pack_id NOT IN (SELECT pack_id FROM pack_roots);
         DELETE FROM packs WHERE id NOT IN (SELECT pack_id FROM pack_roots);"#)?
-}
-fn move_notes(mut db: Db, before: str, after: str) needs { Sqlite } fails { Failed } {
-    db.run("UPDATE notes SET target=?2 WHERE target=?1 AND NOT EXISTS (SELECT 1 FROM notes WHERE target=?2)",[txt(before),txt(after)])?
 }
 
 fn save_file(save: Stmt,src: i64,mut e: Entry) needs { Sqlite } fails { Failed } {

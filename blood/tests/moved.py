@@ -58,6 +58,24 @@ with tempfile.TemporaryDirectory() as temp:
         assert done["copied"] and all(Path(f["from"]).is_relative_to(second) for f in done["copied"]), done
     assert (base/"whole/Ship Kit/Textures/sail.png").read_bytes() == png(4)
 
+    # a pack's folder gets another name: what was written about it moves along, and so it does on the way back
+    pack = run("search", "harbor")["items"][0]["pack"]["id"]
+    (base/"away").rename(first); run("scan", "--no-thumbs")
+    (first/"Ship Kit").rename(first/"Boat Kit"); (second/"Ship Kit").rename(second/"Boat Kit"); run("scan", "--no-thumbs")
+    boat = run("packs", "seaside")["items"]
+    assert len(boat) == 1 and boat[0]["id"] != pack and boat[0]["name"] == "Boat Kit", boat
+    assert run("search", "harbor")["items"][0]["pack"]["id"] == boat[0]["id"]
+    (first/"Boat Kit").rename(first/"Ship Kit"); (second/"Boat Kit").rename(second/"Ship Kit"); run("scan", "--no-thumbs")
+    assert [p["id"] for p in run("packs", "seaside")["items"]] == [pack]
+    # another name and another file at once: nobody can be sure, so nothing is claimed
+    for lib in (first, second):
+        (lib/"Ship Kit").rename(lib/"Raft Kit"); (lib/"Raft Kit/News.txt").write_text("new")
+    run("scan", "--no-thumbs"); assert run("packs", "seaside")["items"] == []
+    for lib in (first, second):
+        (lib/"Raft Kit/News.txt").unlink(); (lib/"Raft Kit").rename(lib/"Ship Kit")
+    run("scan", "--no-thumbs"); assert [p["id"] for p in run("packs", "seaside")["items"]] == [pack]
+    first.rename(base/"away")
+
     # back again under the same path: one place each, tags still there
     (base/"away").rename(first)
     run("scan", "--no-thumbs")

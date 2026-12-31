@@ -56,6 +56,7 @@ const RUN: u64 = 700000000               // so soon after the last one a letter 
 const BROWSE: u32 = 134; const ADD_AROUND: u32 = 135; const ONLY_FOLDERS: u32 = 136; const PICTURES: u32 = 137; const RETRY: u32 = 138
 // Forward opens these again, each by a number that stays its own: see `mark_of`
 const AGAIN_FOUND: u32 = 139; const AGAIN_PACK: u32 = 140; const AGAIN_BOTH: u32 = 141; const AGAIN_THING: u32 = 142
+const POINT: u32 = 143
 /// A wall as it was before a pack on it was opened.
 /// A number for a page that no new order of the wall gives to another.
 fn mark_of(id: str) -> u64 { let h: u64 = 0xcbf29ce484222325; for b in std.bytes.of_str(id) { h = (h^b.to_u64()).wrapping_mul(0x100000001b3) }; h }
@@ -91,6 +92,9 @@ struct Auto {
     look_asked: u64 = 0
     look_got: Vec<Asset> = []
     came: Came = Came {}                  // the wall that this pack was opened from
+    astray: Set<str> = Set.new<str>()     // what stands in a list and is nowhere to be found
+    stays: u64 = 0                        // how many of them a copy leaves out
+    pointing: Option<Item> = .None        // the one of them that someone points to
     // what Forward opens again: the search that was left, the two packs side by side, a thing that waits for its wall
     went: Came = Came {}
     hung: Stood = Stood {}                // how the wall stood when a thing was opened from it
@@ -397,7 +401,7 @@ fn Auto.hang_lists(mut t: Auto) -> Vec<auto.wall.Group> {
         for x in t.kept.shortlists[i].items {
             if words != "" && !autoasset.loose(x.name).contains(words) { continue }
             let whole = x.kind == "pack"; let of = t.pack_name(x.pack)
-            tiles.push(auto.wall.Tile { n: t.things.len(), name: x.name.clone(), about: if whole { "The whole pack." } else { of.clone() }, news: if whole { "Pack" } else { "" } })
+            tiles.push(auto.wall.Tile { n: t.things.len(), name: x.name.clone(), about: if t.astray.contains(x.asset) && !t.scanning { "Open it to say where it is now." } else if whole { "The whole pack." } else { of.clone() }, news: if whole { "Pack" } else { "" } })
             t.things.push(Asset { id: x.asset.clone(), name: x.name.clone(), kind: if whole { .Other } else { kind_of(x.kind,0.0) }, pack: x.pack.clone(), of, thumb: x.thumb.clone() ?? "" }); t.from_list.push(i)
         }
         if tiles.len() > 0 { out.push(auto.wall.Group { name: t.kept.shortlists[i].name.clone(), dot: false, tiles }) }
@@ -443,7 +447,9 @@ fn Auto.dress(mut t: Auto, k: auto.look.Look) -> bool {
         if y+tall >= low && y <= high {
             let a = std.num.max<f32>(0.0,(low-y)/z).to_u64()*c; let b = std.num.min<u64>(n,(std.num.max<f32>(0.0,(high-y)/z).to_u64()+1)*c)
             for i in a..b {
-                let m = t.wall.groups[g].tiles[i].n; let key = t.key_of(m); if key == "" || t.none.contains(key) { if !t.scanning { let (icon,why) = if t.soon.contains(key) { (auto.look.icon.NONE,"No picture yet") } else if m < PACK { sign(t.things[m]) } else { let c = t.packs[m-PACK].counts; (auto.look.icon.EYEOFF,if c[0]+c[1] > 0 { "Can’t be read" } else { "No pictures in it" }) }; t.wall.groups[g].tiles[i].sign = icon; t.wall.groups[g].tiles[i].words = why }; continue }
+                let m = t.wall.groups[g].tiles[i].n; let key = t.key_of(m)
+                if t.is_lost(m) { t.wall.groups[g].tiles[i].sign = auto.look.icon.SEARCH; t.wall.groups[g].tiles[i].words = "Moved or renamed"; continue }
+                if key == "" || t.none.contains(key) { if !t.scanning { let (icon,why) = if t.soon.contains(key) { (auto.look.icon.NONE,"No picture yet") } else if m < PACK { sign(t.things[m]) } else { let c = t.packs[m-PACK].counts; (auto.look.icon.EYEOFF,if c[0]+c[1] > 0 { "Can’t be read" } else { "No pictures in it" }) }; t.wall.groups[g].tiles[i].sign = icon; t.wall.groups[g].tiles[i].words = why }; continue }
                 if t.pictures.get_cloned(key) is .Some(p) { t.wall.groups[g].tiles[i].picture = p; t.dressed.push((g,i)); t.used.insert(key.clone(),t.turn) }
                 // one from before a scan stays until the new one is here
                 if (!t.fresh.contains(key) || t.pictures.get_cloned(key) is .None) && !t.wanted.contains(key) && t.wanted.len() < 96 {
@@ -650,7 +656,9 @@ fn Auto.copies(mut t: Auto, j: Job) { if t.copying { t.later.push(j.clone()) } e
 fn Auto.goes_to(mut t: Auto, to: str) { t.own.project = to.clone(); let l: Vec<str> = [to.clone()]; for r in t.own.recent { if r != to && l.len() < 6 { l.push(r.clone()) } }; t.own.recent = l; t.dirty = true }
 fn Auto.copy_these(mut t: Auto, mut k: auto.look.Look, l: Vec<Item>, to: str) {
     if l.len() == 0 { k.tell("Pick something first.","",0); return }
-    let ids: Vec<str> = []; for x in l { ids.push(x.asset.clone()) }; t.take_over(mut k,named(l),ids,to)
+    let here: Vec<Item> = []; for x in l { if !t.astray.contains(x.asset) { here.push(x.clone()) } }; t.stays = l.len()-here.len()
+    if here.len() == 0 { k.tell(if l.len() == 1 { "**${l[0].name}** was moved or renamed. Point to it first." } else { "These were moved or renamed. Point to them first." },"",0); return }
+    let ids: Vec<str> = []; for x in here { ids.push(x.asset.clone()) }; t.take_over(mut k,named(here),ids,to)
 }
 
 // ---- lists
@@ -682,7 +690,7 @@ fn Auto.unstep(mut t: Auto, mut k: auto.look.Look, backwards: bool, at: Option<u
     let i = at ?? l.len()-1; let s = l[i].clone(); let rest = l.slice(0,i); for x in l.slice(i+1,l.len()) { rest.push(x.clone()) }
     if backwards { t.back = rest; t.forth.push(s.clone()) } else { t.forth = rest }
     match s.clone() {
-        .Lists { what, was, now } => { t.kept.shortlists = if backwards { was } else { now }; t.only_list = .None; t.dirty = true; if t.place == LISTS { t.hang() }; k.tell("${if backwards { "Undone" } else { "Redone" }}: $what.","",0); if !backwards { t.back.push(s) } }
+        .Lists { what, was, now } => { t.kept.shortlists = if backwards { was } else { now }; t.only_list = .None; t.dirty = true; t.follow(); if t.place == LISTS { t.hang() }; k.tell("${if backwards { "Undone" } else { "Redone" }}: $what.","",0); if !backwards { t.back.push(s) } }
         // redone, it is a step again once it is done
         .Folders { folders, into } => {
             let way = if backwards { Asked.Undo } else { Asked.Redo }
@@ -700,12 +708,12 @@ fn Auto.finish_path(mut t: Auto, mut k: auto.look.Look) {
     if p.len() > 1 && (p.starts_with("\"") && p.ends_with("\"") || p.starts_with("'") && p.ends_with("'")) { p = p[1..p.len()-1].clone() }
     if p.starts_with("file://") { p = p[7..].clone() }
     if !from_disk(p) { t.asking = .Some(Where { wrong: true, ..w.clone() }); return }
-    t.asking = .None; t.unsaid_path = ""; if what == ADD_FOLDER { t.chores.push(.Give { paths: [p] }) } else if what == CHANGE { t.goes_to(p); k.hush() } else { let ids = t.copy_ids.clone(); let name = t.copy_what.clone(); t.take_over(mut k,name,ids,p) }
+    t.asking = .None; if what != POINT { t.unsaid_path = "" }; if what == ADD_FOLDER { t.chores.push(.Give { paths: [p] }) } else if what == CHANGE { t.goes_to(p); k.hush() } else if what == POINT { t.points_at(p) } else { let ids = t.copy_ids.clone(); let name = t.copy_what.clone(); t.take_over(mut k,name,ids,p) }
 }
 /// The box closes without a yes. What was written in it is kept.
 fn Auto.lets_go(mut t: Auto) {
     if t.naming is .Some(n) { t.unsaid_name = .Some(n.clone()) }; t.naming = .None
-    if t.asking is .Some(w) { if w.what != ADD_FOLDER { t.unsaid_path = w.text.clone() } }; t.asking = .None
+    if t.asking is .Some(w) { if w.what != ADD_FOLDER && w.what != POINT { t.unsaid_path = w.text.clone() } }; t.asking = .None
 }
 fn Auto.unsaid(t: Auto, of: Option<u64>) -> str { if t.unsaid_name is .Some(n) { if n.of == of { return n.text.clone() } }; "" }
 fn Auto.next_sure(mut t: Auto) { if t.sure_next.len() == 0 { t.sure = .None } else { t.sure = .Some(t.sure_next[0].clone()); t.sure_next = t.sure_next.slice(1,t.sure_next.len()) } }
@@ -724,9 +732,11 @@ fn Auto.take(mut t: Auto, mut k: auto.look.Look, move g: Got) {
             let was: Vec<str> = []; for p in t.packs { was.push(p.id.clone()) }; t.packs = move all; t.packs_moved(was); t.sources = move sources; t.total = things; t.ready = true
             if t.pack != "" && t.pack_at(t.pack) is .None { t.pack = ""; t.other = ""; t.close() }
             // a scan may have made pictures that weren't there
-            t.jobs.push(.Lacking); t.none.clear(); t.soon.clear(); t.fresh.clear(); if t.place == LISTS || t.at_rest() { t.hang() }; if t.place == LIBRARY && (!t.at_rest() || t.few()) { t.ask() } else { t.tally() }
+            t.jobs.push(.Lacking); t.none.clear(); t.soon.clear(); t.fresh.clear(); t.follow(); if t.place == LISTS || t.at_rest() { t.hang() }; if t.place == LIBRARY && (!t.at_rest() || t.few()) { t.ask() } else { t.tally() }
         }
         .Found { seq, packs, all, total } => if seq == t.seq { t.answered = seq; let was = std.mem.replace(mut t.things,move all); t.moved(was); t.matching = t.also_called(move packs); t.found = total; t.hang(); if std.mem.replace(mut t.back_at,.None) is .Some((n,s)) { t.stand(mut k,n,s) }; if std.mem.replace(mut t.heads,.None) is .Some(m) { if t.marked(m) is .Some(n) { t.open_one(mut k,n) } } }
+        .Followed { now, lost, packs } => t.followed(now,lost,packs)
+        .Pointed { item, now, why } => t.pointed(mut k,item,now,why)
         .Looked { seq, all } => if seq == t.look_turn { t.look_turn = 0; t.look_got = all }
         .Counted { seq, counts } => if seq == t.seq { t.counts = counts }
         .Text { title, text } => { t.reading = .Some((title,text)); t.panel = true }
@@ -750,7 +760,8 @@ fn Auto.take(mut t: Auto, mut k: auto.look.Look, move g: Got) {
             if stopped { t.later.clear(); k.tell(if n > 0 { "Stopped. ${many(n,"file is","files are")} in **$at**." } else { "Stopped. What was copied so far stays in **$at**." },if n > 0 { "Undo" } else { "" },UNDO) }
             else if failed > 0 { t.trouble = "${if n > 0 { "${many(n,"file was","files were")} copied, ${if left == 0 { "not everything" } else { "$left not" }}" } else { "$what wasn’t copied" }}: $why." }
             else if n == 0 { k.tell(if there > 0 { "$what is in **$at** already." } else { "Nothing was copied." },"",0) }
-            else { k.tell("$what copied to **$at**${if missing > 0 { ", but ${many(missing,"file","files")} it uses can’t be found" } else { "" }}${if there > 0 { ". ${many(there,"file was","files were")} there already and stayed" } else { "" }}${if aside != "" { ". Others had these names, so they are in **${aside.replace("\\","/").split("/")[aside.replace("\\","/").split("/").len()-1]}**" } else { "" }}.","Undo",UNDO) }
+            else { k.tell("$what copied to **$at**${if missing > 0 { ", but ${many(missing,"file","files")} it uses can’t be found" } else { "" }}${if there > 0 { ". ${many(there,"file was","files were")} there already and stayed" } else { "" }}${if aside != "" { ". Others had these names, so they are in **${aside.replace("\\","/").split("/")[aside.replace("\\","/").split("/").len()-1]}**" } else { "" }}${if t.stays > 0 { ". ${many(t.stays,"thing was","things were")} moved or renamed, and left out" } else { "" }}.","Undo",UNDO) }
+            t.stays = 0
         }
         .Lacking { missing, failed } => { t.lack = missing; t.broke = failed }
         .Pictured { made, failed, why } => {
@@ -828,13 +839,13 @@ impl auto.look.Tool for Auto {
     fn ask(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
         if t.newer.open && !(t.newer.state is .None) { t.ask_newer(k,mut v); return }
         if t.asking is .Some(w) {
-            let add = w.what == ADD_FOLDER; let change = w.what == CHANGE
-            auto.look.dialog(mut v,k,if add { "Add a folder" } else if change { "Where copies go" } else { "Copy to project" },CANCEL) { mut v =>
-                auto.look.words(mut v,"why",if add { "The folder your packs are in. Nothing in it is changed." } else { "The folder of your project. Copies go there from now on." },auto.look.type.BODY,auto.look.color.soft())
+            let add = w.what == ADD_FOLDER; let change = w.what == CHANGE; let point = w.what == POINT; let one = t.pointing ?? Item { asset: "", name: "", pack: "", kind: "" }
+            auto.look.dialog(mut v,k,if add { "Add a folder" } else if change { "Where copies go" } else if point { "Where is ${one.name}?" } else { "Copy to project" },CANCEL) { mut v =>
+                auto.look.words(mut v,"why",if add { "The folder your packs are in. Nothing in it is changed." } else if point { if one.kind == "pack" { "It was moved or renamed. Point to its folder or ZIP." } else { "It was moved or renamed. Point to its file or folder." } } else { "The folder of your project. Copies go there from now on." },auto.look.type.BODY,auto.look.color.soft())
                 auto.look.field(mut v,k,"path",PATH,"Paste its path, or drop it here",w.text,auto.look.size.DIALOG-32.0)
                 if w.wrong { auto.look.words(mut v,"wrong","Write the whole path, from the disk on.",auto.look.type.BODY,auto.look.color.text()) }
                 let foot: Vec<(str,auto.look.Does)> = []; if !t.no_window { foot.push(("Choose…",auto.look.does(k,BROWSE))) }
-                foot.push(("Cancel",auto.look.does(k,CANCEL))); foot.push((if add { "Add" } else if change { "Use it" } else { "Copy" },auto.look.Does { off: w.text.trim() == "", ..auto.look.does(k,PATHED) })); auto.look.dialog_foot(mut v,k,foot)
+                foot.push(("Cancel",auto.look.does(k,CANCEL))); foot.push((if add { "Add" } else if change { "Use it" } else if point { "Point to it" } else { "Copy" },auto.look.Does { off: w.text.trim() == "", ..auto.look.does(k,PATHED) })); auto.look.dialog_foot(mut v,k,foot)
             }
             return
         }
@@ -956,8 +967,9 @@ fn Auto.unlend(mut t: Auto, k: auto.look.Look) -> bool {
     t.lent = .None; if t.wall.chosen.len() != 1 || t.wall.chosen[0] != n { return false }; t.wall.choose_none(); true
 }
 fn Auto.open_one(mut t: Auto, mut k: auto.look.Look, n: u64) {
+    if t.is_lost(n) { t.points(mut k,n); return }
     if n >= PACK { t.open_pack(mut k,t.packs[n-PACK].id.clone()); return }
-    let l: Vec<u64> = []; for m in t.wall.order() { if m < PACK && !(t.things[m].kind == .Other && t.things[m].id == t.things[m].pack) { l.push(m) } }
+    let l: Vec<u64> = []; for m in t.wall.order() { if m < PACK && !(t.things[m].kind == .Other && t.things[m].id == t.things[m].pack) && !t.is_lost(m) { l.push(m) } }
     if l.find_index({ m => m == n }) is .Some(i) { t.open_at(mut k,l,i) } else { t.open_at(mut k,[n],0) }
 }
 fn Auto.nth(mut t: Auto, mut k: auto.look.Look, id: u32, n: u64) {
@@ -1021,6 +1033,7 @@ fn Auto.run(mut t: Auto, mut k: auto.look.Look, id: u32) {
         SURE => if t.sure.clone() is .Some(b) { t.next_sure(); t.copies(.Copy { seq: 0, what: b.what, ids: b.ids, to: b.to }) }
         DROP_LIST => if t.one_list() is .Some(i) { let l: Vec<List> = []; for j in 0..t.kept.shortlists.len() { if j != i { l.push(t.kept.shortlists[j].clone()) } }; let name = t.kept.shortlists[i].name.clone(); t.only_list = .None; t.change_lists("deleting $name",l); k.tell("$name deleted. The things are still in your library.","Undo",UNDO) }
         TAKE_OUT => t.take_out(mut k)
+        POINT => if t.lost_one() is .Some(n) { t.points(mut k,n) }
         PLAY => if t.sounds() { t.time.play(); t.moved = true } else if t.time.playing { t.quiet() } else if t.picked_sound() is .Some(a) { t.look_seq += 1; t.jobs.push(.Open { seq: t.look_seq, id: a.id, kind: a.kind }) }
         STEP_BACK | STEP_ON => if t.sounds() { let n = std.f64.max(0.1,t.time.long/50.0); t.time.go(t.time.now+(if id == STEP_ON { n } else { -n })); t.moved = true }
         FIT => { let q = k.clone(); t.turned = false; t.stage.fit(q) }

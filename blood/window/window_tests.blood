@@ -303,3 +303,20 @@ test "a closed thing leaves the wall where it stood" {
     let order = t.wall.order(); let n: u64 = 0; for m in order { if t.wall.top_of(m) is .Some(y) { if y > 1050.0 && n == 0 { n = m } } }
     t.open_one(mut k,n); k.scrolls = []; t.shut(mut k); assert k.scroll_of(list_id()) == 900.0
 }
+fn a_model(id: str, name: str, pack: str) -> Item { Item { asset: id.clone(), name: name.clone(), pack: pack.clone(), kind: "model" } }
+test "a list follows what moved, and what is lost can be pointed to" {
+    let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }
+    t.kept.shortlists = [List { name: "Game", items: [a_model("1","Barrel","a"),a_model("2","Crate","a"),a_model("9","Mast","a"),Item { asset: "old", name: "Harbor", pack: "old", kind: "pack" }] }]; t.kept.opened.insert("old",7); t.asks.clear(); t.follow()
+    assert t.asks.len() == 1; if t.asks[0] is .Follow { items, opened } { assert items.len() == 4 && opened == ["old"] } else { assert false }
+    // the thing with the ID that another one in the list has already stays there once
+    t.followed([("1",a_model("5","Barrel","b")),("9",a_model("2","Crate","a")),("old",Item { asset: "a", name: "Harbour", pack: "a", kind: "pack" })],["2"],[("old","a")])
+    let l = t.kept.shortlists[0].items; assert l.len() == 3 && l[0].asset == "5" && l[1].asset == "2" && l[2].asset == "a" && t.dirty && (t.kept.opened.get("a") ?? 0) == 7 && (t.kept.opened.get("old") ?? 0) == 0
+    t.place = LISTS; t.hang(); assert !t.is_lost(0) && t.is_lost(1); t.wall.chosen = [1]; assert t.lost_one() == .Some(1) && std.text.join(auto.look.faults(t)," ") == ""
+    // it can't be opened or copied: it asks where it is
+    t.open_one(mut k,1); assert !t.is_open(); if t.asking is .Some(w) { assert w.what == POINT } else { assert false }
+    t.asking = .Some(Where { what: POINT, text: "/somewhere/crate.glb" }); t.asks.clear(); t.finish_path(mut k); if t.asks[0] is .Point { path, item, beside } { assert path == "/somewhere/crate.glb" && item.asset == "2" && beside.len() == 0 } else { assert false }
+    t.jobs.clear(); t.copy_these(mut k,[t.kept.shortlists[0].items[1].clone()],"/project"); assert t.jobs.len() == 0
+    t.pointed(mut k,a_model("2","Crate","a"),[("2",a_model("7","Box","b"))],""); assert t.kept.shortlists[0].items[1].name == "Box" && !t.is_lost(1); t.unstep(mut k,true); assert t.kept.shortlists[0].items[1].asset == "2"
+    // while folders are read it may still turn up
+    t.astray.insert("2"); t.hang(); t.scanning = true; assert !t.is_lost(1)
+}

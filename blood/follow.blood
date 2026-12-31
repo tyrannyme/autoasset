@@ -1,0 +1,123 @@
+/// IDs come from what is in the files, and a pack's from its folder's name too. When a scan sees one give way to
+/// another, what people wrote about it moves along, and the way from the old ID to the new one is kept.
+namespace autoasset
+
+fn moves(mut db: Db, before: str, after: str) needs { Sqlite } fails { Failed } {
+    db.run("UPDATE notes SET target=?2 WHERE target=?1 AND NOT EXISTS (SELECT 1 FROM notes WHERE target=?2)",[txt(before),txt(after)])?
+    db.run("INSERT OR REPLACE INTO meta VALUES('moved/'||?1,?2)",[txt(before),txt(after)])?
+    // back under its first name: that ID leads nowhere else now
+    db.run("DELETE FROM meta WHERE key='moved/'||?1",[txt(after)])?
+    if after.starts_with("p:") {
+        db.run("UPDATE packs SET license_note=(SELECT value FROM notes WHERE target='p:'||?1 AND field='license' AND reverted_at IS NULL ORDER BY id DESC LIMIT 1) WHERE id=?1",[txt(after[2..].clone())])?
+    }
+}
+
+/// The ID that stands for `id` now: itself, or what a scan saw it become. "" when nobody knows.
+pub fn successor(mut db: Db, id: str, pack: bool) -> str needs { Sqlite } fails { Failed } {
+    let now=id.clone(); let mark=if pack { "p:" } else { "a:" }
+    let there=if pack { "SELECT 1 FROM packs WHERE id=?" } else { "SELECT 1 FROM assets WHERE id=?" }
+    for _ in 0..32 {
+        if db.first(there,[txt(now)])?!="" { return now }
+        let next=db.first("SELECT value FROM meta WHERE key='moved/'||?",[txt("$mark$now")])?
+        if next.len()<3 { return "" }
+        now=next[2..].clone()
+    }
+    ""
+}
+
+/// All that a pack is, but for its name: each file's path in it, its size and what is in it.
+fn likeness(mut l: Vec<(str,str)>) -> str {
+    l.sort_by { a,b=>a.0.cmp(b.0) }
+    let h=std.hash.Blake3.new()
+    for (path,what) in l { h.update(path); h.update(b"\0"); h.update(what); h.update(b"\0") }
+    ids.hex(h.finish())
+}
+
+/// Packs whose folder has another name now. Only when it is certain: one went and one came with the very same files,
+/// and there is no second one like it on either side.
+fn renamed(old: Map<str,str>, packs: [Pack], files: [Entry], previous: Map<str,Known>) -> Vec<(str,str)> {
+    let roots=Set.new<str>(); let held=Set.new<str>(); let had=Set.new<str>()
+    for p in packs { roots.insert(p.root.clone()); held.insert(p.id.clone()) }
+    for id in old.values_view() { had.insert(id.clone()) }
+    let gone=Map.new<str,Vec<(str,str)>>()
+    for root in old.keys_view() {
+        let id=old.get(root) ?? ""
+        if root!="" && !roots.contains(root) && !held.contains(id) { gone.insert(root.clone(),[]) }
+    }
+    let came: Vec<Pack>=[p.clone() for p in packs if !old.contains(p.root) && !had.contains(p.id)]
+    if gone.is_empty() || came.is_empty() { return [] }
+    for path in previous.keys_view() {
+        let .Some(k)=previous.get_view(path) else { continue }
+        // the nearest folder above it that was this pack's
+        let up=classify.parent_of(path).to_owned()
+        while up!="" {
+            if gone.contains(up) && (old.get(up) ?? "")==k.pack {
+                let l=gone.remove(up) ?? []
+                l.push((path[up.len()+1..].clone(),"${k.size} ${ids.hex(k.hash)}")); gone.insert(up.clone(),l); break
+            }
+            up=classify.parent_of(up).to_owned()
+        }
+    }
+    let was=Map.new<str,Vec<str>>()
+    for root in gone.keys_view() {
+        let l=gone.get(root) ?? []; if l.is_empty() { continue }
+        let key=likeness(mut l); let all=was.remove(key) ?? []; let id=old.get(root) ?? ""
+        if !all.contains(id) { all.push(id) }; was.insert(key,all)
+    }
+    let now=Map.new<str,Vec<str>>()
+    for p in came {
+        let skip=if p.root=="" { 0u64 } else { p.root.len()+1 }
+        let l: Vec<(str,str)>=[(files[f].path[skip..].clone(),"${files[f].size} ${ids.hex(files[f].hash)}") for f in p.files]
+        let key=likeness(mut l); let all=now.remove(key) ?? []
+        if !all.contains(p.id) { all.push(p.id.clone()) }; now.insert(key,all)
+    }
+    let out: Vec<(str,str)>=[]
+    for key in was.keys_view() {
+        let a=was.get(key) ?? []; let b=now.get(key) ?? []
+        if a.len()==1 && b.len()==1 { out.push((a[0].clone(),b[0].clone())) }
+    }
+    out
+}
+
+/// Where someone points: the source it is in, and the path in there. None outside the library.
+fn in_library(mut db: Db, path: str) -> Vec<(i64,str)> needs { Sqlite } fails { Failed } {
+    let win=std.os.target() is .Windows
+    let p=relative(native(path)); while p.len()>1 && p.ends_with("/") { p=p[..p.len()-1].clone() }
+    let out: Vec<(i64,str)>=[]
+    let q=db.query("SELECT id,path FROM sources ORDER BY length(path) DESC",[])?
+    while q.step()? {
+        let root=relative(native(q.get_text(1))); while root.ends_with("/") { root=root[..root.len()-1].clone() }
+        let same=if win { ids.lower(p)==ids.lower(root) || ids.lower(p).starts_with("${ids.lower(root)}/") } else { p==root || p.starts_with("$root/") }
+        if same && p.len()>=root.len() { out.push((q.get_int(0),if p.len()==root.len() { "" } else { p[root.len()+1..].clone() })) }
+    }
+    out
+}
+/// The things of this name and kind in a folder or a ZIP.
+fn called(mut db: Db, src: i64, folder: str, name: str, kind: str) -> Vec<str> needs { Sqlite } fails { Failed } {
+    db.list(r#"SELECT DISTINCT a.id FROM files f JOIN asset_files b ON b.file_id=f.id JOIN assets a ON a.id=b.asset_id
+        WHERE f.source_id=?1 AND (?2='' OR substr(f.path,1,length(?2)+1)=?2||'/' OR substr(f.path,1,length(?2)+2)=?2||'!/') AND a.name=?3 AND a.kind=?4 LIMIT 3"#,
+        [Val.Int(src),txt(folder),txt(name),txt(kind)])?
+}
+/// What stands at a path that someone points to. `one`: the ID of it. `whole`: the path is a folder or a ZIP.
+/// `why`: what is wrong, when there is no `one`.
+pub struct Spot { one: str = "", whole: bool = false, why: str = "" }
+pub fn pointed(mut db: Db, path: str, name: str, kind: str) -> Spot needs { Sqlite } fails { Failed } {
+    let at=in_library(mut db,path)?
+    if at.is_empty() { return Spot { why:"outside" } }
+    let several=false
+    for (src,rel) in at {
+        let here=[Val.Int(src),txt(rel)]
+        let file=db.first("SELECT pack_id FROM files WHERE source_id=? AND path=? AND role!='archive'",here)?
+        let all=if kind=="pack" {
+            if file!="" { let l: Vec<str>=[file.clone()]; l } else {
+                let l=db.list("SELECT DISTINCT pack_id FROM pack_roots WHERE source_id=?1 AND (root=?2 OR root=?2||'!')",here)?
+                if l.is_empty() { l=db.list("SELECT DISTINCT pack_id FROM pack_roots WHERE source_id=?1 AND (?2='' OR substr(root,1,length(?2)+1)=?2||'/' OR substr(root,1,length(?2)+2)=?2||'!/') LIMIT 3",here)? }
+                l
+            }
+        } else if file!="" { db.list("SELECT a.id FROM files f JOIN asset_files b ON b.file_id=f.id JOIN assets a ON a.id=b.asset_id WHERE f.source_id=?1 AND f.path=?2 AND a.kind=?3 LIMIT 3",[Val.Int(src),txt(rel),txt(kind)])? }
+        else { called(mut db,src,rel,name,kind)? }
+        if all.len()==1 { return Spot { one:all[0].clone(),whole:file=="" } }
+        if all.len()>1 { several=true }
+    }
+    Spot { why:if several { "several" } else { "nothing" } }
+}

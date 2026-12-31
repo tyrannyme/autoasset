@@ -53,6 +53,10 @@ enum Ask {
     Detail { id: str }
     /// The first things for the words in Ctrl K. The wall stays as it is.
     Look { seq: u64, words: str }
+    /// What the lists hold, and when packs were opened: which of them have another ID now?
+    Follow { items: Vec<Item>, opened: Vec<str> }
+    /// Someone says that `item` is at `path`. `beside` was lost with it.
+    Point { path: str, item: Item, beside: Vec<Item> }
 }
 enum Job {
     /// Small pictures, by the hash of their file. `kind` says how to tint them.
@@ -103,6 +107,9 @@ enum Got {
     Counted { seq: u64, counts: Counts }
     Looked { seq: u64, all: Vec<Asset> }
     Detail { id: str, value: std.json.Value }
+    /// What stood in a list, and what it is now.
+    Followed { now: Vec<(str,Item)>, lost: Vec<str>, packs: Vec<(str,str)> }
+    Pointed { item: Item, now: Vec<(str,Item)>, why: str }
     Picture { key: str, px: Vec<u8> }
     /// `key` has no picture, and won't get one until its file changes.
     /// Or `soon`: a scan has yet to make it.
@@ -265,7 +272,7 @@ fn desk(home: str, host: u64, gate: std.sync.Atomic<u64>, asks: std.sync.Channel
         while !whole && a is .Find { seq: _, query: _ } { match asks.try_recv() { .Ok(b) => { if b is .Find { seq: _, query: _ } { let _ = got.send(.Skipped); let _ = got.send(.Skipped); a = b } else { next = .Some(b); break } }, .Err(_) => break } }
         if a is .Find { seq, query } { if !whole { rest = .None; if tally is .Some(_) { let _ = got.send(.Skipped) }; tally = .Some(.Count { seq, query: query.clone() }) } }
         while a is .Look { seq: _, words: _ } { let .Ok(b) = asks.try_recv() else { break }; if b is .Look { seq: _, words: _ } { let _ = got.send(.Skipped); a = b } else { next = .Some(b); break } }
-        let g = try { match a.clone() { .Look { seq, words } => looked(mut db,seq,words)?, .Packs => all_packs(mut db)?, .Find { seq, query } => found(mut db,seq,query,if whole { MOST_FOUND } else { FIRST_FOUND })?, .Count { seq, query } => Got.Counted { seq, counts: counted(mut db,query)? }, .Detail { id } => Got.Detail { id: id.clone(), value: parsed(autoasset.detail(mut db,id)?) } } } catch { autoasset.Failed { message, .. } => Got.Trouble { why: "The catalog can’t be read: $message." } }
+        let g = try { match a.clone() { .Look { seq, words } => looked(mut db,seq,words)?, .Packs => all_packs(mut db)?, .Find { seq, query } => found(mut db,seq,query,if whole { MOST_FOUND } else { FIRST_FOUND })?, .Count { seq, query } => Got.Counted { seq, counts: counted(mut db,query)? }, .Detail { id } => Got.Detail { id: id.clone(), value: parsed(autoasset.detail(mut db,id)?) }, .Follow { items, opened } => followed(mut db,items,opened)?, .Point { path, item, beside } => points_to(mut db,path,item,beside)? } } catch { autoasset.Failed { message, .. } => Got.Trouble { why: "The catalog can’t be read: $message." } }
         if !whole && g is .Found { all, total, .. } { if all.len() < total { rest = .Some(a.clone()) } }
         let _ = got.send(move g); Wake.wake(host)
     }
@@ -371,7 +378,7 @@ fn hand(home: str, host: u64, gate: std.sync.Atomic<u64>, copy: autoasset.Progre
                 let _ = got.send(if small(mut store,hash) is .Some(i) { .Picture { key: hash.clone(), px: squared(tinted(i,kind),SMALL,kind == .Picture) } } else { .NoPicture { key: hash.clone(), soon: (db.first("SELECT thumb FROM blobs WHERE hash=?",[.Blob(std.enc.hex_decode_vec(hash) ?? [])]) ?? "") == "0" } }); Wake.wake(host)
             }
             .Letters { id } => { let px = try { let f = autoasset.asset_file(mut db,id)?; letters(autoasset.load(f.root,f.path)?,SMALL) } catch { _ => .None }; let _ = got.send(if px is .Some(p) { .Picture { key: "font $id", px: p } } else { .NoPicture { key: "font $id" } }); Wake.wake(host) }
-            .Face { pack, preview, faces } => { let _ = got.send(if face(mut db,mut store,preview,faces) is .Some(px) { .Picture { key: "pack $pack", px } } else { .NoPicture { key: "pack $pack" } }); Wake.wake(host) }
+            .Face { pack, preview, faces } => { let _ = got.send(if face(mut db,mut store,preview,faces) is .Some(px) { .Picture { key: "pack $pack", px } } else { .NoPicture { key: "pack $pack", soon: (db.first("SELECT 1 FROM assets a JOIN blobs b ON b.hash=a.thumb_hash WHERE a.pack_id=? AND b.thumb=0 LIMIT 1",[autoasset.txt(pack)]) ?? "") != "" } }); Wake.wake(host) }
             .Open { seq, id, kind } => {
                 let g = try { opened(mut db,seq,id,kind)? } catch { autoasset.Failed { message, .. } => Got.Shut { seq, why: message } }
                 if kind == .Model { warm() }; let _ = got.send(move g); Wake.wake(host)

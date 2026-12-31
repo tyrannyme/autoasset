@@ -1,0 +1,16 @@
+# a list whose pack gets another name follows it. What nobody can be sure of says so, and is pointed to
+hand 120,230 w200 down w60 up w900
+hand 30,190 w100 down w60 up w100 280,190 w200 down w60 up w200 ctrl1 k38 ctrl0 w500; say "my game"; hand k28 w500
+hand k1 w300 k1 w600 ctrl1 k104 ctrl0 w100; hand k59 w700 30,190 w200 down w60 up w300 ctrl1 k38 ctrl0 w500 k108 w100 k28 w500
+hand k60 w700; see a0
+mv "$HOME/library/Harbor Props" "$HOME/library/Dock Props"; hand k63 w1500; see a1
+mv "$HOME/library/Dock Props" "$HOME/library/Pier"; echo new > "$HOME/library/Pier/News.txt"
+f=$(ls "$HOME"/library/Pier/*/barrel_01.obj "$HOME"/library/Pier/barrel_01.obj 2>/dev/null | head -1); echo "# keg" >> "$f"; mv "$f" "${f%barrel_01.obj}keg.obj"
+g=${f%barrel_01.obj}barrel_02.obj; echo "# blue" >> "$g"
+hand k63 w1500; see a2
+# the pack by its folder: the thing of the same name comes along. The other by its file
+hand 430,230 w200 down w60 up w500; see a3
+into "$HOME/library/Pier"; hand w600; see a4
+hand 100,230 w200 down w60 up w400; into "${f%barrel_01.obj}keg.obj"; hand w700; see a5
+hand ctrl1 k44 ctrl0 w700; see a6
+cat "$AT/app.json"; echo

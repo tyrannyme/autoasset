@@ -162,7 +162,7 @@ needs { Sqlite, std.sys.Fs } fails { Failed } {
     }
     for old in before {
         let key = db.first("SELECT kind||'/'||name FROM assets WHERE id=?1 AND NOT EXISTS (SELECT 1 FROM asset_files WHERE asset_id=?1)",[txt(old)])?
-        if names.lookup(key) is .Some(id) && !before.contains(id) { move_notes(mut db,"a:$old","a:$id")? }
+        if names.lookup(key) is .Some(id) && !before.contains(id) { moves(mut db,"a:$old","a:$id")? }
     }
     let size = 0u64
     for f in p.files { size += files[f].size }

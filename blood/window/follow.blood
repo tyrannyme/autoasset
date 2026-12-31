@@ -1,0 +1,75 @@
+// What stands in the lists stays found: it follows what a scan saw move, and the rest can be pointed to.
+namespace autoasset.window
+
+/// One thing or pack of the catalog, as a list keeps it.
+fn one_item(mut db: autoasset.Db, id: str, pack: bool) -> Item needs { autoasset.Sqlite } fails { autoasset.Failed } {
+    let q = db.query(if pack { "SELECT name,'pack',id,lower(hex(preview_hash)) FROM packs WHERE id=?" } else { "SELECT name,kind,pack_id,lower(hex(thumb_hash)) FROM assets WHERE id=?" },[autoasset.txt(id)])?
+    if !q.step()? { fail autoasset.bad("nothing has that ID") }
+    let thumb = q.get_text(3); let out = Item { asset: id.clone(), name: q.get_text(0), kind: q.get_text(1), pack: q.get_text(2), thumb: if thumb == "" { .None } else { .Some(thumb) } }; q.done(); out
+}
+/// Which of these have another ID now, and which are nowhere to be found.
+fn followed(mut db: autoasset.Db, items: Vec<Item>, opened: Vec<str>) -> Got needs { autoasset.Sqlite } fails { autoasset.Failed } {
+    let now: Vec<(str,Item)> = []; let lost: Vec<str> = []; let packs: Vec<(str,str)> = []; let seen = Set.new<str>()
+    for x in items {
+        if !seen.insert(x.asset.clone()) { continue }
+        let pack = x.kind == "pack"; let id = autoasset.successor(mut db,x.asset,pack)?
+        if id == "" { lost.push(x.asset.clone()) }
+        else if id != x.asset { now.push((x.asset.clone(),one_item(mut db,id,pack)?)) }
+        // the thing is the same one, in a pack with another ID
+        else if !pack && db.first("SELECT 1 FROM packs WHERE id=?",[autoasset.txt(x.pack)])? == "" { now.push((id.clone(),Item { pack: one_item(mut db,id,false)?.pack, ..x.clone() })) }
+    }
+    for id in opened { let to = autoasset.successor(mut db,id,true)?; if to != "" && to != id { packs.push((id.clone(),to)) } }
+    .Followed { now, lost, packs }
+}
+/// Someone says where a lost one is. A folder brings the others along that were lost with it, as long as there is only
+/// one of that name and kind in it.
+fn points_to(mut db: autoasset.Db, path: str, item: Item, beside: Vec<Item>) -> Got needs { autoasset.Sqlite } fails { autoasset.Failed } {
+    let at = autoasset.pointed(mut db,path,item.name,item.kind)?
+    if at.why != "" { return .Pointed { item: item.clone(), now: [], why: at.why.clone() } }
+    let now: Vec<(str,Item)> = [(item.asset.clone(),one_item(mut db,at.one,item.kind == "pack")?)]
+    if at.whole { for x in beside { let q = autoasset.pointed(mut db,path,x.name,x.kind)?; if q.why == "" { now.push((x.asset.clone(),one_item(mut db,q.one,x.kind == "pack")?)) } } }
+    .Pointed { item: item.clone(), now, why: "" }
+}
+
+/// The same lists with these in place of what they were. What is in a list already stays there once.
+fn swapped(lists: Vec<List>, now: Vec<(str,Item)>) -> Vec<List> {
+    let out: Vec<List> = []
+    for l in lists {
+        let items: Vec<Item> = []; let has = Set.new<str>()
+        for x in l.items { let y = x.clone(); for (id,to) in now { if id == x.asset { y = to.clone(); break } }; if has.insert(y.asset.clone()) { items.push(y) } }
+        out.push(List { items, ..l.clone() })
+    }
+    out
+}
+
+/// Asks what has another ID since the last scan.
+fn Auto.follow(mut t: Auto) {
+    let items: Vec<Item> = []; for l in t.kept.shortlists { for x in l.items { items.push(x.clone()) } }
+    let opened: Vec<str> = []; for id in t.kept.opened.keys_view() { if t.pack_at(id) is .None { opened.push(id.clone()) } }
+    if items.len()+opened.len() > 0 { t.asks.push(.Follow { items, opened }) } else { t.astray.clear() }
+}
+fn Auto.followed(mut t: Auto, now: Vec<(str,Item)>, lost: Vec<str>, packs: Vec<(str,str)>) {
+    t.astray.clear(); for id in lost { t.astray.insert(id.clone()) }
+    if now.len() > 0 { t.kept.shortlists = swapped(t.lists(),now); t.dirty = true }
+    for (was,id) in packs { if t.kept.opened.remove(was) is .Some(when) { let had = t.kept.opened.get(id) ?? 0; t.kept.opened.insert(id.clone(),std.num.max<i64>(when,had)); t.dirty = true } }
+    if t.place == LISTS { t.hang() }; t.turn += 1
+}
+/// It stands in a list, and nobody knows what became of it. While folders are read it may still turn up.
+fn Auto.is_lost(t: Auto, n: u64) -> bool { t.place == LISTS && !t.scanning && n < PACK && n < t.things.len() && t.astray.contains(t.things[n].id) }
+fn Auto.lost_one(t: Auto) -> Option<u64> { let l = t.chosen(); if l.len() == 1 && t.is_lost(l[0]) { .Some(l[0]) } else { .None } }
+/// Asks where it is now.
+fn Auto.points(mut t: Auto, mut k: auto.look.Look, n: u64) { t.pointing = .Some(item(t.things[n])); t.asking = .Some(Where { what: POINT }); k.focus_on(path_id()) }
+fn Auto.points_at(mut t: Auto, path: str) {
+    let x = t.pointing.clone() ?? return; let beside: Vec<Item> = []
+    for l in t.kept.shortlists { for y in l.items { if y.asset != x.asset && y.pack == x.pack && t.astray.contains(y.asset) { beside.push(y.clone()) } } }
+    t.asks.push(.Point { path: path.clone(), item: x, beside })
+}
+fn Auto.pointed(mut t: Auto, mut k: auto.look.Look, item: Item, now: Vec<(str,Item)>, why: str) {
+    let pack = item.kind == "pack"
+    if why == "outside" { k.tell("That isn’t in your library yet. Add its folder first.","Add a folder",ADD_FOLDER); return }
+    if why == "several" { k.tell(if pack { "There is more than one pack in there. Point to one of them." } else { "There is more than one **${item.name}** in there. Point to its file." },"",0); return }
+    if why != "" { k.tell(if pack { "There is no pack there." } else { "There is no **${item.name}** there. Point to its file." },"",0); return }
+    for (id,_) in now { let _ = t.astray.remove(id) }
+    t.change_lists("pointing to ${item.name}",swapped(t.lists(),now))
+    k.tell("**${item.name}** is found${if now.len() > 1 { ", and ${many(now.len()-1,"thing","things")} with it" } else { "" }}.","Undo",UNDO)
+}

@@ -39,7 +39,7 @@ fn Auto.many(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
     let n = t.wall.chosen.len()
     if n > 0 {
         t.docked(k,mut v,true) { mut v =>
-            t.answers(k,mut v)
+            if t.lost_one() is .Some(_) { auto.look.answer(mut v,k,"point",auto.look.icon.SEARCH,"Point to it",.Plain,a(k,POINT)) } else { t.answers(k,mut v) }
             let l: Vec<auto.look.Few> = []; if n == 2 && t.wall.chosen[0] >= PACK && t.wall.chosen[1] >= PACK { l.push(auto.look.Few { name: "Compare", does: a(k,COMPARE) }) }; if lists { l.push(auto.look.Few { name: "Take out", does: a(k,TAKE_OUT) }) }; l.push(auto.look.Few { name: "Pick none", does: a(k,NONE) }); auto.look.few(mut v,k,"rest",l)
         }
     } else if lists && t.things.len() > 0 && t.words == "" {
