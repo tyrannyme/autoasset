@@ -56,7 +56,7 @@ enum Job {
     Uncopy { files: Vec<(str,u64)> }
     Save { path: str, text: str }
     /// A copy to drag out of the window.
-    Stage { id: str, to: str }
+    Stage { ids: Vec<str>, to: str }
     /// Show a file in the computer's own window of files.
     Reveal { path: str }
     RevealPack { id: str }
@@ -75,13 +75,13 @@ enum Got {
     NoPicture { key: str }
     Model { seq: u64, mesh: Shape }
     Image { seq: u64, w: u64, h: u64, real_w: u64, real_h: u64, px: Vec<u8> }
-    Sound { seq: u64, pcm: Vec<i16>, peaks: Vec<f32>, seconds: f64 }
+    Sound { seq: u64, pcm: Vec<i16>, sides: u32, rate: u32, peaks: Vec<f32>, seconds: f64 }
     Font { seq: u64, bytes: Vec<u8> }
     /// It can't be shown.
     Shut { seq: u64, why: str }
     Copied { seq: u64, what: str, ids: Vec<str>, to: str, files: Vec<(str,u64)>, there: u64, missing: u64, failed: u64, why: str }
     Uncopied { taken: u64, kept: u64 }
-    Staged { id: str, path: str }
+    Staged { to: str, paths: Vec<str> }
     Text { title: str, text: str }
     Added { why: str }
     Removed { path: str, why: str }
@@ -96,7 +96,6 @@ struct Shape { corners: Vec<f32>, order: Vec<u32>, parts: Vec<Part>, paints: Vec
 
 const SMALL: u64 = 192            // a small picture is this wide and high
 const MOST_FOUND: u64 = 2000
-const PLAYS: u64 = 480000         // samples the sound part takes at once
 
 // ---- reading what the core says
 fn text_of(v: std.json.Value, key: str) -> str { if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" } }
@@ -221,10 +220,16 @@ fn hand(home: str, host: u64, jobs: std.sync.Channel<Job>, got: std.sync.Channel
             }
             .Reveal { path } => { reveal(path,got); Wake.wake(host) }
             .RevealPack { id } => { let path = db.first("SELECT s.path||'/'||r.root FROM pack_roots r JOIN sources s ON s.id=r.source_id WHERE pack_id=? LIMIT 1",[autoasset.txt(id)]) ?? ""; reveal(path.split("!/")[0].clone(),got); Wake.wake(host) }
-            .Stage { id, to } => {
-                let r = autoasset.Request { cmd: "materialize", args: [id.clone(),to.clone()] }; r.opt.insert("overwrite","true")
-                let path = try { let v = parsed(autoasset.materialize(mut db,r)?); let l = rows_of(v,"copied"); if l.len() > 0 { text_of(l[0],"to") } else { "" } } catch { _ => "" }
-                let _ = got.send(.Staged { id, path }); Wake.wake(host)
+            .Stage { ids, to } => {
+                // each in a folder of its own, for a model comes with its pictures beside it: what is offered is what lies on top there
+                let paths: Vec<str> = []; let nr: u64 = 0
+                for id in ids {
+                    let r = autoasset.Request { cmd: "materialize", args: [id.clone(),"$to/$nr"] }; r.opt.insert("overwrite","true")
+                    let l = try { rows_of(parsed(autoasset.materialize(mut db,r)?),"copied") } catch { _ => [] }
+                    for x in l { let p = text_of(x,"to").replace("\\","/"); let mark = "/drag/${to.split("/")[to.split("/").len()-1]}/$nr/"; let a = p.find(mark) ?? p.len(); if a < p.len() { let from = a+mark.len(); let end = from+(p[from..].find("/") ?? p.len()-from); let top = p[0..end].clone(); if !paths.contains(top) { paths.push(top) } } }
+                    nr += 1
+                }
+                let _ = got.send(.Staged { to, paths }); Wake.wake(host)
             }
         }
     }
@@ -294,6 +299,13 @@ fn face(mut db: autoasset.Db, mut store: autoasset.Db, preview: str, faces: Vec<
 }
 
 // ---- opening one thing
+/// Where a file lies in its ZIP.
+fn in_zip(job: autoasset.Job) -> autoasset.Member needs { std.sys.Fs } fails { autoasset.Failed } {
+    let file = job.path.split("!/")[0].clone(); if file == job.path { return autoasset.Member {} }
+    let disk = autoasset.disk_path(job.root,file); let stats = autoasset.Walk {}
+    for e in (try { autoasset.zip_list(disk,file,std.sys.Fs.lstat(disk)?.len,0,mut stats)? } catch { _ => fail autoasset.bad("Its ZIP file can’t be read") }) { if e.path == job.path { return e.zip.clone() } }
+    fail autoasset.bad("Its file is gone. Look through your folders again.")
+}
 fn opened(mut db: autoasset.Db, seq: u64, id: str, kind: Kind) -> Got needs { std.sys.Process, autoasset.Sqlite, std.sys.Fs, auto.formats.Reader } fails { autoasset.Failed } {
     let f = autoasset.asset_file(mut db,id)?
     let job = autoasset.Job { hash: [], root: f.root, path: f.path, ext: f.ext, size: f.size, kind: "", pack: 0 }; let source = f.source; let pack = f.pack
@@ -303,6 +315,7 @@ fn opened(mut db: autoasset.Db, seq: u64, id: str, kind: Kind) -> Got needs { st
         .Model => {
             let paths = autoasset.pack_paths(db.list("SELECT path FROM files WHERE source_id=? AND pack_id=?",[.Int(source),autoasset.txt(pack)])?)
             if !autoasset.can_thumb(job.ext) { fail autoasset.bad("${std.text.ascii_upper_str(job.ext)} models can’t be shown yet. You can still copy it.") }
+            job.zip = in_zip(job)?
             let scene = try { autoasset.geometry(job,paths)? } catch { auto.formats.Error.Limit => fail autoasset.bad("This model is too big to show. You can still copy it."), _ => fail autoasset.bad("This model can’t be read") }
             .Model { seq, mesh: shaped(scene,job,paths)? }
         }
@@ -318,27 +331,25 @@ fn opened(mut db: autoasset.Db, seq: u64, id: str, kind: Kind) -> Got needs { st
         .Sound | .Music => {
             let data = autoasset.load(job.root,job.path)?; let codec = autoasset.audio_codec(job.ext)
             if !autoasset.can_thumb(job.ext) { fail autoasset.bad("${std.text.ascii_upper_str(job.ext)} sounds can’t be played yet. You can still copy it.") }
-            try { let info = auto.formats.probe(codec,data)?; let mono = auto.formats.waveform(codec,data,48000*60*20)?; let rate = info.sample_rate.to_u64(); if rate == 0 || mono.is_empty() { fail auto.formats.Error.Invalid }; .Sound { seq, peaks: peaks(mono,2048), seconds: mono.len().to_f64()/rate.to_f64(), pcm: at_48k(mono,rate) } }
+            try {
+                let info = auto.formats.probe(codec,data)?; if info.sample_rate == 0 || info.frames > info.sample_rate.to_u64()*1200 { fail auto.formats.Error.Limit }
+                // both sides of a WAV; the readers give the others as one
+                if codec is .Wav && info.channels == 2 { let b = try { audio.decode_wav(data)? } catch { _ => fail auto.formats.Error.Invalid }; if b.samples.is_empty() { fail auto.formats.Error.Invalid }; let n = b.samples.len()/2; .Sound { seq, peaks: peaks(b.samples,2,2048), seconds: n.to_f64()/info.sample_rate.to_f64(), pcm: whole(b.samples), sides: 2, rate: info.sample_rate } }
+                else { let mono = auto.formats.waveform(codec,data,info.sample_rate.to_u64()*1200)?; if mono.is_empty() { fail auto.formats.Error.Invalid }; .Sound { seq, peaks: peaks(mono,1,2048), seconds: mono.len().to_f64()/info.sample_rate.to_f64(), pcm: whole(mono), sides: 1, rate: info.sample_rate } }
+            }
             catch { auto.formats.Error.Limit => fail autoasset.bad("This sound is longer than 20 minutes. You can still copy it."), _ => fail autoasset.bad("This sound can’t be read") }
         }
         .Font => .Font { seq, bytes: autoasset.load(job.root,job.path)? }
         .Other => fail autoasset.bad("There is no way to look at this here. You can still copy it.")
     }
 }
-fn peaks(mono: [f32], n: u64) -> Vec<f32> {
-    let out = Vec.filled(n,0.0f32); let top: f32 = 0.0001
-    for i in 0..n { let a = i*mono.len()/n; let b = std.num.min<u64>(mono.len(),std.num.max<u64>(a+1,(i+1)*mono.len()/n)); for j in a..b { if std.f32.is_finite(mono[j]) { out[i] = std.num.max<f32>(out[i],std.f32.abs(mono[j])) } }; top = std.num.max<f32>(top,out[i]) }
+fn peaks(x: [f32], sides: u64, n: u64) -> Vec<f32> {
+    let out = Vec.filled(n,0.0f32); let top: f32 = 0.0001; let long = x.len()/sides
+    for i in 0..n { let a = i*long/n; let b = std.num.min<u64>(long,std.num.max<u64>(a+1,(i+1)*long/n)); for j in a*sides..b*sides { if std.f32.is_finite(x[j]) { out[i] = std.num.max<f32>(out[i],std.f32.abs(x[j])) } }; top = std.num.max<f32>(top,out[i]) }
     for i in 0..n { out[i] = out[i]/top }
     out
 }
-fn at_48k(mono: [f32], rate: u64) -> Vec<i16> {
-    let n = mono.len()*48000/rate; let out: Vec<i16> = Vec.with_capacity(n)
-    for i in 0..n {
-        let at = i*rate; let a = at/48000; let f = (at%48000).to_f32()/48000.0; let x = mono[std.num.min<u64>(a,mono.len()-1)]; let y = mono[std.num.min<u64>(a+1,mono.len()-1)]
-        let v = x+(y-x)*f; out.push((std.num.clamp(if std.f32.is_finite(v) { v } else { 0.0 },-1.0,1.0)*32767.0).to_i16())
-    }
-    out
-}
+fn whole(x: [f32]) -> Vec<i16> { let out: Vec<i16> = Vec.with_capacity(x.len()); for v in x { out.push((std.num.clamp(if std.f32.is_finite(v) { v } else { 0.0 },-1.0,1.0)*32767.0).to_i16()) }; out }
 fn light(x: f32) -> f32 { if x <= 0.04045 { x/12.92 } else { std.f32.pow((x+0.055)/1.055,2.4) } }
 /// The core's scene as the card takes it: the triangles of one material behind each other.
 fn shaped(scene: auto.formats.Scene, job: autoasset.Job, paths: autoasset.PackPaths) -> Shape needs { std.sys.Process, std.sys.Fs } fails { autoasset.Failed } {

@@ -1,6 +1,7 @@
 namespace auto.desktop
 pub extern service Desktop {
     fn drag(host: u64, file: [u8]) -> i32 = "studio_drag"
+    fn drag_many(host: u64, files: [u8]) -> i32 = "studio_drag_many"
     fn take(host: u64, mut out: [u8]) -> i32 = "studio_take"
     fn portal(save: i32, name: [u8]) -> i32 = "studio_portal"
     fn result(mut out: [u8]) -> i32 = "studio_result"
@@ -17,6 +18,19 @@ pub fn receive(sh: ui.Window,mut buffer: [u8]) -> Option<str> needs { Desktop } 
 pub fn send(sh: ui.Window, path: str) -> bool needs { Desktop } {
     let file = ui.engine.shell_bytes(path)
     Desktop.drag(sh.host_handle(),file.view_of())==1
+}
+
+/// A single copy operation with one absolute path per file, on pointer down.
+pub fn send_many(sh: ui.Window, paths: [str]) -> bool needs { Desktop } {
+    if paths.len() == 0 { return false }
+    let data = std.bytes.Bytes.with_capacity(256)
+    for path in paths {
+        if path.len() == 0 { return false }
+        for c in path.chars() { if c == 0 { return false } }
+        data.push_str(path)
+        data.push_byte(0)
+    }
+    Desktop.drag_many(sh.host_handle(),data.view_of())==1
 }
 
 pub enum Choice { Waiting, Cancelled, Path(str), Failed }

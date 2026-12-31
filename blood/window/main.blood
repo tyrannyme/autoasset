@@ -28,6 +28,7 @@ fn go(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks, autoasset.Dig
     t.stage.pads = auto.stage.Pads { top: TOP, bottom: UNDER-26.0 }; t.asks.push(.Packs)
     // Two of them at once on an empty folder would each make the catalog
     try { let db = autoasset.catalog(home,false)?; db.close(); let store = autoasset.catalog(home,true)?; store.close() } catch { autoasset.Failed { message, .. } => t.trouble = "The catalog can’t be opened: $message." }
+    empty_out("$home/drag")
     let card = auto.stage.Card.open(0); if card < 1 { card = auto.stage.Card.open(1) }
     let .Some(w) = auto.look.open("Autoasset",1280.0,800.0,move t,script) else { return 2 }
     w.app.look.focus_on(auto.wall.strip_words(auto.look.work().child("all").child("strip")))
@@ -50,6 +51,12 @@ fn go(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks, autoasset.Dig
     0
 }
 
+/// The copies made for dragging last time.
+fn empty_out(path: str) needs { std.sys.Fs } {
+    for e in (try { std.sys.Fs.list(path)? } catch { _ => return }) { let p = "$path/${e.name}"; if e.kind is .Dir { empty_out(p) } else { let _ = try std.sys.Fs.remove(p) } }
+    let _ = try std.sys.Fs.remove(path)
+}
+
 /// What goes on between the window and the threads beside it.
 struct Live {
     off: bool
@@ -66,10 +73,8 @@ struct Live {
     big: ui.ImageId = ui.ImageId.none()
     wall_painted: bool = false
     began: u64 = 0                   // when a sound began, for a window that makes none
-    long: u64 = 0                    // how much of it plays now
     dropped: Vec<u8> = []
     choosing: u32 = 0                // the computer asks for a folder, and what for
-    out: str = ""                    // a file to drag out, once it is there
 }
 fn Live.send(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channel<Ask>, jobs: std.sync.Channel<Job>, chores: std.sync.Channel<Chore>) {
     let q = std.mem.replace(mut w.app.tool.asks,[]); l.asked += q.len(); Vec.drain_with(move q) { move x => let _ = asks.send(move x) }
@@ -92,7 +97,7 @@ fn Live.hear(mut l: Live, mut w: auto.look.Opened<Auto>, move g: Got) needs { ui
         }
         .Model { seq, mesh } => { if seq == w.app.tool.look_seq { l.model(mut w,seq,move mesh) }; w.changed() }
         .Image { seq, w: a, h: b, real_w, real_h, px } => { if seq == w.app.tool.look_seq { l.big = w.sh.replace_image(l.big,px,a,b); w.app.tool.show_as(seq,.Image { picture: l.big, w: a, h: b, real_w, real_h }) }; w.changed() }
-        .Sound { seq, pcm, peaks, seconds } => { if seq == w.app.tool.look_seq { let n = pcm.len(); w.app.tool.pcm = move pcm; w.app.tool.show_as(seq,.Sound { peaks, seconds, samples: n }); if n > 0 { w.app.tool.start = .Some(0) } }; w.changed() }
+        .Sound { seq, pcm, sides, rate, peaks, seconds } => { if seq == w.app.tool.look_seq { let n = pcm.len()/sides.to_u64(); w.app.tool.pcm = move pcm; w.app.tool.sides = sides; w.app.tool.rate = rate; w.app.tool.show_as(seq,.Sound { peaks, seconds, samples: n }); if n > 0 { w.app.tool.start = .Some(0) } }; w.changed() }
         .Font { seq, bytes } => {
             if seq == w.app.tool.look_seq {
                 let path = Vec.filled(512,0u8); let n = auto.look.Fonts.font_of(bytes,FACE.to_i32(),mut path)
@@ -101,7 +106,7 @@ fn Live.hear(mut l: Live, mut w: auto.look.Opened<Auto>, move g: Got) needs { ui
             }
             w.changed()
         }
-        .Staged { id: _, path } => { l.out = path }
+        .Staged { to, paths } => if to == w.app.tool.out_to { let none = paths.len() == 0; w.app.tool.out = paths; if none { w.app.look.keep("These files can’t be read. Is a drive missing?") }; w.changed() }
         x => { w.app.tool.take(mut w.app.look,x); if !w.app.tool.scanning || l.scans == 0 { w.app.tool.scanning = l.scans > 0 }; w.changed() }
     }
 }
@@ -119,23 +124,18 @@ fn Live.model(mut l: Live, mut w: auto.look.Opened<Auto>, seq: u64, move s: Shap
 fn Live.clear(mut l: Live, mut t: Auto) needs { auto.stage.Card } {
     let _ = l; for m in t.stage.meshes { auto.stage.Card.drop_mesh(m.id) }; t.stage.meshes.clear(); t.stage.set.items.clear(); for x in t.paints { if x > 1 { auto.stage.Card.drop_texture(x) } }; t.paints.clear(); t.stage.changed()
 }
-/// Sound. The device takes ten seconds at a time and goes round: silence follows each piece, and the next one starts in time.
 fn Live.plays(mut l: Live, mut w: auto.look.Opened<Auto>) needs { auto.audio.Device } {
-    let k = w.app.look.now
-    if w.app.tool.hush { w.app.tool.hush = false; if !l.mute { auto.audio.Device.stop() }; w.changed() }
-    let n = w.app.tool.pcm.len()
-    if w.app.tool.start is .Some(s) { w.app.tool.start = .None; if n > 0 { l.piece(mut w.app.tool,std.num.min<u64>(s,n-1),k) }; w.changed() }
-    if w.app.tool.play is .Some(p) {
-        let done: u64 = if l.mute { (k-l.began)*48/1000000 } else { let c = auto.audio.Device.clock(); if c == std.u64.MAX { 0 } else { c } }
-        let at = p.chunk+done
-        if done >= l.long { if at >= n { if !l.mute { auto.audio.Device.stop() }; w.app.tool.play = .None } else { l.piece(mut w.app.tool,at,k) } } else { w.app.tool.play = .Some(Playing { chunk: p.chunk, at }) }
+    let k = w.app.look.now; let t = w.app.tool; let long = t.pcm.len()/t.sides.to_u64()
+    if t.hush { t.hush = false; if !l.mute { auto.audio.Device.stop() }; w.changed() }
+    if t.start is .Some(s) {
+        t.start = .None; w.changed()
+        if long > 0 { let from = std.num.min<u64>(s,long-1); l.began = k; t.play = .Some(Playing { from, at: from }); if !l.mute && !auto.audio.play_once(t.pcm,t.sides,from,t.rate) { t.play = .None; t.trouble = "Sound can’t be played on this computer now." } }
+    }
+    if t.play is .Some(p) {
+        let at = if l.mute { p.from+(k-l.began)*t.rate.to_u64()/1000000000 } else { let c = auto.audio.Device.clock(); if c == std.u64.MAX { long } else { c } }
+        if at >= long { if !l.mute { auto.audio.Device.stop() }; t.play = .None } else { t.play = .Some(Playing { from: p.from, at }) }
         w.changed(); w.app.look.again(16)
     }
-}
-fn Live.piece(mut l: Live, mut t: Auto, from: u64, now: u64) needs { auto.audio.Device } {
-    let quiet: u64 = 24000; let to = std.num.min<u64>(t.pcm.len(),from+PLAYS-quiet); l.long = to-from; l.began = now; t.play = .Some(Playing { chunk: from, at: from }); if l.mute { return }
-    let v: Vec<i16> = Vec.with_capacity(l.long+quiet); for i in from..to { v.push(t.pcm[i]) }; for _ in 0..quiet { v.push(0i16) }
-    if !auto.audio.play(v,0) { t.play = .None; t.trouble = "Sound can’t be played on this computer now." }
 }
 const SAY: [str; 9] = ["","Listing files","Looking in ZIP files","Finding packs","Reading files","Writing the list","Tidying","Making pictures",""]
 fn Live.scan(mut l: Live, mut w: auto.look.Opened<Auto>, signal: autoasset.Progress) {
@@ -169,8 +169,10 @@ fn Live.round(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channel
     l.folder(mut w)
     if !l.off {
         if l.dropped.len() == 0 { l.dropped = Vec.filled(8192,0u8) }
-        if auto.desktop.receive(w.sh,mut l.dropped) is .Some(path) { let q = w.app.look.clone(); let _ = q; w.app.tool.given(mut w.app.look,path); w.changed() }
-        if l.out != "" { let p = std.mem.replace(mut l.out,""); let _ = auto.desktop.send(w.sh,p) }
+        if auto.desktop.receive(w.sh,mut l.dropped) is .Some(path) { let q = w.app.look.clone(); let _ = q; if !path.replace("\\","/").starts_with("${w.app.tool.home}/drag/") { w.app.tool.given(mut w.app.look,path) }; w.changed() }
+        let q = w.app.look.clone()
+        if w.app.tool.out.len() > 0 && !q.held { w.app.tool.out.clear() }
+        if w.app.tool.out.len() > 0 && (q.x < 0.0 || q.y < 0.0 || q.x >= q.w || q.y >= q.h) { let paths = std.mem.replace(mut w.app.tool.out,[]); let _ = w.app.look.drop(); if auto.desktop.send_many(w.sh,paths) { w.app.look.held = false }; w.changed() }
     }
     l.save(mut w.app.tool,k.now); if w.app.tool.dirty { w.app.look.again(320) }
     l.send(mut w,asks,jobs,chores)

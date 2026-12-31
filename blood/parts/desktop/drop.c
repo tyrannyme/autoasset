@@ -5,31 +5,50 @@
 #define COBJMACROS
 #include <shlobj.h>
 #include <windows.h>
-int studio_drag(uint64_t host, const char *file, size_t len) {
-  if (!len || len >= 32768 || FAILED(OleInitialize(NULL)))
-    return 0;
+// Shell items retain their absolute identities, including across directories.
+static IDataObject *file_object(const char *files, size_t len, UINT count) {
+  PIDLIST_ABSOLUTE *ids = calloc(count, sizeof(*ids));
+  if (!ids)
+    return NULL;
   WCHAR path[32768];
-  int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, file, (int)len,
-                              path, 32767);
-  path[n] = 0;
-  PIDLIST_ABSOLUTE item = NULL;
-  IShellFolder *dir = NULL;
-  PCUITEMID_CHILD child = NULL;
+  UINT i = 0;
+  while (len) {
+    size_t bytes = strlen(files);
+    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, files,
+                                (int)bytes, path, 32767);
+    path[n] = 0;
+    if (!n || FAILED(SHParseDisplayName(path, NULL, &ids[i], 0, NULL)))
+      break;
+    ++i;
+    files += bytes + 1;
+    len -= bytes + 1;
+  }
+  IShellItemArray *items = NULL;
   IDataObject *obj = NULL;
+  if (i == count && SUCCEEDED(SHCreateShellItemArrayFromIDLists(
+                        count, (PCIDLIST_ABSOLUTE *)ids, &items))) {
+    IShellItemArray_BindToHandler(items, NULL, &BHID_DataObject,
+                                  &IID_IDataObject, (void **)&obj);
+    IShellItemArray_Release(items);
+  }
+  while (i)
+    CoTaskMemFree((void *)ids[--i]);
+  free(ids);
+  return obj;
+}
+static int drag_files(uint64_t host, const char *files, size_t len,
+                      size_t count) {
+  (void)host;
+  if (FAILED(OleInitialize(NULL)))
+    return 0;
+  IDataObject *obj = file_object(files, len, (UINT)count);
   DWORD effect = 0;
-  HWND win = GetActiveWindow();
-  if (n && SUCCEEDED(SHParseDisplayName(path, NULL, &item, 0, NULL)) &&
-      SUCCEEDED(
-          SHBindToParent(item, &IID_IShellFolder, (void **)&dir, &child)) &&
-      SUCCEEDED(IShellFolder_GetUIObjectOf(
-          dir, win, 1, &child, &IID_IDataObject, NULL, (void **)&obj))) {
+  if (obj) {
+    HWND win = GetActiveWindow();
     ReleaseCapture();
     SHDoDragDrop(win, obj, NULL, DROPEFFECT_COPY, &effect);
     IDataObject_Release(obj);
   }
-  if (dir)
-    IShellFolder_Release(dir);
-  CoTaskMemFree((void *)item);
   OleUninitialize();
   return effect == DROPEFFECT_COPY;
 }
@@ -144,18 +163,30 @@ done:
   XCloseDisplay(d);
   return ok;
 }
-int studio_drag(uint64_t host, const unsigned char *path, size_t len) {
-  if (!len || len > 4096 || *path != '/')
+static int drag_files(uint64_t host, const char *files, size_t len,
+                      size_t count) {
+  // One CRLF-terminated file URI per entry. Escape newlines and percent signs
+  // too.
+  char *uri = malloc(len * 3 + count * 9 + 1);
+  if (!uri)
     return 0;
-  char uri[3 * 4096 + 10] = "file://";
-  char *p = uri + 7;
+  char *p = uri;
   static const char hex[] = "0123456789ABCDEF";
   for (size_t i = 0; i < len; i++) {
-    unsigned c = path[i];
-    if (!c)
-      return 0;
-    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-        (c >= '0' && c <= '9') || strchr("/-._~", c))
+    unsigned char c = files[i];
+    if (i == 0 || !files[i - 1]) {
+      if (c != '/') {
+        free(uri);
+        return 0;
+      }
+      memcpy(p, "file://", 7);
+      p += 7;
+    }
+    if (!c) {
+      *p++ = '\r';
+      *p++ = '\n';
+    } else if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+               (c >= '0' && c <= '9') || strchr("/-._~", c))
       *p++ = c;
     else {
       *p++ = '%';
@@ -163,11 +194,44 @@ int studio_drag(uint64_t host, const unsigned char *path, size_t len) {
       *p++ = hex[c & 15];
     }
   }
-  strcpy(p, "\r\n");
-  int r = studio_host ? studio_host(host, uri, 0) : 0;
-  return r < 0 ? xdnd(uri) : r;
+  *p = 0;
+  // Stay within an ordinary X11 property transfer without INCR.
+  int r = studio_host && p - uri <= 256000 ? studio_host(host, uri, 0) : 0;
+  if (r < 0)
+    r = xdnd(uri);
+  free(uri);
+  return r;
 }
 #endif
+
+// A packed array of NUL-terminated UTF-8 strings. Validate before either host
+// sees a path so a malformed entry cannot turn into a partial drag.
+int studio_drag_many(uint64_t host, const char *files, size_t len) {
+  if (!len || len > 256000 || !files || files[len - 1])
+    return 0;
+  size_t count = 0;
+  for (size_t i = 0; i < len;) {
+    size_t n = strlen(files + i);
+    if (!n || n > 131068)
+      return 0;
+    i += n + 1;
+    ++count;
+  }
+  return drag_files(host, files, len, count);
+}
+
+int studio_drag(uint64_t host, const char *file, size_t len) {
+  if (!len || len > 131068 || !file || memchr(file, 0, len))
+    return 0;
+  char *copy = malloc(len + 1);
+  if (!copy)
+    return 0;
+  memcpy(copy, file, len);
+  copy[len] = 0;
+  int r = studio_drag_many(host, copy, len + 1);
+  free(copy);
+  return r;
+}
 #ifdef _WIN32
 #else
 int studio_window(uint64_t handle, int action) {

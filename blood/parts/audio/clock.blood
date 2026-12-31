@@ -1,6 +1,8 @@
 namespace auto.audio
 pub extern service Device {
     fn play(samples: [i16], offset: u32) -> i32 = "studio_play"
+    fn once(samples: [i16], channels: u32, offset: u64, rate: u32) -> i32 = "studio_play_once"
+    fn ended() -> i32 = "studio_ended"
     fn clock() -> u64 = "studio_clock"
     fn stop() = "studio_stop"
 }
@@ -18,3 +20,10 @@ pub fn frame(fps: u64, loop_samples: u64) -> Option<u64> needs { Device } {
 pub fn play(pcm: [i16], sample: u32) -> bool needs { Device } {
     Device.play(pcm,sample)==1
 }
+
+/// Signed 16-bit mono or interleaved stereo. Offset and clock count frames per channel.
+/// At natural completion the clock holds pcm.len()/channels until stop or another play.
+pub fn play_once(pcm: [i16], channels: u32, offset: u64, rate: u32 = 48000) -> bool needs { Device } {
+    Device.once(pcm,channels,offset,rate)==1
+}
+pub fn ended() -> bool needs { Device } { Device.ended()==1 }

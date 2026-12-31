@@ -6,3 +6,12 @@ test "device sample at boundaries and after 30 minutes" {
     assert picture(86400000,48000,60)==108000
     assert picture(44100*20,44100,24)==480
 }
+test "a partial stereo frame, unsupported channels and end offsets never start a device" {
+    provide { Device } {
+        assert !play_once([0i16],2,0)
+        assert !play_once([0i16,0i16],2,1)
+        assert !play_once([0i16],0,0)
+        assert !play_once([0i16],1,0,0)
+        assert !ended() && Device.clock()==std.u64.MAX
+    }
+}
