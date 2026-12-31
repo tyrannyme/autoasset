@@ -101,5 +101,11 @@ if __name__ == "__main__":
                     print(x["path"], key, x.get(key), y.get(key))
         for key, buf in left.items():
             print(key, sum(x != y for x, y in zip(buf, right[key])), "different channels")
-        assert a == b and left == right
+            # The studio light changes RGB only. Check the complete coverage
+            # mask and the new sRGB value of these uniformly lit triangles.
+            assert buf[3::4] == right[key][3::4], key
+            level = 173 if key.endswith(".fbx") else 216
+            expected = bytes([level]*3)
+            assert all(right[key][i:i+3] == expected for i in range(0, len(buf), 4) if buf[i+3]), key
+        assert a == b and left.keys() == right.keys()
         print("FBX, grouped OBJ, GLB, external buffers, overlapping roots and bounded cycles passed")

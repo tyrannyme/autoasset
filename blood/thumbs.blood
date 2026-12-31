@@ -117,6 +117,20 @@ needs { std.sys.Process,std.tasks.Tasks,std.sys.Fs,std.sys.Clock,auto.formats.Re
     }
 }
 
+// Requeue old model pictures once. Keep the old WebPs available while
+// replacements render. The pending flags survive a cancelled rebuild.
+fn refresh_light(mut db: Db) needs { Sqlite } fails { Failed } {
+    let current="SELECT 1 FROM meta WHERE key='model_light' AND value='studio-1'"
+    if db.number(current)?==1 { return }
+    db.exec("BEGIN IMMEDIATE")?
+    errdefer { let _=try db.exec("ROLLBACK") }
+    if db.number(current)?==0 {
+        db.exec(r#"UPDATE blobs SET thumb=0 WHERE kind='model' AND thumb=1;
+            INSERT OR REPLACE INTO meta VALUES('model_light','studio-1')"#)?
+    }
+    db.exec("COMMIT")?
+}
+
 fn thumbs(mut db: Db, home: str, r: Request,progress: Progress) -> str
 needs { std.sys.Process,Sqlite,std.tasks.Tasks,std.sys.Fs,std.sys.Clock,auto.formats.Reader } fails { Failed } {
     progress.check()?
@@ -137,6 +151,7 @@ needs { std.sys.Process,Sqlite,std.tasks.Tasks,std.sys.Fs,std.sys.Clock,auto.for
         if classify.Kind.parse(k) is .Some(kind) { kinds.push(kind.name()) }
         else { fail bad("unknown kind $k") }
     }
+    if kinds.is_empty() || kinds.contains("model") { refresh_light(mut db)? }
     errdefer { q.done() }
     while q.step()? {
         progress.check()?

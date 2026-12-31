@@ -1,24 +1,22 @@
 namespace autoasset
 
-fn load(root: str,path: str) -> Vec<u8> needs { std.sys.Fs } fails { Failed } {
-    let file = path.split("!/")[0].clone()
+// Archive offsets are not catalog data. Resolve them against the current
+// central directory before reading a single file or opening a model.
+fn locate(root: str,path: str) -> Entry needs { std.sys.Fs } fails { Failed } {
+    let file=path.split("!/")[0].clone()
     if !safe_relative(file) { fail bad("invalid file path") }
-    let disk = disk_path(root,file)
-    let stats = Walk {}
-    let result: Option<Vec<u8>> = try {
-        let size = std.sys.Fs.lstat(disk)?.len
-        let e = entry(file,size,0)
-        if path!=file {
-            let found = false
-            for item in zip_list(disk,file,size,0,mut stats)? {
-                if item.path==path { e=item.clone(); found=true; break }
-            }
-            if !found { fail BadZip {} }
-        }
-        .Some(contents(root,e)?)
-    } catch { _ => .None }
-    if result is .Some(data) { return data.clone() }
-    fail bad("cannot read $path")
+    let disk=disk_path(root,file)
+    let size=try { std.sys.Fs.lstat(disk)?.len } catch { _ => { fail bad("cannot read $path") } }
+    if file==path { return entry(file,size,0) }
+    let stats=Walk {}
+    let members=zip_list(disk,file,size,0,mut stats) ?? []
+    for item in members { if item.path==path { return item.clone() } }
+    fail bad("cannot find archive member $path")
+}
+
+fn load(root: str,path: str) -> Vec<u8> needs { std.sys.Fs } fails { Failed } {
+    let e=locate(root,path)?
+    try { contents(root,e)? } catch { _ => { fail bad("cannot read $path") } }
 }
 
 fn safe_relative(s: str) -> bool {

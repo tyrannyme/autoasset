@@ -51,11 +51,25 @@ def compare_tables(homes):
     return diff
 
 
-def pixels(home):
+def pixels(home, sail_rgb):
     from PIL import Image
     with closing(sqlite3.connect(home/"thumbs.sqlite")) as c:
-        return {key: (w, h, hashlib.sha256(Image.open(io.BytesIO(data)).convert("RGBA").tobytes()).digest())
-                for key, w, h, data in c.execute("SELECT * FROM thumbs")}
+        c.execute("ATTACH DATABASE ? AS catalog", (str(home/"catalog.sqlite"),))
+        output = {}
+        models = 0
+        for key, w, h, data, kind in c.execute(
+                "SELECT t.hash,t.width,t.height,t.data,b.kind FROM thumbs t JOIN catalog.blobs b USING(hash)"):
+            rgba = Image.open(io.BytesIO(data)).convert("RGBA").tobytes()
+            if kind == "model":
+                # The fixture has one textured triangle. Validate the RGB
+                # under each renderer's light, then compare alpha exactly.
+                models += 1
+                assert any(rgba[3::4])
+                assert all(rgba[i:i+3] == sail_rgb for i in range(0, len(rgba), 4) if rgba[i+3])
+                rgba = rgba[3::4]
+            output[key] = (w, h, hashlib.sha256(rgba).digest())
+        assert models == 1
+        return output
 
 
 def compare(binaries, base, sources):
@@ -92,7 +106,8 @@ def compare(binaries, base, sources):
             report = cli(binary, home, "thumbs")
             print(home.name, report["made"], "made", report["failed"], "failed", report["bytes_written"], "bytes")
             assert report["made"] == 260 and report["failed"] == 0
-        a, b = map(pixels, homes)
+        a, b = pixels(homes[0], bytes([2, 0, 36])), pixels(homes[1], bytes([2, 0, 49]))
+        print("Model RGB checked separately for Rust and studio light")
         for i, key in enumerate(sorted(a.keys() | b.keys())):
             if a.get(key) != b.get(key):
                 print("thumbnail", i, "dimensions or pixels differ")

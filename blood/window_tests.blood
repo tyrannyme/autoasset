@@ -1,21 +1,37 @@
 namespace autoasset
 
 test "asset_file keeps the source separate from the archive member" {
-    provide { Sqlite } {
+    provide { Sqlite,std.sys.MemFs(),auto.formats.Reader } {
+        // Deflated triangle after a different member, so offset zero is wrong.
+        let archive=std.enc.hex_decode_vec("504b030414000000080000002100f1866c7a05000000030000000100000061cbcf4b0500504b03041400000008000000210043f96e2a180000002000000005000000622e6f626a2b53300041ae320543286d006271a529182a182918730100504b0102140314000000080000002100f1866c7a050000000300000001000000000000000000000080010000000061504b010214031400000008000000210043f96e2a1800000020000000050000000000000000000000800124000000622e6f626a504b05060000000002000200620000005f0000000000")?
+        std.sys.Fs.make_dir_all("second")?
+        std.sys.Fs.write(disk_path("second","kit.zip"),archive)?
         let db=Db.open(":memory:")?
         defer { db.close() }
         db.exec(SCHEMA)?
         db.exec(r#"INSERT INTO sources(id,path,added_at) VALUES(1,'first',1),(2,'second',1);
             INSERT INTO files(id,source_id,path,size,mtime,hash,kind,ext,role,pack_id) VALUES
-            (1,1,'a.png',45,0,x'01','image','png','asset','other'),
-            (2,2,'kit.zip!/b.png',45,0,x'01','image','png','asset','chosen'),
+            (1,1,'a.obj',32,0,x'01','model','obj','asset','other'),
+            (2,2,'kit.zip!/b.obj',32,0,x'01','model','obj','asset','chosen'),
             (3,2,'kit.zip!/a.jpg',23,0,x'02','image','jpg','asset','chosen');
             INSERT INTO assets(id,name,kind,pack_id,primary_hash,formats,variants,file_count,bytes,rel_path,added_at,sort)
-            VALUES('item','B','image','chosen',x'01','png,jpg',1,2,68,'b.png',1,'b');
+            VALUES('item','B','model','chosen',x'01','obj,jpg',1,2,68,'b.obj',1,'b');
             INSERT INTO asset_files VALUES('item',1),('item',2),('item',3);"#)?
         let file=asset_file(mut db,"item")?
-        assert file.source==2 && file.root=="second" && file.path=="kit.zip!/b.png"
-        assert file.size==45 && file.ext=="png" && file.pack=="chosen"
+        assert file.source==2 && file.root=="second" && file.path=="kit.zip!/b.obj"
+        assert file.size==32 && file.ext=="obj" && file.pack=="chosen"
+        assert file.zip.offset>0 && file.zip.method==8
+        let job=Job { hash:[],root:file.root,path:file.path,kind:"model",ext:file.ext,
+            pack:0,size:file.size,zip:file.zip.clone() }
+        assert geometry(job,PackPaths {})?.info.triangles==1
+        assert thumbnail_status(mut db,"item")? is .Unsupported
+        db.exec("INSERT INTO blobs(hash,size,kind,ext,thumb) VALUES(x'02',23,'image','jpg',0); UPDATE assets SET thumb_hash=x'02'")?
+        assert thumbnail_status(mut db,"item")? is .Pending
+        db.exec("UPDATE blobs SET thumb=1")?
+        assert thumbnail_status(mut db,"item")? is .Ready
+        db.exec("UPDATE blobs SET thumb=2")?
+        assert thumbnail_status(mut db,"item")? is .Failed
+        assert (try thumbnail_status(mut db,"missing")) is .Err(_)
         assert (try asset_file(mut db,"missing")) is .Err(_)
     }
 }
@@ -54,4 +70,12 @@ test "cancelling a later source rolls back the whole scan and allows a retry" {
         let _=dispatch(mut db,"",request,Progress {})?
         assert db.number("SELECT count(*) FROM files")?==1
     }
+}
+
+test "studio brightness agrees with the sRGB power curve" {
+    for i in 2275..=10000u64 {
+        let x=i.to_f32()/10000.0
+        assert std.f32.abs(studio_factor(x)-std.f32.pow(x,0.41666))<0.000001
+    }
+    assert studio_factor(1.1)==1.0
 }
