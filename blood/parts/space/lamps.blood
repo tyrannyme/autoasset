@@ -62,8 +62,8 @@ pub fn beams(mut v: ui.View<auto.look.Do>, key: str, s: Space, all: Vec<Beam>) {
         shown.push((move round,b.ink,false))
     }
     if shown.len() == 0 { return }
-    let size = ui.Size { w: s.w, h: s.h }; let near = s.light.radius*0.002; let tall = s.tall > 0.0
-    v.canvas(key,size) { mut c, _t =>
+    let near = s.light.radius*0.002; let tall = s.tall > 0.0
+    over(mut v,key,s) { mut c =>
         for (line,ink,strong) in shown { for i in 1..line.len() {
             let a = l.pixel(line[i-1]); let b = l.pixel(line[i]); if !tall && (a.z <= near || b.z <= near) { continue }
             c.line(pt((a.x,a.y)),pt((b.x,b.y)),ui.canvas.StrokeStyle { width: if strong { 1.5 } else { 1.0 }, ink: ink.with_alpha(if strong { 0.9 } else { 0.5 }) })

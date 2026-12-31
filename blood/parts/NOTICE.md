@@ -6,8 +6,8 @@ with `wave.blood` and `decode.c` from 0.1.22 (see below), and `read.blood`,
 The format readers include ufbx (see [LICENSE](formats/vendor/LICENSE)),
 cgltf, dr_mp3 and stb_vorbis (notices in the respective source files).
 
-The look, wall, space, stage, audio and desktop directories, `../tools` and `../patches`
-are copies from Auto parts 0.1.34, archive SHA-256
-`8eaf5de0ea8f925f3a28851ea99e943c24abfec81626b68db371902b2023c548`.
+The look, wall, space, stage, audio, desktop and update directories, `../tools` and `../patches`
+are copies from Auto parts 0.1.36, archive SHA-256
+`0e54ff64a927fe5dc809fb6b1412c0fe3f3b49291cedbaa2436308e33f182457`.
 Three differences: the pictures of `look/guide` are left out, `tools/test` calls
 `window/build`, and patches for the parts that aren’t here are left out.

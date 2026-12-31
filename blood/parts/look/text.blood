@@ -74,6 +74,8 @@ fn ends_of(text: str, w: f32, wide: |str| -> f32) -> str {
     }
     "${text[0..a].trim_end()}…${text[z..text.len()].trim_start()}"
 }
+/// Whether a thing answers to what someone types in a search: every word is in `all` somewhere, in any order, in capitals or not.
+pub fn says(all: str, words: str) -> bool { let a = std.text.ascii_lower_str(all); for w in std.text.ascii_lower_str(words).split(" ") { if !a.contains(w) { return false } }; true }
 /// Words in as many lines as they need, or `most`. Says how high they are.
 pub fn lines<M>(mut v: ui.View<M>, key: str, text: str, t: auto.look.type.Type, c: ui.Color, w: f32, most: u64, indent: f32 = 0.0) -> f32 {
     let at = breaks(mut v,text,t,w,indent); let n = if most > 0 && at.len() > most { most } else { at.len() }
@@ -110,7 +112,7 @@ pub struct Text {
     loose: bool = false              // the wheel took it away from where they are
     tall: f32 = 0.0                  // how high the box was pulled
 }
-pub enum Edit { Put { text: str }, Cut { from: u64, to: u64 }, Go { at: u64, keep: bool }, Undo, Redo, Copy, Taken, Paste, Enter, Top { line: u64, loose: bool }, Tall { h: f32 } }
+pub enum Edit { Put { text: str }, Cut { from: u64, to: u64 }, Go { at: u64, keep: bool }, Undo, Redo, Copy, Taken, Paste, Enter, Top { line: u64, loose: bool, write: ui.Id }, Tall { h: f32 } }
 pub fn Text.of(s: str) -> Text { Text { text: s.clone(), at: 0, other: 0 } }
 pub fn Text.is_empty(t: Text) -> bool { t.text.trim().len() == 0 }
 fn Text.low(t: Text) -> u64 { if t.at < t.other { t.at } else { t.other } }
@@ -123,7 +125,7 @@ fn Text.put(mut t: Text, from: u64, to: u64, s: str, typed: bool) {
 }
 /// Make a change that came with Do.Edit. True when the words changed.
 pub fn Text.edit(mut t: Text, mut k: Look, id: u32, e: Edit) -> bool {
-    if e is .Top { line, loose } { t.top = line; t.loose = loose; return false }
+    if e is .Top { line, loose, write } { if !write.is_none() { k.asked = .Some(write) }; t.top = line; t.loose = loose; return false }
     if e is .Tall { h } { t.tall = h; return false }
     k.blink = k.now; t.loose = false
     match e {
@@ -145,16 +147,28 @@ fn spot(stops: Vec<Vec<(u64,f32)>>, x: f32, line: f32) -> u64 {
     for j in 1..l.len() { if x < (l[j-1].1+l[j].1)*0.5 { return l[j-1].0 } }
     l[l.len()-1].0
 }
+// The lines of a text in a box that shows `most` of them: narrower when there are more, for the bar to scroll with.
+fn broken(mut v: ui.View<Do>, s: str, f: auto.look.type.Type, w: f32, most: u64) -> Vec<(u64,u64)> { let at = breaks(mut v,s,f,w); if at.len() > most { breaks(mut v,s,f,w-auto.look.size.WAY) } else { at } }
+// The line you write in, the last one that can stand at the top, and the one that does.
+fn Text.seen(t: Text, at: Vec<(u64,u64)>, show: u64) -> (u64,u64,u64) {
+    let here: u64 = 0; let n = at.len()
+    for i in 0..n { if at[i].0 <= t.at { here = i } }
+    let last = if n > show { n-show } else { 0 }; let skip = std.num.min<u64>(last,t.top)
+    if !t.loose { if here < skip { skip = here } else if here >= skip+show { skip = here+1-show } }
+    (here,last,skip)
+}
+// The bar of the `area` `me`, with the same id, text, type, width and most lines. It stands at the right of what it is in, `h` high.
+fn area_bar(mut v: ui.View<Do>, k: Look, me: ui.Id, id: u32, t: Text, f: auto.look.type.Type, w: f32, most: u64, h: f32, ground: ui.Color) {
+    let at = broken(mut v,t.text,f,w,most); let (_,last,skip) = t.seen(at,most)
+    if last > 0 { rail(mut v,k,h,skip.to_f32()*f.line,last.to_f32()*f.line,ground,|y| Do.Edit { id, edit: .Top { line: std.f32.round(std.f32.clamp(y/f.line,0.0,last.to_f32())).to_u64(), loose: true, write: me } }) }
+}
 /// The box itself. It grows with its words between `least` and `most` lines. Enter sends
 /// Edit.Enter when `send` is set, and Shift Enter makes a new line; without it Enter does.
 pub fn area(mut v: ui.View<Do>, k: Look, key: str, id: u32, t: Text, hint: str, f: auto.look.type.Type, w: f32, least: u64, most: u64, send: bool, fixed: bool = false) {
     let me = v.scope_id().child(key); let on = k.focus == me
-    let at = breaks(mut v,t.text,f,w); let n = at.len()
+    let at = broken(mut v,t.text,f,w,most); let n = at.len()
     let show = if fixed { most } else if n < least { least } else if n > most { most } else { n }
-    let here: u64 = 0
-    for i in 0..n { if at[i].0 <= t.at { here = i } }
-    let last = if n > show { n-show } else { 0 }; let skip = std.num.min<u64>(last,t.top)
-    if !t.loose { if here < skip { skip = here } else if here >= skip+show { skip = here+1-show } }
+    let (here,last,skip) = t.seen(at,show)
     let ft = font(f); let more: u64 = if fixed { 1 } else { 0 }
     v.stack(key,ui.Box.fixed(w,show.to_f32()*f.line)) { mut v =>
         if t.text.len() == 0 { paint_words(mut v,hint,f,auto.look.color.dim(),0.0,0.0,w) }
@@ -200,7 +214,7 @@ pub fn area(mut v: ui.View<Do>, k: Look, key: str, id: u32, t: Text, hint: str, 
             }
             .Leave => .Send(Do.Base { act: .Cursor { id: ui.NO_KEY, to: .Default } })
             .Move => if k.cursor_of != me { .Send(Do.Base { act: .Cursor { id: me, to: .Text } }) } else if held { .Send(Do.Edit { id, edit: .Go { at: spot(stops,e.x,e.y/f.line), keep: true } }) } else { .Pass }
-            .Wheel { dx: _, dy, precise: _ } => { let to = std.num.max<f32>(0.0,std.num.min<f32>(last.to_f32(),skip.to_f32()+std.f32.round(dy/40.0))).to_u64(); if to == skip { .Pass } else { .Send(Do.Edit { id, edit: .Top { line: to, loose: true } }) } }
+            .Wheel { dx: _, dy, precise: _ } => { let to = std.num.max<f32>(0.0,std.num.min<f32>(last.to_f32(),skip.to_f32()+std.f32.round(dy/40.0))).to_u64(); if to == skip { .Pass } else { .Send(Do.Edit { id, edit: .Top { line: to, loose: true, write: ui.NO_KEY } }) } }
             .Text { text } => .Send(Do.Edit { id, edit: .Put { text } })
             .Key { key, repeat: _ } => {
                 let some = t.low() < t.high(); let unit: ui.CaretUnit = if ctrl { .Word } else { .Grapheme }

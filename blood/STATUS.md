@@ -1,23 +1,23 @@
 # Autoasset in Blood 0.0.28
 
-The headless port runs on x86-64 Linux and Windows. Rust 0.1.1 remains the product. The port still loses some measurements, and the comparisons below cover a sample. The window is separate.
+The headless port runs on x86-64 Linux and Windows. Rust 0.1.1 remains the product. The port still loses some measurements, and the comparisons below cover a sample. The [window](window/STATUS.md) and the commands are one program.
 
 ## Build and try it
 
-From this directory, with Blood 0.0.28 and a C compiler installed, use a fresh catalog outside every source.
+From this directory, with Blood 0.0.28 and a C compiler installed, use a fresh catalog outside every source. [The window's notes](window/STATUS.md) say what else the build needs, where the catalog is and what happens to one of 0.1.1.
 
 ```sh
-BLOOD_JOBS=6 nice -n 19 blood build --release -o autoasset
+BLOOD_JOBS=6 window/build
 export AUTOASSET_HOME="$(mktemp -d)"
-./autoasset add /path/to/read-only-library
-nice -n 19 ./autoasset scan -j 8
-./autoasset search stone wall
-./autoasset mcp
+build/autoasset add /path/to/read-only-library
+nice -n 19 build/autoasset scan -j 8
+build/autoasset search stone wall
+build/autoasset mcp
 ```
 
-The program requires an explicit `--home` or `AUTOASSET_HOME`. Keep the two implementations in separate homes. The command, MCP over standard input and HTTP use the same catalog code. Run `./autoasset serve --no-index` to serve an existing catalog without starting a scan, or omit the flag for background indexing. Keep the unauthenticated service on loopback. It can read files and write exports.
+Keep the two implementations in separate homes while comparing them. The command, MCP over standard input and HTTP use the same catalog code. Run `build/autoasset serve --no-index` to serve an existing catalog without starting a scan, or omit the flag for background indexing. Keep the unauthenticated service on loopback. It can read files and write exports.
 
-Windows was built with `blood build --release --emit ir --target x86_64-pc-windows-msvc -o ir` on Linux. Copy that output to Windows and run the generated `bootstrap.ps1` with clang and the MSVC build tools available. Set `CC` to clang and `BLOOD_JOBS` to 5. The result is `blood0.exe`. All Windows checks ran without a window.
+For Windows, `window/windows` makes the code on Linux and compiles it on a Windows computer with clang and the MSVC build tools. All Windows checks ran without a visible window.
 
 [Auto parts 0.1.12](parts/NOTICE.md) supplies the model and audio readers. [BLAKE3 1.8.9](c/blake3/NOTICE.md) hashes file buffers. Both are source copies with notices. SQLite 3.55.0 builds with FTS5. The lockfile pins the Blood packages. The CPU renderer needs no GPU. EXR, Radiance HDR and bitmap-backed ICO thumbnails require FFmpeg on PATH. PNG-backed icons decode directly. Only the optional provider command uses curl, with credentials supplied at runtime.
 
@@ -84,7 +84,7 @@ Progress has `checking files` and `copying files` phases. Files and bytes done i
 Build the reference from the repository root with `CARGO_PROFILE_RELEASE_DEBUG=0 nice -n 19 cargo build --release -j 6 -p autoasset`. Point `R` at that executable and `B` at the Blood build, using absolute paths. Run these from this directory with Python 3.11 or newer. The pixel checks use Pillow with WebP support. All scripts create disposable sources and catalogs unless source directories are explicitly supplied to the catalog comparison.
 
 ```sh
-BLOOD_JOBS=5 nice -n 19 blood test
+BLOOD_JOBS=5 nice -n 19 tools/test autoasset
 check_autoasset() {
     systemd-run --user --scope --quiet -p MemoryMax=2G -p MemorySwapMax=0 nice -n 19 python3 "$@"
 }
@@ -103,6 +103,7 @@ check_autoasset tests/project_copy.py "$B"
 check_autoasset tests/interrupt.py "$B"
 check_autoasset tests/provider.py "$B"
 check_autoasset ../tests/catalog_paths.py "$B"
+check_autoasset tests/older.py "$R" "$B"
 check_autoasset tests/measure.py "$R" "$B" 5 --profile
 ```
 

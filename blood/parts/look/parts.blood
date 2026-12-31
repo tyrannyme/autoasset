@@ -250,20 +250,21 @@ pub fn many(mut v: ui.View<Do>, k: Look, at: ui.Id, above: f32, n: u64, tall: f3
 /// The thin bar at the right of a scroll whose key is "list".
 pub fn thumb(mut v: ui.View<Do>, k: Look, ground: ui.Color = auto.look.color.ground()) {
     let me = v.scope_id().child("list")
-    for s in k.scrolls {
-        if s.id != me || s.most < 1.0 { continue }
-        let h = s.tall; let tall = std.num.max<f32>(24.0,h*h/(h+s.most)); let y = (h-tall)*s.off/s.most
-        v.row("bar",ui.Box { h: .Fill, justify: .End }) { mut v =>
-            v.col("way",ui.Box { w: .Fixed(auto.look.size.WAY), h: .Fill, pad: ui.Insets { top: std.f32.round(y), left: 2.0, right: 2.0 } }) { mut v =>
-                let st = v.style(ui.Style { bg: .Some(auto.look.color.thumb(ground)), radius: 3.0 }); v.rect("it",ui.Box { w: .Fixed(6.0), h: .Fixed(tall), style: st })
-            }
-            let held = k.held; let most = s.most
-            v.on_input_masked(ui.InputMask.of(.Down).with(.Move),|move e| match e.kind {
-                .Down { button: .Left, clicks: _ } => .Send(Do.Base { act: .Slide { id: me, y: (e.y-tall*0.5)/(h-tall)*most } })
-                .Move => if held { .Send(Do.Base { act: .Slide { id: me, y: (e.y-tall*0.5)/(h-tall)*most } }) } else { .Pass }
-                _ => .Pass
-            })
+    for s in k.scrolls { if s.id == me && s.most >= 1.0 { rail(mut v,k,s.tall,s.off,s.most,ground,|y| Do.Base { act: .Slide { id: me, y } }) } }
+}
+// The bar itself, `h` high: `off` of `most` is above what shows. `send` makes the message that goes to another place.
+fn rail(mut v: ui.View<Do>, k: Look, h: f32, off: f32, most: f32, ground: ui.Color, send: |f32| -> Do) {
+    let tall = std.num.max<f32>(24.0,h*h/(h+most)); let y = (h-tall)*off/most
+    v.row("bar",ui.Box { h: .Fixed(h), justify: .End }) { mut v =>
+        v.col("way",ui.Box { w: .Fixed(auto.look.size.WAY), h: .Fill, pad: ui.Insets { top: std.f32.round(y), left: 2.0, right: 2.0 } }) { mut v =>
+            let st = v.style(ui.Style { bg: .Some(auto.look.color.thumb(ground)), radius: 3.0 }); v.rect("it",ui.Box { w: .Fixed(6.0), h: .Fixed(tall), style: st })
         }
+        let held = k.held
+        v.on_input_masked(ui.InputMask.of(.Down).with(.Move),|move e| match e.kind {
+            .Down { button: .Left, clicks: _ } => .Send(send((e.y-tall*0.5)/(h-tall)*most))
+            .Move => if held { .Send(send((e.y-tall*0.5)/(h-tall)*most)) } else { .Pass }
+            _ => .Pass
+        })
     }
 }
 /// A part of a panel, with a line under it unless it is the last. `name` may be empty.
@@ -366,7 +367,9 @@ pub fn paper(mut v: ui.View<Do>, k: Look, key: str, id: u32, t: Text, hint: str,
     v.row(key,ui.Box { h: .Hug, pad: ui.Insets { left: 10.0, right: 10.0, bottom: 6.0 } }) { mut v =>
         let st = field_box(k,me,auto.look.corner.TOOL); st.clip_children = true; let st = v.style(st)
         v.stack("box",ui.Box { w: .Fixed(w-20.0), h: .Fixed(h), style: st }) { mut v =>
-            v.row("in",ui.Box { pad: ui.Insets.xy(8.0,7.0) }) { mut v => area(mut v,k,"words",id,t,hint,body,w-36.0,1,std.num.max<f32>(1.0,(h-14.0)/17.0).to_u64(),false,true) }
+            let most = std.num.max<f32>(1.0,(h-14.0)/17.0).to_u64()
+            v.row("in",ui.Box { pad: ui.Insets.xy(8.0,7.0) }) { mut v => area(mut v,k,"words",id,t,hint,body,w-36.0,1,most,false,true) }
+            area_bar(mut v,k,me,id,t,body,w-36.0,most,h-12.0,auto.look.color.field())
             // the corner you pull to make it higher
             v.col("pull at",ui.Box { h: .Fill, align: .End, justify: .End }) { mut v =>
                 v.stack("pull",ui.Box.fixed(12.0,12.0)) { mut v =>
@@ -426,12 +429,12 @@ pub fn touched(mut v: ui.View<Do>, k: Look, id: u32) { watch(mut v,k,id,ui.Input
 fn watch(mut v: ui.View<Do>, k: Look, id: u32, what: ui.InputMask) { v.on_input_masked(what,|move e| .Send(Do.Touch { id, touch: touch_of(k,e) })) }
 /// What the mouse did, said the way Do.Touch says it.
 pub fn touch_of(k: Look, e: ui.InputEvent) -> Touch {
-    let t = Touch { hand: .Move, x: e.x, y: e.y, w: e.rect.w, h: e.rect.h, left: e.rect.x, top: e.rect.y, shift: e.mods.shift, ctrl: e.mods.cmd || e.mods.ctrl }
+    let t = Touch { hand: .Move, x: e.x, y: e.y, w: e.rect.w, h: e.rect.h, left: e.rect.x, top: e.rect.y, shift: e.mods.shift, ctrl: e.mods.cmd || e.mods.ctrl, alt: e.mods.opt }
     match e.kind {
         .Down { button, clicks } => { t.hand = .Down; t.right = button is .Right; t.middle = button is .Middle; t.clicks = clicks }
         .Up { button } => { t.hand = .Up; t.right = button is .Right; t.middle = button is .Middle }
         .Move => t.hand = if k.held || k.held_other { .Drag } else { .Move }
-        .Wheel { dx: _, dy, precise: _ } => { t.hand = .Wheel; t.wheel = dy }
+        .Wheel { dx, dy, precise } => { t.hand = .Wheel; t.wheel = dy; t.side = dx; t.fine = precise }
         _ => t.hand = .Leave
     }
     t
@@ -515,7 +518,8 @@ pub fn ask_tall<M>(mut v: ui.View<M>, a: Ask) -> f32 {
 pub fn ask(mut v: ui.View<Do>, k: Look, key: str, a: Ask) {
     let w = auto.look.size.NOTE-24.0; let me = ask_words(v.scope_id(),key)
     note_on(mut v,key,8.0,me) { mut v =>
-        area(mut v,k,"words",a.id,a.text,a.hint,auto.look.type.NOTE,w,1,8,true)
+        let n = std.num.min<u64>(8,breaks(mut v,a.text.text,auto.look.type.NOTE,w).len()).to_f32()
+        v.stack("box",ui.Box.fixed(w,n*18.0)) { mut v => area(mut v,k,"words",a.id,a.text,a.hint,auto.look.type.NOTE,w,1,8,true); area_bar(mut v,k,me,a.id,a.text,auto.look.type.NOTE,w,8,n*18.0,auto.look.color.ground()) }
         if a.ways.len() > 0 { ways(mut v,k,"ways",a.ways,w) }
         if a.under.len() > 0 { words(mut v,"under",a.under,auto.look.type.SMALL,auto.look.color.soft()) }
         v.row("acts",ui.Box { w: .Hug, h: .Fixed(24.0), gap: 6.0 }) { mut v =>
@@ -525,7 +529,7 @@ pub fn ask(mut v: ui.View<Do>, k: Look, key: str, a: Ask) {
     }
 }
 /// The keyboard's place in the `ask` box whose key is `key`, drawn where `at` put it.
-pub fn ask_words(at: ui.Id, key: str) -> ui.Id { at.child(key).child("in").child("all").child("words") }
+pub fn ask_words(at: ui.Id, key: str) -> ui.Id { at.child(key).child("in").child("all").child("box").child("words") }
 /// What was said, opened: its number, its words, small lines, and buttons.
 pub fn said_tall<M>(mut v: ui.View<M>, n: u64, text: str, under: Vec<str>) -> f32 {
     20.0+breaks(mut v,text,auto.look.type.NOTE,auto.look.size.NOTE-24.0,chip_wide(mut v,n)+8.0).len().to_f32()*18.0+under.len().to_f32()*19.0+5.0+24.0
@@ -557,10 +561,11 @@ pub fn dialog(mut v: ui.View<Do>, k: Look, title: str, close: u32, body: |mut ui
         }
     }
 }
-/// The buttons at the foot of a dialog, at its right edge. The last one is the one that is meant.
+/// The buttons at the foot of a dialog, at its right edge. The last one is the one that is meant: it has the keyboard
+/// when the dialog opens, so Enter takes it. Of two answers, put the one that loses nothing there.
 pub fn dialog_foot(mut v: ui.View<Do>, k: Look, all: Vec<(str,Does)>) {
     v.row("foot",ui.Box { w: .Fill, h: .Hug, gap: 6.0, justify: .End, pad: ui.Insets { left: 0.0, right: 0.0, top: 4.0, bottom: 0.0 } }) { mut v =>
-        for i in 0..all.len() { let (name,d) = all[i]; wide_button(mut v,k,"b$i",name,i+1 == all.len(),18.0,d.clone()) }
+        for i in 0..all.len() { let (name,d) = all[i]; wide_button(mut v,k,if i+1 == all.len() { "meant" } else { "b$i" },name,i+1 == all.len(),18.0,d.clone()) }
     }
 }
 

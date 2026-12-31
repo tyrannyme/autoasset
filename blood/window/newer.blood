@@ -1,0 +1,60 @@
+// A newer Autoasset. The title bar says so, and a dialog tells what is new. Nothing is fetched or replaced until the
+// person says it.
+namespace autoasset.window
+
+const UPDATES: u32 = 131; const UPDATE: u32 = 132; const LATER: u32 = 133; const HOUR: u64 = 3600000000000
+
+struct Newer {
+    state: auto.update.Status = .None
+    version: str = ""
+    notes: str = ""
+    progress: u64 = 0
+    open: bool = false
+    later: str = ""                      // the version that was put off
+    go: bool = false                     // the person said it: get it, stop, or start the new one
+}
+fn Newer.says(n: Newer) -> str {
+    match n.state { .None => "", .Available => "Autoasset ${n.version} is out", .Downloading => "Getting it, ${n.progress}%", .Ready => "Autoasset ${n.version} is here", .Failed => "The update didn’t come through" }
+}
+/// What the title bar says: nothing about a version that was put off.
+fn Newer.calls(n: Newer) -> str { if n.open || n.state is .Available && n.later == n.version { "" } else { n.says() } }
+fn Newer.does(n: Newer) -> str { match n.state { .Downloading => "Stop", .Ready => "Restart", .Failed => "Try again", _ => "Update" } }
+fn Auto.ask_newer(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
+    let n = t.newer; let w = auto.look.size.DIALOG-32.0
+    auto.look.dialog(mut v,k,"Autoasset ${n.version}",LATER) { mut v =>
+        let _ = auto.look.lines(mut v,"a",match n.state { .Downloading => "Getting it, ${n.progress}%", .Ready => "It is here. Autoasset closes and comes back as the new one, where you were.", .Failed => "It didn’t come through. Everything is as it was.", _ => if n.notes.trim() == "" { "A new version is out." } else { n.notes.clone() } },auto.look.type.BODY,auto.look.color.text(),w,12)
+        let on = (n.does(),auto.look.does(k,UPDATE))
+        if n.state is .Downloading { auto.look.dialog_foot(mut v,k,[on,("Go on working",auto.look.does(k,LATER))]) } else { auto.look.dialog_foot(mut v,k,[("Later",auto.look.does(k,LATER)),on]) }
+    }
+}
+fn Auto.run_newer(mut t: Auto, mut k: auto.look.Look, id: u32) {
+    match id {
+        UPDATES => { t.newer.open = true; k.hush() }
+        LATER => { t.newer.open = false; t.newer.later = t.newer.version.clone() }
+        _ => if t.newer.state is .Ready && (t.copying || t.scanning) { t.newer.open = false; k.tell(if t.copying { "Something is still being copied. Restart when it is done." } else { "Your folders are still being read. Restart when that is done." },"",0) } else { t.newer.go = true }
+    }
+}
+
+/// Where the person was, for the new one to come back to.
+@derive(std.Json) struct Spot { words: str = "", pack: str = "", lists: bool = false }
+fn Auto.spot(t: Auto) -> str { let s = Spot { words: t.words.clone(), pack: t.pack.clone(), lists: t.place == LISTS }; let out = std.json.encode(s); if out.len() > 4000 { "" } else { out } }
+fn Auto.go_to(mut t: Auto, spot: str) {
+    let s = try { std.json.decode<Spot>(spot)? } catch { _ => return }
+    t.words = s.words; t.pack = s.pack; if s.lists { t.place = LISTS; t.pack = "" }
+}
+
+/// It looks when the window opens, and every hour.
+struct Renewal { u: auto.update.Updates = auto.update.Updates {}, since: u64 = 0, goes: bool = false, spot: str = "" }
+/// Asks, fetches and stops as the person says. True when the window should close, to come back as the new one.
+fn Renewal.step(mut r: Renewal, mut w: auto.look.Opened<Auto>) -> bool needs { auto.update.Transfer } {
+    if r.u.installed == "" { return false }
+    let now = std.perf.now_ns(); if r.since == 0 || now > r.since+HOUR { r.since = now }; r.u.tick(now)
+    if w.app.tool.newer.go {
+        w.app.tool.newer.go = false
+        match r.u.status { .Downloading => r.u.cancel(), .Ready => { r.goes = true; r.spot = w.app.tool.spot(); return true }, _ => { let _ = r.u.download() } }
+    }
+    let n = Newer { state: r.u.status.clone(), version: r.u.version.clone(), notes: r.u.notes.clone(), progress: r.u.progress, open: w.app.tool.newer.open, later: w.app.tool.newer.later.clone() }
+    if n.says() != w.app.tool.newer.says() { w.app.tool.newer = n; w.changed() }
+    w.app.look.again(if r.u.status is .Downloading { 200 } else if now < r.since+25000000000 { 500 } else { (r.since+HOUR-now)/1000000+20 })
+    false
+}

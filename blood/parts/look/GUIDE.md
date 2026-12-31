@@ -146,7 +146,9 @@ the example for each of them. What a part needs to know stands in the comment ab
   Enter in the focused field sends `Do.Enter { id }`. In an exhaustive match, handle that case
   alongside `Do.Write`. Show the words as typed while `k.has_focus(auto.look.words_in(…))`,
   and the current value after that. Use `k.focus_on` with the same id to put the keyboard there.
-  To focus a field when opening a dialog, use `auto.look.dialog_words(KEY)` in the command that opens it.
+- **Dialogs** take the keyboard when they open, on the last button of `dialog_foot`, and give it back when they
+  close. Enter takes that button, so of two answers put the one that loses nothing there. To start in a field
+  instead, use `k.focus_on(auto.look.dialog_words(KEY))` in the command that opens the dialog.
 - **Type to search** is optional. Set `Bar.types` to `auto.wall.strip_words(strip_id)`
   and `Bar.types_in` to the number passed to `strip`. Leave `types` at `ui.NO_KEY` when
   a selection or an open item needs the keyboard. With no active field or dialog,

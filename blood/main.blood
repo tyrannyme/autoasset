@@ -64,7 +64,7 @@ fn run() -> str needs { Digest,Sqlite,auto.formats.Reader,std.tasks.Tasks,std.sy
     if r.cmd=="help" { return usage(r.arg(0))? }
     if r.opt.contains("help") || r.cmd=="" { return usage(r.cmd)? }
     validate(r)?
-    let home = r.opt.get("home") ?? (std.sys.Env.var("AUTOASSET_HOME") ?? "")
+    let home = home_of(r.get("home"))
     let db = catalog(home,false)?
     defer { db.close() }
     if r.cmd=="serve" { serve(home,r)?; return "" }
@@ -79,25 +79,23 @@ extern service Heap {
     fn configure() = "aa_configure_heap"
 }
 
-pub fn main() -> u8 {
-    provide { Heap } { Heap.configure() }
-    provide { std.sys.Host, Digest, auto.formats.Reader, std.tasks.PoolTasks, Sqlite } {
-        let result = try run()
-        if result is .Ok(out) {
-            if out=="" { return 0 }
-            let pretty = std.json.format_pretty(out) ?? out.clone()
-            let _ = try std.sys.Stdio.write_out("$pretty\n")
-            return 0
-        }
-        if result is .Err(e) {
-            if e.code==ARGUMENT_ERROR {
-                std.sys.Stdio.eprintln("error: ${e.message}")
-                return 2
-            }
-            let _ = try std.sys.Stdio.write_out("{\"error\":${std.json.encode(e.message)}}\n")
-        }
-        1
+/// What was asked for on the command line, and the code to end with. The window's program calls this when it gets a command.
+pub fn command() -> u8 needs { Digest,Sqlite,auto.formats.Reader,std.tasks.Tasks,std.sys.Clock,std.sys.Fs,std.sys.Env,std.sys.Process,std.sys.Stdio,std.sys.Net,std.sys.Poll } {
+    let result = try run()
+    if result is .Ok(out) {
+        if out=="" { return 0 }
+        let pretty = std.json.format_pretty(out) ?? out.clone()
+        let _ = try std.sys.Stdio.write_out("$pretty\n")
+        return 0
     }
+    if result is .Err(e) {
+        if e.code==ARGUMENT_ERROR {
+            std.sys.Stdio.eprintln("error: ${e.message}")
+            return 2
+        }
+        let _ = try std.sys.Stdio.write_out("{\"error\":${std.json.encode(e.message)}}\n")
+    }
+    1
 }
 
 fn Request.workers(r: Request) -> u64 { std.num.clamp(std.num.parse_u64(r.get("threads")) ?? 8u64,1,8) }

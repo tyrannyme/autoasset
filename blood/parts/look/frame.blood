@@ -291,15 +291,13 @@ fn hits<T: Tool>(t: T, k: Look) -> Vec<Line> {
         for g in groups { out.push(.Head { name: g.clone() }); for c in k.commands { if c.group == g { out.push(.Row { c: c.clone() }) } } }
         return out
     }
-    let ws = q.split(" "); let n: u64 = 0
+    let n: u64 = 0
     for pass in 0..4u64 {      // what can be done here first, and names that begin with the words first
         for c in k.commands {
             if c.group.len() == 0 || n == 9 { continue }
             let here = c.away.len() == 0 && !c.off; let name = std.text.ascii_lower_str(c.name); let begins = name.starts_with(q)
             if pass != (if here { 0u64 } else { 2 })+(if begins { 0u64 } else { 1 }) { continue }
-            let all = std.text.ascii_lower_str("${c.name} ${c.group}"); let ok = true
-            for w in ws { if !all.contains(w) { ok = false } }
-            if ok { if n == 0 { out.push(.Head { name: "Commands" }) }; out.push(.Row { c: c.clone() }); n += 1 }
+            if says("${c.name} ${c.group}",q) { if n == 0 { out.push(.Head { name: "Commands" }) }; out.push(.Row { c: c.clone() }); n += 1 }
         }
     }
     let things = t.find(k.text.trim())
@@ -315,33 +313,37 @@ fn find<T: Tool>(mut v: ui.View<Do>, k: Look, t: T, room: f32) {
     at(mut v,"find at",std.f32.round((room-W)*0.5)-1.0,44.0+8.0-1.0) { mut v =>
         floats(mut v,"find",.Fixed(W),.Fixed(42.0+tall),auto.look.corner.FLOAT,auto.look.color.rim(),ground,auto.look.shade.FLOAT) { mut v =>
             search_box(mut v,k,"look",0,if t.bar(k).things.len() > 0 { "Search commands and ${std.text.ascii_lower_str(t.bar(k).things)}" } else { "Search commands" },k.text,W-16.0,8.0,|move s| Do.Base { act: .Find { text: s } })
-            v.scroll("list",ui.Box { h: .Fixed(tall) }) { mut v =>
-                let row: u64 = 0
-                for j in 0..all.len() {
-                    match all[j] {
-                        .Head { name } => at_ix(mut v,j,27.0,ui.Insets { left: 14.0, top: 8.0 }) { mut v => words(mut v,"h",name,auto.look.type.HEAD,auto.look.color.soft()) }
-                        .None { words: w } => at_ix(mut v,j,40.0,ui.Insets { left: 14.0, top: 12.0 }) { mut v => words(mut v,"h","Nothing called “$w”.",auto.look.type.BODY,auto.look.color.soft()) }
-                        .Row { c } => {
-                            let off = c.away.len() > 0 || c.off
-                            found_row(mut v,k,row,24.0,off) { mut v, ink, faint =>
-                                words(mut v,"t",c.name,auto.look.type.BODY,ink); v.space()
-                                if c.away.len() > 0 { words(mut v,"w",c.away,auto.look.type.SMALL,faint) }
-                                if c.key.len() > 0 { words(mut v,"k",if c.hold { "Hold ${c.key}" } else { c.key.clone() },auto.look.type.KEY,faint) }
+            let way = if H > tall { auto.look.size.WAY } else { 0.0 }
+            v.stack("rows",ui.Box { h: .Fixed(tall) }) { mut v =>
+                v.scroll("list",ui.Box { h: .Fill, pad: ui.Insets { right: way } }) { mut v =>
+                    let row: u64 = 0
+                    for j in 0..all.len() {
+                        match all[j] {
+                            .Head { name } => at_ix(mut v,j,27.0,ui.Insets { left: 14.0, top: 8.0 }) { mut v => words(mut v,"h",name,auto.look.type.HEAD,auto.look.color.soft()) }
+                            .None { words: w } => at_ix(mut v,j,40.0,ui.Insets { left: 14.0, top: 12.0 }) { mut v => words(mut v,"h","Nothing called “$w”.",auto.look.type.BODY,auto.look.color.soft()) }
+                            .Row { c } => {
+                                let off = c.away.len() > 0 || c.off
+                                found_row(mut v,k,row,24.0,off) { mut v, ink, faint =>
+                                    words(mut v,"t",c.name,auto.look.type.BODY,ink); v.space()
+                                    if c.away.len() > 0 { words(mut v,"w",c.away,auto.look.type.SMALL,faint) }
+                                    if c.key.len() > 0 { words(mut v,"k",if c.hold { "Hold ${c.key}" } else { c.key.clone() },auto.look.type.KEY,faint) }
+                                }
+                                row += 1
                             }
-                            row += 1
-                        }
-                        .Thing { f } => {
-                            found_row(mut v,k,row,f.tall(),false) { mut v, ink, faint =>
-                                let pic = !f.picture.is_none(); if pic { picture(mut v,"p",f.picture,32.0,32.0,auto.look.corner.KEY) }
-                                let left = W-46.0-v.measure_text(f.detail,font(auto.look.type.SMALL))-(if pic { 40.0 } else { 0.0 })
-                                let s = cut(mut v,f.name,auto.look.type.BODY,left); words(mut v,"t",s,auto.look.type.BODY,ink); v.space()
-                                words(mut v,"w",f.detail,auto.look.type.SMALL,faint)
+                            .Thing { f } => {
+                                found_row(mut v,k,row,f.tall(),false) { mut v, ink, faint =>
+                                    let pic = !f.picture.is_none(); if pic { picture(mut v,"p",f.picture,32.0,32.0,auto.look.corner.KEY) }
+                                    let left = W-46.0-way-v.measure_text(f.detail,font(auto.look.type.SMALL))-(if pic { 40.0 } else { 0.0 })
+                                    let s = cut(mut v,f.name,auto.look.type.BODY,left); words(mut v,"t",s,auto.look.type.BODY,ink); v.space()
+                                    words(mut v,"w",f.detail,auto.look.type.SMALL,faint)
+                                }
+                                row += 1
                             }
-                            row += 1
                         }
                     }
+                    v.spacer("end",.Fill,.Fixed(6.0))
                 }
-                v.spacer("end",.Fill,.Fixed(6.0))
+                thumb(mut v,k)
             }
         }
     }

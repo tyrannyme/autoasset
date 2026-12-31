@@ -67,6 +67,8 @@ def server(binary, home, *args):
 
 def stable(obj):
     if isinstance(obj, dict):
+        if obj.get("name") == "autoasset":
+            obj = {k: v for k, v in obj.items() if k != "version"}
         if "bytes_written" in obj and "by_kind" in obj:
             obj = dict(obj, by_kind={k: v[0] for k,v in obj["by_kind"].items()})
             del obj["bytes_written"]

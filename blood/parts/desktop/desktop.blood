@@ -1,5 +1,8 @@
 namespace auto.desktop
 pub extern service Desktop {
+    fn launch(id: [u8], file: [u8]) -> i32 = "studio_launch"
+    fn next_open(mut out: [u8]) -> i32 = "studio_next_open"
+    fn activate(host: u64, check: i32) -> i32 = "studio_activate"
     fn still() -> i32 = "studio_still"
     fn drag(host: u64, file: [u8]) -> i32 = "studio_drag"
     fn drag_many(host: u64, files: [u8]) -> i32 = "studio_drag_many"
@@ -52,3 +55,37 @@ pub fn poll(mut bytes: [u8]) -> Choice needs { Desktop } {
 }
 pub fn copy(sh: ui.Window,text: str) -> bool needs { ui.WindowHost } { sh.clipboard_write(text) }
 pub fn paste(sh: ui.Window) -> Option<str> needs { ui.WindowHost } { sh.clipboard_read() }
+
+pub enum Launch { Primary, Delivered, Failed }
+pub enum Activation { Focused, Requested, Attention, Unavailable }
+
+/// Call once before creating a window. Use a separate ID per profile.
+/// The caller resolves the file to an absolute path, or passes an empty string.
+pub fn launch(id: str, file: str) -> Launch needs { Desktop } {
+    let key = ui.engine.shell_bytes(id)
+    let path = ui.engine.shell_bytes(file)
+    match Desktop.launch(key.view_of(),path.view_of()) {
+        1 => .Primary
+        2 => .Delivered
+        _ => .Failed
+    }
+}
+
+/// Poll on the UI thread. Consume each launch with raise before polling again.
+pub fn next_open(mut buffer: [u8]) -> Option<str> needs { Desktop } {
+    let n = Desktop.next_open(mut buffer)
+    if n<=0 { return .None }
+    try { .Some(std.bytes.to_str(buffer[0..n.to_u64()-1])?) } catch { _ => .None }
+}
+
+pub fn raise(sh: ui.Window) -> Activation needs { Desktop } {
+    match Desktop.activate(sh.host_handle(),0) {
+        1 => .Focused
+        2 => .Requested
+        3 => .Attention
+        _ => .Unavailable
+    }
+}
+pub fn focused(sh: ui.Window) -> bool needs { Desktop } {
+    Desktop.activate(sh.host_handle(),1)==1
+}

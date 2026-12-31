@@ -1,23 +1,39 @@
 # The window
 
-One program, `autoasset-window`, that calls the core directly. [person.md](person.md) lists everything a person can do in it and where. Rust 0.1.1 remains the product.
+The program `autoasset`: without a command it opens the window, with one it does that and ends. It calls the core directly. [person.md](person.md) lists everything a person can do in the window and where. Rust 0.1.1 remains the product.
 
 ## Build and try it
 
 ```sh
-window/build                                    # Linux: build/autoasset-window, with build/wgpu beside it
-WINDOWS=host WINDOWS_DIR=C:/folder window/windows   # Windows: build/autoasset-window.exe and wgpu_native.dll
-build/autoasset-window --home FOLDER [--mute]
+window/build                                    # Linux: build/autoasset, with build/wgpu beside it
+WINDOWS=host WINDOWS_DIR=C:/folder window/windows   # Windows: build/autoasset.exe and wgpu_native.dll
+build/autoasset [--home FOLDER] [--mute]        # the window
+build/autoasset [--home FOLDER] search tree     # a command
 tools/test autoasset.window
 ```
 
-Without `--home` it uses `$AUTOASSET_HOME`, then `autoasset-blood` in the usual data folder. That is never the catalog of 0.1.1.
+## The catalog
+
+The window and every command use the same folder: `--home`, else `$AUTOASSET_HOME`, else `FOLDER` of [home.blood](../home.blood) in the usual data folder. **`FOLDER` is `autoasset-blood` now, so that a try can't touch the catalog of 0.1.1. The release changes that one word to `autoasset`.**
+
+The first opening of a catalog of 0.1.1, by the window or a command, first makes a copy: `before-0.2.0` beside it, with the catalog and the lists. Only then is the catalog changed, and if anything goes wrong it is as it was. The small pictures aren't in the copy, 0.1.1 can make them again. `tests/older.py OLD NEW` tries that with a real 0.1.1: the copy row for row, six programs at once, 60 kills, a full disk, a folder that can't be written and a damaged file. 0.1.1 opens both the copy and the changed catalog.
+
+A second start with the same catalog brings the open window to the front and ends, because two windows would each write the lists. Another catalog gets a window of its own.
+
+## Updates
+
+`auto.update` looks for a new version when the window opens and every hour, only in an installed program. The title bar says so, a dialog tells what is new, and nothing is fetched or replaced until the person says it. The new one comes back where the old one was. When it can't be put in place, the old one opens again and says that. All of that was tried on Linux with a made-up release, also with a spoiled download. People with 0.1.1 have no updater and install this one by hand.
+
+## On Windows
+
+It is a program with a window, so no black console comes with it. Called with a command it prints into the terminal it was called from. A terminal doesn't wait for such a program, so the installer puts `autoasset.com` beside it, which waits and returns the exit code. MCP works through both.
 
 `tests/hands/` holds the runs with a real mouse and keyboard, on a desktop nobody sees:
 
 ```sh
 python3 tests/window_library.py /tmp/library
-tools/hidden tests/hands/try tests/hands/walk /tmp/library /tmp/pictures
+EMPTY=1 tools/hidden tests/hands/try tests/hands/walk /tmp/library /tmp/pictures     # from an empty library
+tools/hidden tests/hands/try tests/hands/lists /tmp/library /tmp/pictures            # all others
 ```
 
 `tests/hands/measure.py` and `tests/hands/windows.py` measure it, or any other program, the same way.
@@ -58,7 +74,7 @@ On a real library of 210,468 things in 1,615 packs, the window stands after 250 
 
 ## The numbers agree
 
-`build/autoasset-window --home FOLDER --check 0/1` opens no window. It hangs every pack and twelve searches with the window's own code, and compares the number on the tile, the total, what hangs on the wall and each kind in the panel. On the real library: 1,615 packs, no differences. `--check 1/4` does a quarter, so four can run at once.
+`build/autoasset --home FOLDER --check 0/1` opens no window. It hangs every pack and twelve searches with the window's own code, and compares the number on the tile, the total, what hangs on the wall and each kind in the panel. On the real library: 1,615 packs, no differences. `--check 1/4` does a quarter, so four can run at once.
 
 ## Forgotten floors
 

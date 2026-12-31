@@ -56,10 +56,15 @@ pub enum Do {
     pub left: f32 = 0.0          // where the thing is in the window
     pub top: f32 = 0.0
     pub wheel: f32 = 0.0
+    pub side: f32 = 0.0         // the wheel sideways
+    pub fine: bool = false      // it came from a trackpad, not from a wheel with notches
+    pub ends: bool = false      // the fingers left the trackpad
+    pub rolls: bool = false     // the system rolls on by itself after them
     pub right: bool = false      // the right button
     pub middle: bool = false
     pub shift: bool = false
     pub ctrl: bool = false
+    pub alt: bool = false
     pub clicks: u32 = 0
 }
 @derive(Copy, Eq) pub enum Side { Below, Above, Right, Left }
@@ -139,7 +144,8 @@ pub trait Tool {
     fn on(mut t: Self, mut k: Look, move d: Do)
     /// The rows of menu number `which`. auto.look.MENU is the one in the bar.
     fn menu(t: Self, k: Look, which: u32) -> Vec<Item>
-    /// What the search finds beside commands. `words` is never empty.
+    /// What the search finds beside commands. `words` is never empty. `says` tells whether a thing answers to them: give it
+    /// every word the thing goes by, not only the name it shows.
     fn find(t: Self, words: str) -> Vec<Found>
 }
 pub const MENU: u32 = 1
@@ -186,9 +192,13 @@ pub struct Look {
     typed_x: f32 = -1.0              // where the mouse lay when the search last changed
     typed_y: f32 = -1.0
     asked: Option<ui.Id> = .None     // where the keyboard should go
+    asking: u32 = 0                  // the dialog that is open, as `Bar.asks` says it
+    was_at: ui.Id = ui.NO_KEY        // where the keyboard was before it
     scrolls: Vec<Scrolled> = []
     wake: u64 = 0                    // draw again at this time
     blink: u64 = 0                   // when the caret last moved
+    fingers: ui.ScrollPhase = .None  // what the fingers on the trackpad do, as the last turn of the wheel said it
+    rolling: ui.ScrollPhase = .None  // and what the system does after them
     pub pose: Pose = .Live           // draw parts as if the mouse or the keyboard were on them
     pull: Pull = .None               // what the left button does to one of many
     load: Option<Load> = .None       // what the mouse carries
@@ -276,6 +286,8 @@ pub fn work() -> ui.Id { id("beside").child("row").child("work") }
 pub fn in_panel(list: str, section: str, row: str) -> ui.Id { id("beside").child("row").child("panel").child(list).child("list").child(section).child(row) }
 /// The words of a `field` with the key `key` in that row, for `focus_on` and `has_focus`.
 pub fn words_in(list: str, section: str, row: str, key: str) -> ui.Id { in_panel(list,section,row).child(key).child("words") }
+/// The button that is meant in a `dialog_foot`, drawn straight in a `dialog`. The keyboard goes there by itself.
+pub fn dialog_meant() -> ui.Id { ui.key("window").child("dialog").child("box").child("in").child("all").child("foot").child("meant") }
 /// The words of a `field` with the key `key`, drawn straight in a `dialog`.
 pub fn dialog_words(key: str) -> ui.Id { ui.key("window").child("dialog").child("box").child("in").child("all").child(key).child("words") }
 /// The words of a `search` whose key is `key`, drawn in `at`.

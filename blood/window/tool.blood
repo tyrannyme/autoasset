@@ -56,6 +56,9 @@ struct Auto {
     home: str = ""
     place: u32 = LIBRARY
     trouble: str = ""
+    old: bool = false                     // the catalog of 0.1 is being copied and opened
+    shut: bool = false                    // the catalog can't be opened
+    newer: Newer = Newer {}
     // the library
     ready: bool = false
     packs: Vec<PackRow> = []
@@ -540,6 +543,7 @@ fn Auto.take(mut t: Auto, mut k: auto.look.Look, move g: Got) {
             if t.open is .Some(o) { if o.shown is .Shut { why: _ } { t.jobs.push(.Open { seq: t.look_seq, id: o.thing.id.clone(), kind: o.thing.kind }) } }
         }
         .Trouble { why } => t.trouble = why
+        .Brought { why } => { t.old = false; if why == "" { k.tell("Your library came along. The catalog from before is kept beside it.","",0) } else { t.shut = true; t.trouble = "The catalog can’t be opened: $why." } }
         _ => ()
     }
 }
@@ -556,7 +560,7 @@ impl auto.look.Tool for Auto {
     fn commands(t: Auto) -> Vec<auto.look.Command> { all_commands(t) }
     fn bar(t: Auto, k: auto.look.Look) -> auto.look.Bar {
         let any = !k.command(UNDO).off || !k.command(REDO).off
-        let b = auto.look.Bar { things: "Packs", mark: auto.look.icon.MARK_AUTOASSET, color: auto.look.color.tool("autoasset"), places: [LIBRARY,LISTS], undo: if any { UNDO } else { 0 }, redo: REDO, asks: if t.naming is .Some(_) || t.asking is .Some(_) || t.sure is .Some(_) { CANCEL } else { 0 } }
+        let b = auto.look.Bar { things: "Packs", mark: auto.look.icon.MARK_AUTOASSET, color: auto.look.color.tool("autoasset"), places: [LIBRARY,LISTS], undo: if any { UNDO } else { 0 }, redo: REDO, news: t.newer.calls(), show: UPDATES, asks: if t.newer.open && !(t.newer.state is .None) { LATER } else if t.naming is .Some(_) || t.asking is .Some(_) || t.sure is .Some(_) { CANCEL } else { 0 } }
         if t.open is .Some(o) {
             b.name = o.thing.name.clone(); b.detail = short_name(o.thing.of); b.opens = TO_PACK; b.before = BEFORE; b.after = AFTER
             if o.shown is .Waits && k.now > o.since+300000000 { b.done = 0.4 }
@@ -574,6 +578,7 @@ impl auto.look.Tool for Auto {
         auto.look.beside(mut v,k,side,if t.is_open() { FACTS } else { PANEL },{ mut v => if t.is_open() { t.one(k,mut v) } else { t.many(k,mut v) } },{ mut v, w => if t.is_open() { t.fact_panel(k,mut v,w) } else { t.show_panel(k,mut v,w) } })
     }
     fn ask(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
+        if t.newer.open && !(t.newer.state is .None) { t.ask_newer(k,mut v); return }
         if t.asking is .Some(w) {
             let add = w.what == ADD_FOLDER; let change = w.what == CHANGE
             auto.look.dialog(mut v,k,if add { "Add a folder" } else if change { "Where copies go" } else { "Copy to project" },CANCEL) { mut v =>
@@ -743,6 +748,7 @@ fn Auto.run(mut t: Auto, mut k: auto.look.Look, id: u32) {
         LIST => if t.kept.shortlists.len() == 0 { t.run(mut k,NEW_LIST) } else { k.open_at(M_LISTS,k.w*0.5-60.0,k.h-150.0-24.0*std.num.min<u64>(12,t.kept.shortlists.len()).to_f32()) }
         SCAN => if !t.scanning { t.chores.push(.Scan) }
         TAKE_BACK => if t.its_copy() is .Some(i) { t.unstep(mut k,true,.Some(i)) }
+        UPDATES | UPDATE | LATER => t.run_newer(mut k,id)
         UNDO => t.unstep(mut k,true), REDO => t.unstep(mut k,false)
         _ => ()
     }

@@ -100,6 +100,8 @@ enum Got {
     Weighed { big: Big }
     /// Small pictures of old models are new: a floor left in the file is gone from them.
     Reframed
+    /// The catalog of 0.1 is open, or why it isn't.
+    Brought { why: str }
     Uncopied { what: str, taken: u64, kept: u64 }
     Staged { to: str, paths: Vec<str> }
     Text { title: str, text: str }
@@ -211,7 +213,20 @@ fn counted(mut db: autoasset.Db, q: Query) -> Counts needs { autoasset.Sqlite } 
     let v = parsed(autoasset.search(mut db,asked(Query { kind: "", long: .None, sort: "", ..q.clone() },"counts",1,0),false)?)
     Counts { total: count_of(v,"total"), models: count_of(v,"model"), pictures: count_of(v,"image"), sounds: count_of(v,"audio"), music: count_of(v,"music"), fonts: count_of(v,"font") }
 }
-fn desk(home: str, host: u64, asks: std.sync.Channel<Ask>, got: std.sync.Channel<Got>) needs { autoasset.Sqlite, std.sys.Fs, Wake } {
+/// The first opening of a catalog of 0.1 copies it and takes seconds, so the window stands before it. The other threads wait
+/// at this gate: 0 is shut, 1 open, 2 it can't be opened.
+fn bring(home: str, host: u64, gate: std.sync.Atomic<u64>, got: std.sync.Channel<Got>) needs { autoasset.Sqlite, std.sys.Fs, Wake } {
+    if gate.load(.SeqCst) != 0 { return }
+    let why = made(home); gate.store(if why == "" { 1 } else { 2 },.SeqCst); let _ = got.send(.Brought { why }); Wake.wake(host)
+}
+/// Makes the catalog where there is none, and says why it can't be opened.
+fn made(home: str) -> str needs { autoasset.Sqlite, std.sys.Fs } {
+    try { let db = autoasset.catalog(home,false)?; db.close(); let store = autoasset.catalog(home,true)?; store.close(); "" } catch { autoasset.Failed { message, .. } => message }
+}
+fn through(gate: std.sync.Atomic<u64>) -> bool needs { std.sys.Clock } { loop { match gate.load(.SeqCst) { 0 => std.sys.Clock.sleep(std.time.millis(15)), 1 => return true, _ => return false } } }
+
+fn desk(home: str, host: u64, gate: std.sync.Atomic<u64>, asks: std.sync.Channel<Ask>, got: std.sync.Channel<Got>) needs { autoasset.Sqlite, std.sys.Clock, std.sys.Fs, Wake } {
+    if !through(gate) { return }
     let db = try { autoasset.catalog(home,false)? } catch { autoasset.Failed { message, .. } => { let _ = got.send(.Trouble { why: "The catalog can’t be opened: $message." }); Wake.wake(host); return } }
     defer { db.close() }
     let next: Option<Ask> = .None
@@ -230,8 +245,9 @@ fn desk(home: str, host: u64, asks: std.sync.Channel<Ask>, got: std.sync.Channel
 }
 
 // ---- folders into the catalog
-fn reader(home: str, host: u64, signal: autoasset.Progress, closing: std.sync.Atomic<bool>, chores: std.sync.Channel<Chore>, got: std.sync.Channel<Got>)
+fn reader(home: str, host: u64, gate: std.sync.Atomic<u64>, signal: autoasset.Progress, closing: std.sync.Atomic<bool>, chores: std.sync.Channel<Chore>, got: std.sync.Channel<Got>)
     needs { std.sys.Process, autoasset.Digest, autoasset.Sqlite, auto.formats.Reader, std.tasks.Tasks, std.sys.Clock, std.sys.Fs, Wake } {
+    if !through(gate) { return }
     loop {
         let c = try { chores.recv()? } catch { _ => return }
         // one token serves scan after scan, so it is set back first; closing says it may not begin
@@ -251,8 +267,9 @@ fn reader(home: str, host: u64, signal: autoasset.Progress, closing: std.sync.At
 /// Every call waits for the same card, so a model that is read first waits here and the window never does.
 /// Models read before the core left forgotten floors out: it goes through them once, while nobody does anything.
 /// `hold` is set before `frame` is cancelled, so a new start can't miss it. What is done stays done.
-fn framer(home: str, host: u64, frame: autoasset.Progress, hold: std.sync.Atomic<bool>, closing: std.sync.Atomic<bool>, got: std.sync.Channel<Got>)
+fn framer(home: str, host: u64, gate: std.sync.Atomic<u64>, frame: autoasset.Progress, hold: std.sync.Atomic<bool>, closing: std.sync.Atomic<bool>, got: std.sync.Channel<Got>)
     needs { std.sys.Process, autoasset.Sqlite, auto.formats.Reader, std.sys.Clock, std.sys.Fs, Wake } {
+    if !through(gate) { return }
     while !closing.load(.SeqCst) {
         if hold.load(.SeqCst) { std.sys.Clock.sleep(std.time.millis(250)); continue }
         frame.stop.store(false,.SeqCst); if hold.load(.SeqCst) || closing.load(.SeqCst) { continue }
@@ -262,7 +279,8 @@ fn framer(home: str, host: u64, frame: autoasset.Progress, hold: std.sync.Atomic
     }
 }
 fn warm() needs { auto.stage.Startup } { if auto.stage.Startup.open(0) <= 0 { let _ = auto.stage.Startup.open(1) } }
-fn hand(home: str, host: u64, copy: autoasset.Progress, jobs: std.sync.Channel<Job>, got: std.sync.Channel<Got>) needs { std.sys.Process, autoasset.Sqlite, std.sys.Fs, auto.formats.Reader, auto.stage.Startup, Wake } {
+fn hand(home: str, host: u64, gate: std.sync.Atomic<u64>, copy: autoasset.Progress, jobs: std.sync.Channel<Job>, got: std.sync.Channel<Got>) needs { std.sys.Process, std.sys.Clock, autoasset.Sqlite, std.sys.Fs, auto.formats.Reader, auto.stage.Startup, Wake } {
+    if !through(gate) { return }
     let db = try { autoasset.catalog(home,false)? } catch { _ => return }; defer { db.close() }
     let store = try { autoasset.catalog(home,true)? } catch { _ => return }; defer { store.close() }
     loop {

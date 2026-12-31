@@ -66,8 +66,8 @@ pub fn marks(mut v: ui.View<auto.look.Do>, key: str, s: Space, all: Vec<Mark>, q
 /// The line under the mouse while someone draws.
 pub fn drawing(mut v: ui.View<auto.look.Do>, key: str, s: Space) { if s.line.len() > 0 { ink(mut v,key,s,if s.hold == .Some(Shape.Arrow) { .Arrow } else if s.line.len() == 1 { .Pin } else { .Line },s.line,false) } }
 fn ink(mut v: ui.View<auto.look.Do>, key: str, s: Space, shape: Shape, p: Vec<(f32,f32)>, quiet: bool) {
-    let size = ui.Size { w: s.w, h: s.h }; let wide: [(f32,ui.Color); 2] = [(if quiet { 4.0 } else { 5.5 },auto.look.color.mark_edge()),(if quiet { 2.0 } else { 3.0 },auto.look.color.mark())]
-    v.canvas(key,size) { mut c, _t =>
+    let wide: [(f32,ui.Color); 2] = [(if quiet { 4.0 } else { 5.5 },auto.look.color.mark_edge()),(if quiet { 2.0 } else { 3.0 },auto.look.color.mark())]
+    over(mut v,key,s) { mut c =>
         for (w,color) in wide {
             match shape {
                 .Pin => { let (x,y) = p[0]; closed(mut c,oval(x,y,7.0,7.0),w,color) }

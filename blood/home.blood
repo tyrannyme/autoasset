@@ -1,0 +1,73 @@
+// Where the catalog lives, and what happens to one that an older Autoasset made.
+namespace autoasset
+
+/// The folder's name in the usual data folder. The release says "autoasset": there people have the catalog of 0.1.1.
+/// Until then a try can't touch it by accident.
+const FOLDER: str = "autoasset-blood"
+
+fn home_in(given: str, set: str, windows: bool, local: str, data: str, own: str) -> str {
+    if given != "" { return given.clone() }
+    if set != "" { return set.clone() }
+    if windows && local != "" { return "$local\\$FOLDER" }
+    if data != "" { return "$data/$FOLDER" }
+    "${if own == "" { "." } else { own.clone() }}/.local/share/$FOLDER"
+}
+/// The folder of the catalog: the one given, else `$AUTOASSET_HOME`, else the usual one. The window and every command ask here.
+pub fn home_of(given: str) -> str needs { std.sys.Env } {
+    home_in(given,std.sys.Env.var("AUTOASSET_HOME") ?? "",std.os.windows(),std.sys.Env.var("LOCALAPPDATA") ?? "",std.sys.Env.var("XDG_DATA_HOME") ?? "",std.sys.Env.var("HOME") ?? "")
+}
+
+// 0.1 never made this table, and everything after it does.
+const OLD: str = "SELECT count(*) FROM sqlite_master WHERE name='sources' AND NOT EXISTS(SELECT 1 FROM sqlite_master WHERE name='pack_assets')"
+
+/// Whether the catalog there is one of 0.1, so that opening it takes a moment longer.
+pub fn is_old(home: str) -> bool needs { Sqlite, std.sys.Fs } {
+    let file = std.path.join(home,"catalog.sqlite")
+    if !(std.sys.Fs.exists(file) ?? false) { return false }
+    try { let db = Db.open(file)?; defer { db.close() }; db.number(OLD)? > 0 } catch { Failed { .. } => false }
+}
+
+/// Before anything changes in a catalog of 0.1, a copy of it goes into `before-0.2.0` beside it, with the lists. Without
+/// that copy nothing is changed. The small pictures stay out: they can be made again, and 0.1 reads the new ones too.
+fn keep_old(mut db: Db, home: str) needs { Sqlite, std.sys.Fs } fails { Failed } {
+    if db.number(OLD)? == 0 { return }
+    // nobody else writes meanwhile, and of two programs that start at once only the first one does this
+    db.exec("BEGIN IMMEDIATE")?
+    errdefer { let _ = try db.exec("ROLLBACK") }
+    if db.number(OLD)? > 0 {
+        let file = std.path.join(home,"catalog.sqlite"); let dir = std.path.join(home,"before-$VERSION"); let n: u64 = 1
+        while std.sys.Fs.exists(dir) ?? true { n += 1; if n > 99 { fail bad("there are too many copies of the old catalog in $home") }; dir = std.path.join(home,"before-$VERSION-$n") }
+        let need = db.number("SELECT (SELECT page_count FROM pragma_page_count)*(SELECT page_size FROM pragma_page_size)")?.to_u64()
+        let free = provide { std.mem.Arena } { try { Sqlite.free_bytes(std.ffi.CStr.from_str(home)?) } catch { std.Malformed { .. } => std.u64.MAX } }
+        if free < need+need/4+67108864 { fail bad("there is no room for a copy of the old one, which takes ${need/1000000+1} MB. It is as it was") }
+        let part = "$dir.part"; let to = std.path.join(part,"catalog.sqlite")
+        try {
+            std.sys.Fs.make_dir_all(part)?
+            for f in std.sys.Fs.list(part)? { std.sys.Fs.remove(std.path.join(part,f.name))? }
+        } catch { _ => fail bad("cannot make $part for a copy of the old one. It is as it was") }
+        copy_db(file,to)?
+        let lists = std.path.join(home,"app.json")
+        try {
+            if std.sys.Fs.exists(lists)? { std.sys.Fs.write(std.path.join(part,"app.json"),std.sys.Fs.read(lists)?)? }
+            std.sys.Fs.rename(part,dir)?
+        } catch { _ => fail bad("cannot write a copy of the old one to $dir. It is as it was") }
+        db.exec(SCHEMA)?
+    }
+    db.exec("COMMIT")?
+}
+
+/// Copies a catalog page by page, also while another program has it open.
+fn copy_db(file: str, to: str) needs { Sqlite } fails { Failed } {
+    let from = Db.open(file)?; defer { from.close() }
+    let out = Db.open(to)?; defer { out.close() }
+    let made = provide { std.mem.Arena } { try { let main = std.ffi.CStr.from_str("main")?; Sqlite.backup_init(out.raw,main,from.raw,main) } catch { std.Malformed { .. } => 0u64 } }
+    if made == 0 { fail bad("cannot copy the old one: ${error_of(out.raw)}. It is as it was") }
+    let code = Sqlite.backup_step(made,-1); let end = Sqlite.backup_finish(made)
+    if code != DONE || end != 0 { fail bad("cannot copy the old one: ${error_of(out.raw)}. It is as it was") }
+}
+
+test "the catalog is where it is told to be, else in the usual folder of each system" {
+    assert home_in("/x","/y",false,"","/d","/h") == "/x" && home_in("","/y",false,"","/d","/h") == "/y"
+    assert home_in("","",false,"","/d","/h") == "/d/$FOLDER" && home_in("","",false,"","","/h") == "/h/.local/share/$FOLDER"
+    assert home_in("","",true,"C:\\L","","") == "C:\\L\\$FOLDER"
+}

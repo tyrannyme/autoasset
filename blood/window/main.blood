@@ -3,52 +3,72 @@ namespace autoasset.window
 
 const HANDS: u64 = 3
 
+/// One program: with a command it does that and ends, without one it opens the window.
 pub fn main() -> u8 {
     provide { autoasset.Heap } { autoasset.Heap.configure() }
-    provide { std.sys.Host, std.tasks.PoolTasks, autoasset.Digest, autoasset.Sqlite, auto.formats.Reader, ui.WindowHost, auto.desktop.Desktop, auto.look.Fonts, auto.stage.Card, auto.stage.Startup, auto.audio.Device, Wake } { go(std.os.args()) }
+    provide { std.sys.Host, std.tasks.PoolTasks, autoasset.Digest, autoasset.Sqlite, auto.formats.Reader, ui.WindowHost, auto.desktop.Desktop, auto.look.Fonts, auto.stage.Card, auto.stage.Startup, auto.audio.Device, auto.update.Transfer, Wake, Terminal } {
+        let args = std.os.args(); if speaks(args) { Terminal.join() }
+        if calls(args) { return autoasset.command() }
+        let r = Renewal {}; let code = go(args,mut r,std.sys.Env.var("AUTO_REOPEN") ?? "","")
+        // once all is saved and shut, the new one takes this one's place
+        if !r.goes || r.u.apply(r.spot,true) { return code }
+        let spot = r.spot.clone(); let none = Renewal {}; go(args,mut none,spot,"The new version couldn’t be put in place. This is still the old one.")
+    }
 }
+shareable extern service Terminal { fn join() = "window_terminal" }
 
-/// Where the catalog is. Until this window takes over, never where 0.1.1 keeps its own.
-fn home_of(given: str) -> str needs { std.sys.Env } {
-    if given != "" { return given.clone() }
-    let set = std.sys.Env.var("AUTOASSET_HOME") ?? ""; if set != "" { return set }
-    if std.os.windows() { return "${std.sys.Env.var("LOCALAPPDATA") ?? "."}/autoasset-blood" }
-    let data = std.sys.Env.var("XDG_DATA_HOME") ?? ""; if data == "" { data = "${std.sys.Env.var("HOME") ?? "."}/.local/share" }; "$data/autoasset-blood"
+/// Whether these words ask for a command. All others here are the window's own.
+fn calls(args: Vec<str>) -> bool {
+    let i: u64 = 0
+    while i < args.len() { let a = args[i]; if a is "--home" | "--script" | "--check" | "--pictures" | "--floors" { i += 2 } else if a == "--mute" || a.starts_with("--home=") { i += 1 } else { return true } }
+    false
 }
+fn speaks(args: Vec<str>) -> bool { calls(args) || args.contains("--check") || args.contains("--floors") }
 
-// autoasset-window [--home FOLDER] [--mute] [--script FILE] [--check PART/PARTS]. A script plays without a window and without sound:
+// autoasset [--home FOLDER] [--mute] [--script FILE] [--check PART/PARTS]. A script plays without a window and without sound:
 // the steps are those of auto.look.open, and `pause MS`, which lets that much time go by for whoever works beside it.
-fn go(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks, autoasset.Digest, autoasset.Sqlite, auto.formats.Reader, ui.WindowHost, auto.desktop.Desktop, auto.look.Fonts, auto.stage.Card, auto.stage.Startup, auto.audio.Device, Wake } {
+fn go(args: Vec<str>, mut renewal: Renewal, spot: str, note: str) -> u8 needs { std.sys.Host, std.tasks.Tasks, autoasset.Digest, autoasset.Sqlite, auto.formats.Reader, ui.WindowHost, auto.desktop.Desktop, auto.look.Fonts, auto.stage.Card, auto.stage.Startup, auto.audio.Device, auto.update.Transfer, Wake } {
     let given = ""; let file = ""; let part = ""; let out = ""; let floor = false; let mute = false; let i: u64 = 0
-    while i < args.len() { if args[i] == "--script" && i+1 < args.len() { file = args[i+1].clone(); i += 1 } else if args[i] == "--check" && i+1 < args.len() { part = args[i+1].clone(); i += 1 } else if args[i] == "--pictures" && i+1 < args.len() { out = args[i+1].clone(); i += 1 } else if args[i] == "--floors" && i+1 < args.len() { part = args[i+1].clone(); floor = true; i += 1 } else if args[i] == "--home" && i+1 < args.len() { given = args[i+1].clone(); i += 1 } else if args[i] == "--mute" { mute = true }; i += 1 }
+    while i < args.len() { if args[i] == "--script" && i+1 < args.len() { file = args[i+1].clone(); i += 1 } else if args[i] == "--check" && i+1 < args.len() { part = args[i+1].clone(); i += 1 } else if args[i] == "--pictures" && i+1 < args.len() { out = args[i+1].clone(); i += 1 } else if args[i] == "--floors" && i+1 < args.len() { part = args[i+1].clone(); floor = true; i += 1 } else if args[i] == "--home" && i+1 < args.len() { given = args[i+1].clone(); i += 1 } else if args[i].starts_with("--home=") { given = args[i][7..].clone() } else if args[i] == "--mute" { mute = true }; i += 1 }
     let script: Vec<str> = if file == "" { [] } else { try { std.sys.Fs.read_text(file)?.lines() } catch { _ => return 3 } }
-    let home = home_of(given); let _ = try std.sys.Fs.make_dir_all(home)
+    let home = autoasset.home_of(given); let _ = try std.sys.Fs.make_dir_all(home)
     if part != "" { let l = part.split("/"); if l.len() != 2 { return 2 }; let a = std.num.parse_u64(l[0]) ?? 0; let b = std.num.max<u64>(1,std.num.parse_u64(l[1]) ?? 1); return try { if floor { floors(home,a,b,out)? } else { check(home,a,b)? }; 0u8 } catch { autoasset.Failed { message, .. } => { std.sys.Stdio.eprintln(message); 1u8 } } }
+    let opens = Vec.filled(65536,0u8)
+    // Two windows on one library would each write its lists, so the one that is open comes to the front instead.
+    if script.len() == 0 && note == "" && auto.desktop.launch(profile(home),"") is .Delivered { std.sys.Stdio.eprintln("Autoasset is open already."); return 0 }
     let t = Auto { home: home.clone(), own: Own.read("$home/window.json"), now: std.sys.Clock.wall().ns/1000000000 }; t.wall.size = std.num.clamp(t.own.size.to_f32(),84.0,280.0); t.panel = t.own.panel
     if Kept.read("$home/app.json") is .Some(x) { t.kept = x } else { t.keeps = false; t.trouble = "Your lists can’t be read: $home/app.json is damaged. It is left as it is." }
     t.stage.pads = auto.stage.Pads { top: TOP+16.0, bottom: UNDER-26.0 }; t.asks.push(.Packs)
-    // Two of them at once on an empty folder would each make the catalog
-    try { let db = autoasset.catalog(home,false)?; db.close(); let store = autoasset.catalog(home,true)?; store.close() } catch { autoasset.Failed { message, .. } => t.trouble = "The catalog can’t be opened: $message." }
+    t.go_to(spot); if note != "" { t.trouble = note.clone() }
+    // Two threads at once on an empty folder would each make the catalog. One of 0.1 takes seconds: `bring` does it beside the window
+    t.old = script.len() == 0 && autoasset.is_old(home); let gate = std.sync.Atomic.new(0u64)
+    if !t.old { let why = made(home); gate.store(if why == "" { 1 } else { 2 },.SeqCst); if why != "" { t.shut = true; t.trouble = "The catalog can’t be opened: $why." } }
     empty_out("$home/drag")
-    let .Some(w) = auto.look.open("Autoasset",1280.0,800.0,move t,script) else { return 2 }
+    let .Some(w) = auto.look.open("Autoasset",1280.0,800.0,move t,script) else { std.sys.Stdio.eprintln("No window can be opened here. `autoasset help` lists what you can do without one."); return 2 }
+    if script.len() == 0 { renewal.u = auto.update.open() }
     w.app.look.focus_on(auto.wall.strip_words(auto.look.work().child("all").child("strip")))
     let asks = std.sync.Channel.new<Ask>(4096); let jobs = std.sync.Channel.new<Job>(4096); let chores = std.sync.Channel.new<Chore>(64); let got = std.sync.Channel.new<Got>(64)
     let host = if script.len() > 0 { 0 } else { w.sh.host_handle() }; let signal = autoasset.Progress {}; let copy = autoasset.Progress {}; let closing = std.sync.Atomic.new(false); let frame = autoasset.Progress {}; let hold = std.sync.Atomic.new(true)
     scope {
-        let a = fork { desk(home,host,asks,got) }; let b = fork { reader(home,host,signal,closing,chores,got) }; let c = fork { hand(home,host,copy,jobs,got) }; let d = fork { hand(home,host,copy,jobs,got) }; let e = fork { hand(home,host,copy,jobs,got) }; let f = fork { framer(home,host,frame,hold,closing,got) }
+        let a = fork { desk(home,host,gate,asks,got) }; let b = fork { reader(home,host,gate,signal,closing,chores,got) }; let c = fork { hand(home,host,gate,copy,jobs,got) }; let d = fork { hand(home,host,gate,copy,jobs,got) }; let e = fork { hand(home,host,gate,copy,jobs,got) }; let f = fork { framer(home,host,gate,frame,hold,closing,got) }; let g = fork { bring(home,host,gate,got) }
         let live = Live { off: script.len() > 0, mute: mute || script.len() > 0 }
         while true {
             if live.off { live.settle(mut w,asks,jobs,chores,got) }
             if !w.next() { break }
-            live.round(mut w,asks,jobs,chores,got,signal,copy); live.rests(mut w,frame,hold)
+            live.round(mut w,asks,jobs,chores,got,signal,copy); live.rests(mut w,frame,hold); if !live.off { if auto.desktop.next_open(mut opens) is .Some(_) { let _ = auto.desktop.raise(w.sh) } }; if !live.off && renewal.step(mut w) { break }
             w.show()
         }
         auto.audio.Device.stop(); closing.store(true,.SeqCst); signal.cancel(); frame.cancel(); live.leave(mut w,asks,jobs,chores,got); copy.cancel()
         std.sync.Channel.close(asks); std.sync.Channel.close(jobs); std.sync.Channel.close(chores); std.sync.Channel.close(got)
-        std.tasks.Task.join_ok(move a); std.tasks.Task.join_ok(move b); std.tasks.Task.join_ok(move c); std.tasks.Task.join_ok(move d); std.tasks.Task.join_ok(move e); std.tasks.Task.join_ok(move f)
+        std.tasks.Task.join_ok(move a); std.tasks.Task.join_ok(move b); std.tasks.Task.join_ok(move c); std.tasks.Task.join_ok(move d); std.tasks.Task.join_ok(move e); std.tasks.Task.join_ok(move f); std.tasks.Task.join_ok(move g)
     }
     std.sync.Channel.release(move asks); std.sync.Channel.release(move jobs); std.sync.Channel.release(move chores); std.sync.Channel.release(move got)
     0
+}
+
+/// One name for each catalog, the same however its folder is written.
+fn profile(home: str) -> str needs { std.sys.Fs } {
+    let h = std.hash.Blake3.new(); h.update(try { std.sys.Fs.resolve(home)? } catch { _ => home.clone() }); "autoasset.${autoasset.ids.short(h.finish())}"
 }
 
 /// The copies made for dragging last time.
@@ -97,6 +117,7 @@ fn Live.hear(mut l: Live, mut w: auto.look.Opened<Auto>, move g: Got) needs { ui
         .Added { why: _ } | .Removed { path: _, why: _ } => less(mut l.chored)
         .Scanned { why: _, gone: _ } => { less(mut l.chored); less(mut l.scans) }
         .Trouble { why: _ } => { l.asked = 0 }
+        .Brought { why } => { if why != "" { l.asked = 0; l.worked = 0 } }
         .Reframed => { w.app.tool.fresh.clear(); w.app.tool.turn += 1; w.changed(); return }
         _ => less(mut l.worked)
     }
@@ -110,8 +131,9 @@ fn Live.hear(mut l: Live, mut w: auto.look.Opened<Auto>, move g: Got) needs { ui
         .Sound { seq, pcm, sides, rate, peaks, seconds } => { if seq == w.app.tool.look_seq { let n = pcm.len()/sides.to_u64(); w.app.tool.pcm = move pcm; w.app.tool.sides = sides; w.app.tool.rate = rate; w.app.tool.show_as(seq,.Sound { peaks, seconds, samples: n }); if n > 0 { w.app.tool.start = .Some(0) } }; w.changed() }
         .Font { seq, bytes } => {
             if seq == w.app.tool.look_seq {
-                let path = Vec.filled(512,0u8); let n = auto.look.Fonts.font_of(bytes,FACE.to_i32(),mut path)
-                let good = n > 0 && (try { w.sh.font(FACE,std.bytes.to_str(path[0..n.to_u64()])?,1) } catch { _ => false })
+                // a file name where the system wants one, else the font itself
+                let spec = Vec.filled(512,0u8); let n = auto.look.Fonts.font_of(bytes,FACE.to_i32(),mut spec); let long = if n > 0 { n.to_u64() } else { 0u64 }
+                let good = long > 0 && (if long > spec.len() { auto.look.register(mut w.sh,FACE.to_u64(),bytes) } else { auto.look.register(mut w.sh,FACE.to_u64(),spec[0..long]) })
                 w.app.tool.show_as(seq,if good { .Font } else { .Shut { why: "This font can’t be shown. You can still copy it" } })
             }
             w.changed()

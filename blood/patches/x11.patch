@@ -1,10 +1,23 @@
 --- a/pkg/ui/linux/shell_linux.h
 +++ b/pkg/ui/linux/shell_linux.h
-@@ -247,6 +247,9 @@
+@@ -181,6 +181,11 @@
+     double                ptr_x, ptr_y;
+     bool                  axis_fine;
+     int32_t               axis_discrete_y;
++    int32_t               studio_disc_x;
++    double                studio_dx, studio_dy;
++    uint32_t              studio_axes, studio_gestures;
++    bool                  studio_stopping;
++    void                 *studio_pinch;
+
+     // Keyboard: xkbcommon state, and key repeat on Wayland (X11 repeats on its own).
+     struct xkb_context   *xkb_ctx;
+@@ -247,6 +252,10 @@
      uint8_t           x11_above_mode;     // 0 = default (panel/override-redirect), 1 = off, 2 = on
      uint8_t           x11_withdraw_state; // 0 = idle, 1 = pending, 2 = show pending
      bool              x11_mapped;         // non-synthetic MapNotify seen since open or last hide
 +    xcb_atom_t        studio_max_h, studio_max_v;
++    uint32_t          studio_activation;
 +    bool              studio_maximized;
 +    bool              studio_pending_max;
      bool              x11_acked_full;     // last WM-observed _NET_WM_STATE_FULLSCREEN while mapped
@@ -33,10 +46,11 @@
 -                    found = true;
 -                    break;
 -                }
+-            }
 +                if (atom == s->net_full) found = true;
 +                if (atom == s->studio_max_h) horz = true;
 +                if (atom == s->studio_max_v) vert = true;
-             }
++            }
 +            if (!r->bytes_after) s->studio_maximized = horz && vert;
              if (found || r->bytes_after == 0u) x11_observe_fullscreen(s, found);
          }
@@ -60,7 +74,26 @@
          if (type == XCB_CLIENT_MESSAGE) {
              const xcb_client_message_event_t *cm = (const xcb_client_message_event_t *)ev;
              if (s->wm_protocols != XCB_ATOM_NONE && s->wm_delete != XCB_ATOM_NONE
-@@ -1629,6 +1635,7 @@
+@@ -1572,7 +1578,7 @@
+                 if (x11_button_code(bp->detail, &btn)) {
+                     push_point(s, type == XCB_BUTTON_PRESS ? EV_DOWN : EV_UP, x11_pointer_mods(s, bp->state) | (btn << UI_BUTTON_SHIFT),
+                         bp->event_x / effective_scale(s), bp->event_y / effective_scale(s));
+-                } else if (type == XCB_BUTTON_PRESS && (bp->detail == 4 || bp->detail == 5)) {
++                } else if (type == XCB_BUTTON_PRESS && (bp->detail >= 4 && bp->detail <= 7)) {
+                     // EV_SCROLL carries no point; emit EV_MOVE first with the same timestamp so
+                     // the wheel hits the event's logical position with no tick in between.
+                     uint32_t mods = x11_pointer_mods(s, bp->state);
+@@ -1582,7 +1588,8 @@
+                                                   .a = clamp_fp16(bp->event_x / es),
+                                                   .b = clamp_fp16(bp->event_y / es), .t_ns = ts });
+                     ui_linux_push(s, (HostEvent){ .kind = EV_SCROLL, .mods = mods | UI_WHEEL_NOTCH,
+-                                                  .b = (bp->detail == 4 ? 120 : -120) * 16, .t_ns = ts });
++                                                  .a = (bp->detail == 6 ? 120 : bp->detail == 7 ? -120 : 0) * 16,
++                                                  .b = (bp->detail == 4 ? 120 : bp->detail == 5 ? -120 : 0) * 16, .t_ns = ts });
+                 }
+             }
+         } else if (type == XCB_SELECTION_CLEAR) {
+@@ -1629,6 +1636,7 @@
                         && s->net_state != XCB_ATOM_NONE && s->net_full != XCB_ATOM_NONE
                         && pn->window == s->xwin && pn->atom == s->net_state) {
                  if (pn->state == XCB_PROPERTY_DELETE) {

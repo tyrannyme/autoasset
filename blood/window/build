@@ -1,9 +1,9 @@
 #!/bin/bash
-# blood/window/build [--dev]: build the window for Linux to blood/build/autoasset-window.
+# blood/window/build [--dev]: build Autoasset for Linux to blood/build/autoasset: the window, and every command.
 # Its bar and edges are its own, so the kit's changes to Blood's window go in (../patches).
 set -eu
 cd "$(dirname "$0")/.."
-name=autoasset-window; prefix=$PWD/build/wgpu; jobs=${BLOOD_JOBS:-6}
+name=autoasset; prefix=$PWD/build/wgpu; jobs=${BLOOD_JOBS:-6}
 if ! test -f "$prefix/lib/libwgpu_native.so"; then
     hash=95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a
     cache="${XDG_CACHE_HOME:-$HOME/.cache}/blood/v1/pkgs/native/$hash"
@@ -29,7 +29,7 @@ mode=--release; if [[ ${1:-} == --dev ]]; then mode=--dev; fi
 nice -n 19 blood build autoasset.window.main $mode --emit ir -o "$stage"
 shell=$(echo "$stage"/native/p*/linux/shell_linux.c); root=$(dirname "$(dirname "$shell")")
 for p in wayland shared-linux x11 key-up-linux client-chrome; do patch -s -p3 -d "$root" < patches/$p.patch; done
-sed -i "s/ -lm$/ -lm -lwgpu_native -lwayland-client -lxcb -lxcb-randr -lxkbcommon -lfreetype -lharfbuzz -lfontconfig -lX11 -lgio-2.0 -lglib-2.0 -lgobject-2.0 -lasound -ldl -lpthread/" "$stage/bootstrap.sh"
+sed -i "s/ -lm$/ -lm -lwgpu_native -lwayland-client -lxcb -lxcb-randr -lxkbcommon -lfreetype -lharfbuzz -lfontconfig -lX11 -lgio-2.0 -lglib-2.0 -lgobject-2.0 -lasound -lcurl -lcrypto -ldl -lpthread/" "$stage/bootstrap.sh"
 # a part that is as it was isn't compiled again: a small change is linked in seconds
 cat > "$prefix/bin/kept-clang" <<'CC'
 #!/bin/bash

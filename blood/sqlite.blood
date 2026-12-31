@@ -25,6 +25,9 @@ pub shareable extern service Sqlite {
     fn column_blob(stmt: u64, column: i32) -> u64 = "sqlite3_column_blob";
     fn column_text(stmt: u64, column: i32) -> u64 = "sqlite3_column_text";
     fn column_bytes(stmt: u64, column: i32) -> i32 = "sqlite3_column_bytes";
+    fn backup_init(to: u64, name: std.ffi.CStr, from: u64, of: std.ffi.CStr) -> u64 = "sqlite3_backup_init";
+    fn backup_step(copy: u64, pages: i32) -> i32 = "sqlite3_backup_step";
+    fn backup_finish(copy: u64) -> i32 = "sqlite3_backup_finish";
     // Native helpers for catalog buffers and project copy destinations.
     fn free_bytes(path: std.ffi.CStr) -> u64 = "aa_free_bytes";
     fn copy(@ptr mut to: [u8], from: u64, len: std.ffi.CSize) -> u64 = "memcpy";
@@ -220,11 +223,11 @@ fn optional(s: str) -> Val { if s == "" { .Null } else { txt(s) } }
 fn bit(b: bool) -> i64 { if b { 1 } else { 0 } }
 fn bad(message: str) -> Failed { Failed { code: 1, message: message.clone() } }
 fn catalog(home: str, thumbs: bool) -> Db needs { Sqlite, std.sys.Fs } fails { Failed } {
-    if home == "" { fail bad("set AUTOASSET_HOME or pass --home for a separate catalog") }
     try { std.sys.Fs.make_dir_all(home)? } catch { _ => { fail bad("cannot create $home") } }
     let file = if thumbs { "thumbs.sqlite" } else { "catalog.sqlite" }
     let db = Db.open(std.path.join(home,file))?
     errdefer { db.close() }
+    if !thumbs { keep_old(mut db,home)? }
     db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY; PRAGMA cache_size=-16384; PRAGMA wal_autocheckpoint=8192;")?
     if thumbs { db.exec(THUMB_SCHEMA)? }
     else {

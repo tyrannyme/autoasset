@@ -27,3 +27,22 @@ test "a point lies at the same spot in a shot and in its frame on the stage" {
         assert std.f32.abs(r.x+q.x*k-on.x) < 0.05 && std.f32.abs(r.y+q.y*k-on.y) < 0.05
     } } }
 }
+test "a small thing is taken by its middle, and an arrow only near what is drawn of it" {
+    let bounds = auto.stage.Bounds { lo: auto.stage.v3(-0.1,-0.1,-0.1), hi: auto.stage.v3(0.1,0.1,0.1) }; let c = Clay {}; c.block(auto.stage.V3 {},auto.stage.v3(0.2,0.2,0.2))
+    let s = Space { w: 960.0, h: 600.0, picks: true, chosen: [0], cam: auto.stage.Camera { eye: auto.stage.v3(3.0,2.5,4.0), at: auto.stage.V3 {} } }
+    s.meshes.push(auto.stage.Mesh { id: 1, corners: move c.corners, order: move c.order, points: [], bounds }); s.set.items.push(auto.stage.Item { mesh: 1, place: auto.stage.still() })
+    let l = s.lens(); let o = l.pixel(auto.stage.V3 {})
+    for tool in [Tool.Move,Tool.Size] {
+        s.tool = tool
+        for i in 0..24u64 { let (a,b) = std.f32.sin_cos(i.to_f32()*0.2618); for far in [0.0f32,6.0,14.0] { let q = s.part_at(o.x+a*far,o.y+b*far); assert q != 1 && q != 2 && q != 4 } }
+        for (q,m) in s.shown_parts() {
+            if q.which != 1 && q.which != 2 && q.which != 4 { continue }
+            for along in [0.35f32,0.55,-0.55] {
+                let p = l.pixel(col(m,3).plus(col(m,0).times(along))); assert s.part_at(p.x,p.y) == q.which
+                let e = l.pixel(col(m,3).plus(col(m,0).times(0.6))); let n = std.f32.hypot(e.x-o.x,e.y-o.y); let x = -(e.y-o.y)/n; let y = (e.x-o.x)/n
+                assert s.part_at(p.x+x*3.0,p.y+y*3.0) == q.which && s.part_at(p.x+x*24.0,p.y+y*24.0) != q.which
+            }
+        }
+    }
+    s.tool = .Move; let d = s.down(auto.look.Touch { hand: .Down, x: o.x, y: o.y, w: 960.0, h: 600.0 }); assert d is .Nothing && s.drag == .Grip && s.grip.slides
+}

@@ -1,9 +1,11 @@
 namespace autoasset
 
-const VERSION: str = "0.1.1"
+const VERSION: str = "0.2.0"
 const HELP: str = r#"A fast, local, license-aware catalog of the game assets you own.
 
-Usage: autoasset [OPTIONS] <COMMAND>
+Usage: autoasset [OPTIONS] [COMMAND]
+
+Without a command it opens the window.
 
 Commands:
   add          Add a folder of assets to the library
@@ -28,7 +30,7 @@ Commands:
   help         Print usage for a command
 
 Options:
-      --home <HOME>  Separate catalog directory (defaults to $AUTOASSET_HOME)
+      --home <HOME>  Where the catalog is (default: $AUTOASSET_HOME, else the usual data folder)
       --json         Print JSON
       --text         Print human-readable output
   -h, --help         Print help

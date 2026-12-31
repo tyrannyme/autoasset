@@ -1,0 +1,154 @@
+namespace auto.update
+
+pub extern service Transfer {
+    fn open(mut config: [u8]) -> i32 = "au_open"
+    fn start(url: [u8], size: u64, hash: [u8]) -> i32 = "au_start"
+    fn poll() -> i32 = "au_poll"
+    fn bytes() -> u64 = "au_bytes"
+    fn info(mut out: [u8]) -> i32 = "au_info"
+    fn stop() = "au_stop"
+    fn apply(resume: [u8], restart: i32) -> i32 = "au_apply"
+}
+
+@derive(std.Json)
+struct Channel { version: str, id: str, base: str }
+@derive(std.Json)
+struct Artifact { url: str, sha512: str, size: u64 }
+@derive(std.Json)
+struct Release {
+    version: str
+    id: str
+    files: Vec<Artifact>
+    path: str
+    sha512: str
+    releaseNotes: str
+}
+pub enum Status { None, Available, Downloading, Ready, Failed }
+pub struct Updates {
+    pub status: Status = .None
+    pub version: str = ""
+    pub notes: str = ""
+    pub progress: u64 = 0
+    pub installed: str = ""
+    id: str = ""
+    base: str = ""
+    url: str = ""
+    hash: str = ""
+    size: u64 = 0
+    checking: bool = false
+    next: u64 = 0
+}
+
+fn number(s: str) -> u64 {
+    let parts = s.split(".")
+    if parts.len()!=3 { return 0 }
+    let v = 0u64
+    for part in parts {
+        if part.len()==0 || part.len()>6 || (part.len()>1 && part.byte(0)=='0') { return 0 }
+        let n = 0u64
+        for i in 0..part.len() {
+            let c = part.byte(i)
+            if !std.text.is_ascii_digit(c) { return 0 }
+            n = n*10 + c.to_u64()-48
+        }
+        v = v*1000000+n
+    }
+    v+1
+}
+fn accepts(name: str, windows: bool) -> bool {
+    if name.len()>220 || name.len()<5 || name.byte(0)=='.' || name.contains("..") { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if !std.text.is_ascii_alnum(c) && c!='.' && c!='-' && c!='_' { return false }
+    }
+    if windows { name.ends_with(".exe") } else { name.ends_with(".AppImage") }
+}
+
+fn offer(mut u: Updates, text: str, windows: bool) {
+    let r = try { std.json.decode<Release>(text)? } catch { _ => return }
+    if r.id!=u.id || r.files.len()!=1 || number(r.version)==0 { return }
+    let f = r.files[0]
+    if !accepts(f.url,windows) || f.url!=r.path || f.sha512!=r.sha512 || f.sha512.len()!=88 ||
+        f.size==0 || f.size>2147483648 { return }
+    if number(r.version)<=number(u.installed) {
+        u.status = .None; u.version = ""; u.notes = ""
+        return
+    }
+    u.url = "${u.base}/download/v${r.version}/${f.url}"
+    u.hash = f.sha512.clone()
+    u.size = f.size
+    u.notes = r.releaseNotes
+    u.version = r.version
+    u.progress = 0
+    u.status = .Available
+}
+
+fn bytes(s: str) -> Vec<u8> { [s.byte(i) for i in 0..s.len()] }
+
+/// One owner in the main window. A loose executable has no active install.
+pub fn open() -> Updates needs { Transfer } {
+    let data = Vec.filled(2048u64,0u8)
+    let n = Transfer.open(mut data)
+    if n<=0 { return Updates {} }
+    let config = try { std.json.decode<Channel>(std.bytes.to_str(data[0..n.to_u64()])?)? } catch { _ => return Updates {} }
+    if number(config.version)==0 || !(config.base.starts_with("https://github.com/") ||
+        (config.id.starts_with("test.") && config.base.starts_with("http://127.0.0.1:"))) { return Updates {} }
+    let u = Updates { installed: config.version, id: config.id, base: config.base }
+    u.tick(std.perf.now_ns())
+    u
+}
+
+/// Call on a timer, including when idle. A failed check leaves the last offer alone.
+pub fn Updates.tick(mut u: Updates, ns: u64) needs { Transfer } {
+    if u.installed=="" { return }
+    match u.status {
+        .Ready => return
+        .Downloading => {
+            u.progress = Transfer.bytes()*100/u.size
+            match Transfer.poll() {
+                3 => return
+                2 => { u.status = .Ready; u.progress = 100 }
+                _ => { u.status = .Failed }
+            }
+            return
+        }
+        _ => {}
+    }
+    if u.checking {
+        let done = Transfer.poll()
+        if done==3 { return }
+        u.checking = false
+        if done==1 {
+            let data = Vec.filled(65536u64,0u8)
+            let n = Transfer.info(mut data)
+            if n>0 {
+                let text = try { std.bytes.to_str(data[0..n.to_u64()])? } catch { _ => return }
+                offer(mut u,text,std.os.windows())
+            }
+        }
+    } else if ns>=u.next {
+        u.next = ns+3600000000000
+        let file = if std.os.windows() { "latest.yml" } else { "latest-linux.yml" }
+        u.checking = Transfer.start(bytes("${u.base}/latest/download/${file}"),0,[])==1
+    }
+}
+
+pub fn Updates.download(mut u: Updates) -> bool needs { Transfer } {
+    if u.checking { return false }
+    match u.status { .Available => {}, .Failed => {}, _ => return false }
+    u.progress = 0
+    if Transfer.start(bytes(u.url),u.size,bytes(u.hash))==0 { u.status = .Failed; return false }
+    u.status = .Downloading
+    true
+}
+pub fn Updates.cancel(u: Updates) needs { Transfer } {
+    match u.status { .Downloading => Transfer.stop(), _ => {} }
+}
+/// Call after saving work and releasing handles, then exit on success.
+/// On restart read AUTO_REOPEN as an opaque application-defined bookmark.
+pub fn Updates.apply(mut u: Updates, bookmark: str, restart: bool) -> bool needs { Transfer } {
+    match u.status { .Ready => {}, _ => return false }
+    if Transfer.apply(bytes(bookmark),if restart { 1 } else { 0 })==1 { return true }
+    u.status = .Failed
+    false
+}

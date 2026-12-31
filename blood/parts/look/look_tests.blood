@@ -73,3 +73,14 @@ test "a long name takes two lines, and keeps its end" {
     let whole = "Pine_Tree-Large dead/Snow.Winter é01"; let i: u64 = 0     // any name at any width
     loop { for w in 0..60u64 { let (c,d) = cut_in_two(whole[0..i].clone(),w.to_f32()*7.0); assert c.len() > 0 || i == 0; let _ = d }; if i >= whole.len() { break }; i = whole.next_grapheme(i) }
 }
+test "a search finds a thing by all the words it goes by, in any order" {
+    let all = "Little World — Showcase Scenes"
+    for q in ["showcase","Little World — Showcase","showcase little","  world "] { assert says(all,q) }
+    assert !says(all,"little cat") && !says(all,"showcases")
+}
+test "a tall text knows which lines show, and where its bar can go" {
+    let at: Vec<(u64,u64)> = []; for i in 0..12u64 { at.push((i*10,i*10+9)) }
+    let t = Text.of("x"); assert t.seen(at,9) == (0u64,3u64,0u64) && t.seen(at,12) == (0u64,0u64,0u64)
+    t.at = 115; assert t.seen(at,9) == (11u64,3u64,3u64)
+    t.at = 0; t.top = 9; t.loose = true; assert t.seen(at,9) == (0u64,3u64,3u64)
+}

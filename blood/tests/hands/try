@@ -41,7 +41,7 @@ pick() {
 }
 see() { tools/picture "$OUT/$1.png" >/dev/null; }
 files() { ( if [[ $x11 == x11 ]]; then unset WAYLAND_DISPLAY; export QT_QPA_PLATFORM=xcb; fi; exec dolphin --new-window "$TO" ) >/dev/null 2>&1 & fm=$!; }
-( if [[ $x11 == x11 ]]; then unset WAYLAND_DISPLAY; fi; exec build/autoasset-window --home "$AT" --mute ) > "$OUT/window.log" 2>&1 & app=$!
+( if [[ $x11 == x11 ]]; then unset WAYLAND_DISPLAY; fi; exec build/autoasset --home "$AT" --mute ) > "$OUT/window.log" 2>&1 & app=$!
 trap 'kill "$app" ${fm:-} 2>/dev/null || true; wait || true' EXIT
 lit 200,80; sleep .8
 . "$script"

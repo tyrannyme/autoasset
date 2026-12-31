@@ -339,10 +339,15 @@ pub fn frame(mut v: ui.View<auto.look.Do>, key: str, s: Space) {
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x-1.0,y-1.0,w+2.0,h+2.0), fill: ui.Color.clear(), border_w: 1.0, border_color: auto.look.color.answer() })
     }
 }
+// Lines over the stage. None of them leaves it.
+fn over(mut v: ui.View<auto.look.Do>, key: str, s: Space, draw: |mut ui.canvas.Ctx| -> ()) {
+    let st = v.style(ui.Style { clip_children: true })
+    v.stack(key,ui.Box { h: .Fill, style: st }) { mut v => v.canvas("lines",ui.Size { w: s.w, h: s.h }) { mut c, _t => draw(mut c) } }
+}
 /// The ring under the pointer, with `tag` beside it until someone knows what a click does.
 pub fn ring(mut v: ui.View<auto.look.Do>, key: str, s: Space, tag: str) {
     if s.ring.len() == 0 { return }
-    v.canvas(key,ui.Size { w: s.w, h: s.h }) { mut c, _t =>
+    over(mut v,key,s) { mut c =>
         let n = s.ring.len(); let mx: f32 = 0.0; let my: f32 = 0.0
         for p in s.ring { mx += p.0/n.to_f32(); my += p.1/n.to_f32() }
         for i in 0..n { let a = s.ring[i]; let b = s.ring[(i+1)%n]; c.tri_solid(ui.canvas.Pt.new(mx,my),pt(a),pt(b),ui.Color.srgb(255,255,255,0.105),0) }

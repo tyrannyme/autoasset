@@ -128,11 +128,30 @@ const TAPS = 25;
   mean /= f32(TAPS); square /= f32(TAPS);
   return vec4f(mean, sqrt(max(0.0, square - mean * mean)), 0.0, 1.0);
 }
-fn noise(p: vec2f) -> f32 { return fract(52.9829189 * fract(dot(p + 5.588238 * v.pool.z, vec2f(0.06711056, 0.00583715)))); }
+fn woven(p: vec2f) -> f32 { return fract(52.9829189 * fract(dot(p, vec2f(0.06711056, 0.00583715)))); }
+fn noise(p: vec2f) -> f32 { return woven(p + 5.588238 * v.pool.z); }
+// A picture at rest adds up suns that stand side by side on the disc. So that nobody sees them one by one, each dot looks a
+// little beside the sun of this turn, less than the gap to the next. How far that is on the map grows with the way to what is in
+// between, so every stretch of the way is looked at in its own spot, each twice as long as the last.
+const ASIDE = 0.3; // of half the disc: SUNS_WIDE in stage.blood leaves room for it
+fn rested(at: vec2f, z: f32, px: vec2f) -> f32 {
+  let one = 1.0 / f32(textureDimensions(hard_map).x); let wide = 2.75 * ASIDE * sqrt(max(0.0, 1.0 - v.disc * v.disc)) / v.disc; // 2.75: how deep the sun's map is, by half its width, over two
+  let own = vec2f(woven(px), woven(px.yx + 47.3)); var lit = 0.0;
+  for (var i = 0; i < 2; i++) {
+    let c = fract(own + (v.pool.z * 2.0 + f32(i)) * vec2f(0.7548777, 0.5698403)); let a = c.x * 2.0 * PI; let way = vec2f(cos(a), sin(a)) * sqrt(c.y); var low = 0.0; var high = 1.5 * one / max(wide, 0.0001); var hidden = 0.0;
+    for (var k = 0; k < 9 && low < z; k++) {
+      let o = at + way * (one + wide * (low + high) * 0.5 * f32(k > 0));
+      hidden += max(0.0, select(1.0, textureSampleCompareLevel(hard_map, compare, o, z - high), high < z) - textureSampleCompareLevel(hard_map, compare, o, z - low)); low = high; high *= 2.0;
+    }
+    lit += 0.5 * (1.0 - min(hidden, 1.0));
+  }
+  return lit;
+}
 fn sunlit(at: vec3f, px: vec2f) -> f32 {
   let z = at.z - v.slack;
   if (any(at.xy < vec2f(0.0)) || any(at.xy > vec2f(1.0)) || z > 1.0) { return 1.0; }
   if (v.crisp > 0.0) {
+    if (v.pool.z > 0.0) { return rested(at.xy, z, px); }
     let r = v.crisp / f32(textureDimensions(hard_map).x); let turn = noise(vec2f(px.x, v.size.y - px.y)) * 2.0 * PI;
     var s = 0.0;
     for (var i = 0; i < 8; i++) {

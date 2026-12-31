@@ -1,5 +1,5 @@
 #!/bin/bash
-# blood/window/windows: build the window for Windows to build/autoasset-window.exe, with build/wgpu_native.dll beside it.
+# blood/window/windows: build Autoasset for Windows to build/autoasset.exe, with wgpu_native.dll beside it.
 # This computer makes the code; the Windows computer $WINDOWS (ssh) compiles it in $WINDOWS_DIR, where llvm/ holds clang.
 set -eu
 cd "$(dirname "$0")/.."
@@ -16,7 +16,7 @@ if [[ -n ${AUTO_DEVICE_DIR:-} ]]; then
     (cd "$AUTO_DEVICE_DIR" && echo "fe4e81366a5ba0b5a7c9faf0db798f505cf408d8b64b596228c9c2e3fda659ec  wgpu_native.dll" | sha256sum -c --quiet)
     cp "$AUTO_DEVICE_DIR/wgpu_native.dll" "$dir/"; sed -i '1i#define AUTO_STAGE_SHARED_DX12 1' "$dir"/native/p*/stage.c
 fi
-sed -i 's/blood0.res @sysLibs/blood0.res wgpu_native.dll.lib @sysLibs -ldcomp -ld3d12 -ldxgi -ldwrite -ldwmapi -luiautomationcore -limm32 -lole32 -loleaut32 -ldxguid -luser32 -lgdi32 -lshell32 -luuid -lwinmm -lcomctl32 -lcomdlg32/' "$dir/bootstrap.ps1"
+sed -i 's/blood0.res @sysLibs/blood0.res wgpu_native.dll.lib @sysLibs -ldcomp -ld3d12 -ldxgi -ldwrite -ldwmapi -luiautomationcore -limm32 -lole32 -loleaut32 -ldxguid -luser32 -lgdi32 -lshell32 -luuid -lwinmm -lcomctl32 -lcomdlg32 -lwinhttp -lcrypt32 "-Wl,\/SUBSYSTEM:WINDOWS" "-Wl,\/ENTRY:mainCRTStartup"/' "$dir/bootstrap.ps1"
 tar czf build/ir-windows.tar.gz -C "$dir" .
 cat > build/compile.ps1 <<PS
 \$ErrorActionPreference = 'Stop'; Set-Location '$WINDOWS_DIR'
@@ -25,8 +25,8 @@ if (Test-Path ir) { Remove-Item ir -Recurse -Force }; New-Item -ItemType Directo
 tar xf ../ir-windows.tar.gz
 cmd.exe /c 'powershell -NoProfile -ExecutionPolicy Bypass -File bootstrap.ps1 > ../build.log 2>&1'; \$code = \$LASTEXITCODE
 Set-Location ..; Get-Content build.log -Tail 24; if (\$code) { exit \$code }
-Copy-Item ir/blood0.exe autoasset-window.exe -Force; Copy-Item ir/wgpu_native.dll . -Force; Remove-Item ir -Recurse -Force
+Copy-Item ir/blood0.exe autoasset.exe -Force; Copy-Item ir/wgpu_native.dll . -Force; Remove-Item ir -Recurse -Force
 PS
 scp -q build/ir-windows.tar.gz build/compile.ps1 "$WINDOWS:$WINDOWS_DIR/"
 ssh "$WINDOWS" "powershell -NoProfile -ExecutionPolicy Bypass -File $WINDOWS_DIR/compile.ps1"
-scp -q "$WINDOWS:$WINDOWS_DIR/autoasset-window.exe" build/; cp "$dir/wgpu_native.dll" build/
+scp -q "$WINDOWS:$WINDOWS_DIR/autoasset.exe" build/; cp "$dir/wgpu_native.dll" build/

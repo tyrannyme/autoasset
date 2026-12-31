@@ -1,0 +1,9 @@
+Package {
+    name: "auto.update"
+    caps: []
+    ffi: .Some { value: Ffi { symbols: ["au_*"]
+        common: Link { c_sources: ["transfer.c"] }
+        linux: Link { libs: ["curl","crypto","pthread"] }
+        windows: Link { libs: ["winhttp","bcrypt","crypt32"] }
+    } }
+}

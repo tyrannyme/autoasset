@@ -1,4 +1,4 @@
-// autoasset-window --check PART/PARTS: hangs every pack, and some searches, without a window, and says where the
+// autoasset --check PART/PARTS: hangs every pack, and some searches, without a window, and says where the
 // numbers differ: on the tile (About reads the same one), on the wall, and in the panel. It only says how many.
 namespace autoasset.window
 

@@ -1,6 +1,6 @@
 --- a/pkg/ui/linux/shell_linux.c
 +++ b/pkg/ui/linux/shell_linux.c
-@@ -3088,3 +3088,123 @@
+@@ -3088,3 +3088,131 @@
      (void)host; (void)text; (void)len; (void)size; (void)face; (void)bytes; (void)count; (void)out; (void)cap;
      return 0uLL;
  }
@@ -60,6 +60,14 @@
 +int studio_host(uint64_t host, const char *uri, int action) {
 +    BORROW_SHELL(s, host);
 +    if (!s || s->dead || (action && s->is_panel)) return 0;
++    if (action == 22) return s->focused;
++    if (action == 21) {
++        if (s->focused) return 1;
++        extern int studio_wl_activate(struct wl_registry *, uint32_t, struct wl_surface *) __attribute__((weak));
++        if (!s->wl_dpy || !studio_wl_activate) return 0;
++        int result=studio_wl_activate(s->wl_reg,s->studio_activation,s->wl_surf);
++        wl_display_flush(s->wl_dpy); return result;
++    }
 +    if (action == 2) action = 17;
 +    if (s->xcb) return action ? studio_x11_window(s, action) : (uri ? -1 : 0);
 +    if (!s->wl_surf || !s->wl_dpy) return 0;
@@ -197,7 +205,111 @@
  
  static void wl_clip_dd_selection(void *d, struct wl_data_device *dev, struct wl_data_offer *id) {
      (void)dev;
-@@ -1050,9 +1074,11 @@
+@@ -894,31 +918,64 @@
+         push_point(s, pressed ? EV_DOWN : EV_UP, xkb_mods(s->xkb_st) | (btn << UI_BUTTON_SHIFT), s->ptr_x, s->ptr_y);
+     }
+ }
+-// Wayland scrolls down by positive points; EV_SCROLL uses content-motion sign, 120 pt/notch on Linux.
+-static void ptr_axis(void *d, struct wl_pointer *p, uint32_t t, uint32_t axis, wl_fixed_t v) {
+-    (void)p; (void)t;
+-    LinuxShell *s = d;
+-    if (axis != WL_POINTER_AXIS_VERTICAL_SCROLL) return;
+-    int32_t disc = s->axis_discrete_y;
+-    s->axis_discrete_y = 0;
+-    double dy = s->axis_fine
+-        ? -wl_fixed_to_double(v)
+-        : (disc != 0 ? -(double)disc * 120.0 : -wl_fixed_to_double(v) * 12.0);
+-    uint32_t wflag = s->axis_fine ? UI_WHEEL_PRECISE : UI_WHEEL_NOTCH;
+-    ui_linux_push(s, (HostEvent){ .kind = EV_SCROLL, .mods = xkb_mods(s->xkb_st) | wflag, .b = clamp_fp16(dy), .t_ns = mono_ns() });
+-}
++// Frame both axes before dispatch. Protocol versions before v5 lack frame.
+ static void ptr_frame(void *d, struct wl_pointer *p) {
+     (void)p;
+-    ((LinuxShell *)d)->axis_discrete_y = 0;
++    LinuxShell *s=d;
++    uint32_t mods=xkb_mods(s->xkb_st) | (s->axis_fine ? UI_WHEEL_PRECISE : UI_WHEEL_NOTCH);
++    double x=s->studio_dx, y=s->studio_dy;
++    if (!s->axis_fine) {
++        x=s->studio_disc_x ? s->studio_disc_x * 120.0 : x*12.0;
++        y=s->axis_discrete_y ? s->axis_discrete_y * 120.0 : y*12.0;
++    }
++    uint64_t now=mono_ns();
++    if (x || y) ui_linux_push(s,(HostEvent){.kind=EV_SCROLL,.mods=mods,
++        .a=clamp_fp16(-x),.b=clamp_fp16(-y),.t_ns=now});
++    if (s->studio_stopping && !s->studio_axes)
++        ui_linux_push(s,(HostEvent){.kind=EV_SCROLL,.mods=mods | (UI_WHEEL_PHASE_ENDED << UI_WHEEL_PHASE_SHIFT),.t_ns=now});
++    s->studio_dx=s->studio_dy=0;
++    s->studio_disc_x=s->axis_discrete_y=0;
++    s->studio_stopping=false;
++}
++static void ptr_axis(void *d, struct wl_pointer *p, uint32_t t, uint32_t axis, wl_fixed_t v) {
++    (void)t;
++    LinuxShell *s=d;
++    if (axis==WL_POINTER_AXIS_VERTICAL_SCROLL) s->studio_dy+=wl_fixed_to_double(v);
++    else if (axis==WL_POINTER_AXIS_HORIZONTAL_SCROLL) s->studio_dx+=wl_fixed_to_double(v);
++    else return;
++    if (s->axis_fine) s->studio_axes |= 1u<<axis;
++    if (s->wl_seat_ver<5u) ptr_frame(d,p);
+ }
+ static void ptr_source(void *d, struct wl_pointer *p, uint32_t source) {
+     (void)p;
+-    ((LinuxShell *)d)->axis_fine = source == WL_POINTER_AXIS_SOURCE_FINGER || source == WL_POINTER_AXIS_SOURCE_CONTINUOUS;
+-}
+-static void ptr_stop(void *d, struct wl_pointer *p, uint32_t t, uint32_t axis) { (void)d; (void)p; (void)t; (void)axis; }
++    LinuxShell *s=d;
++    s->axis_fine=source==WL_POINTER_AXIS_SOURCE_FINGER || source==WL_POINTER_AXIS_SOURCE_CONTINUOUS;
++    if (!s->axis_fine) s->studio_axes=0;
++}
++static void ptr_stop(void *d, struct wl_pointer *p, uint32_t t, uint32_t axis) {
++    (void)p; (void)t;
++    LinuxShell *s=d;
++    if (axis>1) return;
++    s->studio_axes &= ~(1u<<axis);
++    s->studio_stopping=true;
++}
+ static void ptr_discrete(void *d, struct wl_pointer *p, uint32_t axis, int32_t v) {
+     (void)p;
+-    if (axis == WL_POINTER_AXIS_VERTICAL_SCROLL) ((LinuxShell *)d)->axis_discrete_y += v;
++    LinuxShell *s=d;
++    if (axis==WL_POINTER_AXIS_VERTICAL_SCROLL) s->axis_discrete_y=v;
++    if (axis==WL_POINTER_AXIS_HORIZONTAL_SCROLL) s->studio_disc_x=v;
++}
++extern void *studio_pinch(struct wl_registry *,uint32_t,struct wl_pointer *,void *,void (*)(void *,double)) __attribute__((weak));
++extern void studio_unpinch(void *) __attribute__((weak));
++static void studio_zoom(void *data,double delta) {
++    LinuxShell *s=data;
++    int32_t y=clamp_fp16(delta);
++    if (y) ui_linux_push(s,(HostEvent){.kind=EV_SCROLL,.mods=xkb_mods(s->xkb_st) | MOD_PRIMARY | UI_WHEEL_PRECISE,
++                                         .b=y,.t_ns=mono_ns()});
++}
++static void studio_bind_pinch(LinuxShell *s) {
++    if (studio_pinch && s->wl_ptr && s->studio_gestures && !s->studio_pinch)
++        s->studio_pinch=studio_pinch(s->wl_reg,s->studio_gestures,s->wl_ptr,s,studio_zoom);
+ }
+ static const struct wl_pointer_listener ptr_l = {
+     .enter = ptr_enter, .leave = ptr_leave, .motion = ptr_motion, .button = ptr_button, .axis = ptr_axis,
+@@ -938,6 +995,12 @@
+     if (s->ptr_inside) pointer_left(s);
+     if (s->cur_dev) { wp_cursor_shape_device_v1_destroy(s->cur_dev); s->cur_dev = NULL; }
+     if (!s->wl_ptr) return;
++    if (s->studio_pinch && studio_unpinch) studio_unpinch(s->studio_pinch);
++    s->studio_pinch=NULL;
++    s->studio_axes=0;
++    s->studio_dx=s->studio_dy=0;
++    s->studio_stopping=s->axis_fine=false;
++    s->studio_disc_x=s->axis_discrete_y=0;
+     if (s->wl_seat_ver >= 3u) wl_pointer_release(s->wl_ptr);
+     else wl_pointer_destroy(s->wl_ptr);
+     s->wl_ptr = NULL;
+@@ -957,6 +1020,7 @@
+         if (!s->wl_ptr) {
+             s->wl_ptr = wl_seat_get_pointer(seat);
+             if (s->wl_ptr) wl_pointer_add_listener(s->wl_ptr, &ptr_l, s);
++            studio_bind_pinch(s);
+         }
+     } else if (s->wl_ptr) {
+         release_wl_pointer(s);
+@@ -1050,9 +1114,11 @@
      s->pending_w = w;
      s->pending_h = h;
      s->pending_full = false;
@@ -209,7 +321,7 @@
      }
  }
  static void top_close(void *d, struct xdg_toplevel *t) {
-@@ -1069,6 +1095,7 @@
+@@ -1069,6 +1135,7 @@
  static void surf_configure(void *d, struct xdg_surface *xs, uint32_t ser) {
      LinuxShell *s = d;
      xdg_surface_ack_configure(xs, ser);
@@ -217,7 +329,15 @@
      // Only a change is news: a configure sent before a fullscreen request repeats the old state.
      if (s->acked_full != s->pending_full) s->fullscreen = s->acked_full = s->pending_full;
      s->configured = true;
-@@ -1328,7 +1355,7 @@
+@@ -1325,10 +1392,15 @@
+     } else if (strcmp(iface, zwp_text_input_manager_v3_interface.name) == 0 && !s->ti_mgr) {
+         s->ti_mgr = wl_registry_bind(reg, name, &zwp_text_input_manager_v3_interface, 1);
+ #endif
++    } else if (strcmp(iface, "zwp_pointer_gestures_v1") == 0) {
++        s->studio_gestures=name;
++        studio_bind_pinch(s);
++    } else if (strcmp(iface, "xdg_activation_v1") == 0) {
++        s->studio_activation = name;
      } else if (strcmp(iface, wl_data_device_manager_interface.name) == 0) {
          WlClipState *cs = wl_clip_find(s);
          if (cs && !cs->mgr) {
@@ -226,7 +346,7 @@
              cs->mgr = wl_registry_bind(reg, name, &wl_data_device_manager_interface, bind_ver);
              if (cs->mgr) {
                  cs->mgr_ver = bind_ver;
-@@ -1404,6 +1431,7 @@
+@@ -1404,6 +1476,7 @@
      s->pending_w = 0;
      s->pending_h = 0;
      s->pending_full = false;

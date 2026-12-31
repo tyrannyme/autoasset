@@ -1,0 +1,5 @@
+# a second start with the same catalog brings the open window to the front and ends; another catalog gets its own window
+files; sleep 1.5; hand 1300,300 w200 down w60 up w300; see c0
+build/autoasset --home "$AT/" --mute; echo "second start: code $?"; sleep .8; see c1
+build/autoasset --home "$HOME/other" --mute > /dev/null 2>&1 & two=$!; sleep 1.5; kill -0 $two && echo "another catalog: its own window"; kill $two
+build/autoasset --home "$AT" overview | head -3

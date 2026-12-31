@@ -1,0 +1,32 @@
+namespace auto.update
+
+test "stable release versions compare numerically and reject partial or oversized parts" {
+    assert number("1.10.0")>number("1.9.99") && number("2.0.0")>number("1.999999.999999")
+    assert number("0.0.0")>0
+    for bad in ["v1.0.0","1.0","1..1","1.2.3-rc1","01.2.3","1.2.1000000","1.2.3.4"] { assert number(bad)==0 }
+}
+test "the feed cannot choose a path, query or URL" {
+    assert accepts("Trial-x86_64.AppImage",false)
+    assert accepts("Trial-1.0.1-Setup.exe",true)
+    for s in [".secret.exe","../other.exe","bad\\x.exe","https://other/x.exe","bad?arg.exe","bad%2fapp.exe","x.AppImage"] {
+        assert !accepts(s,true)
+    }
+}
+fn manifest(id: str, version: str, file: str) -> str {
+    let h = "h0HpGwvbD7Tj9mVhjd6xjb3yP6TRGMYkH2AzAgP7WYZpNDFRDN4PK0WjzC3dK4VJLsaMG48dZ4SbZCJe9AKKIA=="
+    std.json.encode(Release { id: id.clone(), version: version.clone(), path: file.clone(), releaseNotes: "hello", sha512: h.clone(),
+        files: [Artifact { url: file.clone(), sha512: h, size: 88 }] })
+}
+test "only a matching newer artifact is offered and withdrawal clears it" {
+    let u = Updates { installed: "1.2.3", id: "test.app", base: "https://github.com/test/app/releases" }
+    for s in ["", "{}", manifest("test.other","2.0.0","test.exe"),manifest("test.app","2.0.0","test.AppImage")] {
+        offer(mut u,s,true)
+        assert u.version==""
+    }
+    offer(mut u,manifest("test.app","1.3.0","test.exe"),true)
+    assert u.notes=="hello" && u.url=="https://github.com/test/app/releases/download/v1.3.0/test.exe"
+    offer(mut u,"server error",true)
+    assert u.version=="1.3.0"
+    offer(mut u,manifest("test.app","1.2.3","test.exe"),true)
+    assert u.version==""
+}

@@ -78,7 +78,14 @@ The main job: find the thing I own, see or hear it, get it into my project.
 - Undo a copy, also a stopped one, a change of a list, and a folder taken out. Rename and delete a list.
 - Take back one copy that isn’t the last: open or pick the thing, and press “Take back” over the answers.
 
+- A newer Autoasset: the title bar says it is out. Show tells what is new, Update fetches it, Restart comes back to the same place. Menu > Update Autoasset opens the same.
+- A library of 0.1.1 comes along by itself at the first start, with its lists. A copy of the catalog from before stays beside it.
+- Opening Autoasset again brings the open window to the front.
+
 ## When something is wrong
+
+- The new version can't be fetched or put in place: a line says so, and everything is as it was.
+- The old catalog can't be copied, as on a full disk: it isn't touched, and the window says why it can't show the library.
 
 - A folder that isn't there: its packs stay, and a line says which folder is missing. The rest of the library goes on.
 - Pixel art on a model has sharp dots, when its file asks for it or its picture is small. Photos stay smooth.
