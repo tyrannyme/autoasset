@@ -1,6 +1,6 @@
 """Make a small library of made-up packs to try the window with: python3 window_library.py FOLDER [--font FILE] [--big N]
 
---font copies a font in as a pack. --big N adds N tiny pictures over many packs, to feel how a big library is.
+--font copies a font in as a pack. --big N adds N things in packs of 100, and five times as many files that are none, to feel how a big library is.
 """
 import argparse
 import math
@@ -184,9 +184,18 @@ def make(root, font=None, big=0):
     (root / "Round Buttons" / "broken_button.png").write_bytes(b"\x89PNG\r\n\x1a\nnothing here")
     if font:
         p = pack("Plain Letters", "SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007\n"); (p / Path(font).name).write_bytes(Path(font).read_bytes())
+    # a name for each, without a number: numbered pictures count as one moving picture
     for i in range(big):
-        d = root / "Big" / f"Set {i // 400:03}"; d.mkdir(parents=True, exist_ok=True); im = Image.new("RGB", (8, 8), tuple(r.randint(0, 255) for _ in range(3)))
-        im.putpixel((i % 8, i // 8 % 8), (i & 255, i >> 8 & 255, i >> 16 & 255)); im.save(d / f"{r.choice(['stone', 'grass', 'water', 'metal', 'cloth'])}_{i:06}.png")
+        d = root / f"{WORDS[i // 100 % 12]} {WORDS[12 + i // 1200 % 11]} set {i // 100 + 1:03}"; d.mkdir(exist_ok=True)
+        code = "".join("bdfgklmnprst"[i // 12 ** k % 12] + "aeio"[i // 7 ** k % 4] for k in range(4))
+        name = f"{r.choice(['stone', 'grass', 'water', 'metal', 'cloth', 'tree', 'chest', 'door'])} {code}"
+        if i % 20 == 0: crate(r).save(d / f"{name}.obj")
+        elif i % 20 == 1: sound(d / f"{name}.wav", r, .3, 8000)
+        else: sprite(r).save(d / f"{name}.png")
+    for i in range(big // 4000):
+        with zipfile.ZipFile(root / f"Papers {WORDS[i % 12]}.zip", "w") as z:
+            for k in range(20000):
+                z.writestr(f"notes/{k // 200:03}/{k:05}.txt", str(i * 20000 + k))
 
 
 if __name__ == "__main__":

@@ -182,6 +182,7 @@ pub struct Look {
     scrolls: Vec<Scrolled> = []
     wake: u64 = 0                    // draw again at this time
     blink: u64 = 0                   // when the caret last moved
+    beat: u64 = 0                    // how often it has come or gone since, as last drawn
     pub pose: Pose = .Live           // draw parts as if the mouse or the keyboard were on them
     pull: Pull = .None               // what the left button does to one of many
     load: Option<Load> = .None       // what the mouse carries

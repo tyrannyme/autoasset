@@ -15,7 +15,7 @@ fn all_commands(t: Auto) -> Vec<auto.look.Command> {
         auto.look.Command { id: AFTER, name: "Next", key: "→", icon: auto.look.icon.RIGHT, group: "Go to", away: if one { "" } else { step } }
         auto.look.Command { id: BACK, name: "Back", key: "⌫", group: "Go to" }
         auto.look.Command { id: OPEN, name: "Open", key: "↵", group: "Pick", away: wall.clone(), off: n == 0, first: pick.clone() }
-        auto.look.Command { id: ALL, name: "Pick all", key: "Ctrl A", group: "Pick", away: wall.clone() }
+        auto.look.Command { id: ALL, name: "Pick all", key: "Ctrl A", group: "Edit", away: wall.clone() }
         auto.look.Command { id: NONE, name: "Pick none", group: "Pick", away: wall.clone(), off: n == 0, first: "Nothing is picked." }
         auto.look.Command { id: LEFT, name: "Left", key: "←", away: wall.clone() }, auto.look.Command { id: RIGHT, name: "Right", key: "→", away: wall.clone() }
         auto.look.Command { id: UP, name: "Up", key: "↑", away: wall.clone() }, auto.look.Command { id: DOWN, name: "Down", key: "↓", away: wall.clone() }

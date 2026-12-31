@@ -31,6 +31,11 @@ int main(int argc,char **argv) {
             }
             ox=x; oy=y; continue;
         }
+        if (sscanf(argv[i],"wheel%d/%d",&x,&ms)==2) {           // so many notches down, or up when negative, spread over that time
+            int n=abs(x);
+            for (int j=0;j<n;j++) { org_kde_kwin_fake_input_axis(input,0,wl_fixed_from_int(x<0?-15:15)); wl_display_flush(d); usleep(1000*ms/n); }
+            continue;
+        }
         if (sscanf(argv[i],"%d,%d",&x,&y)==2)
             org_kde_kwin_fake_input_pointer_motion_absolute(input,wl_fixed_from_int(ox=x),wl_fixed_from_int(oy=y));
         else if (sscanf(argv[i],"ctrl%d",&x)==1) org_kde_kwin_fake_input_keyboard_key(input,29,x);
