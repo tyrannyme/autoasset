@@ -55,7 +55,8 @@ enum Job {
     Open { seq: u64, id: str, kind: Kind }
     Copy { seq: u64, what: str, ids: Vec<str>, to: str }
     /// Take a copy back: only files that are still as they were copied.
-    Uncopy { files: Vec<(str,u64)> }
+    /// The folders it leaves empty in `to` go too.
+    Uncopy { files: Vec<(str,u64)>, to: str }
     Save { path: str, text: str }
     /// A copy to drag out of the window.
     Stage { ids: Vec<str>, to: str }
@@ -82,7 +83,7 @@ enum Got {
     Font { seq: u64, bytes: Vec<u8> }
     /// It can't be shown.
     Shut { seq: u64, why: str }
-    Copied { seq: u64, what: str, ids: Vec<str>, to: str, files: Vec<(str,u64)>, there: u64, missing: u64, failed: u64, why: str }
+    Copied { seq: u64, what: str, ids: Vec<str>, to: str, files: Vec<(str,u64)>, there: u64, missing: u64, failed: u64, why: str, aside: str, stopped: bool }
     Uncopied { taken: u64, kept: u64 }
     Staged { to: str, paths: Vec<str> }
     Text { title: str, text: str }
@@ -196,7 +197,7 @@ fn reader(home: str, host: u64, signal: autoasset.Progress, closing: std.sync.At
 }
 
 // ---- the hands
-fn hand(home: str, host: u64, jobs: std.sync.Channel<Job>, got: std.sync.Channel<Got>) needs { std.sys.Process, autoasset.Sqlite, std.sys.Fs, auto.formats.Reader, Wake } {
+fn hand(home: str, host: u64, copy: autoasset.Progress, jobs: std.sync.Channel<Job>, got: std.sync.Channel<Got>) needs { std.sys.Process, autoasset.Sqlite, std.sys.Fs, auto.formats.Reader, Wake } {
     let db = try { autoasset.catalog(home,false)? } catch { _ => return }; defer { db.close() }
     let store = try { autoasset.catalog(home,true)? } catch { _ => return }; defer { store.close() }
     loop {
@@ -211,10 +212,9 @@ fn hand(home: str, host: u64, jobs: std.sync.Channel<Job>, got: std.sync.Channel
                 let g = try { opened(mut db,seq,id,kind)? } catch { autoasset.Failed { message, .. } => Got.Shut { seq, why: message } }
                 let _ = got.send(move g); Wake.wake(host)
             }
-            .Copy { seq, what, ids, to } => { let _ = got.send(copied(mut db,seq,what,ids,to)); Wake.wake(host) }
-            .Uncopy { files } => {
-                let taken: u64 = 0; let kept: u64 = 0
-                for (path,size) in files { let same = try { let m = std.sys.Fs.lstat(path)?; m.kind is .File && m.len == size } catch { _ => false }; if same && (try std.sys.Fs.remove(path)) is .Ok(_) { taken += 1 } else { kept += 1 } }
+            .Copy { seq, what, ids, to } => { let _ = got.send(copied(mut db,copy,seq,what,ids,to)); Wake.wake(host) }
+            .Uncopy { files, to } => {
+                let (taken,kept) = uncopied(files,to)
                 let _ = got.send(.Uncopied { taken, kept }); Wake.wake(host)
             }
             .Save { path, text } => { let bad = (try std.sys.Fs.write_atomic(path,text)) is .Err(_); if bad { let _ = got.send(.Trouble { why: "Your lists can’t be saved: $path can’t be written." }); Wake.wake(host) } }
@@ -377,15 +377,26 @@ fn shaped(scene: auto.formats.Scene, job: autoasset.Job, paths: autoasset.PackPa
 }
 
 // ---- copying into a project
-fn copied(mut db: autoasset.Db, seq: u64, what: str, ids: Vec<str>, to: str) -> Got needs { autoasset.Sqlite, std.sys.Fs } {
-    let files: Vec<(str,u64)> = []; let there: u64 = 0; let missing: u64 = 0; let failed: u64 = 0; let why = ""
+fn copied(mut db: autoasset.Db, copy: autoasset.Progress, seq: u64, what: str, ids: Vec<str>, to: str) -> Got needs { autoasset.Sqlite, std.sys.Fs } {
+    let files: Vec<(str,u64)> = []; let there: u64 = 0; let missing: u64 = 0; let failed: u64 = 0; let why = ""; let aside = ""; let stopped = false
+    copy.packs_total.store(ids.len(),.Relaxed); copy.packs_done.store(0,.Relaxed)
     for id in ids {
         let r = autoasset.Request { cmd: "materialize", args: [id.clone(),to.clone()] }
-        let done = try autoasset.materialize(mut db,r)
+        let done = try autoasset.materialize(mut db,r,copy)
         if done is .Ok(s) {
-            let v = parsed(s); there += rows_of(v,"skipped_existing").len(); missing += rows_of(v,"missing_references").len()
-            for f in rows_of(v,"copied") { let path = text_of(f,"to"); files.push((path.clone(),try { std.sys.Fs.lstat(path)?.len } catch { _ => 0u64 })) }
-        } else if done is .Err(e) { failed += 1; why = e.message.clone() }
+            let v = parsed(s); there += rows_of(v,"skipped_existing").len(); missing += rows_of(v,"missing_references").len(); let l = rows_of(v,"copied"); if l.len() > 0 && text_of(v,"redirected_to") != "" { aside = text_of(v,"redirected_to") }
+            for f in l { let path = text_of(f,"to"); files.push((path.clone(),try { std.sys.Fs.lstat(path)?.len } catch { _ => 0u64 })) }
+        } else if done is .Err(e) { if e.code == 9 { stopped = true; break }; failed += 1; why = e.message.clone() }
+        copy.packs_done.fetch_add(1,.Relaxed)
     }
-    .Copied { seq, what: what.clone(), ids: ids.clone(), to: to.clone(), files, there, missing, failed, why }
+    .Copied { seq, what: what.clone(), ids: ids.clone(), to: to.clone(), files, there, missing, failed, why, aside, stopped }
+}
+/// Take a copy back: how many files went, and how many changed since and stay.
+fn uncopied(files: Vec<(str,u64)>, to: str) -> (u64,u64) needs { std.sys.Fs } {
+    let taken: u64 = 0; let kept: u64 = 0
+    for (path,size) in files { let same = try { let m = std.sys.Fs.lstat(path)?; m.kind is .File && m.len == size } catch { _ => false }; if same && (try std.sys.Fs.remove(path)) is .Ok(_) { taken += 1 } else { kept += 1 } }
+    // a folder goes only when it is empty
+    let below = "${to.replace("\\","/")}/"
+    for (path,_) in files { let up = path.replace("\\","/"); loop { let cut = up.rfind("/") ?? 0; up = up[0..cut].clone(); if up.len() <= below.len() || !up.starts_with(below) || (try std.sys.Fs.remove(up)) is .Err(_) { break } } }
+    (taken,kept)
 }

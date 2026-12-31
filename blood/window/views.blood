@@ -30,12 +30,11 @@ fn Auto.many(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
         auto.wall.strip(mut v,k,"strip",WORDS,hint,t.words,w,auto.look.Handle { id: PANEL, sub: t.narrowed(), on: t.panel, icon: if lists || t.pack != "" { auto.look.icon.NONE } else { auto.look.icon.FILTER } }); if k.has_focus(strip_id()) { v.key(.Down,ui.Mods {},auto.look.Do.Run { id: DOWN }) }
         let (none,clear) = t.nothing(k); auto.wall.wall(mut v,k,"wall",HUNG,t.wall,none,clear)
     }
-    let n = t.wall.chosen.len(); let packs = false; for c in t.wall.chosen { if c >= PACK { packs = true } }
+    let n = t.wall.chosen.len()
     if n > 0 {
-        t.docked(k,mut v,!packs) { mut v =>
-            if packs { if n == 2 && t.wall.chosen[0] >= PACK && t.wall.chosen[1] >= PACK { auto.look.answer(mut v,k,"both",auto.look.icon.COMPARE,"Compare",.Plain,a(k,COMPARE)) } else if n == 1 { auto.look.answer(mut v,k,"open",auto.look.icon.MODELS,"Open pack",.Plain,a(k,OPEN)) }; auto.look.answer(mut v,k,"list",auto.look.icon.ADD,"Add to list",.Plain,t.to_list(k)) }
-            else { t.answers(k,mut v) }
-            let l: Vec<auto.look.Few> = []; if lists { l.push(auto.look.Few { name: "Take out", does: a(k,TAKE_OUT) }) }; l.push(auto.look.Few { name: "Pick none", does: a(k,NONE) }); auto.look.few(mut v,k,"rest",l)
+        t.docked(k,mut v,true) { mut v =>
+            t.answers(k,mut v)
+            let l: Vec<auto.look.Few> = []; if n == 2 && t.wall.chosen[0] >= PACK && t.wall.chosen[1] >= PACK { l.push(auto.look.Few { name: "Compare", does: a(k,COMPARE) }) }; if lists { l.push(auto.look.Few { name: "Take out", does: a(k,TAKE_OUT) }) }; l.push(auto.look.Few { name: "Pick none", does: a(k,NONE) }); auto.look.few(mut v,k,"rest",l)
         }
     } else if lists && t.things.len() > 0 && t.words == "" {
         t.docked(k,mut v,true) { mut v => auto.look.answer(mut v,k,"copy",auto.look.icon.FOLDER,if t.one_list() is .Some(_) { "Copy the list to project" } else { "Copy all to project" },.Plain,a(k,COPY_LIST)) }
@@ -128,7 +127,7 @@ fn Auto.about_pack(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: 
             if n == "one" {
                 if r != "" { auto.look.row(mut v,k,"readme",auto.look.icon.FACTS,"Read the readme","",false,w,nth(READ,0)) }
                 if f != "" { auto.look.row(mut v,k,"terms",auto.look.icon.FACTS,"Read the license","",false,w,nth(READ,1)) }
-                if t.other == "" { auto.look.row(mut v,k,"folder",auto.look.icon.FOLDER,"Show in folder","",false,w,a(k,IN_FOLDER)); auto.look.row(mut v,k,"list",auto.look.icon.ADD,"Add the pack to a list","",false,w,nth(WHOLE,0)) }
+                if t.other == "" { auto.look.row(mut v,k,"folder",auto.look.icon.FOLDER,"Show in folder","",false,w,a(k,IN_FOLDER)); auto.look.row(mut v,k,"list",auto.look.icon.ADD,"Add the pack to a list","",false,w,nth(WHOLE,0)); auto.look.row(mut v,k,"all",auto.look.icon.FOLDER,"Copy the whole pack",weight(p.bytes),false,w,nth(WHOLE,1)) }
             }
         }
     }

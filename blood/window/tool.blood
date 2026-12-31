@@ -11,7 +11,7 @@ const ADD_FOLDER: u32 = 60; const SCAN: u32 = 61; const UNDO: u32 = 70; const RE
 // What only this window's own parts send.
 const STOP_SCAN: u32 = 63
 const HUNG: u32 = 100; const WORDS: u32 = 101; const STAGE: u32 = 102; const WAVE: u32 = 103; const BIG: u32 = 104; const NAMING: u32 = 105; const NAMED: u32 = 106; const CANCEL: u32 = 107
-const KIND: u32 = 108; const LICENSE: u32 = 109; const TO_LIST: u32 = 110; const TO_FOLDER: u32 = 111; const FOUND_PACK: u32 = 112; const ONE_LIST: u32 = 113; const LOSE: u32 = 114; const FOLDER_ROW: u32 = 115; const READ: u32 = 116; const WHOLE: u32 = 117; const PLAIN_STAGE: u32 = 118; const PATH: u32 = 119; const PATHED: u32 = 120; const TAKE_FIRST: u32 = 121; const SET_FOLDER: u32 = 122; const CHANGE: u32 = 123
+const KIND: u32 = 108; const LICENSE: u32 = 109; const TO_LIST: u32 = 110; const TO_FOLDER: u32 = 111; const FOUND_PACK: u32 = 112; const ONE_LIST: u32 = 113; const LOSE: u32 = 114; const FOLDER_ROW: u32 = 115; const READ: u32 = 116; const WHOLE: u32 = 117; const PLAIN_STAGE: u32 = 118; const PATH: u32 = 119; const PATHED: u32 = 120; const TAKE_FIRST: u32 = 121; const SET_FOLDER: u32 = 122; const CHANGE: u32 = 123; const COPY_PACK: u32 = 124; const STOP_COPY: u32 = 125
 // Menus.
 const M_FILE: u32 = 200; const M_EDIT: u32 = 201; const M_VIEW: u32 = 202; const M_THING: u32 = 203; const M_ORDER: u32 = 204; const M_LISTS: u32 = 205; const M_ONES: u32 = 206; const M_WALL: u32 = 207; const M_FOLDERS: u32 = 208; const M_MINE: u32 = 209; const M_STAGE: u32 = 210; const M_TO: u32 = 211; const M_CHANGE: u32 = 212; const M_MOVE: u32 = 213
 
@@ -121,6 +121,10 @@ struct Auto {
     scan_line: str = ""
     scan_done: f32 = 0.0
     copying: bool = false
+    copy_done: f32 = 0.0
+    copy_said: bool = false               // the line about it stands
+    no_copy: bool = false                 // it should stop
+    later: Vec<Job> = []                  // copies that wait for the one before them
     fresh_packs: bool = false             // asked for as soon as the scan had them
     choose: u32 = 0                       // a folder is to be asked for, to add or to copy into
     asking: Option<Where> = .None         // it is, in a box of our own
@@ -361,14 +365,13 @@ fn Auto.take_over(mut t: Auto, mut k: auto.look.Look, what: str, ids: Vec<str>, 
     if ids.len() == 0 { return }
     if to == "" { t.copy_what = what.clone(); t.copy_ids = ids.clone(); t.choose = COPY_TO; return }
     t.goes_to(to)
-    t.copying = true; t.jobs.push(.Copy { seq: 0, what: what.clone(), ids: ids.clone(), to: to.clone() }); k.hush()
+    t.copies(.Copy { seq: 0, what: what.clone(), ids: ids.clone(), to: to.clone() }); k.hush()
 }
+fn Auto.copies(mut t: Auto, j: Job) { if t.copying { t.later.push(j.clone()) } else { t.copying = true; t.copy_done = 0.0; t.jobs.push(j.clone()) } }
 fn Auto.goes_to(mut t: Auto, to: str) { t.own.project = to.clone(); let l: Vec<str> = [to.clone()]; for r in t.own.recent { if r != to && l.len() < 6 { l.push(r.clone()) } }; t.own.recent = l; t.dirty = true }
-/// Things only: a whole pack is a folder of its own, and is copied by picking what is in it.
 fn Auto.copy_these(mut t: Auto, mut k: auto.look.Look, l: Vec<Item>, to: str) {
-    let ids: Vec<str> = []; let some: Vec<Item> = []; for x in l { if x.kind != "pack" { ids.push(x.asset.clone()); some.push(x.clone()) } }; let left = l.len()-ids.len()
-    if ids.len() == 0 { k.tell(if l.len() == 0 { "Pick something first." } else { "Open the pack, and pick what you need from it." },"",0); return }
-    t.take_over(mut k,if left > 0 { "${named(some)}, but not ${if left == 1 { "the whole pack" } else { "the whole packs" }}," } else { named(l) },ids,to)
+    if l.len() == 0 { k.tell("Pick something first.","",0); return }
+    let ids: Vec<str> = []; for x in l { ids.push(x.asset.clone()) }; t.take_over(mut k,named(l),ids,to)
 }
 
 // ---- lists
@@ -388,7 +391,7 @@ fn Auto.unstep(mut t: Auto, mut k: auto.look.Look, backwards: bool) {
     match s.clone() {
         .Lists { what, was, now } => { t.kept.shortlists = if backwards { was } else { now }; t.only_list = .None; t.dirty = true; if t.place == LISTS { t.hang() }; k.tell("${if backwards { "Undone" } else { "Redone" }}: $what.","",0); if backwards { t.forth.push(s) } else { t.back.push(s) } }
         .Folder { path, gone } => { if gone == backwards { t.chores.push(.Add { path }) } else { for x in t.sources { if x.path == path { t.chores.push(.Remove { id: x.id, path: path.clone() }) } } }; if backwards { t.forth.push(s) } else { t.back.push(s) } }
-        .Copy { what, ids, to, files } => if backwards { t.jobs.push(.Uncopy { files }); t.forth.push(s) } else { t.jobs.push(.Copy { seq: 1, what, ids, to }) }
+        .Copy { what, ids, to, files } => if backwards { t.jobs.push(.Uncopy { files, to }); t.forth.push(s) } else { t.copies(.Copy { seq: 1, what, ids, to }) }
     }
 }
 fn path_id() -> ui.Id { ui.key("window").child("dialog").child("box").child("in").child("all").child("path").child("words") }
@@ -422,12 +425,13 @@ fn Auto.take(mut t: Auto, mut k: auto.look.Look, move g: Got) {
         .Detail { id, value } => if t.pack == id && !t.is_open() { t.about = value } else if t.other == id && !t.is_open() { t.about_two = value } else if t.open is .Some(o) { if o.thing.id == id { t.open = .Some(Opened { detail: value, ..o.clone() }) } }
         .NoPicture { key, soon } => { let _ = t.wanted.remove(key); t.none.insert(key.clone()); if soon { t.soon.insert(key) }; t.turn += 1 }
         .Shut { seq, why } => t.show_as(seq,.Shut { why })
-        .Copied { seq, what, ids, to, files, there, missing, failed, why } => {
-            t.copying = false; let n = files.len(); let at = short(to)
+        .Copied { seq, what, ids, to, files, there, missing, failed, why, aside, stopped } => {
+            t.copying = false; if t.later.len() > 0 { let j = t.later[0].clone(); t.later = t.later.slice(1,t.later.len()); t.copies(j) }; let n = files.len(); let at = short(to)
             if n > 0 { t.back.push(.Copy { what: "copying $what", ids, to, files }); if seq == 0 { t.forth.clear() } else if t.forth.len() > 0 { t.forth = t.forth.slice(0,t.forth.len()-1) } }
-            if failed > 0 { t.trouble = "${if n > 0 { "Not everything was copied" } else { "$what wasn’t copied" }}: $why." }
+            if stopped { t.later.clear(); k.tell(if n > 0 { "Stopped. ${many(n,"file is","files are")} in **$at**." } else { "Stopped. What was copied so far stays in **$at**." },if n > 0 { "Undo" } else { "" },UNDO) }
+            else if failed > 0 { t.trouble = "${if n > 0 { "Not everything was copied" } else { "$what wasn’t copied" }}: $why." }
             else if n == 0 { k.tell(if there > 0 { "$what is in **$at** already." } else { "Nothing was copied." },"",0) }
-            else { k.tell("$what copied to **$at**${if missing > 0 { ", but ${many(missing,"file","files")} it uses can’t be found" } else { "" }}${if there > 0 { ". ${many(there,"file was","files were")} there already and stayed" } else { "" }}.","Undo",UNDO) }
+            else { k.tell("$what copied to **$at**${if missing > 0 { ", but ${many(missing,"file","files")} it uses can’t be found" } else { "" }}${if there > 0 { ". ${many(there,"file was","files were")} there already and stayed" } else { "" }}${if aside != "" { ". Others had these names, so they are in **${aside.replace("\\","/").split("/")[aside.replace("\\","/").split("/").len()-1]}**" } else { "" }}.","Undo",UNDO) }
         }
         .Uncopied { taken, kept } => k.tell(if kept > 0 { "${many(taken,"file","files")} taken back. $kept changed since, so ${if kept == 1 { "it stays" } else { "they stay" }}." } else { "Undone: ${many(taken,"file","files")} taken back." },"",0)
         .Added { why } => { if why != "" { t.trouble = "That folder can’t be added: $why." } else { t.asks.push(.Packs); t.chores.push(.Scan) } }
@@ -456,6 +460,7 @@ impl auto.look.Tool for Auto {
         } else if t.place == LISTS { b.name = "Lists" }
         else if t.pack != "" { b.name = if t.other != "" { "${t.pack_name(t.pack)} and ${t.pack_name(t.other)}" } else { t.pack_name(t.pack) }; b.detail = if t.answered == t.seq { many(t.things.len(),"thing","things") } else { "" }; if t.other == "" { b.before = BEFORE; b.after = AFTER } }
         else if t.ready && t.sources.len() > 0 { b.name = if t.packs.len() > 0 { many(t.packs.len(),"pack","packs") } else { "" }; b.detail = if t.total > 0 { many(t.total,"thing","things") } else { "" } }
+        if t.copying && t.copy_said { b.done = t.copy_done }
         if t.scanning { if t.open is .None { b.detail = t.scan_line.clone() }; b.done = std.num.max<f32>(0.02,t.scan_done) }
         b
     }
@@ -552,7 +557,7 @@ fn Auto.nth(mut t: Auto, mut k: auto.look.Look, id: u32, n: u64) {
         LOSE => { if t.scanning { k.tell("Wait until your folders are read.","",0); return }; let p = t.sources[n].path.clone(); t.chores.push(.Remove { id: t.sources[n].id, path: p }) }
         FOLDER_ROW => k.open_at(M_FOLDERS,k.w-k.panel,k.h*0.5)
         READ => { let d = t.about; let path = if n == 0 { text_of(d,"readme") } else { text_of(d.get("license_detail") ?? .Null,"file") }; t.jobs.push(.Read { pack: t.pack.clone(), path, title: if n == 0 { "Readme" } else { "License" } }) }
-        WHOLE => { t.wall.choose_none(); let i = t.pack_at(t.pack) ?? return; t.whole = true; let _ = i; if t.kept.shortlists.len() == 0 { t.run(mut k,NEW_LIST) } else { k.open_at(M_LISTS,k.w-k.panel-180.0,k.h*0.4) } }
+        WHOLE => if n == 1 { t.run(mut k,COPY_PACK) } else { t.wall.choose_none(); let i = t.pack_at(t.pack) ?? return; t.whole = true; let _ = i; if t.kept.shortlists.len() == 0 { t.run(mut k,NEW_LIST) } else { k.open_at(M_LISTS,k.w-k.panel-180.0,k.h*0.4) } }
         ONE_LIST => { t.only_list = if t.only_list == .Some(n) { .None } else { .Some(n) }; t.again(mut k) }
         _ => ()
     }
@@ -581,6 +586,8 @@ fn Auto.run(mut t: Auto, mut k: auto.look.Look, id: u32) {
         CLEAR => { t.words = ""; t.kind = .None; t.license = ""; t.unseen = false; t.only_list = .None; t.things.clear(); t.matching.clear(); t.again(mut k) }
         COPY => { let l = t.meant(); let to = t.own.project.clone(); t.copy_these(mut k,l,to) }
         CHANGE => t.choose = CHANGE
+        COPY_PACK => if t.pack_at(t.pack) is .Some(i) { let to = t.own.project.clone(); t.copy_these(mut k,[t.pack_item(i)],to) }
+        STOP_COPY => t.no_copy = true
         COPY_TO => { let l = t.meant(); t.copy_these(mut k,l,"") }
         COPY_LIST => { let l: Vec<Item> = []; for i in 0..t.kept.shortlists.len() { if t.only_list is .None || t.only_list == .Some(i) { for x in t.kept.shortlists[i].items { l.push(x.clone()) } } }; let to = t.own.project.clone(); t.copy_these(mut k,l,to) }
         NEW_LIST => { t.naming = .Some(Naming { with: t.meant() }); t.whole = false; k.focus_on(naming_id()) }

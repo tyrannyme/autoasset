@@ -23,6 +23,8 @@ fn all_commands(t: Auto) -> Vec<auto.look.Command> {
         auto.look.Command { id: COPY, name: "Copy to project", key: "C", tip: if t.own.project == "" { "Asks once where your project is" } else { "Into ${short(t.own.project)}" }, icon: auto.look.icon.FOLDER, group: "Use", off: !any, first: pick.clone() }
         auto.look.Command { id: COPY_TO, name: "Copy to another folder", key: "Shift C", icon: auto.look.icon.FOLDER, group: "Use", off: !any, first: pick.clone() }
         auto.look.Command { id: COPY_LIST, name: "Copy a whole list", tip: "Everything in the list", icon: auto.look.icon.FOLDER, group: "Lists", away: there(lists && !one,"in Lists"), off: !full, first: "Your lists are empty." }
+        auto.look.Command { id: COPY_PACK, name: "Copy the whole pack", tip: "Every file in it, as it is", icon: auto.look.icon.FOLDER, group: "Use", away: there(inside && !one,"in a pack") }
+        auto.look.Command { id: STOP_COPY, name: "Stop copying", group: "Use", off: !t.copying, first: "Nothing is being copied." }
         auto.look.Command { id: LIST, name: "Add to list", key: "L", tip: "Put it aside for a game", icon: auto.look.icon.ADD, group: "Use", off: !any, first: pick.clone() }
         auto.look.Command { id: NEW_LIST, name: "New list", key: "Ctrl N", icon: auto.look.icon.ADD, group: "Lists" }
         auto.look.Command { id: RENAME, name: "Rename the list", group: "Lists", away: there(lists && !one,"in Lists"), off: !list, first: "Pick one list in the panel." }
@@ -62,7 +64,7 @@ fn menus(t: Auto, k: auto.look.Look, which: u32) -> Vec<auto.look.Item> {
         M_EDIT => [k.item(UNDO), k.item(REDO), line.clone(), k.item(ALL), k.item(NONE), sub("Move on the wall",M_MOVE), line, k.item(FIND)]
         M_MOVE => [k.item(LEFT), k.item(RIGHT), k.item(UP), k.item(DOWN)]
         M_VIEW => [k.item(LIBRARY), k.item(LISTS), line.clone(), sub("Order",M_ORDER), k.item(CLEAR), line.clone(), k.item(FIT), k.item(WIRE), line, k.item(PANEL), k.item(TOOLS), k.item(FACTS), k.item(auto.look.FULL)]
-        M_THING => [k.item(OPEN), k.item(BEFORE), k.item(AFTER), k.item(BACK), line.clone(), k.item(COPY), k.item(COPY_TO), k.item(LIST), line.clone(), k.item(PLAY), k.item(STEP_BACK), k.item(STEP_ON), line.clone(), k.item(TO_PACK), k.item(IN_FOLDER), line, k.item(COMPARE)]
+        M_THING => [k.item(OPEN), k.item(BEFORE), k.item(AFTER), k.item(BACK), line.clone(), k.item(COPY), k.item(COPY_TO), k.item(COPY_PACK), k.item(STOP_COPY), k.item(LIST), line.clone(), k.item(PLAY), k.item(STEP_BACK), k.item(STEP_ON), line.clone(), k.item(TO_PACK), k.item(IN_FOLDER), line, k.item(COMPARE)]
         M_ORDER => [k.item(BEST), k.item(NEWEST), k.item(BIGGEST), k.item(BY_NAME), k.item(SHUFFLE), line, k.item(UNSEEN)]
         M_MINE => [k.item(NEW_LIST), k.item(RENAME), k.item(DROP_LIST), line, k.item(COPY_LIST), k.item(TAKE_OUT)]
         M_LISTS => { let out: Vec<auto.look.Item> = []; for i in 0..t.kept.shortlists.len() { out.push(auto.look.Item { id: TO_LIST, n: .Some(i), name: t.kept.shortlists[i].name.clone(), key: "${t.kept.shortlists[i].items.len()}" }) }; if out.len() > 0 { out.push(line) }; out.push(k.item(NEW_LIST)); out }
