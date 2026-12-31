@@ -44,6 +44,14 @@ test "a click picks, a second drags, an edge stops at its neighbour, and Escape 
     let e = t.x(14.4)+2.0; let _ = t.touch(mut k,hand(.Down,e,y)); for to in [e-100.0,e-2000.0] { let h = t.touch(mut k,hand(.Drag,to,y)); let _ = t.apply(h) }; assert std.f64.abs(t.things[1].from-9.6) < 0.001
     let h = t.touch(mut k,hand(.Up,e-2000.0,y)); let _ = t.apply(h); assert std.f64.abs(t.things[1].from-9.6) < 0.001 && std.f64.abs(t.things[1].to-24.0) < 0.001
 }
+test "one undo puts back all that a drag changed: a cut moves what follows it too, and a layer takes its things along" {
+    let t = film(48.0); t.cuts_move = true; t.all = true; t.sorts = true; t.changed(); t.go(12.0); let k = look()
+    let first = t.cut(); let x = t.x(12.0); let _ = t.touch(mut k,hand(.Down,x,4.0)); let h = t.touch(mut k,hand(.Drag,x+40.0,4.0)); assert h is .Drag { what: .Part { n: 1 }, at: _, layer: _, stage: .Begins } && t.apply(h)
+    let _ = t.touch(mut k,hand(.Up,x+40.0,4.0)); assert t.parts[1].from > 12.0 && t.parts[0].to == t.parts[1].from
+    t.put(first); assert t.parts[1].from == 12.0 && t.parts[0].to == 12.0
+    let before = t.cut(); assert t.apply(.Drag { what: .Layer { n: 0 }, at: 0.0, layer: 1, stage: .Done }) && t.layers[0].name == "B" && t.things[0].layer == 1
+    t.put(before); assert t.layers[0].name == "A" && t.things[0].layer == 0
+}
 test "what is pulled holds on to the needle, unless Alt is down" {
     let t = film(48.0); t.go(20.0); let near = 20.0+3.0/t.per(); assert t.place(look(),near,false,.End { id: 1 }) == 20.0 && t.caught is .Some(_); let free = t.place(look(),near,true,.End { id: 1 }); assert free != 20.0 && t.caught is .None
 }
@@ -98,4 +106,22 @@ test "only fingers give past the end and Ctrl stops a coast without zoom" {
     for _ in 0..24 { k.now += 16000000; let _ = s.tick(mut k,960.0) }; assert s.elastic == 0.0
     s.roll = 1.0; let span = s.span(); t.ctrl = true; t.rolls = true; t.wheel = 30.0
     let _ = s.touch(mut k,t); assert s.roll == 0.0 && s.span() == span
+}
+test "a clip follows its id across a new pick and a reorder and Escape leaves other edits alone" {
+    let t = film(48.0); t.packs = false; t.changed(); t.go(15.0); let k = look()
+    let y = t.rows_top()+5.0; let x = t.x(16.0); t.chosen = .Some(2)
+    let _ = t.touch(mut k,hand(.Down,x,y))
+    t.chosen = .Some(1); t.things = [t.things[1].clone(),t.things[0].clone()]
+    let h = t.touch(mut k,hand(.Drag,x+60.0,y)); assert t.apply(h)
+    assert t.things[0].from > 14.5 && t.things[1].from < 5.0
+    t.things[1].name = "New"; let back = t.back(); assert t.apply(back)
+    assert t.things[1].name == "New" && std.f64.abs(t.things[0].from-14.4) < 0.001
+}
+test "a renamed part with a stable id follows its new slot and a deleted part cancels" {
+    let t = film(48.0); let k = look(); t.cuts_move = true; t.parts[1].id = 9; t.go(12.0)
+    let x = t.x(12.0); let _ = t.touch(mut k,hand(.Down,x,4.0))
+    t.parts = [Part { name: "New", id: 9, from: 12.0, to: 48.0 }]
+    let h = t.touch(mut k,hand(.Drag,x+40.0,4.0))
+    assert h is .Drag { what: .Part { n: 0 }, at: _, layer: _, stage: .Begins }
+    t.parts.clear(); assert t.touch(mut k,hand(.Up,x+40.0,4.0)) is .Nothing && !t.held()
 }

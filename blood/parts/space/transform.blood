@@ -36,8 +36,8 @@ pub fn Space.begin(mut s: Space, mut k: auto.look.Look, tool: Tool) {
     s.preview(k)
 }
 fn Space.restore(mut s: Space) {
-    if s.drag == .Grip && s.grip.many == s.set.items.len() {
-        for j in 0..s.grip.which.len() { s.set.items[s.grip.which[j]].place = s.grip.was[j] }
+    if s.drag == .Grip {
+        for j in 0..s.grip.which.len() { if s.target(j) is .Some(i) { s.set.items[i].place = s.grip.was[j] } }
         s.changed()
     }
     s.drop()
@@ -50,7 +50,7 @@ fn Space.input(mut s: Space, mut k: auto.look.Look, event: ui.engine.HostEvent) 
     }
     let down = kind == ui.engine.EV_DOWN
     let button = ui.engine.button_from_mods(event.mods)
-    if kind == ui.engine.EV_BLUR || key == .Some(.Escape) || (down && button is .Right) || s.lost() {
+    if kind == ui.engine.EV_BLUR || key == .Some(.Escape) || (down && button is .Right) || !s.retarget() {
         let held = s.drag == .Grip
         k.capture = false; s.restore()
         return if held { .Cancelled } else { .Nothing }
@@ -183,7 +183,7 @@ fn Space.preview(mut s: Space, k: auto.look.Look) {
     s.went = false
     for j in 0..s.grip.which.len() {
         let i = s.grip.which[j]; let m = auto.stage.mul(change,s.grip.was[j])
-        s.set.items[i].place = m
+        s.set.items[i].place = m; s.grip.targets[j].place = m
         if m != s.grip.was[j] { s.went = true }
     }
     s.keys.line = line; s.by_hand = k.now; s.changed()

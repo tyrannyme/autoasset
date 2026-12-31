@@ -114,3 +114,17 @@ test "turning starts at four points, stays fine through Shift and rolls back on 
     t.shift = false; t.x -= 110.0; let _ = s.touch(k,t); assert s.last.x == -82.0
     s.let_go(); t.hand = .Up; let _ = s.touch(k,t); assert s.cam.eye.x == 0.0 && s.cam.eye.z == 8.0
 }
+test "a stage move follows its instance across a reorder even after another pick" {
+    let (s,k) = editing(); s.chosen = [0]; s.set.items[0].id = 11; s.set.items[1].id = 12
+    s.begin(mut k,.Move); s.chosen = [1]; s.set.items = [s.set.items[1],s.set.items[0]]
+    press_key(mut s,mut k,'x'); press_key(mut s,mut k,'2')
+    let .Moved { which, was } = s.finish() else { assert false; return }
+    assert which == [1u64] && was[0][12] == -1.0 && s.set.items[0].place[12] == 1.0 && s.set.items[1].place[12] == 1.0
+}
+test "replacement in the same slot cancels without restoring over the replacement" {
+    let (s,k) = editing(); s.begin(mut k,.Move)
+    press_key(mut s,mut k,'x'); press_key(mut s,mut k,'2')
+    s.set.items[0] = s.set.items[2]
+    assert s.finish() is .Cancelled
+    assert s.set.items[0].place[12] == 3.0 && s.set.items[1].place[12] == 1.0
+}

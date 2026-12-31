@@ -1,5 +1,7 @@
 namespace auto.desktop
 pub extern service Desktop {
+    fn stamp(host: u64) -> u64 = "studio_stamp"
+    fn forms(host: u64, stamp: u64, text: [u8], svg: [u8], png: [u8]) -> i32 = "studio_forms"
     fn report(line: [u8]) = "studio_report"
     fn launch(id: [u8], file: [u8]) -> i32 = "studio_launch"
     fn next_open(mut out: [u8]) -> i32 = "studio_next_open"
@@ -80,6 +82,15 @@ pub fn poll(mut bytes: [u8]) -> Choice needs { Desktop } {
     if n== -1 { return .Cancelled }
     if n<0 { return .Failed }
     try { .Path(std.bytes.to_str(bytes[0..n.to_u64()])?) } catch { _ => .Failed }
+}
+/// Capture at the copy gesture, before any slow rendering.
+pub fn copy_stamp(sh: ui.Window) -> u64 needs { Desktop } { Desktop.stamp(sh.host_handle()) }
+pub fn copy_forms(sh: ui.Window, stamp: u64, text: str, svg: str = "", png: [u8] = []) -> bool needs { Desktop } {
+    if stamp==0 || text.len()==0 || text.len()>4194304 || svg.len()>4194304 || png.len()>4194304 { return false }
+    for c in text.chars() { if c==0 { return false } }
+    let plain = ui.engine.shell_bytes(text)
+    let vector = ui.engine.shell_bytes(svg)
+    Desktop.forms(sh.host_handle(),stamp,plain.view_of(),vector.view_of(),png)==1
 }
 pub fn copy(sh: ui.Window,text: str) -> bool needs { ui.WindowHost } { sh.clipboard_write(text) }
 pub fn paste(sh: ui.Window) -> Option<str> needs { ui.WindowHost } { sh.clipboard_read() }

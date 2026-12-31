@@ -112,7 +112,9 @@ pub struct Text {
     loose: bool = false              // the wheel took it away from where they are
     tall: f32 = 0.0                  // how high the box was pulled
 }
-pub enum Edit { Put { text: str }, Cut { from: u64, to: u64 }, Go { at: u64, keep: bool }, Undo, Redo, Copy, Taken, Paste, Enter, Top { line: u64, loose: bool, write: ui.Id }, Tall { h: f32 } }
+// The line that `at` is in, from break to break.
+fn line_at(s: str, at: u64) -> (u64,u64) { let a = at; let b = at; while a > 0 && s.byte(a-1) != 10 { a -= 1 }; while b < s.len() && s.byte(b) != 10 { b += 1 }; (a,b) }
+pub enum Edit { Put { text: str }, Cut { from: u64, to: u64 }, Go { at: u64, keep: bool }, Pick { from: u64, to: u64 }, Undo, Redo, Copy, Taken, Paste, Enter, Top { line: u64, loose: bool, write: ui.Id }, Tall { h: f32 } }
 pub fn Text.of(s: str) -> Text { Text { text: s.clone(), at: 0, other: 0 } }
 pub fn Text.is_empty(t: Text) -> bool { t.text.trim().len() == 0 }
 fn Text.low(t: Text) -> u64 { if t.at < t.other { t.at } else { t.other } }
@@ -132,6 +134,7 @@ pub fn Text.edit(mut t: Text, mut k: Look, id: u32, e: Edit) -> bool {
         .Put { text } => t.put(t.low(),t.high(),text,text.len() <= 4)
         .Cut { from, to } => { if from == to { return false }; t.put(from,to,"",false) }
         .Go { at, keep } => { t.at = at; if !keep { t.other = at }; t.typed = false; return false }
+        .Pick { from, to } => { t.other = from; t.at = to; t.typed = false; return false }
         .Undo => { let (s,at) = try { t.back.pop()? } catch { _ => return false }; t.forth.push((t.text.clone(),t.at)); t.text = s; t.at = at; t.other = at; t.typed = false }
         .Redo => { let (s,at) = try { t.forth.pop()? } catch { _ => return false }; t.back.push((t.text.clone(),t.at)); t.text = s; t.at = at; t.other = at; t.typed = false }
         .Copy => { let s = t.picked(); if s.len() > 0 { k.want.push(.Copy { text: s }) }; return false }
@@ -191,6 +194,13 @@ pub fn area(mut v: ui.View<Do>, k: Look, key: str, id: u32, t: Text, hint: str, 
             }
         }
     }
+    if k.reader || k.cuts {
+        v.describe_label(if hint.len() > 0 { hint.clone() } else { "Text" })
+        // A painted editor has no native insertion point. Bit 6 is free in
+        // Blood 0.0.28. The Linux bridge reads two byte offsets before the text.
+        if k.reader && std.os.linux() { v.describe(64u8,"${t.at} ${t.other}\n${t.text}") }
+        else { v.describe(0u8,if t.text.len()==0 { " " } else { t.text }) }
+    }
     // where each letter of the lines in view stands
     let stops: Vec<Vec<(u64,f32)>> = []
     for i in skip..n {
@@ -209,7 +219,7 @@ pub fn area(mut v: ui.View<Do>, k: Look, key: str, id: u32, t: Text, hint: str, 
             .Blur => .Send(Do.Base { act: .Writing { id: me, on: false } })
             .Down { button: _, clicks } => {
                 let p = spot(stops,e.x,e.y/f.line)
-                if clicks >= 2 { let (_,b) = ui.edit_run(t.text,0,t.text.len(),p); .Send(Do.Edit { id, edit: .Go { at: b, keep: false } }) }
+                if clicks >= 2 { let (from,to) = if clicks == 2 { ui.edit_run(t.text,0,t.text.len(),p) } else { line_at(t.text,p) }; .Send(Do.Edit { id, edit: .Pick { from, to } }) }
                 else { .Send(Do.Edit { id, edit: .Go { at: p, keep: shift } }) }
             }
             .Leave => .Send(Do.Base { act: .Cursor { id: ui.NO_KEY, to: .Default } })
@@ -234,7 +244,7 @@ pub fn area(mut v: ui.View<Do>, k: Look, key: str, id: u32, t: Text, hint: str, 
                     .Char { ch } => {
                         if !ctrl { return .Pass }
                         match lower(ch) {
-                            97 => .Go { at: t.text.len(), keep: true }
+                            97 => .Pick { from: 0, to: t.text.len() }
                             99 => .Copy
                             118 => .Paste
                             120 => .Taken

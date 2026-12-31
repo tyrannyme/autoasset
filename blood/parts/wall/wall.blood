@@ -38,6 +38,7 @@ pub struct Wall {
     w: f32 = 0.0
     h: f32 = 0.0
     press: Option<u64> = .None
+    bundle: Vec<u64> = []
     px: f32 = 0.0
     py: f32 = 0.0
     carries: bool = false
@@ -177,6 +178,8 @@ pub fn Wall.show(s: Wall, mut k: auto.look.Look, me: ui.Id, n: u64) {
     let list = me.child("list"); let off = k.scroll_of(list); let z = cell(s.size,s.room())
     if y-HEAD < off { k.scroll_to(list,y-HEAD) } else if y+z > off+s.h { k.scroll_to(list,y+z-s.h) }
 }
+// Where the keyboard is on it: on what was picked last, else on what was open last.
+fn Wall.stood(s: Wall) -> Option<u64> { let all = s.order(); for q in [s.from,s.last] { if q is .Some(n) { if all.contains(n) { return .Some(n) } } }; if all.len() > 0 { .Some(all[0]) } else { .None } }
 /// The arrow keys: one picture along, or one row up or down.
 pub fn Wall.step(mut s: Wall, mut k: auto.look.Look, me: ui.Id, dx: i64, dy: i64) {
     let all = s.order(); if all.len() == 0 { return }
@@ -197,12 +200,21 @@ pub fn Wall.step(mut s: Wall, mut k: auto.look.Look, me: ui.Id, dx: i64, dy: i64
     }
     if to is .Some(j) { s.picking = false; s.chosen = [all[j]]; s.from = .Some(all[j]); s.show(mut k,me,all[j]) }
 }
-/// The mouse on the wall. Hand every Do.Touch of it to this.
-pub fn Wall.touch(mut s: Wall, k: auto.look.Look, me: ui.Id, t: auto.look.Touch) -> Heard {
+/// The mouse and the keyboard on the wall. Hand every Do.Touch of it to this. Tab comes to the wall once: the arrows walk over it, Enter opens
+/// and Space ticks.
+pub fn Wall.touch(mut s: Wall, mut k: auto.look.Look, me: ui.Id, t: auto.look.Touch) -> Heard {
+    if t.keyed != .No {
+        let all = s.order(); if all.len() == 0 { return .Nothing }; let on = s.stood()
+        match t.keyed {
+            .Step => { if s.from is .None { s.from = on }; s.step(mut k,me,t.x.to_i64(),t.y.to_i64()); return .Chosen }
+            .Tick => { let n = on ?? all[0]; if s.picking || !s.chosen.contains(n) { s.choose(n,false,true) } else { s.picking = true }; s.from = .Some(n); s.show(mut k,me,n); return .Chosen }
+            _ => return .Open { n: on ?? all[0] }
+        }
+    }
     let spot = s.under(k,me,t)
     match t.hand {
         .Down => {
-            s.press = .None; s.carries = false
+            s.press = .None; s.carries = false; s.bundle.clear()
             if t.right {
                 let .Some((n,_,_)) = spot else { return .Menu { on: false, left: t.left+t.x, top: t.top+t.y } }
                 if !s.chosen.contains(n) { s.choose(n,false,false) }
@@ -212,17 +224,18 @@ pub fn Wall.touch(mut s: Wall, k: auto.look.Look, me: ui.Id, t: auto.look.Touch)
             let .Some((n,x,z)) = spot else { if s.chosen.len() == 0 { return .Nothing }; s.choose_none(); return .Chosen }
             let tick = on_tick(x,z)
             if t.shift || t.ctrl || tick { s.choose(n,t.shift,t.ctrl || tick); return .Chosen }
+            s.bundle = if s.chosen.contains(n) { s.all_chosen() } else { [n] }
             s.press = .Some(n); s.px = t.x; s.py = t.y; .Nothing
         }
         .Drag => {
-            let .Some(n) = s.press else { return .Nothing }
+            if s.press is .None { return .Nothing }
             if s.carries || std.f32.hypot(t.x-s.px,t.y-s.py) < auto.look.PULL { return .Nothing }
-            s.carries = true; .Carry { all: if s.chosen.contains(n) { s.all_chosen() } else { [n] } }
+            s.carries = true; .Carry { all: s.bundle.clone() }
         }
         .Up => {
             let .Some(n) = s.press else { return .Nothing }
             s.press = .None
-            if s.carries { s.carries = false; return .Drop { all: if s.chosen.contains(n) { s.all_chosen() } else { [n] } } }
+            if s.carries { s.carries = false; return .Drop { all: std.mem.replace(mut s.bundle,[]) } }
             if s.picking { s.choose(n,false,true); .Chosen } else { .Open { n } }
         }
         .Move => { s.tick = if spot is .Some((_,x,y)) { on_tick(x,y) } else { false }; .Nothing }
@@ -255,7 +268,7 @@ pub fn wall(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, id: u32, 
                     if b < low || a > high { gap += b-a; continue }
                     v.spacer("s$at",.Fixed(1.0),.Fixed(gap)); gap = 0.0; at += 1
                     v.row("r${g}_$r",ui.Box { w: .Fixed(w), h: .Fixed(b-a) }) { mut v =>
-                        for i in 0..c { if r*c+i < n { let x = std.f32.round(i.to_f32()*z); let q = s.groups[g].tiles[r*c+i]; let over = k.over == me.child("t${q.n}"); tile(mut v,k,s,q,over,over && s.tick,std.f32.round((i+1).to_f32()*z)-x,b-a) } }
+                        for i in 0..c { if r*c+i < n { let x = std.f32.round(i.to_f32()*z); let q = s.groups[g].tiles[r*c+i]; let over = k.over == me.child("t${q.n}") || k.ring && k.focus == me && s.stood() == .Some(q.n); tile(mut v,k,s,q,over,over && s.tick,std.f32.round((i+1).to_f32()*z)-x,b-a) } }
                     }
                 }
                 gap += std.f32.round(y+count.to_f32()*z)-std.f32.round(y+end.to_f32()*z)
@@ -274,9 +287,18 @@ pub fn wall(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, id: u32, 
             y = next
         }
         auto.look.thumb(mut v,k,auto.look.color.work())
+        v.spacer("slides",.Fixed(0.0),.Fixed(0.0))       // the base sees by this that the arrow keys belong here
     }
     let me = v.scope_id().child(key); let visible = s.sight(k.scroll_of(me.child("list")))
-    v.on_input_masked(ui.InputMask.pointer(),|move e| visible.hear(k,me,id,e))
+    let all = s.order(); if all.len() == 0 { return }
+    let on = s.stood(); let said = ""; for g in s.groups { for i in 0..g.tiles.len() { let q = g.tiles[i]; if on == .Some(q.n) { said = "${q.name}, ${g.name}, ${i+1} of ${g.tiles.len()}${if s.chosen.contains(q.n) { ", picked" } else { "" }}" } } }
+    v.describe_label("Pictures"); v.describe(ui.READ_ONLY,said)
+    v.on_input_masked(ui.InputMask.pointer().with(.Key),|move e| {
+        let .Key { key, repeat: _ } = e.kind else { return visible.hear(k,me,id,e) }
+        let t = auto.look.Touch { hand: .Leave, keyed: .Step }
+        match key { .Left => t.x = -1.0, .Right => t.x = 1.0, .Up => t.y = -1.0, .Down => t.y = 1.0, .Enter => t.keyed = .Enter, .Space => t.keyed = .Tick, _ => return .Pass }
+        .Send(auto.look.Do.Touch { id, touch: t })
+    })
 }
 fn head(mut v: ui.View<auto.look.Do>, key: str, g: Group, w: f32) {
     let st = v.style(ui.Style { bg: .Some(auto.look.color.head()) })

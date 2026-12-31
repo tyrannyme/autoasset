@@ -10,6 +10,11 @@ static short *pcm;
 static uint64_t base, length, latest;
 static uint32_t channels;
 static int once;
+enum { SOUND_OK, SOUND_RESET, SOUND_GONE, SOUND_ERROR };
+static atomic_int reason;
+int studio_reason(void) { return atomic_load(&reason); }
+// Only the owner thread asks. On ALSA the producer never writes latest.
+uint64_t studio_position(void) { return latest; }
 
 // Only the producer advances submitted and sets the end of the release.
 // Keep the PCM untouched: subsequent laps must not repeat the attack.
@@ -37,6 +42,7 @@ void studio_stop(void);
 static int play(const short *src, size_t n, uint32_t ch, uint64_t offset,
                 uint32_t rate, int single, int fade) {
   studio_stop();
+  atomic_store(&reason, SOUND_ERROR);
   if (!src || (ch != 1 && ch != 2) || n % ch || offset >= n / ch ||
       n > SIZE_MAX / sizeof(short) || !rate || rate > UINT32_MAX / (2 * ch))
     return 0;
@@ -70,9 +76,13 @@ static int play(const short *src, size_t n, uint32_t ch, uint64_t offset,
     }
     if (length == 1) memset(pcm, 0, count * sizeof(short));
   }
+  atomic_store(&reason, SOUND_OK);
   if (start(rate))
     return 1;
+  if (studio_reason() == SOUND_OK) atomic_store(&reason, SOUND_ERROR);
+  int why = studio_reason();
   studio_stop();
+  atomic_store(&reason, why);
   return 0;
 }
 
@@ -113,12 +123,17 @@ static HANDLE ready, worker;
 static atomic_int done, quit;
 static short blocks[AHEAD][MAX_FRAMES * 2];
 static size_t quantum;
+static int wave_error(MMRESULT code) {
+  if (code) atomic_store(&reason, code == MMSYSERR_NODRIVER || code == MMSYSERR_BADDEVICEID ||
+      code == MMSYSERR_INVALHANDLE ? SOUND_GONE : SOUND_ERROR);
+  return code != MMSYSERR_NOERROR;
+}
 static int send_block(size_t i) {
   WAVEHDR *b = buffers + i;
   size_t count = fill(blocks[i], quantum);
   if (!count) return 1;
   b->dwBufferLength = (DWORD)(count * channels * sizeof(short));
-  if (waveOutWrite(device, b, sizeof *b)) return 0;
+  if (wave_error(waveOutWrite(device, b, sizeof *b))) return 0;
   submitted += count;
   return 1;
 }
@@ -167,6 +182,7 @@ void studio_stop(void) {
   buffers = NULL;
   free(pcm);
   pcm = NULL;
+  atomic_store(&reason, SOUND_OK);
 }
 static int start(uint32_t rate) {
   WORD stride = (WORD)(2 * channels);
@@ -174,8 +190,8 @@ static int start(uint32_t rate) {
       WAVE_FORMAT_PCM, (WORD)channels, rate, rate * stride, stride, 16, 0};
   HWAVEOUT h = NULL;
   if (ramp && !(ready = CreateEvent(NULL, FALSE, FALSE, NULL))) return 0;
-  if (waveOutOpen(&h, WAVE_MAPPER, &fmt, (DWORD_PTR)ready, 0,
-                  ramp ? CALLBACK_EVENT : CALLBACK_NULL))
+  if (wave_error(waveOutOpen(&h, WAVE_MAPPER, &fmt, (DWORD_PTR)ready, 0,
+                  ramp ? CALLBACK_EVENT : CALLBACK_NULL)))
     return 0;
   device = h;
   size_t count = 1 + (length - 1) / BLOCK_FRAMES;
@@ -217,7 +233,7 @@ static int start(uint32_t rate) {
     if (waveOutPrepareHeader(device, b, sizeof *b))
       return 0;
     prepared++;
-    if (waveOutWrite(device, b, sizeof *b))
+    if (wave_error(waveOutWrite(device, b, sizeof *b)))
       return 0;
   }
   return !waveOutRestart(device);
@@ -236,7 +252,7 @@ uint64_t studio_clock(void) {
       return base + length;
   }
   MMTIME at = {.wType = TIME_SAMPLES};
-  if (waveOutGetPosition(device, &at, sizeof at) || at.wType != TIME_SAMPLES)
+  if (wave_error(waveOutGetPosition(device, &at, sizeof at)) || at.wType != TIME_SAMPLES)
     return UINT64_MAX;
   // Lift the 32-bit device counter using completed blocks on long tracks.
   uint64_t floor = once && !ramp ? completed * BLOCK_FRAMES : latest - base;
@@ -263,7 +279,26 @@ static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 enum { FAILED = -1, STOPPED, PLAYING, ENDED };
 static atomic_int state;
 
+static uint32_t output_rate;
+static int alsa_reason(int err) {
+  if (err == -ENODEV || err == -ENOENT || err == -ENXIO) return SOUND_GONE;
+  if (err == -EPIPE || err == -ESTRPIPE) return SOUND_RESET;
+  return SOUND_ERROR;
+}
+static int open_output(void) {
+  snd_pcm_t *opened = NULL;
+  int err = snd_pcm_open(&opened, "default", SND_PCM_STREAM_PLAYBACK, SND_PCM_NONBLOCK);
+  if (err < 0) return err;
+  device = opened;
+  return snd_pcm_set_params(device, SND_PCM_FORMAT_S16_LE,
+      SND_PCM_ACCESS_RW_INTERLEAVED, channels, output_rate, 1, ramp ? 20000 : 40000);
+}
+static void failed(int err) {
+  atomic_store(&reason, alsa_reason(err));
+  atomic_store(&state, FAILED);
+}
 static void *feed(void *unused) {
+  int reopened = 0, stalled = 0;
   (void)unused;
   while (atomic_load(&state) == PLAYING) {
     pthread_mutex_lock(&lock);
@@ -271,8 +306,8 @@ static void *feed(void *unused) {
       // Nonblocking drain starts even a tail shorter than the normal threshold.
       // A previous nonblocking drain may have completed between polls.
       int r = snd_pcm_state(device) == SND_PCM_STATE_SETUP ? 0 : snd_pcm_drain(device);
-      if (r != -EAGAIN && r != -EINTR)
-        atomic_store(&state, r < 0 ? FAILED : ENDED);
+      if (r == 0) atomic_store(&state, ENDED);
+      else if (r < 0 && r != -EAGAIN && r != -EINTR) failed(r);
       pthread_mutex_unlock(&lock);
       if (r < 0)
         usleep(1000);
@@ -285,11 +320,27 @@ static void *feed(void *unused) {
     short block[480 * 2];
     if (ramp) n = fill(block, 480);
     snd_pcm_sframes_t wrote = snd_pcm_writei(device, ramp ? block : pcm + at * channels, n);
-    if (wrote > 0)
+    if (wrote > 0) {
+      stalled = 0;
       submitted += wrote;
-    else if (wrote < 0 && wrote != -EAGAIN &&
-             snd_pcm_recover(device, wrote, 1) < 0)
-      atomic_store(&state, FAILED);
+    } else if (wrote < 0 && wrote != -EAGAIN && wrote != -EINTR) {
+      if (alsa_reason(wrote) != SOUND_RESET) failed(wrote);
+      else {
+        atomic_store(&reason, SOUND_RESET);
+        // A driver can report a successful reset and then reject every write.
+        int err = stalled ? (int)wrote : snd_pcm_recover(device, wrote, 1);
+        stalled = 1;
+        if (err < 0 && alsa_reason(err) != SOUND_GONE && !reopened && !atomic_load(&stopping)) {
+          // Only the default endpoint exists in this API. Never hunt for a substitute.
+          reopened = 1;
+          snd_pcm_close(device);
+          device = NULL;
+          err = open_output();
+        }
+        if (err < 0) failed(err);
+        else submitted = latest - base;
+      }
+    }
     pthread_mutex_unlock(&lock);
     if (wrote <= 0)
       usleep(1000);
@@ -315,17 +366,15 @@ void studio_stop(void) {
   }
   free(pcm);
   pcm = NULL;
+  atomic_store(&reason, SOUND_OK);
 }
 static int start(uint32_t rate) {
-  snd_pcm_t *opened = NULL;
-  if (snd_pcm_open(&opened, "default", SND_PCM_STREAM_PLAYBACK,
-                   SND_PCM_NONBLOCK) < 0)
+  output_rate = rate;
+  int err = open_output();
+  if (err < 0) {
+    atomic_store(&reason, alsa_reason(err));
     return 0;
-  device = opened;
-  if (snd_pcm_set_params(device, SND_PCM_FORMAT_S16_LE,
-                         SND_PCM_ACCESS_RW_INTERLEAVED, channels, rate, 1,
-                         ramp ? 20000 : 40000) < 0)
-    return 0;
+  }
   submitted = 0;
   atomic_store(&state, PLAYING);
   if (pthread_create(&thread, NULL, feed, NULL) != 0) {

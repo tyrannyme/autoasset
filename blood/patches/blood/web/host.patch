@@ -5,64 +5,76 @@
  import { EV, A11Y_ACT, ROLE, A11Y_FLAG, CTRL_OVERLAY, EDIT_OP, STRIDE } from './abi.js'
  import { bindEditor } from './editor.js'
  import { openWindow } from './window.js'
-@@ -499,8 +500,9 @@
+@@ -422,6 +423,8 @@
+     clearBlurDrop(b)
+     if (unverifiedPointerFocus === b) unverifiedPointerFocus = null
+     if (nodes.get(id) === b) nodes.delete(id)
++    // What had the keyboard goes, and what gets it may come only with the next picture: the keyboard stays here
++    if (document.activeElement === b) access.parentNode?.focus?.({ preventScroll: true })
+     b.remove()
+   }
+   const scheduleBlurDrop = (id, b) => {
+@@ -499,8 +502,8 @@
      }
    }
-
+ 
 -  function create(id, input) {
 -    const b = document.createElement(input ? 'input' : 'button')
-+  function create(id, input, idx, name) {
-+    const area = (location.hash === '#paper' && idx === 0) || (location.hash === '#ask' && idx === 1) || (['#window','#answers'].includes(location.hash) && !input && !name)
-+    const b = document.createElement(input ? 'input' : area ? 'textarea' : 'button')
++  function create(id, input, writes) {
++    const b = document.createElement(input ? 'input' : writes ? 'textarea' : 'button')
      if (input) {
        b.syncEditor = bindEditor(
          b,
-@@ -531,7 +533,7 @@
+@@ -531,7 +534,7 @@
            scheduleBlurDrop(id, b)
          }
        }
 -    } else b.type = 'button'
-+    } else if (!area) b.type = 'button'
++    } else if (!writes) b.type = 'button'
      b.dataset.id = id.toString(16).padStart(16, '0')
      b.onfocus = () => {
        if (syncing) return
-@@ -564,7 +566,7 @@
+@@ -564,7 +567,7 @@
          commit(id, EDIT_OP.select, selectAll ? 0 : end, end, '', b.syncEditor.rev())
        }
      }
 -    if (!input) b.onclick = () => action(press, id)
-+    if (!input && !area) b.onclick = () => action(press, id)
++    if (!input && !writes) b.onclick = () => action(press, id)
      nodes.set(id, b)
      return b
    }
-@@ -675,7 +677,7 @@
+@@ -675,7 +678,11 @@
          const input = c.role === ROLE.textField
          let b = nodes.get(c.id)
          if (b && input !== isInputElement(b)) { dropNode(c.id, b); b = null }
 -        b ??= create(c.id, input)
-+        b ??= create(c.id, input, idx, c.name)
++        // A box of several lines says what is written in it. What has no name is only for the mouse.
++        b ??= create(c.id, input, c.role === ROLE.group && c.value !== '' && !(c.flags & A11Y_FLAG.readOnly))
++        const mouse = c.role === ROLE.group && !c.name
++        if (b.tabIndex !== (mouse ? -1 : 0)) b.tabIndex = mouse ? -1 : 0
++        if (mouse !== (b.ariaHidden === 'true')) b.ariaHidden = mouse ? 'true' : null
          if (parked.delete(c.id)) {
            clearBlurDrop(b)
            unparkNode(b)
-@@ -694,7 +696,8 @@
+@@ -694,7 +701,8 @@
            const placeholder = readOnly ? '' : (c.name ?? '')
            if (b.placeholder !== placeholder) b.placeholder = placeholder
          }
 -        if (b.ariaLabel !== c.name) b.ariaLabel = c.name
-+        const label = c.name || (b.tagName === 'TEXTAREA' ? 'What should change?' : frameElement?.title || location.hash.slice(1))
++        const label = c.name || frameElement?.title || location.hash.slice(1)
 +        if (b.ariaLabel !== label) b.ariaLabel = label
          if (input) b.syncEditor(c, frame)
          const isPlainButton = !input && c.role !== ROLE.switch
          if (isPlainButton && (c.flags & A11Y_FLAG.selectable)) b.ariaPressed = String(!!(c.flags & A11Y_FLAG.selected))
-@@ -1005,6 +1008,7 @@
+@@ -1005,6 +1013,7 @@
    }
    runtimeReady = true
-
+ 
 +  let active = true
    function clearSchedule() {
      if (raf) { cancelAnimationFrame(raf); raf = 0 }
      if (timer) { clearTimeout(timer); timer = 0 }
-@@ -1105,6 +1109,7 @@
+@@ -1105,6 +1114,7 @@
      setText('counter', `${++serial} · ${state}`)
      setText('stats', `${frame.count} shapes · ${frame.runs.length} labels · ${frame.controls.length} HTML controls`)
      clearSchedule()
@@ -70,7 +82,7 @@
      if (frame.wakeup.kind === 'now') {
        raf = requestAnimationFrame(() => { raf = 0; send() })
      } else if (frame.wakeup.kind === 'at') {
-@@ -1218,6 +1223,16 @@
+@@ -1218,6 +1228,16 @@
      }, () => lastInputWasPointer, resolveFocusMode)
      setText('status', `Blood / Wasm / ${kind}`)
      setText('renderer', kind === 'WebGPU' ? 'WebGPU uses the shared WGSL shader' : 'Canvas 2D draws the shapes here')
@@ -87,10 +99,10 @@
      const onPointerUp = e => {
        if (pointer === null || pointer !== e.pointerId) return
        releasePointer()
-@@ -1407,6 +1422,3 @@
+@@ -1407,6 +1427,3 @@
    }
  }
-
+ 
 -if (typeof document !== 'undefined' && document.getElementById('surface')) {
 -  start().catch(fail)
 -}
@@ -103,7 +115,7 @@
    CTRL_OVERLAY, QUAD_OVERLAY, QUAD_CLIP_INDEX, QUAD_FIELD_MARK, QUAD_OVERLAY_BAND_SHIFT, QUAD_OVERLAY_BAND_MASK, RUN_BANDED, RUN_CLIP_INDEX, RUN_OVERLAY, NO_CLIP,
 @@ -6,6 +7,8 @@
  const decoder = new TextDecoder('utf-8', { ignoreBOM: true })
-
+ 
  const FACES = {
 +  16: '500 {s}px Instrument', 17: '600 {s}px Instrument',
 +  18: '700 {s}px Instrument', 19: '400 {s}px Icons', 21: '400 {s}px Instruments',
@@ -112,7 +124,7 @@
    [FACE.semibold]: '600 {s}px system-ui,sans-serif',
 @@ -887,7 +890,7 @@
  }
-
+ 
  export async function renderer(back, fail, overlay = null) {
 -  if (typeof navigator !== 'undefined' && navigator.gpu) {
 +  if (back.dataset.webgpu && navigator.gpu) {
@@ -255,7 +267,7 @@
    let lastFocusRev = 0n
 @@ -116,7 +116,11 @@
    }
-
+ 
    if (typeof e.__wasm_call_ctors === 'function') callExport(() => e.__wasm_call_ctors())
 -  const handle = callExport(() => e.open_surface(width, height, reduced ? 1 : 0))
 +  const name = encoder.encode(part)
@@ -264,10 +276,10 @@
 +  const handle = callExport(() => e.open_surface(width, height, reduced ? 1 : 0, ptr, name.length, Math.min(devicePixelRatio,3)))
 +  e.blood_free(ptr,name.length)
    if (!handle) throw Error('Failed to open window')
-
+ 
    let headerPtr
 @@ -196,6 +200,12 @@
-
+ 
    return {
      get dead() { return dead },
 +    receive(name) {

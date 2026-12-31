@@ -53,22 +53,30 @@ pub fn press(mut v: ui.View<Do>, k: Look, key: str, b: ui.Box, f: Face, d: Does,
         if q > 0.0 && !on { look.bg = .Some(if f.ground is .Some(g) { ui.Color.mix_srgb(g,c,q) } else { c.with_alpha(c.a*q) }) }
     }
     if holds { look.bg = if f.down is .Some(_) { f.down } else { f.over }; look.hover_bg = look.bg }
-    let st = v.style(look)
+    let st = v.style(look); let unheard = d.off && k.reader
     v.row(key,ui.Box { style: st, align: .Center, ..b }) { mut v =>
         if ring { rings(mut v,k,f) }
-        body(mut v)
-    }
-    if std.os.macos() || std.os.windows() {
-        if d.off && std.os.windows() {
-            // Blood derives Button from the click binding. Give the disabled
-            // control the role without wiring it to the real command.
-            v.on_click(.Base { act: .Nothing })
-            v.describe(ui.DISABLED,"")
+        if !unheard { body(mut v); return }
+        // What is described as disabled is out of the mouse's reach. So a reader's words are on the inside, and the tip that says why on the outside
+        v.row("off",ui.Box { w: if b.w is .Hug { .Hug } else { .Fill }, h: if b.h is .Hug { .Hug } else { .Fill }, gap: b.gap, align: .Center, justify: b.justify }) { mut v => body(mut v) }
+        // Blood derives the button role from a click binding. A disabled button can be found without ever sending its command
+        v.on_click(.Base { act: .Nothing })
+        let why = ""
+        if d.what is .Run { id: cmd } {
+            let c = k.command(cmd); if c.toggle { v.describe_switch(c.on) } else if c.on { v.describe(ui.SELECTABLE | ui.SELECTED,"") }
+            why = if c.first.len() > 0 { c.first.clone() } else { c.away.clone() }
         }
-        if d.tip.len() > 0 { v.describe_label(d.tip.split("|")[0]) }
-        else if key == "menu" { v.describe_label("Menu") }
-        else if std.os.windows() && d.what is .Run { id: cmd } { v.describe_label(k.command(cmd).name) }
+        v.describe(ui.DISABLED,why); spoken(mut v,k,key,d)
     }
+    if unheard { tipped(mut v,k,id,d.tip,d.side); return }
+    if k.reader {
+        if d.what is .Run { id: cmd } {
+            let c = k.command(cmd)
+            if c.toggle { v.describe_switch(c.on) }
+            else if c.on { v.describe(ui.SELECTABLE | ui.SELECTED,"") }
+        }
+    }
+    spoken(mut v,k,key,d)
     if !d.off {
         let what = if d.menu && d.what is .Base { act: .Open { menu, from: _, side } } { Do.Base { act: .Open { menu, from: id, side } } } else { d.what.clone() }
         if d.menu { v.on_input_masked(ui.InputMask.of(.Down).with(.Move).with(.Leave),|move e| match e.kind {
@@ -78,6 +86,11 @@ pub fn press(mut v: ui.View<Do>, k: Look, key: str, b: ui.Box, f: Face, d: Does,
         v.on_click(what)
     }
     if !d.menu || d.off { tipped(mut v,k,id,d.tip,d.side) }
+}
+fn spoken(mut v: ui.View<Do>, k: Look, key: str, d: Does) {
+    if d.tip.len() > 0 && !d.tip.starts_with("|") { v.describe_label(d.tip.split("|")[0]) }
+    else if key == "menu" { v.describe_label("Menu") }
+    else if d.what is .Run { id: cmd } { v.describe_label(k.command(cmd).name) }
 }
 fn tipping(e: ui.InputEvent, id: ui.Id, tip: str, side: Side, k: Look) -> ui.Reply<Do> {
     if tip.len() == 0 { return .Pass }
@@ -118,20 +131,25 @@ fn floats_on(mut v: ui.View<Do>, key: str, w: ui.Sizing, h: ui.Sizing, r: f32, r
     v.col(key,ui.Box { w: grow(w), h: grow(h), style: st, pad: ui.Insets.all(1.0) }) { mut v =>
         v.col("in",ui.Box { w, h, style: inner }) { mut v => body(mut v) }
     }
-    // it stands over the work, so the work under it must not feel the mouse
-    if !gone { v.on_input_masked(ui.InputMask.of(.Down).with(.Move).with(.Wheel),|move e| if e.kind is .Down { button: _, clicks: _ } && !words.is_none() { .Send(Do.Base { act: .Focus { id: words } }) } else { .Take }) }
+    // it stands over the work, so the work under it must not feel the mouse. The wheel turns the list in it that is under the mouse
+    let me = v.scope_id().child(key)
+    if !gone { v.on_input_masked(ui.InputMask.of(.Down).with(.Move).with(.Wheel),|move e| match e.kind {
+        .Down { button: _, clicks: _ } => if words.is_none() { .Take } else { .Send(Do.Base { act: .Focus { id: words } }) }
+        .Wheel { dx: _, dy, precise } => if e.mods.cmd || e.mods.ctrl || dy == 0.0 { .Take } else { .Send(Do.Base { act: .Roll { box: me, y: dy, fine: precise } }) }
+        _ => .Take
+    }) }
 }
 
 // ---- the bar
 fn icon_button(mut v: ui.View<Do>, k: Look, key: str, i: auto.look.icon.Icon, d: Does, w: f32, h: f32, size: f32, bar: ui.Color) {
     let c = if d.off { auto.look.color.part(bar,auto.look.color.dim(),0.55) } else { auto.look.color.text() }
-    let d = d.clone(); if d.off { d.tip = "" }        // nothing to press: the keyboard goes past it
     press(mut v,k,key,ui.Box { w: .Fixed(w), h: .Fixed(h), justify: .Center },Face { over: .Some(auto.look.color.over(bar)), down: .Some(auto.look.color.down(bar)), radii: round(auto.look.corner.TOOL) },d) { mut v => icon(mut v,"i",i,size,c) }
 }
 fn window_button(mut v: ui.View<Do>, k: Look, key: str, i: auto.look.icon.Icon, what: u32, close: bool) {
     let bar = auto.look.color.bar(); let red = auto.look.color.close_over()
     let f = Face { over: .Some(if close { red } else { auto.look.color.over(bar) }), down: .Some(if close { red } else { auto.look.color.down(bar) }) }
     press(mut v,k,key,ui.Box { w: .Fixed(auto.look.size.WINDOW_BUTTON), h: .Fixed(43.0), justify: .Center },f,Does { what: .Base { act: .Window { what } } }) { mut v => icon(mut v,"i",i,18.0,auto.look.color.text()) }
+    if k.reader { v.describe_label(if close { "Close" } else if what == 3 { "Minimize" } else if k.big { "Restore" } else { "Maximize" }) }
 }
 // How wide a place in the bar is, with its word or without.
 fn place_wide(mut v: ui.View<Do>, k: Look, id: u32, bare: bool) -> f32 { if bare { 34.0 } else { 28.0+auto.look.size.ICON+v.measure_text(k.command(id).name,font(auto.look.type.BAR)) } }
@@ -157,7 +175,7 @@ fn bar(mut v: ui.View<Do>, k: Look, b: Bar) {
             press(mut v,k,"menu",ui.Box { w: .Hug, h: .Fixed(43.0), pad: ui.Insets { left: 12.0, right: 12.0 }, gap: 10.0 },Face { over: .Some(auto.look.color.over(ground)), down: .Some(auto.look.color.down(ground)) },opens(MENU,.Below,"")) { mut v =>
                 mark(mut v,"mark",b.mark,b.color,auto.look.size.LOGO)
                 words(mut v,"t","Menu",auto.look.type.BAR,T)
-                if std.os.windows() { v.decorative() }
+                if k.reader { v.decorative() }
             }
         }
         if b.home != 0 && !k.command(b.home).on {
@@ -400,12 +418,12 @@ fn find<T: Tool>(mut v: ui.View<Do>, k: Look, t: T, room: f32) {
                     for j in 0..all.len() {
                         match all[j] {
                             .Head { name } => at_ix(mut v,j,27.0,ui.Insets { left: 14.0, top: 8.0 }) { mut v => words(mut v,"h",name,auto.look.type.HEAD,auto.look.color.soft()) }
-                            .None { words: w } => at_ix(mut v,j,40.0,ui.Insets { left: 14.0, top: 12.0 }) { mut v => words(mut v,"h","Nothing called “$w”.",auto.look.type.BODY,auto.look.color.soft()) }
+                            .None { words: w } => at_ix(mut v,j,40.0,ui.Insets { left: 14.0, top: 12.0 }) { mut v => let room = W-28.0-v.measure_text("Nothing called “”.",font(auto.look.type.BODY)); let s = cut(mut v,w,auto.look.type.BODY,room); words(mut v,"h","Nothing called “$s”.",auto.look.type.BODY,auto.look.color.soft()) }
                             .Row { c } => {
                                 let off = c.away.len() > 0 || c.off
                                 found_row(mut v,k,row,24.0,off) { mut v, ink, faint =>
                                     words(mut v,"t",c.name,auto.look.type.BODY,ink); v.space()
-                                    if c.away.len() > 0 { words(mut v,"w",c.away,auto.look.type.SMALL,faint) }
+                                    if off { let no = if c.away.len() > 0 { c.away.clone() } else { c.first.clone() }; let left = W-50.0-way-v.measure_text(c.name,font(auto.look.type.BODY))-v.measure_text(c.key,font(auto.look.type.KEY)); let s = cut(mut v,no,auto.look.type.SMALL,left); words(mut v,"w",s,auto.look.type.SMALL,faint) }
                                     if c.key.len() > 0 { words(mut v,"k",if c.hold { "Hold ${c.key}" } else { c.key.clone() },auto.look.type.KEY,faint) }
                                 }
                                 row += 1

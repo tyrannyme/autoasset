@@ -31,15 +31,22 @@ fn laid(many: u64, cell: f32, tight: f32, room: f32, whole: f32) -> Laid {
 fn across(many: u64, most: u64, cell: f32, room: f32) -> u64 { let n = std.num.min<u64>(most,many); while n > 1 && n.to_f32()*cell+2.0 > room { n -= 1 }; if many == 4 && n == 3 { 2 } else { n } }      // one alone over three looks left over
 fn rows(many: u64, columns: u64) -> u64 { (many+columns-1)/columns }
 fn named(k: Look, t: Handle) -> str { if t.name.len() > 0 { t.name.clone() } else { k.command(t.id).name.clone() } }
-fn tile_wide(mut v: ui.View<Do>, k: Look, t: Handle, bare: bool) -> f32 { if bare { BARE } else { std.num.max<f32>(60.0,std.f32.ceil(v.measure_text(named(k,t),font(auto.look.type.HEAD)))+18.0) } }
+// How tiles stand: with room, close together, or without their words.
+@derive(Copy, Eq) enum Tiled { Roomy, Tight, Bare }
+fn tile_wide(mut v: ui.View<Do>, k: Look, t: Handle, how: Tiled) -> f32 {
+    if how == .Bare { return BARE }; let least: f32 = if how == .Tight { 46.0 } else { 60.0 }; let air: f32 = if how == .Tight { 10.0 } else { 18.0 }
+    std.num.max<f32>(least,std.f32.ceil(v.measure_text(named(k,t),font(auto.look.type.HEAD)))+air)
+}
 /// How wide `tiles` is, with its rim.
-pub fn tiles_wide(mut v: ui.View<Do>, k: Look, groups: Vec<Vec<Handle>>, bare: bool = false) -> f32 {
+pub fn tiles_wide(mut v: ui.View<Do>, k: Look, groups: Vec<Vec<Handle>>, bare: bool = false) -> f32 { wide_as(mut v,k,groups,if bare { .Bare } else { .Roomy }) }
+fn wide_as(mut v: ui.View<Do>, k: Look, groups: Vec<Vec<Handle>>, how: Tiled) -> f32 {
     let w: f32 = 2.0; let any = false
-    for g in groups { if g.len() > 0 { if any { w += 1.0 }; any = true; for t in g { w += tile_wide(mut v,k,t,bare) } } }
+    for g in groups { if g.len() > 0 { if any { w += 1.0 }; any = true; for t in g { w += tile_wide(mut v,k,t,how) } } }
     if any { w } else { 0.0 }
 }
 /// Tools in one box, in groups with a line between them: in a `dock`, for what is picked. `bare` leaves their words to the tips.
-pub fn tiles(mut v: ui.View<Do>, k: Look, key: str, groups: Vec<Vec<Handle>>, bare: bool = false) {
+pub fn tiles(mut v: ui.View<Do>, k: Look, key: str, groups: Vec<Vec<Handle>>, bare: bool = false) { tiles_as(mut v,k,key,groups,if bare { .Bare } else { .Roomy }) }
+fn tiles_as(mut v: ui.View<Do>, k: Look, key: str, groups: Vec<Vec<Handle>>, how: Tiled) {
     let h = auto.look.size.TILES
     floats(mut v,key,.Hug,.Fixed(h),auto.look.corner.BIG,auto.look.color.rim(),auto.look.color.ground(),auto.look.shade.ANSWER) { mut v =>
         v.row("in",ui.Box { w: .Hug, h: .Fixed(h) }) { mut v =>
@@ -47,7 +54,7 @@ pub fn tiles(mut v: ui.View<Do>, k: Look, key: str, groups: Vec<Vec<Handle>>, ba
             for i in 0..groups.len() {
                 if groups[i].len() == 0 { continue }
                 if any { let l = v.style(ui.Style { bg: .Some(auto.look.color.line()) }); v.col("l$i",ui.Box { w: .Fixed(1.0), h: .Fixed(h), style: l }) { mut v => () } }; any = true
-                for t in groups[i] { left -= 1; let w = tile_wide(mut v,k,t,bare); one_tile(mut v,k,t,w,bare,(first,left == 0,left == 0,first)); first = false }
+                for t in groups[i] { left -= 1; let w = tile_wide(mut v,k,t,how); one_tile(mut v,k,t,w,how == .Bare,(first,left == 0,left == 0,first)); first = false }
             }
         }
     }
@@ -71,29 +78,36 @@ fn one_tile(mut v: ui.View<Do>, k: Look, t: Handle, w: f32, bare: bool, corners:
 /// grows out of. Draw it in the work, before the `dock`. Where they and the answers don't fit side by side, the tiles leave their words to the
 /// tips, and where that isn't enough they stand over the answers. `over` is what stands on the right box, like the view cube.
 pub fn tools(mut v: ui.View<Do>, k: Look, key: str, t: Tools, over: |mut ui.View<Do>| -> ()) {
-    let W = if k.moves.shows == .Some(true) { k.w-k.panel } else { k.w }; let away = auto.look.gap.AWAY; let gap = auto.look.gap.EDGE
+    let W = k.settled_wide(); let away = auto.look.gap.AWAY; let gap = auto.look.gap.EDGE
     let middle = if t.middle > 0.0 { t.middle } else { k.moves.docked }
     let some = false; for g in t.rest { if g.len() > 0 { some = true } }
     let last: Vec<Vec<Handle>> = if t.more != 0 && some { [[Handle { id: t.more }]] } else { t.rest.clone() }
-    let own = tiles_wide(mut v,k,last); let all = tiles_wide(mut v,k,t.left)
+    let own = tiles_wide(mut v,k,last)
     // each side has what the middle leaves it. With nothing in the middle they share the row
     let room = if middle > 0.0 { std.f32.floor((W-middle)*0.5)-away-gap } else { W-2.0*away-gap-own }
+    let how: Tiled = .Roomy; for q in [Tiled.Tight,Tiled.Bare] { if wide_as(mut v,k,t.left,how) > room { how = q } }
+    let above = wide_as(mut v,k,t.left,how) > room       // over the answers, with the room to be read again
+    if above { how = .Roomy; for q in [Tiled.Tight,Tiled.Bare] { if wide_as(mut v,k,t.left,how) > W-2.0*away-gap-own { how = q } } }
+    let all = wide_as(mut v,k,t.left,how)
     v.stack(key,ui.Box { h: .Fill }) { mut v =>
         if all > 0.0 {
-            let bare = all > room && tiles_wide(mut v,k,t.left,true) <= room; let up = lifted(mut v,k,"left up",all > room && !bare)
-            v.col("left",ui.Box { h: .Fill, justify: .End, pad: ui.Insets { left: away, bottom: auto.look.gap.DOCK+up } }) { mut v => tiles(mut v,k,"box",t.left,bare) }
+            let up = lifted(mut v,k,"left up",if above { OVER } else { 0.0 })
+            v.col("left",ui.Box { h: .Fill, justify: .End, pad: ui.Insets { left: away, bottom: auto.look.gap.DOCK+up } }) { mut v => tiles_as(mut v,k,"box",t.left,how) }
         }
         let room = if middle > 0.0 { room } else { W-2.0*away-gap-(if all > 0.0 { all } else { 0.0 }) }
-        let widest: f32 = 0.0; let many: u64 = 1; for g in t.rest { for q in g { many += 1; widest = std.num.max<f32>(widest,tile_wide(mut v,k,q,false)) } }
+        let widest: f32 = 0.0; let many: u64 = 1; for g in t.rest { for q in g { many += 1; widest = std.num.max<f32>(widest,tile_wide(mut v,k,q,.Roomy)) } }
         if t.more == 0 || !some {
-            let bare = own > room && tiles_wide(mut v,k,last,true) <= room; let up = lifted(mut v,k,"right up",own > room && !bare)
+            let bare = own > room && tiles_wide(mut v,k,last,true) <= room; let up = lifted(mut v,k,"right up",if own > room && !bare { OVER } else { 0.0 })
             v.col("right",ui.Box { h: .Fill, align: .End, justify: .End, gap: auto.look.gap.NOTE, pad: ui.Insets { right: away, bottom: auto.look.gap.DOCK+up } }) { mut v => over(mut v); if own > 0.0 { tiles(mut v,k,"box",last,bare) } }
             return
         }
         // the box that grows: `m` of the way open
         let m = if k.cuts { if t.open { 1.0f32 } else { 0.0 } } else { let q = glide(mut v,k,"open",if t.open { 1.0 } else { 0.0 }); if q < 0.004 { 0.0 } else { std.num.min<f32>(1.0,q) } }
-        let cell = std.num.max<f32>(widest,own-2.0); let l = laid(many,cell,BARE,room,W-2.0*away); let shut = own > room && BARE+2.0 <= room
-        let up = lifted(mut v,k,"right up",if t.open { l.up } else { own > room && !shut })
+        let cell = std.num.max<f32>(widest,own-2.0); let l = laid(many,cell,BARE,room,W-2.0*away); let over_left = false
+        // where both stand over the answers, the open box stays off the left one: beside it, or over it
+        if l.up && above && all > 0.0 { let beside = W-2.0*away-gap-all; let n = across(many,COLUMNS,cell,beside); if cell+2.0 <= beside && rows(many,n) <= ROWS { l.columns = n } else { over_left = true } }
+        let shut = own > room && !above && BARE+2.0 <= room
+        let up = lifted(mut v,k,"right up",if if t.open { l.up } else { own > room && !shut } { OVER+(if t.open && over_left { auto.look.size.TILES+gap } else { 0.0 }) } else { 0.0 })
         let bare = if t.open { l.bare } else { shut }; if l.bare { cell = BARE }; if bare { own = BARE+2.0 }
         let columns = l.columns; let lines = rows(many,columns); let h = auto.look.size.TILES; let full = columns.to_f32()*cell; let tall = lines.to_f32()*h
         let w = std.f32.round(own-2.0+(full-own+2.0)*m); let z = std.f32.round(h+(tall-h)*m)
@@ -120,4 +134,11 @@ pub fn tools(mut v: ui.View<Do>, k: Look, key: str, t: Tools, over: |mut ui.View
 }
 // How far a box stands over the row of the answers. The line over them keeps its place, with words or without: a box that goes up and down with the news is never where one aims.
 const NEWS: f32 = 36.0
-fn lifted(mut v: ui.View<Do>, k: Look, key: str, up: bool) -> f32 { let to = if up { auto.look.size.ANSWER+auto.look.gap.LINE+NEWS+auto.look.gap.EDGE } else { 0.0 }; if k.cuts { to } else { std.f32.round(glide(mut v,k,key,to)) } }
+const OVER: f32 = auto.look.size.ANSWER+auto.look.gap.LINE+NEWS+auto.look.gap.EDGE
+fn lifted(mut v: ui.View<Do>, k: Look, key: str, to: f32) -> f32 { if k.cuts { to } else { std.f32.round(glide(mut v,k,key,to)) } }
+// What the wider side of these tools needs beside the answers, away from the edge.
+fn sides(mut v: ui.View<Do>, k: Look, t: Tools, how: Tiled) -> f32 {
+    let some = false; for g in t.rest { if g.len() > 0 { some = true } }
+    let last: Vec<Vec<Handle>> = if t.more != 0 && some { [[Handle { id: t.more }]] } else { t.rest.clone() }
+    std.num.max<f32>(wide_as(mut v,k,t.left,how),wide_as(mut v,k,last,if how == .Bare { .Bare } else { .Roomy }))
+}

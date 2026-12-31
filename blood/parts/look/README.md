@@ -52,6 +52,28 @@ Dep { name: "auto.look", allow_ffi: true }
 - The fonts and icons are inside the program. Nothing has to be installed.
 - It's dark, and there is no light one.
 
+### Back and Forward
+
+Give the open page a `Bar.home` command. The bar shows its name beside the back arrow.
+Use the same command to return to the list or search that opened the page. Keep the query
+in the tool. The window remembers the scroll position. At the root, omit `home`.
+
+If the work already shows the way back, give `Bar.back` that same command.
+For example, with `home: PACKS, back: RESULTS`, the title bar still leads to all packs.
+The mouse and keyboard return to the search results, just like the button in the work.
+You can omit `home` to keep the title bar unchanged while searching. When `back` is zero,
+Back follows `home` as usual.
+
+Forward runs the place that was active when you left. If opening an item takes another
+command, set `reopen` on that item's bar. For example, `home: PACKS, reopen: OPEN, item: .Some(pack.id)`
+returns with `Do.Nth { id: OPEN, n: pack.id }`. Use a stable number so a new sort cannot select
+another pack. Without `item`, the tool gets `Do.Run`. A fresh choice clears the way forward.
+
+Back closes a menu, search, question or panel first. Give `beside` a registered command to
+close the panel. Set `Bar.fold` while a custom panel is open. Both buttons wait out a drag.
+Alt+Left and Alt+Right do the same on Linux and Windows, and ⌘[ and ⌘] on macOS.
+A focused text field keeps those keys. Use `back` and `forward` in window scripts.
+
 ## On each system
 
 | | |
@@ -60,3 +82,11 @@ Dep { name: "auto.look", allow_ffi: true }
 | macOS | The system's three buttons are at the left, and Ctrl in a command's key becomes ⌘ |
 
 Letters are drawn by each system's own text engine, so their edges differ by a hair.
+
+Names in the bar, menus, fields, lists, wall, timeline and stage labels use the same text renderer.
+Windows uses DirectWrite and macOS uses Core Text. Install a system font for the script if letters
+appear as boxes. On Linux, Fontconfig supplies up to 24 additional outline faces per window.
+For Japanese try Noto Sans CJK JP, for Arabic Noto Sans Arabic and for emoji the monochrome
+Noto Emoji. A bitmap-only colour font cannot supply outlines. A missing character appears as �
+when available, otherwise as the font's missing glyph. Mixed right-to-left and left-to-right text
+can appear out of order and joined emoji may appear as separate symbols.

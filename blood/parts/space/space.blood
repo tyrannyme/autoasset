@@ -174,7 +174,7 @@ pub fn Space.touch(mut s: Space, k: auto.look.Look, t: auto.look.Touch) -> Heard
             .Nothing
         }
         .Drag => {
-            if s.lost() { s.drop() }
+            if !s.retarget() { s.restore(); return .Cancelled }
             if !s.went && away(p,(s.from.x,s.from.y)) < auto.look.PULL { return .Nothing }
             s.went = true
             let fine = t.shift && s.drag != .Box && s.drag != .Draw && !(t.middle && s.drag == .Slide)
@@ -195,7 +195,7 @@ pub fn Space.touch(mut s: Space, k: auto.look.Look, t: auto.look.Touch) -> Heard
         }
         .Move => { if s.drag == .None { s.aim(p) }; .Nothing }
         .Up => {
-            if s.lost() { s.drop() }
+            if !s.retarget() { s.restore(); return .Cancelled }
             s.before_drag = .None; let d = s.drag; s.drag = .None; s.by_hand = 0
             match d {
                 .Draw => { let l = std.mem.replace(mut s.line,[]); let (shape,points) = tidy(s.hold ?? .Pin,l); .Drawn { shape, points } }
@@ -214,13 +214,38 @@ pub fn Space.has_move(s: Space) -> bool { s.drag == .Grip && s.went && !s.lost()
 /// The mouse lets go here, whatever it holds. Ask this before a command that changes what stands on the
 /// stage, and handle what comes back as you handle `touch`: what was moved so far is a step of its own.
 pub fn Space.finish(mut s: Space) -> Heard {
+    if !s.retarget() { s.restore(); return .Cancelled }
     let h = if s.has_move() { Heard.Moved { which: s.grip.which.clone(), was: s.grip.was.clone() } } else { Heard.Nothing }
     s.drop(); h
 }
 // Nothing is held any more, and letting the button go does nothing.
-fn Space.drop(mut s: Space) { s.before_drag = .None; s.keys = Transform {}; s.drag = .None; s.by_hand = 0; s.grip.held = false; s.grip.which.clear(); s.grip.was.clear(); s.line.clear(); s.stale = true }
+fn Space.drop(mut s: Space) { s.before_drag = .None; s.keys = Transform {}; s.drag = .None; s.by_hand = 0; s.grip.held = false; s.grip.which.clear(); s.grip.was.clear(); s.grip.targets.clear(); s.line.clear(); s.stale = true }
 // What is held isn't there now: things came or went under the mouse, or the tool is another.
-fn Space.lost(s: Space) -> bool { s.drag == .Grip && (s.grip.many != s.set.items.len() || s.grip.tool != s.tool) }
+fn Space.target(s: Space, j: u64) -> Option<u64> {
+    let wanted=s.grip.targets[j]; let i=s.grip.which[j]
+    if i<s.set.items.len() {
+        let item=s.set.items[i]
+        if wanted.id!=0 && item.id==wanted.id { return .Some(i) }
+        if wanted.id==0 && item.id==0 && s.grip.many==s.set.items.len() && item.mesh==wanted.mesh && item.place==wanted.place { return .Some(i) }
+    }
+    if wanted.id==0 { return .None }
+    s.set.items.find_index { item => item.id==wanted.id }
+}
+fn Space.lost(s: Space) -> bool {
+    if s.drag != .Grip { return false }
+    if s.grip.tool != s.tool { return true }
+    for j in 0..s.grip.which.len() { if s.target(j) is .None { return true } }
+    false
+}
+fn Space.retarget(mut s: Space) -> bool {
+    if s.drag != .Grip { return true }
+    if s.grip.tool != s.tool { return false }
+    for j in 0..s.grip.which.len() {
+        let .Some(i)=s.target(j) else { return false }
+        s.grip.which[j]=i
+    }
+    true
+}
 // The left button goes down on a scene: on a handle, on what is chosen, or to turn the view.
 fn Space.down(mut s: Space, t: auto.look.Touch) -> Heard {
     s.from = P { x: t.x, y: t.y }; s.last = s.from; s.went = false; s.ring.clear(); s.turn = .None; s.drag = .Turn

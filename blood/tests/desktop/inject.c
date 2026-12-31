@@ -54,6 +54,10 @@ int main(int argc,char **argv) {
             org_kde_kwin_fake_input_axis(input,WL_POINTER_AXIS_VERTICAL_SCROLL,wl_fixed_from_int(y));
         else if (sscanf(argv[i],"%d,%d",&x,&y)==2)
             org_kde_kwin_fake_input_pointer_motion_absolute(input,wl_fixed_from_int(ox=x),wl_fixed_from_int(oy=y));
+        else if (sscanf(argv[i],"side%d",&x)==1) {
+            org_kde_kwin_fake_input_button(input,x,1);
+            org_kde_kwin_fake_input_button(input,x,0);
+        }
         else if (sscanf(argv[i],"ctrl%d",&x)==1) org_kde_kwin_fake_input_keyboard_key(input,29,x);
         else if (sscanf(argv[i],"shift%d",&x)==1) org_kde_kwin_fake_input_keyboard_key(input,42,x);
         else if (sscanf(argv[i],"k%d",&x)==1) {

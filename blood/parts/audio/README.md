@@ -35,6 +35,8 @@ In your package: `Dep { name: "auto.audio", allow_ffi: true }`
 - For a player with pause and seek, pass a final `true` to `play`, `play_once` or `loop_stereo`, for example `play_once(samples,2,offset,44100,true)`. This fades in over 5 ms at a nonzero offset and fades out when you stop or replace the sound. Stop waits for queued frames and the fade. A start from zero and each loop seam keep the original samples.
 - One sound plays at a time. Mix yours before you play it.
 - `ended()` is true once it's over. Until you call `stop`, the clock stays at the end. With nothing playing it gives the largest number there is.
+- Read `reason()` alongside the clock. A `.Reset` can recover while the clock continues. If the clock is unavailable, keep `Device.position()`
+  and offer Reconnect for `.Gone` or a stopped reset. `.Failed` means another error. Stop clears the reason.
 - Call it all from one thread.
 - [The sound player](../../examples/player/main.blood) opens a file, plays it and lets you drag through it.
 
@@ -42,8 +44,8 @@ In your package: `Dep { name: "auto.audio", allow_ffi: true }`
 
 | | |
 | --- | --- |
-| Linux | ALSA, which PipeWire and PulseAudio also answer. Building needs its headers: `just needs` names the package |
-| Windows | waveOut |
-| macOS | Audio Queue |
+| Linux | ALSA tries recovery and at most one reopen of the default output per play. PipeWire and PulseAudio also answer ALSA. Building needs its headers: `just needs` names the package |
+| Windows | waveOut reports a missing driver or invalid device. It has no separate reset event |
+| macOS | Audio Queue reports clock discontinuities and an invalid device |
 
 A computer without a sound card gives `false` from `play`. Say so, and let the rest of your tool work.

@@ -56,6 +56,7 @@ struct Moves {
     page: Goes = Goes {}, place: u32 = 0
     answers: bool = false                                   // there were big answers when the window was last drawn
     docked: f32 = 0.0                                       // how wide what stands in the middle under the work was then
+    foot: f32 = 0.0                                         // how far what floats at the bottom reached up then
     laid: f32 = 0.0                                         // how much of the panel stood there when the window was last drawn
     menus: Vec<Left> = []                                   // open now, with what stands in them
     left: Vec<Left> = []                                    // closed, and on their way out
@@ -66,8 +67,14 @@ struct Moves {
 }
 /// The keyboard was the last to do something. What a key starts is just there: motion shows where a thing comes from, and a key is no place.
 pub fn Look.by_keys(k: Look) -> bool { k.keys }
+/// How much of the window's foot the answers and the tools take. Keep the work above it: they stand higher in a narrow window.
+pub fn Look.foot(k: Look) -> f32 { k.moves.foot }
 /// How much of the panel stands in the window now, in points.
-pub fn Look.panel_shows(k: Look, open: bool) -> f32 { if k.cuts || k.moves.shows is .None { if open { k.panel } else { 0.0 } } else { std.f32.round(k.panel*k.moves.panel.is) } }
+pub fn Look.panel_shows(k: Look, open: bool) -> f32 { let w = k.panel_wide(); if k.cuts || k.moves.shows is .None { if open { w } else { 0.0 } } else { std.f32.round(w*k.moves.panel.is) } }
+/// How wide the panel is when it is open: as wide as they pulled it, and the whole window where that would leave no room for the work.
+pub fn Look.panel_wide(k: Look) -> f32 { if k.w-k.panel < auto.look.size.WORK_MIN { k.w } else { k.panel } }
+/// How wide the work is once the panel stands still.
+fn Look.settled_wide(k: Look) -> f32 { if k.moves.shows == .Some(true) { k.w-k.panel_wide() } else { k.w } }
 /// The panel is on its way in or out.
 pub fn Look.panel_moves(k: Look) -> bool { !k.cuts && k.moves.shows is .Some(_) && k.moves.panel.is > 0.0 && k.moves.panel.is < 1.0 }
 /// How wide something in the work, `w` wide when the window was last drawn, is with the panel where it stands now, and how wide
@@ -139,6 +146,7 @@ pub fn Both.glides<T: Tool>(mut a: Both<T>, mut scene: ui.Scene<Do>, mut fresh: 
     a.look.moves.menus = move all; a.look.moves.left = move go
     // another place: what is new there comes out of the ground
     let place: u32 = 0; let b = a.tool.bar(a.look); for id in b.places { if a.look.command(id).on { place = id } }
+    a.look.here = Page { home: if b.back == 0 && b.home == place { 0 } else { b.back_command() }, reopen: if b.reopen != 0 { b.reopen } else { place }, item: b.item }
     if place != a.look.moves.place { a.look.moves.page = goes(if a.look.moves.place == 0 || place == 0 { 1.0 } else { 0.0 }); a.look.moves.place = place }
     on = a.look.moves.page.go(k,cuts,1.0,quick) || on
     if a.look.moves.behind is .Some(b) { if a.look.moves.page.is >= 1.0 { a.look.moves.behind = .None } else if b.at is .None { a.look.moves.behind = .Some(Behind { at: scene.rect_of(b.of), ..b.clone() }) } }
@@ -151,9 +159,19 @@ pub fn Both.glides<T: Tool>(mut a: Both<T>, mut scene: ui.Scene<Do>, mut fresh: 
 }
 // What the picture says about the panel. True: it is another way now.
 fn Opened.learns<T: Tool>(mut o: Opened<T>) {
+    let yes: Vec<u32> = []; for c in o.app.look.commands { if says_yes(c.name) { yes.push(c.id) } }
+    if yes.len() > 0 {
+        let seen = o.app.look.yes; if o.scene.routing.displayed.block is .Some(b) { seen = false; for m in o.scene.bindings[b].msgs { let id: u32 = match m { .Run { id } => id, .Nth { id, n: _ } => id, _ => 0 }; if yes.contains(id) { seen = true; break } } }
+        o.app.look.yes = seen
+    }
+    if !o.app.look.wrote.is_none() && o.scene.rect_of(o.app.look.wrote) is .None { o.app.look.wrote = ui.NO_KEY }
     let docked = if o.scene.rect_of(work().child("dock").child("answers")) is .Some(r) { r.w } else { 0.0 }
     if docked != o.app.look.moves.docked { o.app.look.moves.docked = docked; o.fresh = true; o.app.look.again(0) }
     o.app.look.moves.answers = docked > 1.0
+    // a box of tools that has grown counts as its last row, so that the work doesn't move when it opens
+    let foot: f32 = if docked > 1.0 { auto.look.gap.DOCK+auto.look.size.ANSWER } else { 0.0 }
+    for side in ["left","right"] { if o.scene.rect_of(work().child("tools").child(side).child("box")) is .Some(r) { foot = std.num.max<f32>(foot,std.f32.round(o.app.look.h-r.y-r.h+auto.look.size.TILES+2.0)) } }
+    if foot != o.app.look.moves.foot { o.app.look.moves.foot = foot; o.fresh = true; o.app.look.again(0) }
     let b = ui.key("window").child("tool").child("beside"); if o.scene.rect_of(b) is .None { return }
     let open = o.scene.rect_of(b.child("open")) is .Some(_)
     o.app.look.moves.laid = o.app.look.panel_shows(open)

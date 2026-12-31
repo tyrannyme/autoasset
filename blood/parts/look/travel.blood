@@ -1,0 +1,86 @@
+// Side buttons never borrow a pointer button, so neither half can start or end a drag.
+namespace auto.look
+
+const TRAVEL: u32 = 0x4155
+fn travel_key(ev: ui.engine.HostEvent, mac: bool) -> i32 {
+    if ev.kind == TRAVEL { return ev.a }
+    if ev.kind != ui.engine.EV_KEY { return 0 }
+    let m = ui.engine.mac_mods(ev.mods)
+    if m.shift || m.ctrl || m.cmd != mac || m.opt == mac { return 0 }
+    if ev.a == (if mac { 91 } else { 63234 }) { return -1 }
+    if ev.a == (if mac { 93 } else { 63235 }) { return 1 }
+    0
+}
+
+fn Bar.back_command(b: Bar) -> u32 { if b.back != 0 { b.back } else { b.home } }
+
+@derive(Copy, Eq) struct Page { home: u32 = 0, reopen: u32 = 0, item: Option<u64> = .None }
+struct Visit { page: Page, lists: Vec<Scrolled> }
+struct Trail { here: Page = Page {}, started: bool = false, ahead: Vec<Page> = [], visits: Vec<Visit> = [] }
+
+// Remember positions, never a copy of the document. A fresh choice replaces the forward path.
+fn Trail.visit(mut t: Trail, page: Page, direction: i32, lists: Vec<Scrolled>) -> Option<Vec<Scrolled>> {
+    let was = t.here; t.here = page
+    if !t.started { t.started = true; return .None }
+    if page == was { return .None }
+    if direction == -1 && was.reopen > SMALLER {
+        if t.ahead.len() == 64 { t.ahead = t.ahead.slice(1,64) }
+        t.ahead.push(was)
+    } else if direction == 1 && t.ahead.len() > 0 && t.ahead[t.ahead.len()-1] == page {
+        let _ = try { t.ahead.pop()? } catch { _ => return .None }
+    } else { t.ahead.clear() }
+    if page.home == 0 && was.home == 0 { return .None }
+    let saved: Option<Vec<Scrolled>> = .None
+    for i in 0..t.visits.len() {
+        if t.visits[i].page == page {
+            saved = .Some(std.mem.replace(mut t.visits[i].lists,[]))
+            let last = try { t.visits.pop()? } catch { _ => return .None }
+            if i < t.visits.len() { t.visits[i] = move last }
+            break
+        }
+    }
+    if t.visits.len() >= 64 { t.visits = t.visits.slice(1,64) }
+    if lists.len() > 0 { t.visits.push(Visit { page: was, lists: lists.clone() }) }
+    if direction == 0 { .None } else { move saved }
+}
+// Restore before the first layout. A virtual list needs the offset to choose which rows to draw.
+fn Opened.arrive<T: Tool>(mut o: Opened<T>) {
+    let direction = o.app.look.direction; o.app.look.direction = 0
+    if o.trail.visit(o.app.look.here,direction,o.app.look.scrolls) is .Some(lists) {
+        for s in lists {
+            let now = o.app.look.now; let at = o.scene.eph.scroll_at(s.id,now).x
+            let _ = o.scene.eph.scroll_by(s.id,s.off-at,s.most,now)
+        }
+        o.app.look.scrolls = lists.clone(); o.fresh = true
+    }
+}
+fn Opened.travel<T: Tool>(mut o: Opened<T>, direction: i32) needs { ui.WindowHost, auto.desktop.Desktop } {
+    if o.app.look.held || o.app.look.held_other || o.app.look.capture || o.app.look.load is .Some(_) || o.app.look.value is .Some(_) || o.app.look.grip > 0.0 { return }
+    let b = o.app.tool.bar(o.app.look)
+    if o.app.look.menus.len() > 0 || o.app.look.finding || b.asks != 0 {
+        if direction < 0 && b.asks != CLOSE { let _ = o.key(.Escape,ui.Mods {}) }
+        return
+    }
+    if o.app.look.painting is .Some(_) {
+        if direction < 0 { o.app.look.painting = .None; o.fresh = true }
+        return
+    }
+    let panel = id("beside")
+    let fold = b.fold
+    if o.scene.rect_of(panel.child("open")) is .Some(_) {
+        for c in o.app.look.commands { if o.scene.rect_of(panel.child("fold${c.id}")) is .Some(_) { fold = c.id; break } }
+        if fold == 0 { return }
+    }
+    let act = b.back_command(); let item: Option<u64> = .None
+    if fold != 0 { if direction > 0 { return }; act = fold }
+    else if direction > 0 {
+        let n = o.trail.ahead.len(); if n == 0 { return }
+        let dest = o.trail.ahead[n-1]; act = dest.reopen; item = dest.item
+    } else if o.app.look.command(act).on { return }
+    if act <= SMALLER { return }
+    let c = o.app.look.command(act); if c.off || c.away.len() > 0 { return }
+    untip(mut o.app.look)
+    if direction > 0 { o.app.look.direction = 1 }
+    if item is .Some(n) { on(mut o.app,.Nth { id: act, n }) } else { on(mut o.app,.Run { id: act }) }
+    o.fresh = true
+}

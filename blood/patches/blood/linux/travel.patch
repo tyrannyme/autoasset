@@ -1,0 +1,25 @@
+--- a/pkg/ui/linux/wayland_linux.c
++++ b/pkg/ui/linux/wayland_linux.c
+@@ -945,4 +945,10 @@
+     if (state == WL_POINTER_BUTTON_STATE_PRESSED) wl_clip_set_serial(s, ser);
+     uint32_t btn = 0u;
++    // BTN_SIDE / EXTRA and BTN_BACK / FORWARD. Travel only on the press.
++    if (button == 0x113u || button == 0x114u || button == 0x116u || button == 0x115u) {
++        if (state == WL_POINTER_BUTTON_STATE_PRESSED)
++            ui_linux_push(s, (HostEvent){ .kind = 0x4155u, .a = (button == 0x113u || button == 0x116u) ? -1 : 1, .t_ns = mono_ns() });
++        return;
++    }
+     if (wayland_button_code(button, &btn)) {
+         bool pressed = state == WL_POINTER_BUTTON_STATE_PRESSED;
+--- a/pkg/ui/linux/x11_linux.c
++++ b/pkg/ui/linux/x11_linux.c
+@@ -1618,5 +1618,8 @@
+                 const xcb_button_press_event_t *bp = (const xcb_button_press_event_t *)ev;
+                 uint32_t btn = 0u;
+-                if (x11_button_code(bp->detail, &btn)) {
++                if (bp->detail == 8 || bp->detail == 9) {
++                    if (type == XCB_BUTTON_PRESS)
++                        ui_linux_push(s, (HostEvent){ .kind = 0x4155u, .a = bp->detail == 8 ? -1 : 1, .t_ns = mono_ns() });
++                } else if (x11_button_code(bp->detail, &btn)) {
+                     push_point(s, type == XCB_BUTTON_PRESS ? EV_DOWN : EV_UP, x11_pointer_mods(s, bp->state) | (btn << UI_BUTTON_SHIFT),
+                         bp->event_x / effective_scale(s), bp->event_y / effective_scale(s));

@@ -727,3 +727,16 @@ int studio_take(uint64_t host, char *out, size_t cap) {
   return take(r ? &r->q : NULL, out, cap, 0);
 }
 #endif
+
+#ifndef _WIN32
+extern uint64_t studio_linux_stamp(uint64_t) __attribute__((weak));
+extern int studio_linux_forms(uint64_t,uint64_t,const uint8_t *,size_t,
+                              const uint8_t *,size_t,const uint8_t *,size_t) __attribute__((weak));
+uint64_t studio_stamp(uint64_t host) {
+  return studio_linux_stamp ? studio_linux_stamp(host) : 0;
+}
+int studio_forms(uint64_t host,uint64_t stamp,const uint8_t *text,size_t len,
+                 const uint8_t *svg,size_t ns,const uint8_t *png,size_t np) {
+  return studio_linux_forms && studio_linux_forms(host,stamp,text,len,svg,ns,png,np);
+}
+#endif

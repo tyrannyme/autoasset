@@ -44,6 +44,17 @@ A tool made with [`auto.look`](../look) already has the window buttons, the clip
 - **Open and save:** `choose(false,"")` opens a file, `choose(true,"Name.txt")` saves one, `choose_folder()` picks a folder. Then ask `poll` each time round until
   it says `.Path`, `.Cancelled` or `.Failed`. Open it once your window is there, or the window can take the keyboard from it.
 
+## Copying several formats
+
+At the copy gesture save `let stamp = auto.desktop.copy_stamp(sh)`. After rendering, on the window thread,
+call `auto.desktop.copy_forms(sh,stamp,text,svg,png)`. Give it plain text and optionally SVG source and PNG bytes.
+Each form can use up to 4 MiB, subject to the X server's request limit. The paste target chooses its preferred format.
+A zero stamp or a later clipboard change makes the call return false. Leave the newer copy alone.
+For ordinary immediate text, keep using `copy`.
+
+On Wayland poll the window before delivering a result. Changes are observed through selection events and a background window refuses a copy.
+On X11 the guard needs XFixes and `libxcb-xfixes.so.0`. The Mac and Linux checks and the write are separate operations, so a simultaneous copy can still race.
+
 ## One window for each app
 
 Someone opens a second file. The window that is already open should take it.

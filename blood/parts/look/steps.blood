@@ -1,0 +1,44 @@
+// What must not get lost: every step a person took, and words they began.
+namespace auto.look
+
+struct Step<S> { what: str, was: S }
+/// Undo and redo. `S` is all that a step can change: keep it whole, and nothing is left behind.
+/// `undo` and `redo` say what the step was and give back how things stood.
+pub struct Steps<S> { back: Vec<Step<S>> = [], forth: Vec<Step<S>> = [], lost: Vec<Step<S>> = [], open: u64 = 0 }
+/// One thing was done. `was` is how things stood before it.
+pub fn Steps.did<S: std.Clone + std.Storable>(mut s: Steps<S>, what: str, move was: S) {
+    s.lost = std.mem.replace(mut s.forth,[]); s.open = 0
+    s.back.push(Step<S> { what: what.clone(), was: move was }); if s.back.len() > 500 { s.back = s.back.slice(250,s.back.len()) }
+}
+/// Something is changing under the hand. Call it with every change: one pull, one stay in a field and one visit to the colours are one step.
+pub fn Steps.goes<S: std.Clone + std.Storable>(mut s: Steps<S>, k: Look, what: str, move was: S) {
+    if s.open == k.hand && s.back.len() > 0 && s.back[s.back.len()-1].what == what { return }
+    s.did(what,move was); s.open = k.hand
+}
+/// The hand gave up, with Escape: as if it never began, and what could be done again still can.
+pub fn Steps.never<S: std.Clone + std.Storable>(mut s: Steps<S>) -> Option<S> {
+    if s.open == 0 { return .None }
+    let q = try { s.back.pop()? } catch { _ => return .None }
+    s.open = 0; s.forth = std.mem.replace(mut s.lost,[]); .Some(q.was)
+}
+pub fn Steps.undo<S: std.Clone + std.Storable>(mut s: Steps<S>, move now: S) -> Option<(str,S)> {
+    let q = try { s.back.pop()? } catch { _ => return .None }
+    s.open = 0; s.forth.push(Step<S> { what: q.what.clone(), was: move now }); .Some((q.what,q.was))
+}
+pub fn Steps.redo<S: std.Clone + std.Storable>(mut s: Steps<S>, move now: S) -> Option<(str,S)> {
+    let q = try { s.forth.pop()? } catch { _ => return .None }
+    s.open = 0; s.back.push(Step<S> { what: q.what.clone(), was: move now }); .Some((q.what,q.was))
+}
+pub fn Steps.can_undo<S: std.Clone + std.Storable>(s: Steps<S>) -> bool { s.back.len() > 0 }
+pub fn Steps.can_redo<S: std.Clone + std.Storable>(s: Steps<S>) -> bool { s.forth.len() > 0 }
+
+/// Words that were begun and not sent, each with what it's about: "Boat, version 2". Keep them here when their box closes,
+/// however it closes, and take them back when it opens there again. `T` is the Text, or it with its marks.
+pub struct Drafts<T> { all: Vec<(str,T)> = [] }
+pub fn Drafts.keep<T: std.Clone + std.Storable>(mut d: Drafts<T>, about: str, move words: T) { let _ = d.take(about); d.all.push((about.clone(),move words)) }
+pub fn Drafts.take<T: std.Clone + std.Storable>(mut d: Drafts<T>, about: str) -> Option<T> {
+    for i in 0..d.all.len() { if d.all[i].0 == about { let q = try { d.all.remove(i)? } catch { _ => return .None }; return .Some(q.1) } }
+    .None
+}
+/// Then the button that opens the box says "Go on writing".
+pub fn Drafts.has<T: std.Clone + std.Storable>(d: Drafts<T>, about: str) -> bool { for q in d.all { if q.0 == about { return true } }; false }

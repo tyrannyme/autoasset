@@ -1,0 +1,6 @@
+# the mouse's side buttons: from a thing out through its pack and the search to every pack, and in again
+hand k53 w100; say harbor; hand w800; see a0
+hand 120,260 w200 down w60 up w900; see a1
+hand 120,330 w200 down w60 up w1200; see a2
+hand side275 w900; see a3; hand side275 w900; see a4; hand side275 w900; see a5
+hand side276 w900; see a6; hand side276 w900; see a7; hand side276 w1200; see a8

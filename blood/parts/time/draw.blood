@@ -52,6 +52,8 @@ fn tape_of(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, id: u32, f
             s.held_words(mut v,W); more(mut v)
         }
         auto.look.touched(mut v,k,id)      // it belongs to the box that was closed last: nothing may stand between
+        let part = ""; for p in s.parts { if s.now >= p.from && s.now < p.to { part = ", ${p.name} from ${s.said(p.from)} to ${s.said(p.to)}" } }
+        v.describe_label("Time"); v.describe(ui.READ_ONLY,"${s.said(s.now)}$part")     // for someone who hears it, and for a script that reads it
     }
 }
 // Time as one round sees it. While it plays round and round, the end of one stands before the start of the next.

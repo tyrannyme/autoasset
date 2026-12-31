@@ -94,4 +94,37 @@ int studio_window(uint64_t handle, int action) {
   return PostMessageW(h, WM_NCLBUTTONDOWN, action == 1 ? HTCAPTION : edges[action-10],
                       GetMessagePos()) != FALSE;
 }
+
+uint64_t studio_stamp(uint64_t host) {
+    return studio_hwnd(host) ? (uint64_t)GetClipboardSequenceNumber()+1 : 0;
+}
+static HGLOBAL copy_block(const unsigned char *src,size_t n,int wide) {
+    int chars=wide ? MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,(const char *)src,(int)n,NULL,0) : 0;
+    if (wide && !chars) return NULL;
+    HGLOBAL h=GlobalAlloc(GHND,wide ? (chars+1)*sizeof(WCHAR) : n);
+    void *p=h ? GlobalLock(h) : NULL;
+    if (!p) { if (h) GlobalFree(h); return NULL; }
+    if (wide) MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,(const char *)src,(int)n,p,chars);
+    else memcpy(p,src,n);
+    GlobalUnlock(h);
+    return h;
+}
+int studio_forms(uint64_t host,uint64_t stamp,const unsigned char *text,size_t len,
+                 const unsigned char *svg,size_t ns,const unsigned char *png,size_t np) {
+    HWND h=studio_hwnd(host);
+    if (!h || !stamp || !len || len>INT_MAX) return 0;
+    UINT formats[]={CF_UNICODETEXT,RegisterClipboardFormatW(L"image/svg+xml"),RegisterClipboardFormatW(L"PNG")};
+    HGLOBAL blocks[]={copy_block(text,len,1),ns?copy_block(svg,ns,0):NULL,np?copy_block(png,np,0):NULL};
+    int ok=0;
+    if (blocks[0] && (!ns || (formats[1] && blocks[1])) && (!np || (formats[2] && blocks[2])) && OpenClipboard(h)) {
+        ok=studio_stamp(host)==stamp && EmptyClipboard();
+        for (int i=0;ok && i<3;i++) if (blocks[i]) {
+            if (SetClipboardData(formats[i],blocks[i])) blocks[i]=NULL;
+            else ok=0;
+        }
+        CloseClipboard();
+    }
+    for (int i=0;i<3;i++) if (blocks[i]) GlobalFree(blocks[i]);
+    return ok;
+}
 #endif

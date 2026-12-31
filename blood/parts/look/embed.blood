@@ -20,7 +20,7 @@ pub fn Opened.hear<T: Tool>(mut o: Opened<T>, ev: ui.engine.HostEvent) -> Option
 /// After an event, and after each picture. Says in how many milliseconds to come back; 0: at once, with a new picture. .None: when something happens.
 pub fn Opened.heard<T: Tool>(mut o: Opened<T>) -> Option<u64> needs { ui.WindowHost, auto.desktop.Desktop } {
     o.settle(); o.learns(); o.look_at_scrolls(); o.focus_at(); o.look_again()
-    let wait = o.clock(); o.app.glides(mut o.scene,mut o.fresh)
+    let wait = o.clock(); o.app.glides(mut o.scene,mut o.fresh); o.arrive()
     if o.fresh || o.app.look.want.len() > 0 { o.fresh = false; o.scene.invalidate(); return .Some(0) }
     let k = o.app.look
     if o.aim is .Some(_) || (!k.over.is_none() && !k.shown) || k.told is .Some(_) || k.is_writing() || k.wake != 0 { .Some(wait) } else { .None }

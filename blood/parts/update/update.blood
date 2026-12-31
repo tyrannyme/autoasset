@@ -25,7 +25,10 @@ struct Release {
     releaseNotes: str
 }
 pub enum Status { None, Available, Downloading, Ready, Failed }
+pub enum Issue { None, InstalledSync, InstalledRestart }
 pub struct Updates {
+    pub issue: Issue = .None
+    pub waiting: bool = false
     pub status: Status = .None
     pub version: str = ""
     pub notes: str = ""
@@ -102,7 +105,7 @@ pub fn open() -> Updates needs { Transfer } {
 
 /// Call on a timer, including when idle. A failed check leaves the last offer alone.
 pub fn Updates.tick(mut u: Updates, ns: u64) needs { Transfer } {
-    if u.installed=="" { return }
+    if u.installed=="" || !(u.issue is .None) { return }
     match u.status {
         .Ready => return
         .Downloading => {
@@ -136,7 +139,7 @@ pub fn Updates.tick(mut u: Updates, ns: u64) needs { Transfer } {
 }
 
 pub fn Updates.download(mut u: Updates) -> bool needs { Transfer } {
-    if u.checking || u.url=="" { return false }
+    if !(u.issue is .None) || u.checking || u.url=="" { return false }
     match u.status { .Available => {}, .Failed => {}, _ => return false }
     u.progress = 0
     if Transfer.start(bytes(u.url),u.size,bytes(u.hash))==0 { u.status = .Failed; return false }
@@ -146,11 +149,30 @@ pub fn Updates.download(mut u: Updates) -> bool needs { Transfer } {
 pub fn Updates.cancel(u: Updates) needs { Transfer } {
     match u.status { .Downloading => Transfer.stop(), _ => {} }
 }
+/// Record a restart click without capturing a bookmark that can go stale.
+pub fn Updates.request_restart(mut u: Updates) {
+    if u.status is .Ready { u.waiting = true }
+}
+pub fn Updates.cancel_restart(mut u: Updates) { u.waiting = false }
+
+/// Poll from the window loop. The owner decides when all work is safe to stop.
+/// Return true only when the current process should exit.
+pub fn Updates.restart_when_safe(mut u: Updates, safe: bool, bookmark: str) -> bool needs { Transfer } {
+    if !u.waiting || !safe { return false }
+    u.apply(bookmark,true)
+}
+
 /// Call after saving work and releasing handles, then exit on success.
 /// On restart read AUTO_REOPEN as an opaque application-defined bookmark.
 pub fn Updates.apply(mut u: Updates, bookmark: str, restart: bool) -> bool needs { Transfer } {
     match u.status { .Ready => {}, _ => return false }
-    if Transfer.apply(bytes(bookmark),if restart { 1 } else { 0 })==1 { return true }
+    u.waiting = false
+    match Transfer.apply(bytes(bookmark),if restart { 1 } else { 0 }) {
+        1 => return true
+        2 => u.issue = .InstalledSync
+        3 => u.issue = .InstalledRestart
+        _ => ()
+    }
     u.status = .Failed
     false
 }

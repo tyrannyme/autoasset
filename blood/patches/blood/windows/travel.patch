@@ -1,0 +1,15 @@
+--- a/pkg/ui/win/shell_win.c
++++ b/pkg/ui/win/shell_win.c
+@@ -2443,4 +2443,12 @@
+             return def_window_proc_unborrowed(&wb, hwnd, msg, wp, lp);
+
++        case WM_XBUTTONDOWN:
++        case WM_XBUTTONDBLCLK:
++        case WM_XBUTTONUP: {
++            WORD button = GET_XBUTTON_WPARAM(wp);
++            if (msg != WM_XBUTTONUP && (button == XBUTTON1 || button == XBUTTON2))
++                (void)push_event_shell(s, (HostEvent){ .kind = 0x4155u, .a = button == XBUTTON1 ? -1 : 1, .t_ns = mono_ns() });
++            return TRUE;
++        }
+         case WM_LBUTTONDOWN:
+         case WM_RBUTTONDOWN:

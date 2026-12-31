@@ -52,3 +52,22 @@ test "only the tiles inside the window, even across a group boundary" {
     assert s.visible(k,ui.key("wall")) == [0,1,2,3,4,5,6,7,8]
     s.h = HEAD+110.0; assert s.visible(k,ui.key("wall")) == [0,1,2]
 }
+test "the keyboard walks over the wall, ticks and opens" {
+    let s = hung(); let k = auto.look.Look { w: 800.0,h: 600.0 }; let me = ui.key("wall"); let to = auto.look.Touch { hand: .Leave, keyed: .Step }
+    to.x = 1.0; let _ = s.touch(mut k,me,to); let _ = s.touch(mut k,me,to); assert s.stood() == .Some(2)
+    to.keyed = .Tick; let _ = s.touch(mut k,me,to); assert s.chosen.contains(2)
+    to.keyed = .Enter; let h = s.touch(mut k,me,to); assert if h is .Open { n } { n == 2 } else { false }
+}
+test "carry and drop keep the group as it was on press" {
+    let s = hung(); let k = auto.look.Look { w: 460.0, h: 300.0, now: 1 }
+    s.chosen = [1,4]
+    let t = auto.look.Touch { hand: .Down, x: 155.0, y: HEAD+50.0 }
+    let _ = s.touch(mut k,ui.NO_KEY,t)
+    s.choose_none(); s.groups = [s.groups[1].clone(),s.groups[0].clone()]
+    t.hand = .Drag; t.x += 50.0
+    let .Carry { all } = s.touch(mut k,ui.NO_KEY,t) else { assert false; return }
+    assert all == [1u64,4]
+    s.choose_all(); t.hand = .Up
+    let .Drop { all: dropped } = s.touch(mut k,ui.NO_KEY,t) else { assert false; return }
+    assert dropped == all
+}

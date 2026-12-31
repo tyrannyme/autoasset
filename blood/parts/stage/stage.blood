@@ -95,8 +95,9 @@ pub fn under(items: [Item], meshes: [Mesh], r: Ray) -> Option<(u64, Hit)> {
 fn Mesh.corner(m: Mesh, i: u64) -> V3 { let k = m.order[i].to_u64()*CORNER; v3(m.corners[k],m.corners[k+1],m.corners[k+2]) }
 
 /// One copy of a mesh. Keep copies of the same mesh next to each other: they are drawn in one go.
+/// Give each copy a stable nonzero id when the scene may reorder during a drag. Only the editor reads it.
 /// a is how solid a handle is, or how strong an outline: 1 for picked, 0.4 for under the pointer.
-@derive(Copy) pub struct Item { mesh: u32, place: [f32; 16], r: f32 = 1.0, g: f32 = 1.0, b: f32 = 1.0, a: f32 = 1.0 }
+@derive(Copy) pub struct Item { id: u64 = 0, mesh: u32, place: [f32; 16], r: f32 = 1.0, g: f32 = 1.0, b: f32 = 1.0, a: f32 = 1.0 }
 /// What stands behind the work.
 @derive(Copy) pub enum Behind { Ground, Color(V3), Sky(V3,V3), Nothing, Painted(Weather), Around } // Around: the photographed sky of the light. Sky: straight up, then the horizon. Nothing: the work is cut out; use it with bare. All in linear light: see tint.
 /// A painted sky. sun is the sun's colour; clouds and stars go from 0 to 1; seed moves the clouds.

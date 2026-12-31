@@ -47,6 +47,42 @@ static unsigned char info[65536];
 static FILE *output;
 static int opened;
 
+// The worker owns one open staging file. Never discover a partial by name,
+// and never reuse one across a release change or an explicit cancellation.
+static uint64_t prefix, saved_size;
+static char saved_url[sizeof url], saved_digest[sizeof digest];
+static int accepted, disk_error;
+static void clear_partial(void) {
+    if (!prefix) return;
+    fclose(output);
+    output=NULL;
+    discard();
+    prefix=0;
+}
+static void cleanup_partial(void) {
+    if (atomic_load(&state)!=3) clear_partial();
+}
+static int response(long code,const char *range) {
+    if (code==206 && prefix && size) {
+        char expected[96];
+        snprintf(expected,sizeof expected,"bytes %llu-%llu/%llu",
+            (unsigned long long)prefix,(unsigned long long)(size-1),(unsigned long long)size);
+        return range && !strcmp(range,expected);
+    }
+    if (code!=200) return 0;
+    if (prefix && size) {
+        if (fseek(output,0,SEEK_SET)) return 0;
+#ifdef _WIN32
+        if (_chsize_s(_fileno(output),0)) return 0;
+#else
+        if (ftruncate(fileno(output),0)) return 0;
+#endif
+        prefix=0;
+        atomic_store(&received,0);
+    }
+    return 1;
+}
+
 #ifdef _WIN32
 static int current(void) {
     wchar_t file[PATH_CHARS];
@@ -127,6 +163,7 @@ int32_t au_open(uint8_t *buf, size_t cap) {
     size_t n=fread(buf,1,cap,fp);
     fclose(fp);
     if (!n || n==cap) return 0;
+    atexit(cleanup_partial);
     opened=1;
     return (int32_t)n;
 }
@@ -135,9 +172,9 @@ static size_t write_bytes(void *b,size_t width,size_t n,void *unused) {
     (void)unused;
     uint64_t off=atomic_load(&received);
     size_t count=n*width;
-    if (atomic_load(&stopped) || count>(size ? size : sizeof info)-off) return 0;
+    if (!accepted || atomic_load(&stopped) || count>(size ? size : sizeof info)-off) return 0;
     if (size) {
-        if (fwrite(b,1,count,output)!=count) return 0;
+        if (fwrite(b,1,count,output)!=count) { disk_error=1; return 0; }
     } else memcpy(info+off,b,count);
     atomic_store(&received,off+count);
     return count;
@@ -212,9 +249,19 @@ static int get(void) {
     HINTERNET req=conn ? WinHttpOpenRequest(conn,L"GET",path,NULL,NULL,NULL,
         u.nScheme==INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0) : NULL;
     DWORD code=0, len=sizeof code;
-    int ok=req && WinHttpSendRequest(req,NULL,0,NULL,0,0,0) &&
+    wchar_t header[96];
+    if (size && prefix) swprintf(header,96,L"Range: bytes=%llu-\r\n",(unsigned long long)prefix);
+    int ok=req && WinHttpSendRequest(req,size && prefix ? header : NULL,
+        size && prefix ? (DWORD)-1 : 0,NULL,0,0,0) &&
         WinHttpReceiveResponse(req,NULL) &&
-        WinHttpQueryHeaders(req,WINHTTP_QUERY_STATUS_CODE|WINHTTP_QUERY_FLAG_NUMBER,NULL,&code,&len,NULL) && code==200;
+        WinHttpQueryHeaders(req,WINHTTP_QUERY_STATUS_CODE|WINHTTP_QUERY_FLAG_NUMBER,NULL,&code,&len,NULL);
+    char range[96]={0};
+    if (ok && code==206) {
+        DWORD cap=sizeof header;
+        ok=WinHttpQueryHeaders(req,WINHTTP_QUERY_CONTENT_RANGE,NULL,header,&cap,NULL) &&
+           WideCharToMultiByte(CP_UTF8,0,header,-1,range,sizeof range,NULL,NULL);
+    }
+    accepted=ok=ok && response(code,range);
     while (ok) {
         unsigned char data[32768];
         DWORD got=0;
@@ -228,6 +275,28 @@ static int get(void) {
     return ok;
 }
 #else
+// libcurl calls this once per header, including redirects and proxy replies.
+static size_t header(char *line,size_t w,size_t n,void *unused) {
+    (void)unused;
+    static long code;
+    static char range[96];
+    size_t len=w*n;
+    if (len>5 && !memcmp(line,"HTTP/",5)) {
+        accepted=0; code=0; range[0]=0;
+        const char *p=memchr(line,' ',len);
+        if (p && line+len-p>=4)
+            code=(p[1]-'0')*100+(p[2]-'0')*10+p[3]-'0';
+    } else if (len>=14 && !strncasecmp(line,"Content-Range:",14)) {
+        size_t a=14,b=len;
+        while (a<b && (line[a]==' ' || line[a]=='\t')) ++a;
+        while (b>a && strchr(" \t\r\n",line[b-1])) --b;
+        if (b-a>=sizeof range || range[0] || memchr(line+a,0,b-a)) return 0;
+        memcpy(range,line+a,b-a); range[b-a]=0;
+    } else if ((len==2 && !memcmp(line,"\r\n",2)) || (len==1 && *line=='\n')) {
+        accepted=response(code,range);
+    }
+    return len;
+}
 static int progress(void *p,curl_off_t a,curl_off_t b,curl_off_t c,curl_off_t d) {
     (void)p; (void)a; (void)b; (void)c; (void)d;
     return atomic_load(&stopped);
@@ -262,6 +331,13 @@ static int get(void) {
     curl_easy_setopt(c,CURLOPT_NOSIGNAL,1L);
     curl_easy_setopt(c,CURLOPT_CONNECTTIMEOUT,5L);
     curl_easy_setopt(c,CURLOPT_TIMEOUT,size ? 900L : 20L);
+    char range[40];
+    if (prefix && size) {
+        snprintf(range,sizeof range,"%llu-",(unsigned long long)prefix);
+        curl_easy_setopt(c,CURLOPT_RANGE,range);
+    }
+    curl_easy_setopt(c,CURLOPT_SUPPRESS_CONNECT_HEADERS,1L);
+    curl_easy_setopt(c,CURLOPT_HEADERFUNCTION,header);
     curl_easy_setopt(c,CURLOPT_WRITEFUNCTION,write_bytes);
     curl_easy_setopt(c,CURLOPT_XFERINFOFUNCTION,progress);
     curl_easy_setopt(c,CURLOPT_NOPROGRESS,0L);
@@ -269,22 +345,40 @@ static int get(void) {
     CURLcode result=curl_easy_perform(c);
     curl_easy_getinfo(c,CURLINFO_RESPONSE_CODE,&status);
     curl_easy_cleanup(c);
-    return result==CURLE_OK && status==200;
+    return result==CURLE_OK && accepted && (status==200 || status==206);
 }
 #endif
 static int download(void) {
+    accepted=disk_error=0;
     if (!size) return get() ? 1 : -1;
+    if (prefix && (size!=saved_size || strcmp(url,saved_url) || memcmp(digest,saved_digest,88)))
+        clear_partial();
+    atomic_store(&received,prefix);
+    if (!prefix) {
 #ifdef _WIN32
-    output=_wfopen(part,L"wbx");
+        output=_wfopen(part,L"wbx");
 #else
-    snprintf(part,sizeof part,"%s.update-XXXXXX",image);
-    int fd=mkstemp(part);
-    if (fd<0) return -1;
-    output=fdopen(fd,"wb");
-    if (!output) { close(fd); discard(); return -1; }
+        snprintf(part,sizeof part,"%s.update-XXXXXX",image);
+        int fd=mkstemp(part);
+        if (fd<0) return -1;
+        output=fdopen(fd,"wb");
+        if (!output) { close(fd); discard(); return -1; }
 #endif
-    if (!output) return -1;
-    int ok=get() && fflush(output)==0;
+        if (!output) return -1;
+    }
+    int ok=get();
+    uint64_t bytes=atomic_load(&received);
+    if (fflush(output) || ferror(output)) disk_error=1;
+    if (!disk_error && !atomic_load(&stopped) && bytes && bytes<size &&
+        (accepted || (!ok && prefix && bytes==prefix))) {
+        saved_size=size;
+        strcpy(saved_url,url);
+        memcpy(saved_digest,digest,88);
+        prefix=bytes;
+        return -1;
+    }
+    prefix=0;
+    ok=ok && !disk_error && bytes==size;
 #ifdef _WIN32
     ok=ok && _commit(_fileno(output))==0;
 #elif defined(__APPLE__)
@@ -293,6 +387,7 @@ static int download(void) {
     ok=ok && fchmod(fileno(output),0755)==0 && fsync(fileno(output))==0;
 #endif
     if (fclose(output)!=0) ok=0;
+    output=NULL;
     if (ok && !atomic_load(&stopped) && verified()) return 2;
     discard();
     return -1;
@@ -351,16 +446,23 @@ int32_t au_apply(const uint8_t *resume,size_t n,int32_t restart) {
     if (!CreateProcessW(part,cmd,NULL,NULL,FALSE,0,NULL,NULL,&si,&pi)) goto fail;
     CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
 #elif defined(__APPLE__)
-    if (!au_bundle_install(image,part,url,token,restart,current)) goto fail;
+    int result=au_bundle_install(image,part,url,token,restart,current);
+    if (!result) goto fail;
+    if (result==3) { discard(); atomic_store(&state,4); return 3; }
     discard();
 #else
     if (restart && setenv("AUTO_REOPEN",token,1)) goto fail;
     if (rename(part,image)) goto fail;
     int dir=open(folder,O_RDONLY|O_DIRECTORY);
-    if (dir>=0) { fsync(dir); close(dir); }
+    // The replacement is visible even if persistence or restart fails.
+    // Retrying the download here would target an image we no longer own.
+    int durable=dir>=0 && fsync(dir)==0;
+    if (dir>=0 && close(dir)) durable=0;
+    atomic_store(&state,4);
+    if (!durable) return 2;
     if (restart) {
         execl(image,image,(char *)NULL);
-        return 0;
+        return 3;
     }
 #endif
     return 1;

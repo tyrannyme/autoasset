@@ -1,0 +1,159 @@
+--- a/pkg/ui/linux/shell_linux.c
++++ b/pkg/ui/linux/shell_linux.c
+@@ -16,7 +16,7 @@
+ UI_LINUX_DEP_LIB("xcb-randr");
+ #endif
+ #ifndef UI_LINUX_A11Y_ENABLED
+-#define UI_LINUX_A11Y_ENABLED 0
++#define UI_LINUX_A11Y_ENABLED 1
+ #endif
+ #include "../ui_clips.h"
+ #include "../ui_host_table.h"
+@@ -397,6 +397,9 @@
+     compose_reset(s);
+     if (s->focused == on) return;
+     s->focused = on;
++#if UI_LINUX_HAS_ATSPI && UI_LINUX_A11Y_ENABLED
++    if (s->a11y) ui_linux_reader_window(s->a11y, s->title, on);
++#endif
+     push(s, (HostEvent){ .kind = on ? EV_FOCUS : EV_BLUR, .t_ns = mono_ns() });
+ }
+
+@@ -1933,6 +1936,10 @@
+ ) {
+     BORROW_SHELL(s, host);
+     if (!s || !s->gpu || atomic_load_explicit(&s->dead, memory_order_acquire) || ui_shell_core_is_closing(&s->core)) return 0;
++    // Blood sends the insertion point before it sends this frame's field value.
++#if UI_LINUX_HAS_ATSPI && UI_LINUX_A11Y_ENABLED
++    if (s->a11y) ui_linux_reader_cursor(s->a11y, s->reader_cursor);
++#endif
+     bool offscreen_only = (flags & UI_PRESENT_OFFSCREEN) != 0uLL;
+     // On windowed surfaces wgpu_linux only owns a live swapchain until dedicated offscreen_tex
+     // support lands there; fail closed rather than presenting an offscreen frame to the screen.
+@@ -2222,10 +2229,8 @@
+     const char *wl = getenv("WAYLAND_DISPLAY");
+     const char *x = getenv("DISPLAY");
+     if (x && *x && !(wl && *wl)) caps |= UI_CAP_PANEL_ORIGIN;
+-    // UI_CAP_A11Y stays gated off until a real org.a11y.Bus AT-SPI2 adapter with object
+-    // registration and siiva{sv} signals is wired (UI_LINUX_A11Y_ENABLED == 0).
+ #if UI_LINUX_HAS_ATSPI && UI_LINUX_A11Y_ENABLED
+-    caps |= UI_CAP_A11Y;
++    if (ui_linux_reader_enabled()) caps |= UI_CAP_A11Y | UI_CAP_IME;
+ #endif
+ #if UI_LINUX_HAS_TEXT_INPUT
+     caps |= UI_CAP_IME;
+@@ -2362,6 +2367,9 @@
+         if (tl > 0u) memcpy(s->title, title, tl);
+     }
+     s->title[tl] = '\0';
++#if UI_LINUX_HAS_ATSPI && UI_LINUX_A11Y_ENABLED
++    if (s->a11y) ui_linux_reader_window(s->a11y, s->title, s->focused);
++#endif
+     if (s->kind == UI_SURFACE_WAYLAND) wayland_set_title(s);
+     else if (s->kind == UI_SURFACE_XCB) x11_set_title(s);
+     return s->dead ? 0u : 1u;
+@@ -2638,6 +2646,12 @@
+ uint64_t blood_ui_shader_reload_status(uint64_t host, uint8_t *msg_out, uint64_t msg_cap) {
+     (void)host; (void)msg_out; (void)msg_cap; return 0u;
+ }
++void ui_linux_reader_action(LinuxShell *s, uint32_t action, uint64_t id) {
++    push(s, (HostEvent){ .kind = UI_EV_A11Y_ACTION, .mods = action,
++                         .a = (int32_t)id, .b = (int32_t)(id >> 32), .t_ns = mono_ns() });
++    signal_wake(s);
++}
++
+ uint64_t blood_ui_a11y_update(
+     uint64_t host,
+     const UiA11yNode *nodes, uint64_t node_count,
+@@ -2649,7 +2663,7 @@
+     BORROW_SHELL(s, host);
+     if (!s || s->dead) return 0u;
+     pthread_mutex_lock(&g_linux_a11y_mu);
+-    if (!s->a11y) s->a11y = ui_linux_a11y_create(s->title);
++    if (!s->a11y && s->kind != UI_SURFACE_HEADLESS) s->a11y = ui_linux_a11y_create(s);
+     uint64_t ok = 0u;
+     if (s->a11y) {
+         ok = ui_linux_a11y_update(
+@@ -2672,7 +2686,7 @@
+     BORROW_SHELL(s, host);
+     if (!s || s->dead || !text || text_len == 0u) return 0u;
+     pthread_mutex_lock(&g_linux_a11y_mu);
+-    if (!s->a11y) s->a11y = ui_linux_a11y_create(s->title);
++    if (!s->a11y && s->kind != UI_SURFACE_HEADLESS) s->a11y = ui_linux_a11y_create(s);
+     uint64_t ok = 0u;
+     if (s->a11y) ok = ui_linux_a11y_announce(s->a11y, text, text_len, polite != 0uLL) ? 1u : 0u;
+     pthread_mutex_unlock(&g_linux_a11y_mu);
+@@ -2688,6 +2702,9 @@
+ uint64_t blood_ui_set_ime_cursor(uint64_t host, const UiImeCursor *cursor, uint64_t count) {
+     BORROW_SHELL(s, host);
+     if (!s || s->dead || !cursor || count == 0u) return 0u;
++#if UI_LINUX_HAS_ATSPI && UI_LINUX_A11Y_ENABLED
++    s->reader_cursor = cursor[0];
++#endif
+ #if UI_LINUX_HAS_TEXT_INPUT
+     UiImeCursor next = cursor[0];
+     if (next.active == 0u) {
+@@ -2697,11 +2714,19 @@
+         pthread_mutex_unlock(&s->mu);
+     }
+     if (s->kind == UI_SURFACE_WAYLAND) return wayland_sync_ime_cursor(s, next);
++#if UI_LINUX_HAS_ATSPI && UI_LINUX_A11Y_ENABLED
++    return s->a11y != NULL;
++#else
+     return 0u;
+ #endif
++#endif
+ #if !UI_LINUX_HAS_TEXT_INPUT
++#if UI_LINUX_HAS_ATSPI && UI_LINUX_A11Y_ENABLED
++    return s->a11y != NULL;
++#else
+     return 0u;
+ #endif
++#endif
+ }
+ uint64_t blood_ui_ime_preedit(uint64_t host, uint8_t *out, uint64_t out_cap) {
+ #if UI_LINUX_HAS_TEXT_INPUT
+--- a/pkg/ui/linux/shell_linux.h
++++ b/pkg/ui/linux/shell_linux.h
+@@ -42,7 +42,7 @@
+ #include <xkbcommon/xkbcommon-keysyms.h>
+
+ #ifndef UI_LINUX_A11Y_ENABLED
+-#define UI_LINUX_A11Y_ENABLED 0
++#define UI_LINUX_A11Y_ENABLED 1
+ #endif
+
+ // When shell_linux.c unity-includes wayland_linux.c and x11_linux.c (default so package.blood
+@@ -277,6 +277,7 @@
+     LinuxPosts posts;
+ #if UI_LINUX_HAS_ATSPI && UI_LINUX_A11Y_ENABLED
+     UiLinuxA11y *a11y;
++    UiImeCursor reader_cursor;
+ #endif
+ #if UI_LINUX_HAS_TEXT_INPUT
+     UiImeBuf         ime_preedit;
+--- a/pkg/ui/linux/ui_linux.h
++++ b/pkg/ui/linux/ui_linux.h
+@@ -39,7 +39,7 @@
+ #    define UI_LINUX_HAS_WAYLAND_PROTO 1
+ #  endif
+ #  if !defined(UI_LINUX_HAS_ATSPI) && defined(UI_LINUX_HAS_SHELL) && UI_LINUX_HAS_SHELL && \
+-      __has_include(<dbus/dbus.h>)
++      __has_include(<gio/gio.h>)
+ #    define UI_LINUX_HAS_ATSPI 1
+ #  endif
+ #  if !defined(UI_LINUX_HAS_XRANDR) && defined(UI_LINUX_HAS_SHELL) && UI_LINUX_HAS_SHELL && \
+@@ -157,7 +157,12 @@
+
+ // Optional AT-SPI D-Bus accessibility bridge (a11y_linux.c -> shell_linux.c).
+ typedef struct UiLinuxA11y UiLinuxA11y;
+-UiLinuxA11y *ui_linux_a11y_create(const char *title);
++struct LinuxShell;
++bool ui_linux_reader_enabled(void);
++UiLinuxA11y *ui_linux_a11y_create(struct LinuxShell *s);
++void ui_linux_reader_window(UiLinuxA11y *a, const char *title, bool active);
++void ui_linux_reader_cursor(UiLinuxA11y *a, UiImeCursor cursor);
++void ui_linux_reader_action(struct LinuxShell *s, uint32_t action, uint64_t id);
+ bool         ui_linux_a11y_update(
+     UiLinuxA11y *a,
+     const UiA11yNode *nodes, uint64_t node_count,

@@ -53,3 +53,22 @@ test "an installer failure survives the first check and the offer supplies a ret
     offer(mut u,manifest("test.app","1.2.3","test.exe"),true,false)
     assert u.status is .None
 }
+
+test "a restart waits for permission and can be withdrawn without dropping the download" {
+    provide { Transfer } {
+        let u = Updates {}
+        u.request_restart()
+        assert !u.waiting
+        u.status = .Ready
+        u.request_restart()
+        for _ in 0..20 {
+            assert !u.restart_when_safe(false,"in progress")
+            assert u.waiting && u.status is .Ready
+        }
+        u.cancel_restart()
+        assert !u.restart_when_safe(true,"changed") && !u.waiting && u.status is .Ready
+        u.request_restart()
+        // A loose test has no installation. One attempt fails and clears the request.
+        assert !u.restart_when_safe(true,"latest") && !u.waiting && u.status is .Failed
+    }
+}

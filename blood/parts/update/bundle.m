@@ -114,6 +114,6 @@ int au_bundle_install(const char *path, const char *archive, const char *url, co
         BOOL keepBackup = NO;
         BOOL ok = extract(archive,dir) && install(@(path),dir,@(url),token,restart,current,&keepBackup);
         if (!keepBackup) [NSFileManager.defaultManager removeItemAtPath:dir error:nil];
-        return ok;
+        return keepBackup ? 3 : ok;
     }
 }

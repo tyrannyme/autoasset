@@ -1,0 +1,227 @@
+--- a/pkg/ui/linux/wayland_linux.c
++++ b/pkg/ui/linux/wayland_linux.c
+@@ -78,7 +78,21 @@
+     uint64_t              self_token;
+ } WlClipOffer;
+
++typedef struct {
++    uint8_t *data;
++    size_t len;
++} StudioForm;
++static _Thread_local StudioForm studio_next[2];
++static const char *studio_types[2]={"image/svg+xml","image/png"};
++static void studio_clear(StudioForm forms[2]) {
++    for (int i=0;i<2;i++) {
++        free(forms[i].data);
++        forms[i]=(StudioForm){0};
++    }
++}
+ typedef struct WlClipState {
++    StudioForm forms[2];
++    uint64_t revision;
+     LinuxShell                    *owner;
+     struct wl_display             *owner_dpy;
+     pthread_t                      owner_tid;
+@@ -158,6 +172,7 @@
+     }
+     if (cs->mgr) { wl_data_device_manager_destroy(cs->mgr); cs->mgr = NULL; }
+     if (cs->studio_drops && studio_free_drops) studio_free_drops(cs->studio_drops);
++    studio_clear(cs->forms);
+     free(cs->buf);
+     free(cs->pend);
+     memset(cs, 0, sizeof(*cs));
+@@ -473,6 +488,7 @@
+     (void)dev;
+     WlClipState *cs = (WlClipState *)d;
+     if (!cs) { if (id) wl_data_offer_destroy(id); return; }
++    ++cs->revision;
+     if (cs->sel_offer && cs->sel_offer != id) wl_data_offer_destroy(cs->sel_offer);
+     cs->sel_offer = NULL;
+     cs->sel_mime[0] = '\0';
+@@ -486,7 +502,8 @@
+     wl_clip_clear_pend(cs);
+     if (!cs->owns_sel) {
+         cs->has_local = false;
+-        free(cs->buf);
++        studio_clear(cs->forms);
++    free(cs->buf);
+         cs->buf = NULL;
+         cs->len = 0u;
+     }
+@@ -669,13 +686,15 @@
+     WlClipState *cs = (WlClipState *)d;
+     uint8_t *snap = NULL;
+     size_t snap_len = 0u;
+-    if (cs && src && fd >= 0 && wl_clip_mime_rank(mime) > 0) {
++    if (cs && src && fd >= 0 && mime) {
+         pthread_mutex_lock(&g_wl_clip_mu);
+         if (cs->src == src && cs->buf && cs->len > 0u) {
+-            snap = malloc(cs->len);
+-            if (snap) {
+-                memcpy(snap, cs->buf, cs->len);
+-                snap_len = cs->len;
++            StudioForm f={0};
++            if (wl_clip_mime_rank(mime)>0) f=(StudioForm){cs->buf,cs->len};
++            for (int i=0;i<2;i++) if (!strcmp(mime,studio_types[i])) f=cs->forms[i];
++            if (f.len && (snap=malloc(f.len))) {
++                memcpy(snap,f.data,f.len);
++                snap_len=f.len;
+             }
+         }
+         pthread_mutex_unlock(&g_wl_clip_mu);
+@@ -697,7 +716,8 @@
+             cs->owns_sel = false;
+             cs->has_local = false;
+             cs->src_token = 0uLL;
+-            free(cs->buf);
++            studio_clear(cs->forms);
++    free(cs->buf);
+             cs->buf = NULL;
+             cs->len = 0u;
+             destroy = true;
+@@ -1905,9 +1925,11 @@
+     if (!cs) cs = wl_clip_acquire(s);
+     if (!cs) return 0uLL;
+     if (nbytes == 0u) {
++        ++cs->revision;
+         pthread_mutex_lock(&g_wl_clip_mu);
+         ui_linux_scrub(cs->buf, cs->len);
+-        free(cs->buf);
++        studio_clear(cs->forms);
++    free(cs->buf);
+         cs->buf = NULL;
+         cs->len = 0u;
+         cs->owns_sel = false;
+@@ -1982,11 +2004,16 @@
+         wl_data_source_offer(nsrc, "text/plain;charset=utf-8");
+         wl_data_source_offer(nsrc, "UTF8_STRING");
+         wl_data_source_offer(nsrc, "text/plain");
++        for (int i=0;i<2;i++) if (studio_next[i].len) wl_data_source_offer(nsrc,studio_types[i]);
+         if (mn > 0 && (size_t)mn < sizeof(marker)) wl_data_source_offer(nsrc, marker);
+     }
+     struct wl_data_source *old = NULL;
+     pthread_mutex_lock(&g_wl_clip_mu);
++    studio_clear(cs->forms);
+     free(cs->buf);
++    ++cs->revision;
++    memcpy(cs->forms,studio_next,sizeof studio_next);
++    memset(studio_next,0,sizeof studio_next);
+     cs->buf = dup;
+     cs->len = nbytes;
+     cs->has_local = true;
+--- a/pkg/ui/linux/x11_linux.c
++++ b/pkg/ui/linux/x11_linux.c
+@@ -158,6 +158,10 @@
+ #define X11_CLIP_PEND_TTL_NS     1000000000uLL
+
+ typedef struct X11ClipState {
++    StudioForm forms[2];
++    xcb_atom_t types[2];
++    uint64_t revision;
++    xcb_connection_t *watch;
+     const LinuxShell *owner;
+     xcb_atom_t        atom_clipboard;
+     xcb_atom_t        atom_targets;
+@@ -209,7 +213,7 @@
+         if (!slot && g_x11_clip[i].owner == NULL) slot = &g_x11_clip[i];
+     }
+     if (slot) {
+-        free(slot->buf);
++        studio_clear(slot->forms); if (slot->watch) xcb_disconnect(slot->watch); free(slot->buf);
+         free(slot->pend);
+         free(slot->read_buf);
+         memset(slot, 0, sizeof(*slot));
+@@ -224,7 +228,7 @@
+     pthread_mutex_lock(&g_x11_clip_mu);
+     for (uint32_t i = 0u; i < UI_MAX_WINDOWS; i++) {
+         if (g_x11_clip[i].owner == s) {
+-            free(g_x11_clip[i].buf);
++            studio_clear(g_x11_clip[i].forms); if (g_x11_clip[i].watch) xcb_disconnect(g_x11_clip[i].watch); free(g_x11_clip[i].buf);
+             free(g_x11_clip[i].pend);
+             free(g_x11_clip[i].read_buf);
+             memset(&g_x11_clip[i], 0, sizeof(g_x11_clip[i]));
+@@ -361,16 +365,23 @@
+     if (cs && cs->owns_sel && cs->atom_clipboard != XCB_ATOM_NONE && sr->selection == cs->atom_clipboard) {
+         xcb_atom_t prop = sr->property != XCB_ATOM_NONE ? sr->property : sr->target;
+         if (sr->target == cs->atom_targets && cs->atom_targets != XCB_ATOM_NONE) {
+-            xcb_atom_t cand[5] = {
++            xcb_atom_t cand[7] = {
+                 cs->atom_targets, cs->atom_utf8, cs->atom_text_plain_utf8, cs->atom_text_plain, XCB_ATOM_STRING,
++                cs->types[0],cs->types[1],
+             };
+-            xcb_atom_t atoms[5];
++            xcb_atom_t atoms[7];
+             uint32_t na = 0u;
+-            for (uint32_t i = 0u; i < 5u; i++) {
++            for (uint32_t i = 0u; i < 7u; i++) {
+                 if (cand[i] != XCB_ATOM_NONE) atoms[na++] = cand[i];
+             }
+             xcb_change_property(s->xcb, XCB_PROP_MODE_REPLACE, sr->requestor, prop, XCB_ATOM_ATOM, 32u, na, atoms);
+             notify.property = prop;
++        } else if (sr->target && (sr->target==cs->types[0] || sr->target==cs->types[1])) {
++            StudioForm f=cs->forms[sr->target==cs->types[0]?0:1];
++            if (f.len) {
++                xcb_change_property(s->xcb,XCB_PROP_MODE_REPLACE,sr->requestor,prop,sr->target,8,(uint32_t)f.len,f.data);
++                notify.property=prop;
++            }
+         } else if (x11_clip_is_text_target(cs, sr->target) && cs->buf && cs->len > 0u) {
+             uint64_t max_bytes = (uint64_t)xcb_get_maximum_request_length(s->xcb) * 4uLL;
+             if (max_bytes > 1024uLL && (uint64_t)cs->len <= max_bytes - 1024uLL) {
+@@ -1629,7 +1640,7 @@
+                 pthread_mutex_lock(&g_x11_clip_mu);
+                 cs->owns_sel = false;
+                 cs->has_local = false;
+-                free(cs->buf);
++                studio_clear(cs->forms); free(cs->buf);
+                 cs->buf = NULL;
+                 cs->len = 0u;
+                 pthread_mutex_unlock(&g_x11_clip_mu);
+@@ -1761,7 +1772,7 @@
+     if (len == 0u) {
+         pthread_mutex_lock(&g_x11_clip_mu);
+         ui_linux_scrub(cs->buf, cs->len);
+-        free(cs->buf);
++        studio_clear(cs->forms); free(cs->buf);
+         cs->buf = NULL;
+         cs->len = 0u;
+         cs->has_local = false;
+@@ -1789,7 +1800,10 @@
+     if (!dup) return 0uLL;
+     memcpy(dup, text, len);
+     pthread_mutex_lock(&g_x11_clip_mu);
+-    free(cs->buf);
++    studio_clear(cs->forms); free(cs->buf);
++    memcpy(cs->forms,studio_next,sizeof studio_next);
++    memset(studio_next,0,sizeof studio_next);
++    for (int i=0;i<2;i++) cs->types[i]=cs->forms[i].len ? intern(s->xcb,studio_types[i]) : XCB_ATOM_NONE;
+     cs->buf = dup;
+     cs->len = len;
+     cs->has_local = true;
+@@ -1839,7 +1853,7 @@
+         pthread_mutex_lock(&g_x11_clip_mu);
+         cs->owns_sel = false;
+         cs->has_local = false;
+-        free(cs->buf);
++        studio_clear(cs->forms); free(cs->buf);
+         cs->buf = NULL;
+         cs->len = 0u;
+         pthread_mutex_unlock(&g_x11_clip_mu);
+@@ -1852,7 +1866,7 @@
+     if (cs->has_local || cs->buf) {
+         pthread_mutex_lock(&g_x11_clip_mu);
+         cs->has_local = false;
+-        free(cs->buf);
++        studio_clear(cs->forms); free(cs->buf);
+         cs->buf = NULL;
+         cs->len = 0u;
+         pthread_mutex_unlock(&g_x11_clip_mu);
+--- a/pkg/ui/linux/shell_linux.c
++++ b/pkg/ui/linux/shell_linux.c
+@@ -3236,6 +3236,7 @@
+ #endif
+
+ #if UI_LINUX_HAS_SHELL
++#include "clipboard.h"
+ void **studio_inbox(uint64_t host, uint32_t *xwin) {
+     BORROW_SHELL(s, host);
+     if (!s) return NULL;

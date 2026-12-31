@@ -16,6 +16,7 @@ pub fn switched(mut v: ui.View<Do>, k: Look, key: str, name: str, on: bool, d: D
                 let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x,3.0,10.0,8.0), fill: auto.look.color.part(ground,dot,faint), radius: r-1.0 })
             }
         }
+        if k.reader { v.describe_label(name); v.describe_switch(on) }
         let _ = w; if on { body(mut v) }
     }
 }
@@ -103,6 +104,7 @@ fn field_of(mut v: ui.View<Do>, k: Look, id: u32, me: ui.Id, key: str, q: Hue, w
         if k.ring && k.focus == my { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(-2.0,-2.0,w+4.0,h+4.0), fill: ui.Color.clear(), radius: auto.look.corner.KEY, border_w: 1.5, border_color: auto.look.color.text() }) }
         v.spacer("slides",.Fixed(0.0),.Fixed(0.0))       // the arrow keys belong here
     }
+    v.describe_label(if strip { "Hue" } else { "How full and how bright" })
     v.on_input_masked(ui.InputMask.pointer().with(.Key),|move e| {
         if e.kind is .Key { key, repeat: _ } {
             let (x,y): (f32,f32) = match key { .Left => (-0.02,0.0), .Right => (0.02,0.0), .Up => (0.0,0.02), .Down => (0.0,-0.02), _ => return .Pass }

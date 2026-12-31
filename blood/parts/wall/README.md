@@ -16,8 +16,7 @@ impl auto.look.Tool for Hang {
     }
     fn ask(t: Hang, k: auto.look.Look, mut v: ui.View<auto.look.Do>) { let _ = t; let _ = k; let _ = v }
     fn on(mut t: Hang, mut k: auto.look.Look, move d: auto.look.Do) {
-        let look = k.clone()
-        if d is .Touch { id: WALL, touch } { if t.wall.touch(look,here(),touch) is .Open { n } { k.tell("Picture ${n+1}","",0) } }
+        if d is .Touch { id: WALL, touch } { if t.wall.touch(mut k,here(),touch) is .Open { n } { k.tell("Picture ${n+1}","",0) } }
     }
     fn menu(t: Hang, k: auto.look.Look, which: u32) -> Vec<auto.look.Item> { let _ = t; if which == auto.look.MENU { [k.item(auto.look.SEARCH)] } else { [] } }
     fn find(t: Hang, words: str) -> Vec<auto.look.Found> { let _ = t; let _ = words; [] }

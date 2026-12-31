@@ -40,12 +40,12 @@ pub fn bind(mut list: Vec<auto.look.Command>, scene: bool, pairs: [(u32,u32)]) {
         let found = false
         for i in 0..list.len() {
             if list[i].id != id { continue }
-            list[i].key = key.clone(); list[i].also = also.clone(); list[i].action = action; list[i].aliases = aliases.clone()
+            list[i].key = key.clone(); list[i].also = also.clone(); list[i].action = action; list[i].aliases = aliases.clone(); list[i].local = action >= FRONT && action < UNDO
             found = true; break
         }
         if found || (action > BOX && action != auto.look.SEARCH) { continue }
         let group = if action == auto.look.SEARCH { "Help" } else if action <= HOME { "View" } else { "Scene" }
-        list.push(auto.look.Command { id, action, name: name.clone(), key: key.clone(), also: also.clone(), aliases: aliases.clone(), group, icon: if action == auto.look.SEARCH { auto.look.icon.SEARCH } else { auto.look.icon.NONE } })
+        list.push(auto.look.Command { id, action, name: name.clone(), key: key.clone(), also: also.clone(), aliases: aliases.clone(), local: action >= FRONT && action < UNDO, group, icon: if action == auto.look.SEARCH { auto.look.icon.SEARCH } else { auto.look.icon.NONE } })
     }
 }
 

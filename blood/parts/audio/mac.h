@@ -16,8 +16,11 @@ static void refill(void *unused, AudioQueueRef q, AudioQueueBufferRef buf) {
   buf->mAudioDataByteSize = frames * channels * sizeof(short);
   if (!ramp) memcpy(buf->mAudioData, pcm + at * channels, buf->mAudioDataByteSize);
   submitted += frames;
-  if (AudioQueueEnqueueBuffer(q, buf, 0, NULL))
+  OSStatus err = AudioQueueEnqueueBuffer(q, buf, 0, NULL);
+  if (err) {
+    atomic_store(&reason, err == kAudioQueueErr_InvalidDevice ? SOUND_GONE : SOUND_ERROR);
     atomic_store(&failed, 1);
+  }
   else if (submitted == end)
     atomic_store(&tail, base + submitted);
 }
@@ -36,6 +39,7 @@ void studio_stop(void) {
   }
   free(pcm);
   pcm = NULL;
+  atomic_store(&reason, SOUND_OK);
 }
 static int start(uint32_t rate) {
   AudioStreamBasicDescription fmt = {
@@ -59,7 +63,14 @@ uint64_t studio_clock(void) {
   if (!queue || atomic_load(&failed))
     return UINT64_MAX;
   AudioTimeStamp stamp;
-  if (!AudioQueueGetCurrentTime(queue, NULL, &stamp, NULL) &&
+  Boolean reset = false;
+  OSStatus err = AudioQueueGetCurrentTime(queue, NULL, &stamp, &reset);
+  if (err == kAudioQueueErr_InvalidDevice) {
+    atomic_store(&reason, SOUND_GONE);
+    return UINT64_MAX;
+  }
+  if (!err && reset) atomic_store(&reason, SOUND_RESET);
+  if (!err &&
       (stamp.mFlags & kAudioTimeStampSampleTimeValid) && stamp.mSampleTime >= 0) {
     uint64_t position = stamp.mSampleTime;
     if (once && position >= length)

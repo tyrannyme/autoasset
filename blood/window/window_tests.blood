@@ -271,3 +271,35 @@ test "single files ask for the folder they are in, behind the box someone has op
     assert t.boxed(); t.run(mut k,CANCEL); assert !t.boxed() && t.chores.len() == 1
     assert t.hint(0) == "Let go to add it to your library." && t.hint(3) == "Let go to add all 3 to your library."
 }
+/// One press of a side button, as the kit sends it: the command of the bar, or the page that was left.
+fn stepped(mut t: Auto, mut k: auto.look.Look, on: bool, page: auto.look.Bar) {
+    if on { t.nth(mut k,page.reopen,page.item ?? 0) } else { let b = t.bar(k); t.run(mut k,if b.back != 0 { b.back } else { b.home }) }
+}
+test "back leaves a thing, its pack and the search one by one, and forward opens the same ones again" {
+    let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; let all = t.things.clone()
+    t.words = "crate"; t.again(mut k); t.answered = t.seq; let search = t.bar(k); assert search.home == 0 && search.back == HOME
+    t.open_pack(mut k,"a"); t.things = all.clone(); t.answered = t.seq; t.hang(); let pack = t.bar(k); assert pack.home == HOME && pack.back == OUT
+    let n = t.marked(mark_of("2")) ?? 99; t.open_one(mut k,n); let thing = t.bar(k); assert thing.home == HOME && thing.back == OUT
+    stepped(mut t,mut k,false,thing); assert !t.is_open() && t.pack == "a"
+    stepped(mut t,mut k,false,thing); assert t.pack == "" && t.words == "crate"
+    stepped(mut t,mut k,false,thing); assert t.at_rest() && k_home(t)
+    // another order of packs and things in between
+    t.packs = [t.packs[1].clone(),t.packs[0].clone()]
+    stepped(mut t,mut k,true,search); assert t.words == "crate" && !k_home(t)
+    stepped(mut t,mut k,true,pack); assert t.pack == "a" && t.leads() == "crate"
+    // pressed again before its things are there: it opens when they come
+    stepped(mut t,mut k,true,thing); assert !t.is_open() && t.heads is .Some(_)
+    t.things = [all[1].clone(),all[0].clone()]; t.hang(); t.answered = t.seq; stepped(mut t,mut k,true,thing); if t.open is .Some(o) { assert o.thing.name == "Crate" } else { assert false }
+}
+test "two packs side by side remember the search they were picked in" {
+    let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; t.came = Came { words: "old" }; t.words = "wood"; t.compare(mut k,"a","b"); let both = t.bar(k); assert both.back == OUT && both.reopen == AGAIN_BOTH
+    t.out(mut k); assert t.other == "" && t.pack == "a" && t.leads() == "wood"; stepped(mut t,mut k,true,both); assert t.other == "b"
+    t.run(mut k,LISTS); let b = t.bar(k); assert b.home == 0 && b.back == 0 && !k_home(t); t.run(mut k,HOME); assert t.at_rest() && k_home(t)
+}
+test "a closed thing leaves the wall where it stood" {
+    let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; t.wall.w = 700.0; t.wall.h = 500.0; t.packs = []
+    let all: Vec<Asset> = []; for i in 0..200 { all.push(Asset { id: "$i", name: "Thing $i", kind: .Picture, pack: "a", of: "Harbor", path: "Harbor/$i.png" }) }; t.things = all; t.words = "thing"; t.answered = t.seq; t.hang()
+    k.scrolls = [auto.look.Scrolled { id: list_id(), off: 900.0, most: 9000.0, tall: 500.0 }]
+    let order = t.wall.order(); let n: u64 = 0; for m in order { if t.wall.top_of(m) is .Some(y) { if y > 1050.0 && n == 0 { n = m } } }
+    t.open_one(mut k,n); k.scrolls = []; t.shut(mut k); assert k.scroll_of(list_id()) == 900.0
+}

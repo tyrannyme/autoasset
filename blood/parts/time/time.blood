@@ -8,8 +8,8 @@ namespace auto.time
 /// What the strip in the middle shows: the main thing.
 @derive(Copy, Eq) pub enum Lead { Nothing, Pictures, Notes, Wave, Stands }
 /// A named stretch: a shot, a verse, "In the air". Moments with a name are parts too, each up to the next.
-pub struct Part { pub name: str, pub from: f64, pub to: f64 }
-pub struct Layer { pub name: str, pub off: bool = false }
+pub struct Part { pub id: u64 = 0, pub name: str, pub from: f64, pub to: f64 }
+pub struct Layer { pub id: u64 = 0, pub name: str, pub off: bool = false }
 /// Something that lasts: words on the picture, rain, a voice. `id` is the tool's own number for it.
 pub struct Thing {
     pub id: u64
@@ -54,7 +54,10 @@ pub enum Heard {
     /// `layer` is its new place. Change what you keep, or hand it to `apply`. `.Back` puts all back as it was.
     Drag { what: What, at: f64, layer: u64, stage: Stage }
 }
-@derive(Copy) struct Press { what: What, x: f32, y: f32, now: f64, up: f32, grab: f64, moved: bool = false, twice: bool = false }
+@derive(Copy) struct Press { what: What, movable: bool = false, x: f32, y: f32, now: f64, up: f32, grab: f64, moved: bool = false, twice: bool = false }
+
+/// All that a drag can change, for undo: `auto.look.Steps<auto.time.Cut>`.
+pub struct Cut { things: Vec<Thing>, parts: Vec<Part>, layers: Vec<Layer> }
 
 /// Time and all it remembers. Fill it, call `changed`, then `tick` once each time round, and draw it.
 pub struct Time {
@@ -96,6 +99,9 @@ pub struct Time {
     turn: u64 = 0
     over: What = .Nothing
     press: Option<Press> = .None
+    pressed_id: u64 = 0
+    pressed_at: f64 = 0.0
+    pressed_name: str = ""
     was: Vec<Thing> = []                 // before the drag
     were: Vec<Part> = []
     caught: Option<(f64,str)> = .None    // what the edge in the hand holds on to
@@ -361,6 +367,7 @@ pub fn Time.commands(s: Time, first: u32, again: str = "Repeat") -> Vec<auto.loo
         auto.look.Command { id: first+REPEAT, name: again.clone(), icon: auto.look.icon.TURN, group: "Time", on: s.loops }
     ]
     if s.layers.len() > 0 { l.push(auto.look.Command { id: first+LAYERS, name: "All layers", icon: auto.look.icon.ALL, group: "Time", on: s.all }) }
+    for i in 0..l.len() { l[i].local = true }
     move l
 }
 /// Carries out one of them. False when `id` isn't one.

@@ -193,3 +193,31 @@ int studio_activate(uint64_t host, int check) {
     [NSApp activate];
     return w.keyWindow && NSApp.active ? 1 : 2;
 }
+
+static NSPasteboard *copy_board(void) {
+#ifdef AUTO_PRIVATE_BOARD
+    static NSPasteboard *test;
+    if (!test) test=NSPasteboard.pasteboardWithUniqueName;
+    return test;
+#else
+    return NSPasteboard.generalPasteboard;
+#endif
+}
+uint64_t studio_stamp(uint64_t host) {
+    return view(host) ? (uint64_t)copy_board().changeCount+1 : 0;
+}
+int studio_forms(uint64_t host,uint64_t stamp,const uint8_t *text,size_t len,
+                 const uint8_t *svg,size_t ns,const uint8_t *png,size_t np) {
+    if (!stamp || !len) return 0;
+    NSPasteboardItem *item=[NSPasteboardItem new];
+    if (![item setData:[NSData dataWithBytes:text length:len] forType:NSPasteboardTypeString] ||
+        (ns && ![item setData:[NSData dataWithBytes:svg length:ns] forType:@"public.svg-image"]) ||
+        (np && ![item setData:[NSData dataWithBytes:png length:np] forType:NSPasteboardTypePNG])) return 0;
+    NSPasteboard *board=copy_board();
+    if (studio_stamp(host)!=stamp) return 0;
+    [board clearContents];
+    return [board writeObjects:@[item]];
+}
+#ifdef AUTO_PRIVATE_BOARD
+NSPasteboard *studio_test_board(void) { return copy_board(); }
+#endif

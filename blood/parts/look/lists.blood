@@ -169,7 +169,7 @@ pub fn dial(mut v: ui.View<Do>, k: Look, key: str, id: u32, turn: f32, far: f32,
             let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(h+dx-6.0,h+dy-6.0,12.0,12.0), fill: auto.look.color.answer(), radius: 6.0 })
             v.spacer("slides",.Fixed(0.0),.Fixed(0.0))       // the arrow keys belong here
         }
-        let tip = tip.clone()
+        v.describe_label(tip.split("|")[0]); let tip = tip.clone()
         v.on_input_masked(ui.InputMask.pointer().with(.Key),|move e| {
             let .Key { key, repeat: _ } = e.kind else { let t = touch_of(k,e); return if t.hand is .Move || t.hand is .Leave { tipping(e,me,tip,.Below,k) } else { .Send(Do.Touch { id, touch: t }) } }
             let (dx,dy): (f32,f32) = match key { .Left => (-2.0,0.0), .Right => (2.0,0.0), .Up => (0.0,-2.0), .Down => (0.0,2.0), _ => return .Pass }

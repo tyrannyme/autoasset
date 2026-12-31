@@ -236,11 +236,11 @@ fn Live.scan(mut l: Live, mut w: auto.look.Opened<Auto>, signal: autoasset.Progr
 /// The window's `tool` is handed over with `mut`: `let t = w.app.tool` would copy all of it, wall and library.
 fn Live.copies(mut l: Live, mut t: Auto, mut k: auto.look.Look, now: u64, copy: autoasset.Progress) -> bool {
     if t.no_copy { t.no_copy = false; if t.copying { copy.cancel() } }
-    if !t.copying { l.copy_from = 0; if copy.cancelled() { copy.stop.store(false,.Release) }; if t.copy_said { t.copy_said = false; k.settled(); return true }; return false }
+    if !t.copying { l.copy_from = 0; if copy.cancelled() { copy.stop.store(false,.Release) }; if t.copy_said { t.copy_said = false; k.settled("copy"); return true }; return false }
     if l.copy_from == 0 { l.copy_from = now }; k.again(200); if now < l.copy_from+600000000 { return false }
     let n = copy.packs_total.load(.Relaxed); let i = copy.packs_done.load(.Relaxed); let all = copy.files_total.load(.Relaxed); let done = copy.files_done.load(.Relaxed)
     let (a,b) = if n > 1 { (i,n) } else { (done,all) }; if b == 0 { return false }
-    t.copy_done = std.num.max<f32>(0.02,a.to_f32()/b.to_f32()); t.copy_said = true; k.keep("Copying, ${auto.look.thousands(a)} of ${auto.look.thousands(b)}","Stop",STOP_COPY); true
+    t.copy_done = std.num.max<f32>(0.02,a.to_f32()/b.to_f32()); t.copy_said = true; k.keep("Copying, ${auto.look.thousands(a)} of ${auto.look.thousands(b)}","Stop",STOP_COPY,"copy"); true
 }
 fn Live.save(mut l: Live, mut t: Auto, now: u64) {
     if !t.dirty { l.saved_at = 0; return }
@@ -265,7 +265,7 @@ fn Live.round(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channel
     if w.app.tool.solid() { let r = w.place(stage_id()); if w.app.tool.stage.draw(mut w.sh,k,r) { w.changed() }; let a = w.app.tool.stage.w; let b = w.app.tool.stage.h; if a != w.app.tool.fit_w || b != w.app.tool.fit_h { if w.app.tool.fit_w > 0.0 && !w.app.tool.turned { w.app.tool.stage.fit(k); w.app.tool.lands = .None; w.changed() }; w.app.tool.fit_w = a; w.app.tool.fit_h = b }; if w.app.tool.lands is .None && !w.app.tool.stage.is_moving() { w.app.tool.measure(); if w.app.tool.lands is .Some(_) { w.changed() } } }
     else if w.app.tool.stage.meshes.len() > 0 && !w.app.tool.is_open() { l.clear(mut w.app.tool) }
     if w.app.tool.open is .Some(o) { if o.shown is .Waits { if o.thing.kind == .Model { let top = auto.look.size.BAR; w.app.tool.stage.stands(k,ui.Rect.new(0.0,top,k.work_wide(w.app.tool.facts),k.h-top)) }; w.app.look.again(100); if k.now > o.since+300000000 { w.changed() } } }
-    if w.app.tool.trouble != "" { let s = std.mem.replace(mut w.app.tool.trouble,""); w.app.look.keep(s); w.changed() }
+    if w.app.tool.trouble != "" { let s = std.mem.replace(mut w.app.tool.trouble,""); w.app.look.keep(s,"OK",0,if w.app.tool.scan_failed { "scan" } else { "" }); w.changed() }
     l.folder(mut w)
     // the search has the keyboard now, with all that was typed marked: the next letter goes behind it
     if w.app.tool.starts && w.app.look.has_focus(strip_id()) { w.app.tool.starts = false; let n = w.app.tool.words.len().to_u32(); let _ = w.scene.eph.caret_to(strip_id(),n); w.changed() }

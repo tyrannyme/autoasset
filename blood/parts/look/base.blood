@@ -14,8 +14,10 @@ pub struct Command {
     pub icon: auto.look.icon.Icon = auto.look.icon.NONE
     pub group: str = ""          // its heading in the search. Without one, the search leaves it out
     pub on: bool = false         // it is on now
+    pub toggle: bool = false     // the same command turns it on and off
     pub hold: bool = false       // it lasts as long as its key is down: Do.Run, then Do.Let
     pub off: bool = false        // there is nothing to do it to now
+    pub local: bool = false      // it belongs to one part of the window, like the stage or the time bar. Where two parts want the same key, the first in the list has it
     pub away: str = ""           // it belongs to another place: "in Scene"
     pub first: str = ""          // said when it can't be done: "Open a scene first."
 }
@@ -50,6 +52,8 @@ pub enum Do {
     Base { act: Act }
 }
 @derive(Copy, Eq) pub enum Hand { Move, Down, Drag, Up, Leave, Wheel }
+/// What the keyboard asks of a thing with places in it, like a wall: an arrow, with `x` and `y` as -1, 0 or 1, Enter, or Space.
+@derive(Copy, Eq) pub enum Keyed { No, Step, Enter, Tick }
 /// Where the mouse is on a thing, from its top left. `w` and `h` are the thing's size.
 @derive(Copy) pub struct Touch {
     pub hand: Hand
@@ -70,6 +74,7 @@ pub enum Do {
     pub ctrl: bool = false
     pub alt: bool = false
     pub clicks: u32 = 0
+    pub keyed: Keyed = .No
 }
 @derive(Copy, Eq) pub enum Side { Below, Above, Right, Left }
 pub enum Act {
@@ -79,6 +84,7 @@ pub enum Act {
     Window { what: u32 }
     Find { text: str }
     Focus { id: ui.Id }
+    Number { id: u32, me: ui.Id, was: str, text: str }
     Empty { id: u32, words: ui.Id }
     Mark { n: u64 }
     Take { n: u64 }
@@ -86,6 +92,7 @@ pub enum Act {
     Writing { id: ui.Id, on: bool }
     Nothing
     Slide { id: ui.Id, y: f32 }
+    Roll { box: ui.Id, y: f32, fine: bool }
     Nudge { id: u32, touch: Touch }
     Into { id: u32, words: ui.Id, touch: Touch, original: f32 }
     Paint { me: ui.Id, at: Hue }
@@ -115,7 +122,7 @@ pub fn line() -> Item { Item { line: true } }
 pub struct Found { pub id: u32, pub n: u64, pub name: str, pub detail: str = "", pub picture: ui.ImageId = ui.ImageId.none(), pub group: str = "" }
 
 @derive(Copy) pub struct Level { menu: u32, at: Option<u64>, x: f32, y: f32, right: bool = false, up: bool = false, least: f32 = 0.0, sub: bool = false }
-pub struct Told { pub text: str, pub word: str, pub id: u32, until: u64 }
+pub struct Told { pub text: str, pub word: str, pub id: u32, until: u64, about: str = "" }
 @derive(Copy, Eq) pub struct Scrolled { id: ui.Id, off: f32, most: f32, tall: f32 }
 
 /// What stands in the bar.
@@ -123,6 +130,10 @@ pub struct Bar {
     pub mark: auto.look.icon.Mark
     pub color: ui.Color              // auto.look.color.tool("automodel")
     pub home: u32 = 0                // the way back out of what is open, before the places: "All packs". Not shown while its command is on
+    pub back: u32 = 0                // the nearer way back already shown in the work, in place of home for navigation
+    pub reopen: u32 = 0              // Forward runs this command, by default the active place
+    pub item: Option<u64> = .None    // reopen this particular item with Do.Nth
+    pub fold: u32 = 0                // closes an open custom panel; beside supplies its own
     pub places: Vec<u32> = []        // commands; the one that is on is where you are
     pub undo: u32 = 0                // always there, and grey while there is nothing to undo
     pub redo: u32 = 0
@@ -160,6 +171,8 @@ pub const MENU: u32 = 1
 
 /// What the window remembers for every tool.
 pub struct Look {
+    pub reader: bool = false     // the window takes accessibility descriptions
+    announcement: str = ""
     pub w: f32
     pub h: f32
     pub scale: f32 = 1.0             // the screen's pixels to a point
@@ -176,6 +189,9 @@ pub struct Look {
     pub capture: bool = false        // route the next events to Do.Input
     pub pressed_at: u64 = 0          // host time of this key, before it waited for a redraw
     keys: bool = false           // the last action came from the keyboard
+    hand: u64 = 1                // what the hand is at: another press or key, another number. Writing in a field is all one
+    yes: bool = true             // Approve can be pressed on what is in sight
+    wrote: ui.Id = ui.NO_KEY     // the box of several lines that had the keyboard last
     pub by_key: bool = false         // Do.Run came from a key
     pub mods: ui.Mods = ui.Mods {}   // Shift and Ctrl as they are now
     pub panel: f32 = auto.look.size.PANEL        // how wide the panel is: people drag it
@@ -207,13 +223,16 @@ pub struct Look {
     quiet: ui.Id = ui.NO_KEY         // no new tip until leaving the pressed control
     warm: u64 = 0                    // when the last tip went
     told: Option<Told> = .None
-    kept: Option<Told> = .None       // what stays until the person closes it
+    kept: Vec<Told> = []             // what stays until the person closes it, the oldest first
+    draft: Option<Draft> = .None     // the number someone is typing
     want: Vec<Want> = []
     typed_x: f32 = -1.0              // where the mouse lay when the search last changed
     typed_y: f32 = -1.0
     asked: Option<ui.Id> = .None     // where the keyboard should go
     asking: u32 = 0                  // the dialog that is open, as `Bar.asks` says it
     was_at: ui.Id = ui.NO_KEY        // where the keyboard was before it
+    here: Page = Page {}
+    direction: i32 = 0
     scrolls: Vec<Scrolled> = []
     wake: u64 = 0                    // draw again at this time
     blink: u64 = 0                   // when the caret last moved
@@ -234,7 +253,7 @@ pub struct Look {
 /// The same window, where every part drawn with it stands as `p`. For .Focus, `at` is the part's size.
 pub fn Look.posed(k: Look, p: Pose, at: ui.Rect) -> Look { let q = k.clone(); q.pose = p; q.focus_rect = at; q }
 struct Load { picture: ui.ImageId, many: u64, places: Vec<ui.Id> }
-pub enum Want { Open { menu: u32, from: ui.Id, side: Side }, At { menu: u32, x: f32, y: f32 }, Window { what: u32 }, Run { id: u32 }, Copy { text: str }, Paste { id: u32 }, Top { id: ui.Id, y: f32 }, See { id: ui.Id, y: f32, h: f32 } }
+pub enum Want { Open { menu: u32, from: ui.Id, side: Side }, At { menu: u32, x: f32, y: f32 }, Window { what: u32 }, Run { id: u32 }, Copy { text: str }, Paste { id: u32 }, Top { id: ui.Id, y: f32 }, See { id: ui.Id, y: f32, h: f32 }, Roll { box: ui.Id, y: f32, fine: bool } }
 
 /// The command with this number. A number that is none, like a box's own Send, just goes to the tool.
 pub fn Look.command(k: Look, id: u32) -> Command {
@@ -250,19 +269,24 @@ pub fn Look.ms(k: Look) -> u64 { k.now/1000000 }
 
 /// Say in one line what just happened. `word`, if any, is a link that runs command `id`.
 pub fn Look.tell(mut k: Look, text: str, word: str, id: u32) {
+    if k.reader { k.announcement = text.clone() }
     k.told = .Some(Told { text: text.clone(), word: word.clone(), id, until: k.now+auto.look.time.TOLD*1000000 })
 }
 pub fn Look.hush(mut k: Look) { k.told = .None }
 /// Something went wrong: say so until the person presses the word. Other news stands before it for its few
-/// seconds, then it is back. A new one takes the old one's place. Give `id` if the word does something, like "Try again".
-pub fn Look.keep(mut k: Look, text: str, word: str = "OK", id: u32 = 0) { k.kept = .Some(Told { text: text.clone(), word: word.clone(), id, until: 0 }) }
-/// It is no longer so: take away what `keep` said.
-pub fn Look.settled(mut k: Look) { k.kept = .None }
-pub fn Look.news(k: Look) -> Option<Told> { if k.told is .Some(_) { k.told.clone() } else { k.kept.clone() } }
+/// seconds, then it is back. A second one waits behind the first. It takes the place of one with the same words, the same `about`
+/// or the same `id`: give an `id` if the word does something, like "Try again".
+pub fn Look.keep(mut k: Look, text: str, word: str = "OK", id: u32 = 0, about: str = "") {
+    if k.reader { k.announcement = text.clone() }
+    k.kept.retain { t => t.text != text && (about == "" || t.about != about) && (id == 0 || t.id != id) }; k.kept.push(Told { text: text.clone(), word: word.clone(), id, until: 0, about: about.clone() })
+}
+/// It is no longer so: take away what `keep` said, all of it or only what it said `about` this.
+pub fn Look.settled(mut k: Look, about: str = "") { k.kept.retain { t => about != "" && t.about != about } }
+pub fn Look.news(k: Look) -> Option<Told> { if k.told is .Some(_) || k.kept.len() == 0 { return k.told.clone() }; let t = k.kept[0].clone(); if k.kept.len() > 1 { t.text = "${t.text} (1 of ${k.kept.len()})" }; .Some(t) }
 // The word in the line was pressed: the line goes. Says which command the word runs, 0 for none.
 fn Look.heard(mut k: Look) -> u32 {
     let id = if k.news() is .Some(l) { l.id } else { 0 }
-    if k.told is .Some(_) { k.told = .None } else { k.kept = .None }
+    if k.told is .Some(_) { k.told = .None } else if k.kept.len() > 0 { k.kept = k.kept.slice(1,k.kept.len()) }
     id
 }
 /// Open a menu at a spot of the window, for the right button.
@@ -324,7 +348,13 @@ pub fn list_in(list: str) -> ui.Id { id("beside").child("row").child("panel").ch
 /// The place in the bar that runs command `n`.
 pub fn place(n: u32) -> ui.Id { ui.key("window").child("top").child("bar").child("places").child("p$n") }
 
-fn tip_of(c: Command, name: str) -> str { "${if name.len() > 0 { name } else { c.name }}|${c.tip}|${if c.hold { "Hold ${c.key}" } else { c.key.clone() }}" }
+// What is off says why, in place of what it does.
+fn why(c: Command) -> str { if !c.off && c.away.len() == 0 { "" } else if c.first.len() > 0 { c.first.clone() } else if c.away.len() > 0 { "Only ${c.away}." } else { "" } }
+fn tip_of(c: Command, name: str) -> str { let no = why(c); "${if name.len() > 0 { name } else { c.name }}|${if no.len() > 0 { no } else { c.tip }}|${if c.hold { "Hold ${c.key}" } else { c.key.clone() }}" }
+
+// A number while it is typed: `was` is how it stood before, `good` the last one that was a number.
+struct Draft { me: ui.Id, id: u32, text: str, was: str, good: str, ok: bool }
+fn number_in(s: str) -> Option<str> { let t = s.trim().replace(",","."); for i in 0..t.len() { let b = t.byte(i); if !(b >= 48 && b <= 57 || b == 46 || b == 45 && i == 0) { return .None } }; try { let _ = std.num.parse_f64(t)?; .Some(t) } catch { _ => .None } }
 
 // Keys, written the way they are shown
 fn key_of(s: str) -> Option<(ui.KeyIn,ui.Mods)> {
@@ -362,6 +392,7 @@ fn key_of(s: str) -> Option<(ui.KeyIn,ui.Mods)> {
 fn lower(c: u32) -> u32 { if c >= 65 && c <= 90 { c+32 } else { c } }
 // Whether `key` is in what is written as `s`, whatever is held with it.
 fn has_key(s: str, key: ui.KeyIn) -> bool { if key_of(s) is .Some((k,_)) { k == key } else { false } }
+fn same_key(a: str, b: str) -> bool { let .Some((k,m)) = key_of(a) else { return false }; let .Some((q,n)) = key_of(b) else { return false }; k == q && m.cmd == n.cmd && m.opt == n.opt && m.shift == n.shift }
 /// Whether the key just pressed is the one written as `s`.
 pub fn is_key(s: str, key: ui.KeyIn, mods: ui.Mods) -> bool {
     let .Some((k,m)) = key_of(s) else { return false }

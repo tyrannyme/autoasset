@@ -6,8 +6,15 @@ pub extern service Device {
     fn preview(samples: [i16], channels: u32, offset: u64, rate: u32) -> i32 = "studio_preview"
     fn faded(samples: [i16], channels: u32, offset: u64, rate: u32, single: i32) -> i32 = "studio_faded"
     fn ended() -> i32 = "studio_ended"
+    fn reason() -> i32 = "studio_reason"
+    fn position() -> u64 = "studio_position"
     fn clock() -> u64 = "studio_clock"
     fn stop() = "studio_stop"
+}
+/// Read alongside clock. A reset can recover while the clock continues.
+pub enum Reason { Normal, Reset, Gone, Failed }
+pub fn reason() -> Reason needs { Device } {
+    match Device.reason() { 0 => .Normal, 1 => .Reset, 2 => .Gone, _ => .Failed }
 }
 pub fn picture(sample: u64, rate: u64, fps: u64) -> u64 {
     assert rate>0

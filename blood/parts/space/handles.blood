@@ -19,6 +19,7 @@ struct Grip {
     now: [f32; 16] = [1.0,0.0,0.0,0.0, 0.0,1.0,0.0,0.0, 0.0,0.0,1.0,0.0, 0.0,0.0,0.0,1.0]
     which: Vec<u64> = []
     was: Vec<[f32; 16]> = []
+    targets: Vec<auto.stage.Item> = []
     many: u64 = 0                        // how many things stood there when it was taken
     tool: Tool = .Pick
 }
@@ -201,7 +202,8 @@ fn Space.on_plane(s: Space, x: f32, y: f32) -> Option<auto.stage.V3> {
 fn Space.take(mut s: Space, start: auto.stage.V3, slides: bool) {
     let .Some(p) = s.pivot() else { return }
     s.grip.pivot = p; s.grip.now = p; s.grip.start = start; s.grip.slides = slides; s.grip.which = s.can_move(); s.grip.was.clear()
-    for i in s.grip.which { s.grip.was.push(s.set.items[i].place) }
+    s.grip.targets.clear()
+    for i in s.grip.which { s.grip.was.push(s.set.items[i].place); s.grip.targets.push(s.set.items[i]) }
     s.grip.held = true; s.grip.many = s.set.items.len(); s.grip.tool = s.tool
 }
 fn step(v: f32, by: f32) -> f32 { std.f32.round(v/by)*by }
@@ -243,7 +245,7 @@ fn Space.pull(mut s: Space, x: f32, y: f32, ctrl: bool) {
         }
     }
     s.grip.now = to
-    for j in 0..s.grip.which.len() { s.set.items[s.grip.which[j]].place = auto.stage.mul(change,s.grip.was[j]) }
+    for j in 0..s.grip.which.len() { let m = auto.stage.mul(change,s.grip.was[j]); s.set.items[s.grip.which[j]].place = m; s.grip.targets[j].place = m }
     s.changed()
 }
 /// What the mouse draws over the stage while it picks and pulls: the box round what it takes in,

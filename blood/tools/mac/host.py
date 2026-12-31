@@ -69,3 +69,56 @@ if __import__("os").environ.get("AUTO_MAC_CHECK") == "console":
     });""")
     change(shell, "[NSPasteboard.generalPasteboard stringForType:", "[test_board stringForType:")
     change(shell, "NSPasteboard *pb = NSPasteboard.generalPasteboard;", "NSPasteboard *pb = test_board;")
+
+if __import__("os").environ.get("AUTO_MAC_CHECK") == "names":
+    change(shell, "initial_activation_policy(bundle.infoDictionary);",
+           "NSApplicationActivationPolicyAccessory;")
+    change(shell, "if (!visible) {\n            shell_clear_pointer_latch(s);",
+           "if (visible) return 1;\n        if (!visible) {\n            shell_clear_pointer_latch(s);")
+    anchor = "    return ok;\n}\n\nuint64_t blood_ui_a11y_announce("
+    change(shell, anchor, Path(__file__).with_name("button-names.h").read_text() + anchor)
+
+change(shell, "} else if (is_extra_mouse) {", """} else if (is_extra_mouse && (e.buttonNumber == 3 || e.buttonNumber == 4)) {
+                        if (t == NSEventTypeOtherMouseDown)
+                            inbox_push(dst, (HostEvent){ .kind = 0x4155u, .a = e.buttonNumber == 3 ? -1 : 1, .t_ns = ts });
+                    } else if (is_extra_mouse) {""")
+
+if __import__("os").environ.get("AUTO_MAC_CHECK") == "travel":
+    change(shell, "initial_activation_policy(bundle.infoDictionary);",
+           "NSApplicationActivationPolicyAccessory;")
+    change(shell, "if (!visible) {\n            shell_clear_pointer_latch(s);",
+           "if (visible) return 1;\n        if (!visible) {\n            shell_clear_pointer_latch(s);")
+    change(shell, "if (!start_hidden) blood_ui_set_visible(handle, 1);", """
+    // Post into this application's queue only. A hidden window cannot be hit-tested.
+    NSWindow *testWindow = s->window;
+    for (int i = 0; i < 2; i++) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (2+i)*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+            CGEventRef wheel = CGEventCreateScrollWheelEvent(NULL, i ? kCGScrollEventUnitPixel : kCGScrollEventUnitLine,
+                1, i ? 24 : -2);
+            CGEventSetLocation(wheel, CGPointMake(380, NSMaxY(NSScreen.screens.firstObject.frame)-260));
+            NSEvent *e = [NSEvent eventWithCGEvent:wheel];
+            CFRelease(wheel);
+            fprintf(stderr,"wheel precise=%d dy=%g\\n",e.hasPreciseScrollingDeltas,e.scrollingDeltaY);
+            [NSApp postEvent:e atStart:NO];
+        });
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC),dispatch_get_main_queue(),^{
+        for (NSNumber *button in @[@3,@3,@4]) {
+            for (int i = 0; i < 2; i++) {
+                CGEventRef event = CGEventCreateMouseEvent(NULL, i ? kCGEventOtherMouseUp : kCGEventOtherMouseDown,
+                    CGPointMake(12,12), (CGMouseButton)button.intValue);
+                NSEvent *e = [NSEvent eventWithCGEvent:event];
+                CFRelease(event);
+                [NSApp postEvent:e atStart:NO];
+            }
+        }
+        for (NSString *key in @[@"[",@"]"]) {
+            [NSApp postEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
+                modifierFlags:NSEventModifierFlagCommand timestamp:NSProcessInfo.processInfo.systemUptime
+                windowNumber:testWindow.windowNumber context:nil characters:key charactersIgnoringModifiers:key
+                isARepeat:NO keyCode:[key isEqual:@"["] ? 33 : 30] atStart:NO];
+        }
+    });""")
+    change(shell, "borrow_shell_for_nswindow(e.window, &dst_handle);",
+           """borrow_shell_for_nswindow((t == NSEventTypeOtherMouseDown || t == NSEventTypeOtherMouseUp || t == NSEventTypeScrollWheel)
+                        ? NSApp.windows.firstObject : e.window, &dst_handle);""")

@@ -42,6 +42,9 @@ fn Time.hover(mut s: Time, mut k: auto.look.Look, t: auto.look.Touch, y: f32) {
 /// The mouse, the wheel and the trackpad on time. Hand every Do.Touch of it to this.
 pub fn Time.touch(mut s: Time, mut k: auto.look.Look, t: auto.look.Touch) -> Heard {
     let y = t.y-1.0
+    if (t.hand is .Drag || t.hand is .Up) && !s.retarget() {
+        s.press = .None; s.caught = .None; return .Nothing
+    }
     match t.hand {
         .Move => { s.hover(mut k,t,y); .Nothing }
         .Leave => { s.over = .Nothing; k.at_foot = false; k.tip(ui.NO_KEY,"",.Above,ui.Rect.new(0.0,0.0,0.0,0.0)); k.hand(ui.NO_KEY,.Default); k.again(0); s.moves = true; .Nothing }
@@ -50,6 +53,30 @@ pub fn Time.touch(mut s: Time, mut k: auto.look.Look, t: auto.look.Touch) -> Hea
         .Drag => s.drag(k,t,y)
         .Up => s.let_go(k,t,y)
     }
+}
+// Without IDs, use a unique name. Never substitute a different row at the old index.
+fn Time.same_row(s: Time, id: u64, name: str) -> bool { s.pressed_id == id && (id != 0 || s.pressed_name == name) }
+fn Time.retarget(mut s: Time) -> bool {
+    let .Some(p) = s.press else { return true }
+    match p.what {
+        .Thing { id } | .Start { id } | .End { id } => return s.thing(id) is .Some(_)
+        .Part { n } => {
+            if n<s.parts.len() && s.same_row(s.parts[n].id,s.parts[n].name) { return true }
+            let .Some(i) = s.parts.find_index { row => s.same_row(row.id,row.name) } else { return false }
+            for j in i+1..s.parts.len() { if s.same_row(s.parts[j].id,s.parts[j].name) { return false } }
+            p.what = .Part { n: i }
+        }
+        .Layer { n } => {
+            if n<s.layers.len() && s.same_row(s.layers[n].id,s.layers[n].name) { return true }
+            let .Some(i) = s.layers.find_index { row => s.same_row(row.id,row.name) } else { return false }
+            for j in i+1..s.layers.len() { if s.same_row(s.layers[j].id,s.layers[j].name) { return false } }
+            p.what = .Layer { n: i }
+        }
+        .Remark { n } => return n < s.remarks.len() && s.remarks[n].at == s.pressed_at && s.remarks[n].words == s.pressed_name
+        _ => return true
+    }
+    s.press = .Some(p)
+    true
 }
 fn Time.jump(mut s: Time, x: f32) -> Heard { s.go(clamp((x/s.wide()).to_f64(),0.0,1.0)*s.long); .Went }
 fn Time.down(mut s: Time, k: auto.look.Look, t: auto.look.Touch, y: f32) -> Heard {
@@ -72,7 +99,11 @@ fn Time.down(mut s: Time, k: auto.look.Look, t: auto.look.Touch, y: f32) -> Hear
         _ => ()
     }
     if t.shift && (what is .Nothing || what is .Thing { id: _ }) { what = .Stretch }
-    s.press = .Some(Press { what, x: t.x, y, now: s.now, up: s.up, grab, twice: t.clicks == 2 }); .Nothing
+    let movable = if what is .Thing { id } { s.chosen==.Some(id) } else { false }
+    s.pressed_id = match what { .Part { n } => s.parts[n].id, .Layer { n } => s.layers[n].id, _ => 0 }
+    s.pressed_at = if what is .Remark { n } { s.remarks[n].at } else { 0.0 }
+    s.pressed_name = match what { .Remark { n } => s.remarks[n].words.clone(), .Part { n } => s.parts[n].name.clone(), .Layer { n } => s.layers[n].name.clone(), _ => "" }
+    s.press = .Some(Press { what, movable, x: t.x, y, now: s.now, up: s.up, grab, twice: t.clicks == 2 }); .Nothing
 }
 // Give at most 18 points beyond either end. The playhead itself stays in range.
 fn Time.pan(mut s: Time, k: auto.look.Look, to: f64) {
@@ -94,7 +125,7 @@ fn Time.drag(mut s: Time, k: auto.look.Look, raw: auto.look.Touch, y: f32) -> He
     let begins = !p.moved
     if begins {
         // only what is picked is moved: a drag anywhere else slides the tape
-        if p.what is .Thing { id } { let mine = s.chosen == .Some(id); if s.thing(id) is .Some(i) { if s.things[i].held { mine = false } }; if !mine { p.what = .Nothing } }
+        if p.what is .Thing { id } { let mine = p.movable; if s.thing(id) is .Some(i) { if s.things[i].held { mine = false } }; if !mine { p.what = .Nothing } }
         match p.what { .Start { id } => s.chosen = .Some(id), .End { id } => s.chosen = .Some(id), _ => () }
         p.moved = true; s.press = .Some(p); s.was = s.things.clone(); s.were = s.parts.clone()
     }
@@ -143,6 +174,7 @@ fn Time.follow(mut s: Time, now: u64) { s.trail.push((now,s.now)); let n: u64 = 
 fn Time.flick(mut s: Time, speed: f64, k: auto.look.Look) { if k.still || std.f64.abs(speed*s.per()) < 90.0 { return }; s.roll = clamp(speed*s.per(),-9000.0,9000.0)/s.per(); s.moves = false }
 /// Escape while something is dragged: all goes back as it was. Nothing when nothing is.
 pub fn Time.back(mut s: Time) -> Heard {
+    if !s.retarget() { s.press = .None; s.caught = .None; return .Nothing }
     if !s.held() { return .Nothing }; let .Some(p) = s.press else { return .Nothing }
     s.press = .None; s.caught = .None; s.elastic = 0.0; s.up = p.up
     match p.what { .Thing { id: _ } | .Start { id: _ } | .End { id: _ } | .Part { n: _ } | .Layer { n: _ } => .Drag { what: p.what, at: 0.0, layer: 0, stage: .Back }, .Stretch => { s.stretch = .None; .Stretch }, _ => { s.go(p.now); .Went } }
@@ -167,11 +199,34 @@ fn Time.pull(mut s: Time, dt: f64) -> bool {
     let w = s.wide(); let over = if s.gone < 28.0 { s.gone-28.0 } else if s.gone > w-28.0 { s.gone-w+28.0 } else { 0.0 }; if over == 0.0 { return false }
     let was = s.now; s.go(s.now+clamp(over.to_f64()*16.0,-900.0,900.0)/s.per()*dt); s.now != was || dt == 0.0
 }
+/// How it all stands, for undo, and all of it back again.
+pub fn Time.cut(s: Time) -> Cut { Cut { things: s.things.clone(), parts: s.parts.clone(), layers: s.layers.clone() } }
+pub fn Time.put(mut s: Time, move c: Cut) { s.things = c.things; s.parts = c.parts; s.layers = c.layers; if s.chosen is .Some(id) { if s.thing(id) is .None { s.chosen = .None } }; s.changed() }
 /// What most tools want of a drag: a thing goes where it is pulled, its edges stop at their limits and at the next one on its
-/// layer, what follows stays. True when something changed. For undo, keep yours at `.Begins`.
+/// layer, what follows stays. True when something changed. For undo, take `cut()` before the touch, and keep it at `.Begins`.
 pub fn Time.apply(mut s: Time, h: Heard) -> bool {
     let .Drag { what, at, layer, stage } = h else { return false }
-    if stage is .Back { s.things = s.was.clone(); s.parts = s.were.clone(); s.changed(); return true }
+    if stage is .Back {
+        match what {
+            .Thing { id } | .Start { id } | .End { id } => {
+                let .Some(i) = s.thing(id) else { return false }
+                let .Some(j) = s.was.find_index { item => item.id==id } else { return false }
+                s.things[i].from=s.was[j].from; s.things[i].to=s.was[j].to; s.things[i].into=s.was[j].into
+            }
+            .Part { n } => {
+                if n>=s.parts.len() { return false }
+                let j = n
+                if j >= s.were.len() || !s.same_row(s.were[j].id,s.were[j].name) {
+                    let .Some(old) = s.were.find_index { item => s.same_row(item.id,item.name) } else { return false }
+                    j = old
+                }
+                s.parts[n].from=s.were[j].from
+                if n>0 && j>0 && s.parts[n-1].id==s.were[j-1].id && s.parts[n-1].name==s.were[j-1].name && close(s.were[j-1].to,s.were[j].from) { s.parts[n-1].to=s.were[j-1].to }
+            }
+            _ => return false
+        }
+        s.changed(); return true
+    }
     match what {
         .Thing { id } | .Start { id } | .End { id } => {
             let .Some(i) = s.thing(id) else { return false }; let q = s.things[i].clone(); let old = q.clone(); for o in s.was { if o.id == id { old = o.clone() } }
