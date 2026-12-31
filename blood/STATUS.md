@@ -19,7 +19,20 @@ Keep the two implementations in separate homes while comparing them. The command
 
 For Windows, `window/windows` makes the code on Linux and compiles it on a Windows computer with clang and the MSVC build tools. All Windows checks ran without a visible window.
 
-[Auto parts 0.1.12](parts/NOTICE.md) supplies the model and audio readers. [BLAKE3 1.8.9](c/blake3/NOTICE.md) hashes file buffers. Both are source copies with notices. SQLite 3.55.0 builds with FTS5. The lockfile pins the Blood packages. The CPU renderer needs no GPU. EXR, Radiance HDR and bitmap-backed ICO thumbnails require FFmpeg on PATH. PNG-backed icons decode directly. Only the optional provider command uses curl, with credentials supplied at runtime.
+[Auto parts 0.2.0](parts/NOTICE.md) supplies the model and audio readers. [BLAKE3 1.8.9](c/blake3/NOTICE.md) hashes file buffers. Both are source copies with notices. SQLite 3.55.0 builds with FTS5. The lockfile pins the Blood packages. The CPU renderer needs no GPU. EXR, Radiance HDR and bitmap-backed ICO thumbnails require FFmpeg on PATH. PNG-backed icons decode directly. Only the optional provider command uses curl, with credentials supplied at runtime.
+
+### A first job
+
+`autoasset guide` fits on one screen: find, look, copy. `guide list` names the topics. MCP has the same pages with its own calls in the tool `guide`.
+
+- `show ID --brief` gives the license with the words it rests on, the size, the files it needs and the next command. `--to FOLDER` adds what is there already, the same or different. In MCP that is the tool `show`; `get` stays as it was, with the picture.
+- `materialize --dry-run` goes through all checks and writes nothing. `--plan` still gives only the estimate.
+- `check` names everything that is wrong with the library at once. It ends with 1 when something has to be done first, such as adding a folder.
+- `list` is another word for `packs`, and in MCP for `library`.
+- `show`, `get` and `materialize` take a name when only one thing has it. Otherwise they list the ones they found.
+- A wrong command, option, topic or tool gets the nearest right one. Every error has `error`, `code` and `next`. MCP names arguments it doesn't know in `ignored`, because 0.1.1 let them pass.
+
+The names, options and answers of 0.1.1 are unchanged: `tests/parity.py OLD NEW` compares them, `tests/agent.py NEW` does a first job both ways. The pages, schemas and suggestions come from `auto.command` in [Auto parts](parts/NOTICE.md).
 
 ### Search words and options
 

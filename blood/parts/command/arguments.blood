@@ -1,0 +1,134 @@
+namespace auto.command
+
+pub struct Call {
+    name: str
+    input: Map<str,std.json.Value> = Map.new<str,std.json.Value>()
+}
+
+pub fn Call.string(c: Call, key: str) -> str {
+    if c.input.get_view(key) is .Some(v) { return v.as_str() ?? "" }
+    ""
+}
+
+pub enum Request { Run { call: Call }, Reply { answer: Answer } }
+
+/// The output mode is known even when parsing fails. Flags after -- are data.
+pub fn wants_json(args: [str]) -> bool {
+    let json=false
+    for arg in args {
+        if arg=="--" { break }
+        if arg=="--json" { json=true }
+        if arg=="--text" { json=false }
+    }
+    json
+}
+
+fn problem(op: Operation, key: str, message: str, next: str) -> Problem {
+    Problem { code:"bad_input", message:message.clone(), places:["${op.name} $key"], next:next.clone() }
+}
+
+fn field(op: Operation, key: str, next: str) -> Field fails { Problem } {
+    let names: Vec<str> = []
+    for f in op.fields {
+        if f.name==key { return f.clone() }
+        names.push(f.name.clone())
+    }
+    fail unknown(key,names,op.name,next)
+}
+
+fn add(mut call: Call, op: Operation, f: Field, move value: std.json.Value, next: str) fails { Problem } {
+    if call.input.contains(f.name) { fail problem(op,f.name,"Repeated '${f.name}'.",next) }
+    let valid=match f.kind {
+        "string" => value.is_str()
+        "boolean" => value.is_bool()
+        "integer" => value.as_i64().is_some()
+        "number" => value.is_number()
+        "object" => value.is_object()
+        "array" => value.is_array()
+        _ => false
+    }
+    if !valid { fail problem(op,f.name,"Expected ${f.kind} for '${f.name}'.",next) }
+    call.input.insert(f.name.clone(),move value)
+}
+
+fn finish(book: Book, op: Operation, move call: Call, next: str, remote: bool) -> Request {
+    let errors: Vec<Problem> = []
+    for f in op.fields {
+        if f.required && !call.input.contains(f.name) { errors.push(problem(op,f.name,"Missing '${f.name}'.",next)) }
+    }
+    if !errors.is_empty() { return .Reply(problems(move errors)) }
+    if op.name=="guide" {
+        let answer=guide(book,call.string("topic"))
+        if remote && !answer.ok {
+            answer.errors[0].next="guide {\"topic\":\"list\"}"
+            return .Reply(problems(move answer.errors))
+        }
+        return .Reply(move answer)
+    }
+    .Run(move call)
+}
+
+pub fn from_mcp(book: Book, name: str, raw: str) -> Request fails { Problem } {
+    let op=lookup(book,name,true)?
+    let next="tools/list"
+    let invalid=problem(op,"arguments","Expected an object.",next)
+    let doc=std.json.Value.parse(raw) ?? fail invalid
+    let call=Call { name:op.name.clone() }
+    if doc is .Object { keys,values } {
+        for i in 0..keys.len() {
+            let f=field(op,keys.get(i),next)?
+            add(mut call,op,f,values.get(i).clone(),next)?
+        }
+    } else { fail invalid }
+    finish(book,op,move call,next,true)
+}
+
+pub fn from_cli(book: Book, args: [str]) -> Request fails { Problem } {
+    let words: Vec<str> = []
+    let literal=false
+    let asked=false
+    for a in args {
+        if !literal && a is "--json" | "--text" { continue }
+        if !literal && a is "--help" | "-h" { asked=true; continue }
+        if a=="--" { literal=true }
+        words.push(a.clone())
+    }
+    if words.is_empty() { return .Reply(help(book)?) }
+    if words[0]=="help" { return .Reply(help(book,words.get(1) ?? "")?) }
+    if asked { return .Reply(help(book,words[0])?) }
+    let op=lookup(book,words[0],false)?
+    let next="${book.name} ${op.name} --help"
+    let call=Call { name:op.name.clone() }
+    let i=1u64
+    literal=false
+    while i<words.len() {
+        let word=words[i]
+        i+=1
+        if !literal && word=="--" { literal=true; continue }
+        let raw=word.clone()
+        let key=""
+        if !literal && word.starts_with("--") {
+            let eq=word.find("=") ?? word.len()
+            key=word[2..eq].clone()
+            let f=field(op,key,next)?
+            if eq<word.len() { raw=word[eq+1..].clone() }
+            else if f.kind=="boolean" { raw="true" }
+            else {
+                if i==words.len() || words[i].starts_with("--") { fail problem(op,key,"$word needs a value.",next) }
+                raw=words[i].clone()
+                i+=1
+            }
+        } else {
+            for f in op.fields {
+                if f.positional && !call.input.contains(f.name) { key=f.name.clone(); break }
+            }
+            if key=="" { fail problem(op,word,"Unexpected argument '$word'.",next) }
+        }
+        let f=field(op,key,next)?
+        let value: std.json.Value=if f.kind=="string" { .Str(move raw) } else {
+            std.json.Value.parse(raw) ?? fail problem(op,key,"Expected ${f.kind} for '$key'.",next)
+        }
+        add(mut call,op,f,move value,next)?
+    }
+    finish(book,op,move call,next,false)
+}

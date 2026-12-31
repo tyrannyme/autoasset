@@ -13,13 +13,15 @@ pub enum Heard {
     Chosen
     /// What is chosen is being moved, turned or sized.
     Moving
+    /// Preview discarded. Refresh any dependents without writing undo.
+    Cancelled
     /// It is done. `was` is where each stood before, for undo.
     Moved { which: Vec<u64>, was: Vec<[f32; 16]> }
     /// Something was drawn. `hang` puts it on the work.
     Drawn { shape: Shape, points: Vec<(f32,f32)> }
 }
 @derive(Copy) struct P { x: f32 = 0.0, y: f32 = 0.0 }
-@derive(Copy, Eq) enum Drag { None, Turn, Slide, Draw, Box, Grip }
+@derive(Copy, Eq) enum Drag { None, Turn, Slide, Zoom, Draw, Box, Grip }
 
 /// A stage and all it remembers. Fill `meshes` and `set`, call `aim_at` once, and `draw` it
 /// each time round.
@@ -38,6 +40,7 @@ pub struct Space {
     pub picks: bool = false              // a scene: a click chooses one of `set.items`
     pub chosen: Vec<u64> = []            // these, by where they are in `set.items`
     pub fixed: Vec<u64> = []             // locked, or the ground: they can't be chosen or moved
+    pub background: Vec<u64> = []        // scenery like a ground plane, left out of Frame All
     pub tool: Tool = .Pick               // the handles on what is chosen
     pub own: bool = false                // they move it along its own directions
     pub snap: bool = false               // in steps, 15 degrees and quarters of its size. Ctrl turns it round
@@ -47,6 +50,10 @@ pub struct Space {
     pub shot: f32 = 0.0                  // looking through a shot of this shape, width over height: `fov` and `tall` are then the shot's, and all it covers is in `framed`. 0: no shot
     pub alive: bool = false              // something moves by itself, so a picture isn't made cleaner until the next one
     pub far: f32 = 0.0                   // where the camera stops seeing, in metres. 0: behind all of the work
+    keys: Transform = Transform {}
+    origin: P = P {}
+    all_at: Option<u64> = .None
+    auto_flat: bool = false
     grip: Grip = Grip {}
     beneath: Option<u64> = .None
     tall_from: f32 = 0.0
@@ -109,7 +116,7 @@ pub fn Space.aim_at(mut s: Space, b: auto.stage.Bounds, light: auto.stage.Light,
     if s.w > 0.0 { s.cam = s.fitted(dir) } else { s.cam = auto.stage.Camera { eye: b.middle().plus(dir), at: b.middle() }; s.began = 0; s.fits = true }
 }
 /// Start from this camera, and leave it as it is.
-pub fn Space.look_from(mut s: Space, c: auto.stage.Camera) { s.cam = c; s.fits = false; s.turn = .None; s.stale = true }
+pub fn Space.look_from(mut s: Space, c: auto.stage.Camera) { s.cam = c; s.fits = false; s.turn = .None; s.auto_flat = false; s.stale = true }
 /// Something in the set moved, or how it is shown changed.
 pub fn Space.changed(mut s: Space) { s.stale = true; s.shade = true }
 /// Something moves by itself that throws no shadow, such as effects or weather: a new picture, with the shadows as they are.
@@ -127,9 +134,11 @@ pub fn Space.side(mut s: Space, k: auto.look.Look, from: auto.stage.Side) { let 
 /// Look at some of the things, from the same side.
 pub fn Space.look_at(mut s: Space, k: auto.look.Look, which: Vec<u64>) {
     if which.len() == 0 { return }
-    let b = s.box_of(which); let r = std.num.max<f32>(0.6,b.radius()); let c = b.middle(); let o = s.cam.eye.minus(s.cam.at); let tall = s.tall
-    let d = if tall > 0.0 { o.len() } else { r*1.9/std.f32.tan(s.fov*std.f32.PI/360.0) }
-    s.go(k,auto.stage.Camera { eye: c.plus(o.unit().times(d)), at: c }); s.tall_to = if tall > 0.0 { r*3.6 } else { 0.0 }
+    let b = s.box_of(which); let r = b.radius(); let c = b.middle(); let o = s.cam.eye.minus(s.cam.at); let tall = s.tall
+    let room = std.f32.max(1.0,std.f32.min(s.w,s.h-s.pads.top-s.pads.bottom))
+    let fit = r*1.12/room
+    let d = if tall > 0.0 { o.len() } else { fit*std.f32.min(s.w,s.h)/std.f32.sin(s.fov*std.f32.PI/360.0) }
+    s.go(k,auto.stage.Camera { eye: c.plus(o.unit().times(d)), at: c }); s.tall_to = if tall > 0.0 { fit*s.h*2.0 } else { 0.0 }
 }
 /// The same side, as big as fits.
 pub fn Space.fit(mut s: Space, k: auto.look.Look) { let c = s.fitted(s.cam.eye.minus(s.cam.at).unit()); s.go(k,c) }
@@ -143,9 +152,10 @@ pub fn Space.touch(mut s: Space, k: auto.look.Look, t: auto.look.Touch) -> Heard
         .Leave => { s.ring.clear(); if s.drag == .None { s.rest(0,.None) }; .Nothing }
         .Wheel => { s.turn = .None; s.zoom(-(t.wheel)/100.0,p); s.stale = true; s.by_hand = k.now; s.aim(p); .Nothing }
         .Down => {
+            s.all_at = .None
             if s.drag != .None { return .Nothing }
             if s.picks && !t.right && !t.middle && !k.space && s.hold is .None { return s.down(t) }
-            s.drag = if t.right { .Slide } else if t.middle { .Turn } else if s.hold is .Some(_) && !k.space { .Draw } else { .Turn }
+            s.drag = if t.middle && t.ctrl { .Zoom } else if t.right || t.middle && t.shift { .Slide } else if t.middle { .Turn } else if s.hold is .Some(_) && !k.space { .Draw } else { .Turn }
             s.from = P { x: t.x, y: t.y }; s.last = s.from; s.went = false; s.ring.clear(); s.turn = .None
             if s.drag == .Draw { s.line = [p] }
             .Nothing
@@ -154,10 +164,11 @@ pub fn Space.touch(mut s: Space, k: auto.look.Look, t: auto.look.Touch) -> Heard
             if s.lost() { s.drop() }
             if away(p,(s.from.x,s.from.y)) > 4.0 { s.went = true }
             if s.drag == .Grip { if !s.went { return .Nothing }; s.last = P { x: t.x, y: t.y }; s.pull(t.x,t.y,t.ctrl); s.by_hand = k.now; return .Moving }
-            if s.drag == .Turn || s.drag == .Slide { s.by_hand = k.now }
+            if s.drag == .Turn || s.drag == .Slide || s.drag == .Zoom { s.by_hand = k.now }
             let dx = t.x-s.last.x; let dy = t.y-s.last.y; s.last = P { x: t.x, y: t.y }
             match s.drag {
-                .Turn => { s.cam = s.cam.orbit(dx,dy,s.h); s.stale = true }
+                .Zoom => { s.zoom(-dy/12.0,(s.from.x,s.from.y)); s.stale = true }
+                .Turn => { if s.auto_flat { s.perspective() }; s.cam = s.cam.orbit(dx,dy,s.h); s.stale = true }
                 .Slide => { s.cam = s.lens().slide(dx,dy); s.stale = true }
                 .Draw => if s.hold == .Some(Shape.Arrow) { s.line = [(s.from.x,s.from.y),p] } else if s.hold == .Some(Shape.Pin) { s.line = [p] } else { s.line.push(p) }
                 _ => ()
@@ -173,7 +184,8 @@ pub fn Space.touch(mut s: Space, k: auto.look.Look, t: auto.look.Touch) -> Heard
                 .Grip => { s.drag = .Grip; if s.went { return s.finish() }; s.drop(); s.pick(t.x,t.y,false) }
                 .Box => if s.went { s.boxed() } else { s.pick(t.x,t.y,true) }
                 .Turn => { if s.went || t.middle { return .Nothing }; if s.picks { return s.pick(t.x,t.y,t.shift) }; .Tap { x: t.x, y: t.y, on: s.under(t.x,t.y) is .Some(_), shift: t.shift } }
-                .Slide => { if s.went { return .Nothing }; .Menu { x: t.x, y: t.y, on: s.under(t.x,t.y) is .Some(_), left: t.left+t.x, top: t.top+t.y } }
+                .Zoom => .Nothing
+                .Slide => { if s.went || t.middle { return .Nothing }; .Menu { x: t.x, y: t.y, on: s.under(t.x,t.y) is .Some(_), left: t.left+t.x, top: t.top+t.y } }
                 .None => .Nothing
             }
         }
@@ -188,7 +200,7 @@ pub fn Space.finish(mut s: Space) -> Heard {
     s.drop(); h
 }
 // Nothing is held any more, and letting the button go does nothing.
-fn Space.drop(mut s: Space) { s.drag = .None; s.by_hand = 0; s.grip.held = false; s.grip.which.clear(); s.grip.was.clear(); s.line.clear(); s.stale = true }
+fn Space.drop(mut s: Space) { s.keys = Transform {}; s.drag = .None; s.by_hand = 0; s.grip.held = false; s.grip.which.clear(); s.grip.was.clear(); s.line.clear(); s.stale = true }
 // What is held isn't there now: things came or went under the mouse, or the tool is another.
 fn Space.lost(s: Space) -> bool { s.drag == .Grip && (s.grip.many != s.set.items.len() || s.grip.tool != s.tool) }
 // The left button goes down on a scene: on a handle, on what is chosen, or to turn the view.
@@ -237,13 +249,13 @@ fn Space.boxed(mut s: Space) -> Heard {
 }
 // A model grows round its middle. A scene keeps what is under the mouse in its place.
 fn Space.zoom(mut s: Space, notches: f32, p: (f32,f32)) {
-    if !s.picks { s.cam = s.lens().zoom(notches); return }
+    if !s.picks && s.tall <= 0.0 { s.cam = s.lens().zoom(notches); return }
     let n = s.cam.eye.minus(s.cam.at).unit(); let a = meets(s.lens().ray(p.0,p.1),s.cam.at,n)
     if s.tall > 0.0 { s.tall = std.f32.clamp(s.tall*std.f32.pow(0.95,notches*1.1),s.light.radius*0.05,s.light.radius*20.0) } else { s.cam = s.lens().zoom(notches) }
     if a is .Some(q) && meets(s.lens().ray(p.0,p.1),s.cam.at,n) is .Some(r) { let d = q.minus(r); s.cam = auto.stage.Camera { eye: s.cam.eye.plus(d), at: s.cam.at.plus(d) } }
 }
 /// No ring and no half drawn line.
-pub fn Space.let_go(mut s: Space) { s.ring.clear(); s.drop() }
+pub fn Space.let_go(mut s: Space) { s.ring.clear(); s.restore() }
 // A ring that lies on the surface under the pointer, half turned towards you.
 fn Space.aim(mut s: Space, p: (f32,f32)) {
     s.ring.clear(); s.ring_at = p.1
@@ -272,6 +284,7 @@ pub fn Space.edges(s: Space) -> (f32,f32) {
 /// How big the stage is. `draw` says it by itself.
 pub fn Space.stands(mut s: Space, k: auto.look.Look, r: ui.Rect) {
     let w = std.f32.round(r.w); let h = std.f32.round(r.h)
+    s.origin = P { x: r.x, y: r.y }
     if w == s.w && h == s.h && s.scale == k.scale { return }
     let first = s.w == 0.0; s.w = w; s.h = h; s.scale = k.scale; s.stale = true
     if first && s.fits && !s.follows { s.cam = s.fitted(s.cam.eye.minus(s.cam.at).unit()) }

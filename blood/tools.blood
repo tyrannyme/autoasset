@@ -1,6 +1,6 @@
 namespace autoasset
 
-const INSTRUCTIONS: str = r#"Autoasset is a catalog of the game assets this user owns: bought and downloaded packs (Kenney, Quaternius, store and bundle packs) and their own work. Start with `library` to see which packs fit a need (it returns packs, not files), then `search` for assets, optionally inside one pack. `get` an id for its files, license, metadata and thumbnail. Check the license before using an asset in a project. `materialize` copies an asset and the files it needs into a folder. To help organize the library, use `library` or `search` with missing=description, look at each item with `get`, and write what you see with `annotate`; pack descriptions come first."#
+const INSTRUCTIONS: str = r#"Call `guide` with no arguments for a first job. Autoasset is a catalog of the game assets this user owns: bought and downloaded packs (Kenney, Quaternius, store and bundle packs) and their own work. Start with `library` to see which packs fit a need (it returns packs, not files), then `search` for assets, optionally inside one pack. `show` an id for its license, size and the files it needs, `get` it for every file, all metadata and the thumbnail. Check the license before using an asset in a project. `materialize` copies an asset and the files it needs into a folder. To help organize the library, use `library` or `search` with missing=description, look at each item with `get`, and write what you see with `annotate`; pack descriptions come first."#
 
 const TOOLS: str = r#"[
   {
@@ -222,6 +222,10 @@ const TOOLS: str = r#"[
         "license": {
           "type": "boolean",
           "description": "Also copy the pack's license file."
+        },
+        "dry_run": {
+          "type": "boolean",
+          "description": "Say what would be copied and what is in the way, and write nothing."
         },
         "overwrite": {
           "type": "boolean"

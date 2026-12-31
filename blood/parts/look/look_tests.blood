@@ -84,3 +84,9 @@ test "a tall text knows which lines show, and where its bar can go" {
     t.at = 115; assert t.seen(at,9) == (11u64,3u64,3u64)
     t.at = 0; t.top = 9; t.loose = true; assert t.seen(at,9) == (0u64,3u64,3u64)
 }
+test "Alt and Shift belong to a shortcut, Caps Lock does not" {
+    let a = ui.KeyIn.Char { ch: 'a' }
+    assert is_key("Alt A",a,ui.Mods { opt: true }) && !is_key("A",a,ui.Mods { opt: true })
+    assert is_key("A",.Char { ch: 'A' },ui.Mods {}) && !is_key("Shift A",.Char { ch: 'A' },ui.Mods {})
+    assert is_key("Shift Tab",.Tab,ui.Mods { shift: true })
+}

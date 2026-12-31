@@ -223,6 +223,9 @@ fn Db.list(mut db: Db, sql: str, values: [Val]) -> Vec<str> needs { Sqlite } fai
 fn txt(s: str) -> Val { .Text(s.clone()) }
 fn optional(s: str) -> Val { if s == "" { .Null } else { txt(s) } }
 fn bit(b: bool) -> i64 { if b { 1 } else { 0 } }
+/// No thing with that ID or name, and several with that name.
+const MISSING: i32 = -3
+const AMBIGUOUS: i32 = -4
 fn bad(message: str) -> Failed { Failed { code: 1, message: message.clone() } }
 fn catalog(home: str, thumbs: bool) -> Db needs { Sqlite, std.sys.Fs } fails { Failed } {
     let s = Steps {}; let seen = Progress {}

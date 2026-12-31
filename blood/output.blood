@@ -20,6 +20,8 @@ fn counts(row: std.json.Cursor) -> str fails { std.json.Bad } {
 fn human(cmd: str,s: str) -> str fails { std.json.Bad } {
     let v=std.json.Cursor.new(s)
     let lines: Vec<str> = []
+    if cmd=="brief" { return brief_text(v)? }
+    if cmd=="check" { return check_text(v)? }
     if cmd=="sources" {
         while v.next_elem()? is .Some(r) { lines.push("${count(r,"id")}  ${field(r,"path")}") }
     } else if cmd=="remove" {
@@ -32,10 +34,11 @@ fn human(cmd: str,s: str) -> str fails { std.json.Bad } {
         if v.bool_or("estimate",false)? {
             return "Estimated ${count(v,"files")} files, ${count(v,"bytes")} bytes. ${count(v,"free")} bytes free."
         }
+        if v.bool_or("dry_run",false)? { lines.push("Nothing is written. It would copy:") }
         if field(v,"redirected_to")!="" {
             let conflicts: Vec<str> = std.json.decode(raw(v,"conflicts"))?
             for path in conflicts { lines.push("  ! different contents at $path") }
-            lines.push("  Kept files together in ${field(v,"redirected_to")}")
+            lines.push("  ${if v.bool_or("dry_run",false)? { "All together into" } else { "Kept files together in" }} ${field(v,"redirected_to")}")
         }
         let copied=v.field("copied")?
         while copied.next_elem()? is .Some(f) {
@@ -44,6 +47,8 @@ fn human(cmd: str,s: str) -> str fails { std.json.Bad } {
         }
         let missing: Vec<str> = std.json.decode(raw(v,"missing_references"))?
         for m in missing { lines.push("  ! missing reference: $m") }
+        let there: Vec<str> = std.json.decode(raw(v,"skipped_existing"))?
+        for p in there { lines.push("  = $p, the same is there already") }
         lines.push("License: ${v.str_or("license","unknown") ?? "unknown"}")
     } else if cmd is "packs" | "search" {
         let items=v.field("items")?
@@ -65,7 +70,8 @@ fn human(cmd: str,s: str) -> str fails { std.json.Bad } {
                 lines.push("$id  ${pad(field(row,"kind"),6,false)} $name  (${std.text.join(formats,"/")})  ${std.text.join(facts,", ")}  — ${field(row.field("pack")?,"name")}")
             }
         }
-        lines.push("($shown of ${count(v,"total")})")
+        let to=count(v,"offset")+shown
+        lines.push("($shown of ${count(v,"total")}${if shown>0 && to<count(v,"total") { ", next: --offset $to" } else { "" }})")
     } else if cmd=="overview" {
         lines.push("${count(v,"assets")} assets in ${count(v,"packs")} packs (${count(v,"files")} files, ${decimal(count(v,"bytes").to_f64()/1e9)} GB)")
         if count(v,"packs_indexing")>0 { lines.push("${count(v,"packs_indexing")} packs still indexing") }

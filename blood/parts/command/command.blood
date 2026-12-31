@@ -1,0 +1,175 @@
+namespace auto.command
+
+/// The first positional fields also accept named flags. Other fields are flags only.
+pub struct Field {
+    name: str
+    about: str
+    kind: str = "string"
+    required: bool = false
+    positional: bool = false
+}
+
+pub struct Operation {
+    name: str
+    about: str
+    fields: Vec<Field> = []
+    aliases: Vec<str> = []
+}
+
+pub struct Topic { name: str, about: str, body: str }
+pub struct Book {
+    name: str
+    start: str
+    topics: Vec<Topic> = []
+    operations: Vec<Operation> = []
+}
+
+@derive(std.Json)
+pub struct Problem {
+    code: str
+    message: str
+    places: Vec<str>
+    next: str
+}
+
+@derive(std.Json)
+pub struct Answer {
+    ok: bool = true
+    text: str
+    data: std.json.Value = .Null
+    omitted: u64 = 0
+    errors: Vec<Problem> = []
+}
+
+pub fn problems(move errors: Vec<Problem>) -> Answer {
+    let lines: Vec<str> = []
+    for e in errors {
+        lines.push(e.message.clone())
+        for where in e.places { lines.push("  $where") }
+        lines.push("  Try ${e.next}")
+    }
+    Answer { ok:false, text:std.text.join(lines,"\n"), errors:move errors }
+}
+
+pub fn render(a: Answer, json: bool) -> str {
+    if json { return std.json.encode(a) }
+    if a.omitted>0 { return "${a.text}\n${a.omitted} more" }
+    a.text.clone()
+}
+
+/// Use the same spelling correction for verbs, flags, topics and domain names.
+pub fn nearest(word: str, names: [str]) -> Option<str> {
+    let best = if word.len()<5 { 1u64 } else { 2u64 }
+    let hit: Option<str> = .None
+    for name in names {
+        if std.text.damerau_levenshtein(word,name,best) is .Some(n) {
+            if n==0 { return .Some(name.clone()) }
+            best=n-1
+            hit=.Some(name.clone())
+        }
+    }
+    hit
+}
+
+fn unknown(word: str, names: [str], place: str, next: str) -> Problem {
+    let message = "Unknown '$word'."
+    if nearest(word,names) is .Some(name) { message.push(" Did you mean '$name'?") }
+    Problem { code:"unknown", message, places:[place.clone()], next:next.clone() }
+}
+
+fn guide_op() -> Operation {
+    Operation { name:"guide", about:"First job, list or one topic.", fields:[
+        Field { name:"topic", about:"list or a topic name", positional:true }
+    ] }
+}
+
+pub fn guide(book: Book, topic: str = "") -> Answer {
+    if topic=="" { return Answer { text:book.start.clone() } }
+    let names: Vec<str> = ["list"]
+    let lines: Vec<str> = []
+    for page in book.topics {
+        if topic==page.name { return Answer { text:page.body.clone() } }
+        names.push(page.name.clone())
+        lines.push("${page.name}  ${page.about}")
+    }
+    let next="${book.name} guide list"
+    if topic=="list" { return Answer { text:if lines.is_empty() { book.start.clone() } else { std.text.join(lines,"\n") } } }
+    problems([unknown(topic,names,"guide",next)])
+}
+
+pub fn instructions() -> str { "Call guide with no arguments for a first job." }
+
+fn help_line(op: Operation) -> str {
+    let s = op.name.clone()
+    for f in op.fields {
+        let arg = if f.positional { f.name.clone() } else if f.kind=="boolean" { "--${f.name}" } else { "--${f.name} ${f.kind}" }
+        s.push(if f.required { " $arg" } else { " [$arg]" })
+    }
+    s
+}
+
+pub fn help(book: Book, name: str = "") -> Answer fails { Problem } {
+    if name=="" {
+        let s="${book.name} guide [list|topic]   --json | --text\n"
+        for op in book.operations { s.push("\n${op.name}  ${op.about}") }
+        return Answer { text:move s }
+    }
+    let op=lookup(book,name,false)?
+    let s="${book.name} ${help_line(op)}\n${op.about}"
+    for f in op.fields { s.push("\n  --${f.name}  ${f.kind}  ${f.about}") }
+    Answer { text:move s }
+}
+
+fn lookup(book: Book, name: str, remote: bool) -> Operation fails { Problem } {
+    if name=="guide" { return guide_op() }
+    let names: Vec<str> = ["guide"]
+    for op in book.operations {
+        if op.name==name || op.aliases.contains(name) { return op.clone() }
+        names.push(op.name.clone())
+    }
+    fail unknown(name,names,book.name,if remote { "tools/list" } else { "${book.name} --help" })
+}
+
+@derive(std.Json)
+pub struct Tool {
+    name: str
+    description: str
+    inputSchema: std.json.Value
+}
+
+fn tool(op: Operation) -> Tool {
+    let props: Vec<str> = []
+    let required: Vec<str> = []
+    for f in op.fields {
+        props.push("${std.json.encode(f.name)}:{\"type\":${std.json.encode(f.kind)},\"description\":${std.json.encode(f.about)}}")
+        if f.required { required.push(f.name.clone()) }
+    }
+    let schema="{\"type\":\"object\",\"properties\":{${std.text.join(props,",")}},\"required\":${std.json.encode(required)},\"additionalProperties\":false}"
+    Tool { name:op.name.clone(), description:op.about.clone(), inputSchema:std.json.Value.parse(schema) ?? .Null }
+}
+
+/// Hosts may register these directly or combine them with their existing tools.
+pub fn tools(book: Book) -> Vec<Tool> {
+    let items=[tool(guide_op())]
+    for op in book.operations { items.push(tool(op)) }
+    items
+}
+
+/// Called only when a host makes a project. An exclusive open also protects a
+/// file created by another writer between project creation and this call.
+pub fn welcome(folder: str, name: str, style: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path=std.path.join(folder,"AGENTS.md")
+    let file=try { std.sys.Fs.open(path,.CreateNew)? } catch {
+        std.sys.IoError { kind:.Exists, .. } => return false
+        _ => ?
+    }
+    let body="Start with `$name guide`.\nRead $style before making changes.\nRun `$name check` after changes.\n"
+    try { std.sys.Fs.write_all(file,body)? } catch {
+        std.sys.IoError { kind,path:at } => {
+            std.sys.Fs.close_quiet(move file)
+            fail std.sys.IoError { kind, path:at.clone() }
+        }
+    }
+    std.sys.Fs.close(move file)?
+    true
+}

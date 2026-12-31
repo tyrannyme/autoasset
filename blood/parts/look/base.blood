@@ -7,6 +7,8 @@ pub struct Command {
     pub id: u32
     pub name: str
     pub key: str = ""            // "A", "Ctrl K", "Ctrl Shift Z", "F2", "Esc", "↵", "←", "Del", "Home"
+    pub aliases: str = ""        // other names to find it by
+    pub action: u32 = 0          // shared action behind a tool's command
     pub also: str = ""           // a second key that is not shown
     pub tip: str = ""            // what it does, when the name doesn't say it all
     pub icon: auto.look.icon.Icon = auto.look.icon.NONE
@@ -25,6 +27,8 @@ pub const SMALLER: u32 = 4
 
 /// All that reaches a tool. The number is the command's, or the part's.
 pub enum Do {
+    /// Input during a modal operation. Blur also reaches tools without capture.
+    Input { event: ui.engine.HostEvent }
     Run { id: u32 }
     /// The same, on one of many: a row, a picture, a version.
     Nth { id: u32, n: u64 }
@@ -160,6 +164,9 @@ pub struct Look {
     pub commands: Vec<Command> = []
     pub big: bool = false            // the window fills the screen
     pub on_picture: bool = false     // the work is bright or many-coloured: what stands on it needs a ground
+    pub capture: bool = false        // route the next events to Do.Input
+    pub pressed_at: u64 = 0          // host time of this key, before it waited for a redraw
+    pub by_key: bool = false         // Do.Run came from a key
     pub mods: ui.Mods = ui.Mods {}   // Shift and Ctrl as they are now
     pub panel: f32 = auto.look.size.PANEL        // how wide the panel is: people drag it
     pub space: bool = false          // the space bar is down, and nobody is writing
@@ -316,6 +323,7 @@ fn key_of(s: str) -> Option<(ui.KeyIn,ui.Mods)> {
     loop {
         if rest.starts_with("Ctrl ") { m.cmd = true; rest = rest[5..].clone() }
         else if rest.starts_with("⌘ ") { m.cmd = true; rest = rest[4..].clone() }
+        else if rest.starts_with("Alt ") { m.opt = true; rest = rest[4..].clone() }
         else if rest.starts_with("Shift ") { m.shift = true; rest = rest[6..].clone() }
         else { break }
     }
@@ -348,11 +356,14 @@ fn has_key(s: str, key: ui.KeyIn) -> bool { if key_of(s) is .Some((k,_)) { k == 
 /// Whether the key just pressed is the one written as `s`.
 pub fn is_key(s: str, key: ui.KeyIn, mods: ui.Mods) -> bool {
     let .Some((k,m)) = key_of(s) else { return false }
-    if (mods.cmd || mods.ctrl) != m.cmd { return false }
+    if (mods.cmd || mods.ctrl) != m.cmd || mods.opt != m.opt { return false }
     if key is .Char { ch } && k is .Char { ch: want } {
         // a sign may need Shift on some keyboards, a letter never does
         let letter = want >= 97 && want <= 122
-        return lower(ch) == want && (!letter || m.shift == (mods.shift || ch != lower(ch)))
+        return lower(ch) == want && (!letter || m.shift == mods.shift)
     }
     k == key && mods.shift == m.shift
 }
+
+/// The last pointer position, in window points.
+pub fn Look.pointer(k: Look) -> (f32,f32) { (k.x,k.y) }

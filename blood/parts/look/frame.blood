@@ -302,7 +302,7 @@ fn hits<T: Tool>(t: T, k: Look) -> Vec<Line> {
             if c.group.len() == 0 || n == 9 { continue }
             let here = c.away.len() == 0 && !c.off; let name = std.text.ascii_lower_str(c.name); let begins = name.starts_with(q)
             if pass != (if here { 0u64 } else { 2 })+(if begins { 0u64 } else { 1 }) { continue }
-            if says("${c.name} ${c.group}",q) { if n == 0 { out.push(.Head { name: "Commands" }) }; out.push(.Row { c: c.clone() }); n += 1 }
+            if says("${c.name} ${c.group} ${c.aliases}",q) { if n == 0 { out.push(.Head { name: "Commands" }) }; out.push(.Row { c: c.clone() }); n += 1 }
         }
     }
     let things = t.find(k.text.trim())

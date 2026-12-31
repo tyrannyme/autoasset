@@ -1,0 +1,121 @@
+// The same commands feed the keyboard, menus, tips and search. An app may give
+// them its own names and icons. Unpaired view and scene commands work as-is.
+namespace auto.space
+
+pub const FRONT: u32 = 87001; pub const RIGHT: u32 = 87002; pub const TOP: u32 = 87003
+pub const BACK: u32 = 87004; pub const LEFT: u32 = 87005; pub const BOTTOM: u32 = 87006
+pub const UP: u32 = 87007; pub const DOWN: u32 = 87008; pub const TURN_LEFT: u32 = 87009; pub const TURN_RIGHT: u32 = 87010
+pub const FLAT: u32 = 87011; pub const FRAME: u32 = 87012; pub const HOME: u32 = 87013
+pub const MOVE: u32 = 87014; pub const ROTATE: u32 = 87015; pub const SCALE: u32 = 87016
+pub const ALL: u32 = 87017; pub const NONE: u32 = 87018; pub const INVERT: u32 = 87019; pub const BOX: u32 = 87020
+
+// The app owns the shot, the document and the history.
+pub const SHOT: u32 = 87021; pub const DUPLICATE: u32 = 87022; pub const DELETE: u32 = 87023
+pub const HIDE: u32 = 87024; pub const SHOW_ALL: u32 = 87025; pub const ISOLATE: u32 = 87026
+pub const CLEAR_LOCATION: u32 = 87027; pub const CLEAR_ROTATION: u32 = 87028; pub const CLEAR_SCALE: u32 = 87029
+pub const ADD: u32 = 87030; pub const GROUP: u32 = 87031; pub const NUMBERS: u32 = 87032
+pub const SHADING: u32 = 87033; pub const SNAP: u32 = 87034; pub const RENAME: u32 = 87035
+pub const UNDO: u32 = 87036; pub const REDO: u32 = 87037
+
+/// Pairs are (tool command, stage action). In a read-only view only navigation
+/// is bound. Omit tool actions which the document doesn't support.
+pub fn bind(mut list: Vec<auto.look.Command>, scene: bool, pairs: [(u32,u32)]) {
+    for (action,name,key,also,aliases) in [
+        (FRONT,"Front","1","",""),(RIGHT,"Right","3","","side"),(TOP,"Top","7","","")
+        (BACK,"Back","Ctrl 1","",""),(LEFT,"Left","Ctrl 3","",""),(BOTTOM,"Bottom","Ctrl 7","","")
+        (UP,"Orbit up","8","",""),(DOWN,"Orbit down","2","",""),(TURN_LEFT,"Orbit left","4","",""),(TURN_RIGHT,"Orbit right","6","","")
+        (FLAT,"Flat view","5","","orthographic perspective"),(FRAME,"Frame selected",".","","fit"),(HOME,"Frame all","Home","","fit")
+        (MOVE,"Move","G","","grab move translate"),(ROTATE,"Rotate","R","","rotate turn"),(SCALE,"Scale","S","","scale size")
+        (ALL,"Select all","A","","select all"),(NONE,"Deselect all","Alt A","","deselect all"),(INVERT,"Invert selection","Ctrl I","",""),(BOX,"Box select","B","","")
+        (SHOT,"Camera view","0","","shot"),(DUPLICATE,"Duplicate","Shift D","",""),(DELETE,"Delete","X","Del","")
+        (HIDE,"Hide","H","",""),(SHOW_ALL,"Show hidden","Alt H","","unhide"),(ISOLATE,"Hide unselected","Shift H","","isolate")
+        (CLEAR_LOCATION,"Clear location","Alt G","","reset position"),(CLEAR_ROTATION,"Clear rotation","Alt R","","reset turn"),(CLEAR_SCALE,"Clear scale","Alt S","","reset size")
+        (ADD,"Add","Shift A","",""),(GROUP,"Group","M","Ctrl G","collection"),(NUMBERS,"Exact numbers","N","","sidebar")
+        (SHADING,"Shading","Z","","solid wireframe"),(SNAP,"Snap","Shift Tab","",""),(RENAME,"Rename","F2","","")
+        (auto.look.SEARCH,"Search","F3","Ctrl K",""),(UNDO,"Undo","Ctrl Z","",""),(REDO,"Redo","Ctrl Shift Z","","")
+    ] {
+        if !scene && (action < FRONT || action > HOME && action != SHOT) { continue }
+        let id = action
+        for (local,a) in pairs { if a == action { id = local; break } }
+        let found = false
+        for i in 0..list.len() {
+            if list[i].id != id { continue }
+            list[i].key = key.clone(); list[i].also = also.clone(); list[i].action = action; list[i].aliases = aliases.clone()
+            found = true; break
+        }
+        if found || (action > BOX && action != auto.look.SEARCH) { continue }
+        let group = if action == auto.look.SEARCH { "Help" } else if action <= HOME { "View" } else { "Scene" }
+        list.push(auto.look.Command { id, action, name: name.clone(), key: key.clone(), also: also.clone(), aliases: aliases.clone(), group, icon: if action == auto.look.SEARCH { auto.look.icon.SEARCH } else { auto.look.icon.NONE } })
+    }
+}
+
+/// Call before the tool handles Do.Run. An answer, even Nothing, consumes it.
+/// The tool still receives Do.Run for a document operation such as Duplicate.
+pub fn Space.control(mut s: Space, mut k: auto.look.Look, d: auto.look.Do) -> Option<Heard> {
+    if d is .Input { event } { return .Some(s.input(mut k,event)) }
+    let .Run { id } = d else { return .None }
+    let a = k.command(id).action
+    if a != ALL { s.all_at = .None }
+    if a < FRONT || a > BOX || (!s.picks && a > HOME) { return .None }
+    if s.drag != .None { return .Some(.Nothing) }
+    let now = if k.pressed_at > 0 { k.pressed_at } else { k.now }
+    let again = a == ALL && s.all_at is .Some(at) && now >= at && now-at <= 350000000 && k.by_key
+    s.all_at = .None
+    if a <= HOME { s.navigate(k,a); return .Some(.Nothing) }
+    if a <= SCALE {
+        let tool: Tool = match a { MOVE => .Move, ROTATE => .Turn, _ => .Size }
+        if !k.by_key && id != a { return .None } // mouse button selects the persistent handles
+        s.begin(mut k,tool); return .Some(.Nothing)
+    }
+    if a == BOX {
+        s.last = s.pointer(k); s.drag = .Box; s.went = false; s.keys.boxing = true; k.capture = true; s.rest(0,.None)
+        return .Some(.Nothing)
+    }
+    let take: Vec<u64> = []
+    if !again && a != NONE {
+        if a == ALL && k.by_key { s.all_at = .Some(now) }
+        for i in 0..s.set.items.len() {
+            if !s.fixed.contains(i) && (a == ALL || !s.chosen.contains(i)) { take.push(i) }
+        }
+    }
+    s.chosen = move take; s.changed(); .Some(.Chosen)
+}
+
+fn Space.flat_height(s: Space) -> f32 {
+    let half = std.f32.tan(s.fov*std.f32.PI/360.0)
+    s.cam.eye.minus(s.cam.at).len()*2.0*half*std.f32.max(1.0,s.h/std.f32.max(1.0,s.w))
+}
+fn Space.perspective(mut s: Space) {
+    let d = s.cam.eye.minus(s.cam.at)
+    s.cam.eye = s.cam.at.plus(d.times(s.tall/std.f32.max(0.00001,s.flat_height())))
+    s.tall = 0.0; s.auto_flat = false
+}
+fn Space.navigate(mut s: Space, k: auto.look.Look, a: u32) {
+    // Consecutive steps start at the last requested angle even within one frame.
+    if s.turn is .Some(t) { s.cam = t.to; s.tall = s.tall_to; s.turn = .None }
+    s.stale = true
+    if a == FRAME || a == HOME {
+        let items = s.can_move()
+        if a == HOME || !s.picks {
+            items.clear()
+            for i in 0..s.set.items.len() { if !s.background.contains(i) { items.push(i) } }
+        }
+        if items.len() > 0 { s.look_at(k,items) } else if a == HOME { s.fit(k) }
+        return
+    }
+    if a == FLAT {
+        if s.tall > 0.0 { s.perspective() } else { s.tall = s.flat_height(); s.auto_flat = false }
+        return
+    }
+    if a <= BOTTOM {
+        let side = [auto.stage.Side.Front,.Right,.Top,.Back,.Left,.Bottom][(a-FRONT).to_u64()]
+        if s.tall <= 0.0 { s.tall = s.flat_height(); s.auto_flat = true }
+        let d = s.cam.eye.minus(s.cam.at).len()
+        s.go(k,auto.stage.Camera { at: s.cam.at, eye: s.cam.at.plus(side.dir().times(d)) })
+    } else {
+        if s.auto_flat { s.perspective() }
+        let dx: f32 = if a == TURN_LEFT { 1.0 } else if a == TURN_RIGHT { -1.0 } else { 0.0 }
+        let dy: f32 = if a == UP { 1.0 } else if a == DOWN { -1.0 } else { 0.0 }
+        let to = s.cam.orbit(dx,dy,24.0); s.go(k,to)
+    }
+}

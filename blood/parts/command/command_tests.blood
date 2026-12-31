@@ -1,0 +1,82 @@
+namespace auto.command
+
+fn sample() -> Book {
+    Book {
+        name:"desk", start:"desk show Door"
+        topics:[Topic { name:"items", about:"Find one", body:"Items" }]
+        operations:[Operation {
+            name:"show", about:"See one", aliases:["get"]
+            fields:[
+                Field { name:"name", about:"Name", positional:true, required:true }
+                Field { name:"limit", about:"How many", kind:"integer" }
+                Field { name:"dry-run", about:"Preview", kind:"boolean" }
+            ]
+        }]
+    }
+}
+
+test "a name and typed options have one meaning on both interfaces" {
+    let b=sample()
+    let .Run(a)=from_cli(b,["get","Door","--limit=4","--dry-run","--json"])? else { assert false; return }
+    let .Run(c)=from_mcp(b,"show",r#"{"name":"Door","limit":4,"dry-run":true}"#)? else { assert false; return }
+    assert a.name=="show" && c.name==a.name
+    assert a.string("name")==c.string("name")
+    assert a.input.get("limit")?==c.input.get("limit")?
+    assert a.input.get("dry-run")?==.Bool(true)
+    let .Run(d)=from_cli(b,["show","--","--json"])? else { assert false; return }
+    assert d.string("name")=="--json"
+    assert !wants_json(["show","--","--json"])
+    assert wants_json(["--json","bogus"])
+    assert !wants_json(["--json","--text"])
+}
+
+test "guide pages and help come from the registered operations" {
+    let b=sample()
+    let .Reply(a)=from_cli(b,["guide"])? else { assert false; return }
+    let .Reply(c)=from_mcp(b,"guide","{}")? else { assert false; return }
+    assert a.text==c.text && a.text==b.start
+    assert guide(b,"list").text=="items  Find one"
+    assert guide(b,"items").text=="Items"
+    assert guide(b,"itmes").text.contains("items")
+    let .Reply(h)=from_cli(b,["show","--help"])? else { assert false; return }
+    assert h.text.contains("--limit")
+    let t=tools(b)
+    assert t.len()==2 && t[0].name=="guide" && t[1].name=="show"
+    assert t[1].inputSchema.get("required")?.at(0)?.as_str()==.Some("name")
+    assert t[1].inputSchema.get("properties")?.get("limit")?.get("type")?.as_str()==.Some("integer")
+}
+
+test "wrong words, missing fields, repeated flags and wrong types" {
+    let b=sample()
+    let .Err(err)=try from_cli(b,["shwo"]) else { assert false; return }
+    assert err.message.contains("show") && err.next=="desk --help"
+    let .Err(flag)=try from_cli(b,["show","--liimt","10"]) else { assert false; return }
+    assert flag.message.contains("limit") && flag.next=="desk show --help"
+    let .Reply(a)=from_cli(b,["show"])? else { assert false; return }
+    assert !a.ok && a.errors[0].places[0]=="show name"
+    assert (try from_cli(b,["show","Door","--name=Boat"])).is_err()
+    assert (try from_mcp(b,"show",r#"{"name":"A","name":"B"}"#)).is_err()
+    assert (try from_mcp(b,"show",r#"{"name":"A","limit":"5"}"#)).is_err()
+    assert (try from_mcp(b,"show","[]")).is_err()
+    let .Reply(g)=from_mcp(b,"guide",r#"{"topic":"itmes"}"#)? else { assert false; return }
+    assert !g.ok && g.errors[0].next.contains("topic")
+}
+
+test "all locations and omitted counts survive JSON" {
+    let a=problems([Problem { code:"missing", message:"Missing file", places:["track 1","track 2"], next:"desk check" }])
+    assert a.text.contains("track 1") && a.text.contains("track 2")
+    let d=std.json.decode<Answer>(render(a,true))?
+    assert !d.ok && d.errors[0].places.len()==2
+    assert render(Answer { text:"Door", omitted:5 },false)=="Door\n5 more"
+}
+
+test "create the three project lines once and keep the person's file" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("new")?
+        assert welcome("new","desk","STYLE.md")?
+        assert std.sys.Fs.read_text("new/AGENTS.md")?=="Start with `desk guide`.\nRead STYLE.md before making changes.\nRun `desk check` after changes.\n"
+        std.sys.write_text("new/AGENTS.md","keep")?
+        assert !welcome("new","desk","STYLE.md")?
+        assert std.sys.Fs.read_text("new/AGENTS.md")?=="keep"
+    }
+}

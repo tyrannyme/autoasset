@@ -24,10 +24,46 @@ fn parameters(body: str,cmd: str) -> Request fails { Failed } {
     r
 }
 
+/// Arguments that the old tools let pass without a word, so that a slip of the pen is seen.
+fn ignored(name: str,r: Request) -> str {
+    let out: Vec<str> = []
+    let all=std.json.Value.parse(TOOLS) ?? .Null
+    for i in 0..all.len() {
+        let .Ok(t)=try all.at(i) else { continue }
+        if ((t.get("name") ?? .Null).as_str() ?? "")!=name { continue }
+        let .Ok(p)=try (t.get("inputSchema") ?? .Null).get("properties") else { continue }
+        if p is .Object { keys,.. } {
+            let names: Vec<str> = []
+            for j in 0..keys.len() { names.push(keys.get(j).clone()) }
+            for k in r.opt.keys_view() {
+                let key=if k=="q" { "query" } else { k.clone() }
+                if !names.contains(key) { out.push("$key${meant(key,names)}") }
+            }
+        }
+    }
+    if out.is_empty() { "" } else { std.json.encode(out) }
+}
+fn said(text: str) -> str { "{\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(text)}}]}" }
+
+/// The tools 0.1.1 did not have. Their arguments are checked, and the answers are short.
+fn newer(mut db: Db,name: str,body: str) -> str needs { Sqlite,std.sys.Fs } fails { Failed } {
+    let ask=try { auto.command.from_mcp(book(true),name,if body=="" { "{}" } else { body.clone() })? } catch { e => { fail bad(e.message) } }
+    match ask {
+        .Reply(a) => { if !a.ok { fail bad(a.errors[0].message) }; said(a.text) }
+        .Run(call) => {
+            if call.name=="check" { return said(check(mut db,true)?) }
+            let r=Request { cmd:"show",args:[named(mut db,call.string("id"))?] }
+            said(brief(mut db,r,call.string("dest"),true)?)
+        }
+    }
+}
+
 fn tool(mut db: Db,home: str,name: str,body: str) -> str needs { Sqlite,std.sys.Fs } fails { Failed } {
+    if name is "guide" | "show" | "check" { return newer(mut db,name,body)? }
     let cmd=if name=="library" { "packs" } else { name.clone() }
     let r=parameters(if body=="" { "{}" } else { body.clone() },cmd)?
     let id=r.get("id")
+    let other=ignored(name,r)
     let extra=""
     let text=""
     if name is "library" | "search" {
@@ -42,6 +78,7 @@ fn tool(mut db: Db,home: str,name: str,body: str) -> str needs { Sqlite,std.sys.
         }
     } else if name is "get" | "annotate" | "materialize" {
         if !r.opt.contains("id") { fail bad("id is required") }
+        if name!="annotate" { id=named(mut db,id)? }
         r.args.push(id.clone())
         if name=="get" {
             text=detail(mut db,id)?
@@ -63,7 +100,8 @@ fn tool(mut db: Db,home: str,name: str,body: str) -> str needs { Sqlite,std.sys.
             r.args.push(dest)
             text=materialize(mut db,r)?
         }
-    } else { fail bad("unknown tool $name") }
+    } else { fail bad("unknown tool $name${meant(name,["guide","library","search","show","get","annotate","materialize","check"])}") }
+    if other!="" { append_field(mut text,"ignored",other) }
     "{\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(text)}}$extra]}"
 }
 
@@ -86,11 +124,17 @@ fn rpc(mut db: Db,home: str,line: str) -> str needs { Sqlite,std.sys.Fs } {
         "ping" => "{}",
         "tools/list" => {
             let compact=db.first("SELECT json(?)",[txt(TOOLS)]) ?? "[]"
-            "{\"tools\":$compact}"
+            let new=std.json.encode(auto.command.tools(book(true)))
+            "{\"tools\":${new[..new.len()-1]},${compact[1..]}}"
         },
         "tools/call" => try {
-            tool(mut db,home,field(args,"name"),raw(args,"arguments"))?
-        } catch { Failed { message,.. } => "{\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(message)}}],\"isError\":true}" },
+            let name=field(args,"name")
+            tool(mut db,home,if name=="list" { "library" } else { name },raw(args,"arguments"))?
+        } catch { Failed { code,message } => {
+            let input=std.json.Cursor.new(raw(args,"arguments"))
+            let next=after(Failed { code,message:message.clone() },field(args,"name"),field(input,"id"),true)
+            "{\"content\":[{\"type\":\"text\",\"text\":${std.json.encode("$message\nNext: $next")}}],\"isError\":true}"
+        } },
         _ => { return "$prefix,\"error\":{\"code\":-32601,\"message\":${std.json.encode("method not found: $method")}}}" }
     }
     "$prefix,\"result\":$result}"

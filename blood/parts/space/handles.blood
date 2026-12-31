@@ -162,7 +162,7 @@ fn Space.lay(mut s: Space) needs { auto.stage.Card } {
     s.set.over.clear(); s.set.picked.clear()
     for i in s.chosen { if i < s.set.items.len() { s.set.picked.push(auto.stage.Item { a: 1.0, ..s.set.items[i] }) } }
     if s.beneath is .Some(i) { if i < s.set.items.len() && !s.chosen.contains(i) { s.set.picked.push(auto.stage.Item { a: 0.4, ..s.set.items[i] }) } }
-    if s.tool == .Pick || s.chosen.len() == 0 { return }
+    if s.keys.active || s.tool == .Pick || s.chosen.len() == 0 { return }
     if s.grip.meshes.len() == 0 {
         for i in 0..8u64 { let c = clay(i); if auto.stage.load(move c.corners,move c.order) is .Some(m) { s.grip.meshes.push(move m) } else { return } }
     }
@@ -249,6 +249,24 @@ fn Space.pull(mut s: Space, x: f32, y: f32, ctrl: bool) {
 /// What the mouse draws over the stage while it picks and pulls: the box round what it takes in,
 /// and the line a handle runs along.
 pub fn pulling(mut v: ui.View<auto.look.Do>, key: str, s: Space) {
+    if s.keys.active || s.keys.boxing {
+        let line = if s.keys.boxing { "Box select" } else { s.keys.line.clone() }
+        let width = v.measure_text(line,auto.look.font(auto.look.type.TOOL))+18.0
+        auto.look.at(mut v,"$key readout",std.f32.round((s.w-width)*0.5),12.0) { mut v =>
+            let style = v.style(ui.Style { bg: .Some(auto.look.color.field()), radius: auto.look.corner.TOOL })
+            v.row("value",ui.Box { w: .Hug, h: .Fixed(26.0), align: .Center, style, pad: ui.Insets.xy(9.0,0.0) }) { mut v =>
+                auto.look.words(mut v,"text",line,auto.look.type.TOOL,auto.look.color.text())
+            }
+        }
+    }
+    if s.keys.boxing && !s.keys.started {
+        over(mut v,key,s) { mut c =>
+            let stroke = ui.canvas.StrokeStyle { width: 1.0, ink: auto.look.color.answer_over() }
+            c.line(pt((s.last.x,0.0)),pt((s.last.x,s.h)),stroke)
+            c.line(pt((0.0,s.last.y)),pt((s.w,s.last.y)),stroke)
+        }
+        return
+    }
     if s.drag == .Box && s.went {
         let x = std.num.min<f32>(s.from.x,s.last.x); let y = std.num.min<f32>(s.from.y,s.last.y); let w = std.f32.abs(s.last.x-s.from.x); let h = std.f32.abs(s.last.y-s.from.y)
         v.stack(key,ui.Box { h: .Fill }) { mut v =>
@@ -258,17 +276,19 @@ pub fn pulling(mut v: ui.View<auto.look.Do>, key: str, s: Space) {
         }
         return
     }
-    if s.tool == .Pick || s.tool == .Turn || s.grip.part == 0 || s.grip.slides { return }
+    if !s.keys.active && (s.tool == .Pick || s.tool == .Turn || s.grip.part == 0 || s.grip.slides) { return }
+    let mask = if s.keys.active { s.keys.mask() } else { s.grip.part }
+    if mask == 7 { return }
     let .Some(p) = s.pivot() else { return }
-    let l = s.lens(); let base = if s.grip.held { s.grip.pivot } else { p }; let o = col(base,3); let t = if s.tool == .Size || s.own { base } else { auto.stage.still() }
+    let l = s.lens(); let base = if s.grip.held { s.grip.pivot } else { p }; let o = col(base,3); let t = if s.keys.active { s.basis() } else if s.tool == .Size || s.own { base } else { auto.stage.still() }
     over(mut v,key,s) { mut c =>
         for i in 0..3u32 {
-            if s.grip.part&(1u32 << i) == 0 || s.grip.part == 7 { continue }
+            if mask&(1u32 << i) == 0 { continue }
             // as far as it can be seen: a line stops where it comes too near the eye
             let a = col(t,i.to_u64()); let far = s.cam.eye.minus(o).len(); let run: [f32; 2] = [-(far*20.0),far*20.0]
             if s.tall <= 0.0 { let z = l.pixel(o).z; let dz = l.pixel(o.plus(a)).z-z; let near = far*0.02; if dz > 0.0001 { run[0] = std.num.max<f32>(run[0],(near-z)/dz) } else if dz < -0.0001 { run[1] = std.num.min<f32>(run[1],(near-z)/dz) } }
             let e = l.pixel(o.plus(a.times(run[0]))); let f = l.pixel(o.plus(a.times(run[1])))
-            c.line(pt((e.x,e.y)),pt((f.x,f.y)),ui.canvas.StrokeStyle { width: 1.0, ink: ui.Color.srgb(255,255,255,0.25) })
+            c.line(pt((e.x,e.y)),pt((f.x,f.y)),ui.canvas.StrokeStyle { width: 1.0, ink: auto.look.color.axis(i.to_u64()) })
         }
     }
 }
@@ -287,9 +307,15 @@ pub fn Space.set_number(mut s: Space, which: u32, to: f32) {
     let l = s.can_move(); if l.len() == 0 { return }
     let v = if which == 6 { std.num.max<f32>(0.01,to) } else { to }
     if l.len() == 1 {
-        let n = numbers(s.set.items[l[0]].place)
+        let old = s.set.items[l[0]].place
+        let n = numbers(old)
+        if which < 3 { s.set.items[l[0]].place[12+which.to_u64()] = v; s.changed(); return }
         match which { 0 => n.at.x = v, 1 => n.at.y = v, 2 => n.at.z = v, 3 => n.turn.x = v, 4 => n.turn.y = v, 5 => n.turn.z = v, _ => n.size = v }
-        s.set.items[l[0]].place = n.place()
+        let m = n.place()
+        if which < 6 {
+            m = cols(col(m,0).unit().times(col(old,0).len()),col(m,1).unit().times(col(old,1).len()),col(m,2).unit().times(col(old,2).len()),n.at)
+        }
+        s.set.items[l[0]].place = m
     } else {
         let o = s.box_of(l).middle(); let m = auto.stage.still()
         if which < 3 { m = moved(m,unit(which).times(v-s.number(which))) }

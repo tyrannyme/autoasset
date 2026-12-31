@@ -53,15 +53,20 @@ needs { Sqlite,std.sys.Fs } fails { Failed } {
     let .Some(item)=asset_selection(mut db,r,progress,mut report)? else {
         return materialize_pack(mut db,r,progress,mut report)?
     }
+    copy_group(mut db,item.root,base_of(item)?,item.paths,item.own,dest,false,r.get("overwrite")=="true",r.get("dry_run")=="true",progress,mut report)?
+}
+
+struct Selection { src: i64, pack: str, root: str, paths: Vec<str>, own: u64 }
+
+/// The folder all of its files are in. What is below it is kept in a copy.
+fn base_of(item: Selection) -> str fails { Failed } {
     let base = classify.parent_of(item.paths[0]).to_owned()
     for p in item.paths {
         if !safe_relative(p) { fail bad("unsafe member path") }
         while base!="" && !p.starts_with("$base/") { base=classify.parent_of(base).to_owned() }
     }
-    copy_group(mut db,item.root,base,item.paths,item.own,dest,false,r.get("overwrite")=="true",progress,mut report)?
+    base
 }
-
-struct Selection { src: i64, root: str, paths: Vec<str>, own: u64 }
 
 fn asset_selection(mut db: Db,r: Request,progress: Progress,mut report: Materialized) -> Option<Selection>
 needs { Sqlite,std.sys.Fs } fails { Failed } {
@@ -130,7 +135,7 @@ needs { Sqlite,std.sys.Fs } fails { Failed } {
         db.number("SELECT 1 FROM files WHERE source_id=? AND pack_id=? AND path=?",[Val.Int(src),txt(pack),txt(lic)])?==1 {
         copy.push(lic)
     }
-    .Some(Selection { src,root,paths:copy,own })
+    .Some(Selection { src,pack,root,paths:copy,own })
 }
 
 fn materialize_pack(mut db: Db,r: Request,progress: Progress,mut report: Materialized) -> str needs { Sqlite,std.sys.Fs } fails { Failed } {
@@ -139,7 +144,7 @@ fn materialize_pack(mut db: Db,r: Request,progress: Progress,mut report: Materia
     let q=db.query(r#"SELECT p.name,coalesce(p.license_note,p.license),s.id,s.path,r.root,r.loose
         FROM packs p JOIN pack_roots r ON r.pack_id=p.id JOIN sources s ON s.id=r.source_id
         WHERE p.id=? ORDER BY instr(r.root,'!')>0,s.id,r.root LIMIT 1"#,[txt(id)])?
-    if !q.step()? { fail bad("no asset or pack with id $id") }
+    if !q.step()? { fail Failed { code:MISSING,message:"no asset or pack with id $id" } }
     report.name=q.get_text(0)
     report.pack=report.name.clone()
     report.license=q.maybe_text(1)
@@ -162,5 +167,5 @@ fn materialize_pack(mut db: Db,r: Request,progress: Progress,mut report: Materia
         paths.push(path)
     }
     if paths.is_empty() { fail bad("pack has no files") }
-    copy_group(mut db,root,base,paths,paths.len(),dest,true,r.get("overwrite")=="true",progress,mut report)?
+    copy_group(mut db,root,base,paths,paths.len(),dest,true,r.get("overwrite")=="true",r.get("dry_run")=="true",progress,mut report)?
 }

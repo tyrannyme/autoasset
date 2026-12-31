@@ -92,7 +92,7 @@ fn prepare_copy(mut db: Db,root: str,folder: str,mut queue: Vec<Transfer>,overwr
     conflicts
 }
 
-fn copy_group(mut db: Db,root: str,base: str,paths: [str],own: u64,dest: str,pack: bool,overwrite: bool,
+fn copy_group(mut db: Db,root: str,base: str,paths: [str],own: u64,dest: str,pack: bool,overwrite: bool,dry: bool,
               progress: Progress,mut report: Materialized) -> str needs { Sqlite,std.sys.Fs } fails { Failed } {
     progress.files_total.store(paths.len(),.Relaxed)
     progress.files_done.store(0,.Relaxed)
@@ -116,6 +116,10 @@ fn copy_group(mut db: Db,root: str,base: str,paths: [str],own: u64,dest: str,pac
         let item=queue[i]
         let out=item.output.clone()
         if item.skip { report.skipped_existing.push(canonical(out)) }
+        else if dry {
+            report.bytes+=item.input.size
+            report.copied.push(Copied { from:"$root/${item.input.path}",to:canonical(out),dependency:i>=own })
+        }
         else {
             let data=try { contents(root,item.input)? } catch { _ => { fail bad("cannot read ${item.input.path}") } }
             if progress.cancelled() { break }
@@ -137,6 +141,7 @@ fn copy_group(mut db: Db,root: str,base: str,paths: [str],own: u64,dest: str,pac
     }
     let done=report.copied.len()+report.skipped_existing.len()
     let json=copy_report(report,done<queue.len())
+    if dry { append_field(mut json,"dry_run","true") }
     if !conflicts.is_empty() {
         append_field(mut json,"conflicts",std.json.encode(conflicts))
         append_field(mut json,"redirected_to",std.json.encode(canonical(folder)))

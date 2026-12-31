@@ -1,0 +1,190 @@
+// One immutable starting pose per item. Keys and pointer motion only change
+// the preview. finish hands this same snapshot to the tool once.
+namespace auto.space
+
+struct Transform {
+    active: bool = false
+    boxing: bool = false
+    started: bool = false
+    axis: u32 = 0               // X 1, Y 2, Z 4, free 0
+    local: bool = false
+    plane: bool = false
+    ball: bool = false
+    typed: str = ""
+    cursor: P = P {}            // follows the real pointer at 1/10 speed with Shift
+    angle: f32 = 0.0
+    line: str = ""
+}
+
+fn Space.pointer(s: Space, k: auto.look.Look) -> P {
+    let (x,y) = k.pointer()
+    if x < 0.0 && y < 0.0 { P { x: s.w*0.5, y: s.h*0.5 } } else { P { x: x-s.origin.x, y: y-s.origin.y } }
+}
+/// Start from the current pointer, e.g. after duplicating the selection.
+pub fn Space.begin(mut s: Space, mut k: auto.look.Look, tool: Tool) {
+    let l = s.can_move()
+    if tool == .Pick || s.drag != .None || l.len() == 0 || s.w <= 0.0 || s.h <= 0.0 { return }
+    s.tool = tool; s.turn = .None; s.rest(0,.None)
+    s.from = s.pointer(k); s.last = s.from; s.went = false
+    s.take(auto.stage.V3 {},false)
+    // Median point of the editable origins. Local directions follow the active (last) item.
+    let center = auto.stage.V3 {}
+    for m in s.grip.was { center = center.plus(col(m,3)) }
+    s.grip.pivot = moved(straight(s.grip.was[l.len()-1]),center.times(1.0/l.len().to_f32()))
+    s.grip.now = s.grip.pivot; s.drag = .Grip
+    s.keys = Transform { active: true, cursor: s.from }; k.capture = true
+    s.preview(k)
+}
+fn Space.restore(mut s: Space) {
+    if s.drag == .Grip && s.grip.many == s.set.items.len() {
+        for j in 0..s.grip.which.len() { s.set.items[s.grip.which[j]].place = s.grip.was[j] }
+        s.changed()
+    }
+    s.drop()
+}
+fn Space.input(mut s: Space, mut k: auto.look.Look, event: ui.engine.HostEvent) -> Heard {
+    let kind = event.kind
+    let key: Option<ui.KeyIn> = .None
+    if kind == ui.engine.EV_KEY || kind == ui.engine.EV_TEXT {
+        if event.input(0.0,0.0) is .Some(ui.Input.Key { key: c, mods: _ }) { key = .Some(c) }
+    }
+    let down = kind == ui.engine.EV_DOWN
+    let button = ui.engine.button_from_mods(event.mods)
+    if kind == ui.engine.EV_BLUR || key == .Some(.Escape) || (down && button is .Right) || s.lost() {
+        let held = s.drag == .Grip
+        k.capture = false; s.restore()
+        return if held { .Cancelled } else { .Nothing }
+    }
+    let p = s.pointer(k)
+    if s.keys.boxing {
+        if down && button is .Left { s.from = p; s.keys.started = true }
+        s.last = p
+        if s.keys.started { s.went = true }
+        if kind == ui.engine.EV_UP && button is .Left && s.keys.started {
+            k.capture = false
+            let h = s.boxed(); s.drop(); return h
+        }
+        return .Nothing
+    }
+    if !s.keys.active { k.capture = false; return .Nothing }
+    if kind == ui.engine.EV_MOVE || down {
+        let speed: f32 = if k.mods.shift { 0.1 } else { 1.0 }
+        let prev = s.keys.cursor
+        s.keys.cursor.x += (p.x-s.last.x)*speed; s.keys.cursor.y += (p.y-s.last.y)*speed
+        s.last = p
+        let o = s.lens().pixel(col(s.grip.pivot,3))
+        let a = radial(prev,o); let b = radial(s.keys.cursor,o)
+        s.keys.angle += std.f32.atan2(a.x*b.y-a.y*b.x,a.x*b.x+a.y*b.y)
+    }
+    if key is .Some(c) {
+        if c is .Backspace {
+            let n = s.keys.typed.len(); if n > 0 { s.keys.typed = s.keys.typed[..n-1].clone() }
+        } else if c is .Char { ch } {
+            let axis: u32 = match ch { 'x' | 'X' => 1, 'y' | 'Y' => 2, 'z' | 'Z' => 4, _ => 0 }
+            if axis != 0 {
+                if s.keys.axis == axis && s.keys.plane == k.mods.shift {
+                    if s.keys.local { s.keys.axis = 0; s.keys.local = false; s.keys.plane = false } else { s.keys.local = true }
+                } else { s.keys.axis = axis; s.keys.local = false; s.keys.plane = k.mods.shift }
+                s.keys.ball = false
+            } else if (ch == 'r' || ch == 'R') && s.tool == .Turn {
+                s.keys.ball = !s.keys.ball; s.keys.axis = 0; s.keys.plane = false; s.keys.local = false
+            } else if ch == '-' {
+                let t = s.keys.typed.clone()
+                s.keys.typed = if t.starts_with("-") { t[1..].clone() } else { "-$t" }
+            } else if (ch == '.' || ch == ',') && !s.keys.typed.contains(".") {
+                s.keys.typed = "${s.keys.typed}."
+            } else if ch >= '0' && ch <= '9' && s.keys.typed.len() < 16 {
+                s.keys.typed = "${s.keys.typed}${ch-48}"
+            } else { return .Nothing }
+        } else if !(c is .Enter) { return .Nothing }
+    }
+    s.preview(k)
+    if key == .Some(.Enter) || (down && button is .Left) { k.capture = false; return s.finish() }
+    .Moving
+}
+fn radial(p: P, o: auto.stage.V3) -> auto.stage.V3 { auto.stage.v3(p.x-o.x,p.y-o.y,0.0) }
+fn Transform.mask(t: Transform) -> u32 { if t.axis == 0 { 7 } else if t.plane { 7-t.axis } else { t.axis } }
+fn Space.basis(s: Space) -> [f32; 16] { if s.keys.local { s.grip.pivot } else { auto.stage.still() } }
+fn Transform.label(t: Transform) -> str {
+    if t.ball { return " trackball" }
+    if t.axis == 0 { return "" }
+    let name = ["","X","Y","XY","Z","XZ","YZ"][t.mask().to_u64()]
+    if t.local { " local $name" } else { " $name" }
+}
+fn Transform.value(t: Transform, v: f32) -> str { if t.typed.len() > 0 { t.typed.clone() } else { written(v) } }
+
+// A single-axis drag uses the projection of that line. A plane drag uses
+// ray intersections, with a screen-space fallback when seen edge on.
+fn Space.offset(s: Space, o: auto.stage.V3, eye: auto.stage.V3) -> auto.stage.V3 {
+    let a = s.from; let b = s.keys.cursor; let l = s.lens()
+    let n = eye; let mask = s.keys.mask()
+    if mask != 7 {
+        let axis = col(s.basis(),tone(s.keys.axis))
+        let plane = if s.keys.plane { axis } else { axis.cross(eye.cross(axis)) }
+        if std.f32.abs(plane.dot(eye)) > 0.001 { n = plane }
+        else if !s.keys.plane { return axis.times((a.y-b.y)/std.f32.max(l.grain(o),0.001)) }
+    }
+    if meets(l.ray(a.x,a.y),o,n) is .Some(u) && meets(l.ray(b.x,b.y),o,n) is .Some(v) { return v.minus(u) }
+    auto.stage.V3 {}
+}
+fn stretched(v: auto.stage.V3, basis: [f32; 16], mask: u32, factor: f32) -> auto.stage.V3 {
+    if mask == 7 { return v.times(factor) }
+    let out = v
+    for i in 0..3u32 {
+        if mask&(1u32 << i) == 0 { continue }
+        let a = col(basis,i.to_u64()); out = out.plus(a.times(v.dot(a)*(factor-1.0)))
+    }
+    out
+}
+fn Space.preview(mut s: Space, k: auto.look.Look) {
+    let t = s.keys; let basis = s.basis(); let mask = t.mask()
+    let o = col(s.grip.pivot,3); let eye = s.cam.eye.minus(s.cam.at).unit()
+    let at = s.lens().pixel(o); let typed = t.typed.len() > 0
+    let text = if t.typed.ends_with(".") { "${t.typed}0" } else { t.typed.clone() }
+    let number = if typed { try { std.num.parse_f64(text)?.to_f32() } catch { _ => if s.tool == .Size { 1.0f32 } else { 0.0f32 } } } else { 0.0f32 }
+    let snap = !typed && s.snap != (k.mods.ctrl || k.mods.cmd)
+    let change = auto.stage.still(); let line = ""
+    if s.tool == .Move {
+        let v = s.offset(o,eye); let delta = auto.stage.V3 {}; let value: f32 = 0.0
+        for i in 0..3u32 {
+            if mask&(1u32 << i) == 0 { continue }
+            let axis = col(basis,i.to_u64()); let d = v.dot(axis)
+            if typed { d = number } else if snap { d = step(d,if k.mods.shift { 0.1 } else { std.f32.max(0.0001,s.step) }) }
+            delta = delta.plus(axis.times(d)); value = d
+            if typed { break } // the first available axis, X when unconstrained
+        }
+        change = moved(change,delta)
+        let amount = if mask == 1 || mask == 2 || mask == 4 || typed { t.value(value) } else { "${written(delta.x)}, ${written(delta.y)}, ${written(delta.z)}" }
+        let label = if typed && mask == 7 { " X" } else { t.label() }
+        line = "Move$label $amount m"
+    } else if s.tool == .Size {
+        let a = radial(s.from,at); let b = radial(t.cursor,at)
+        let factor = if typed { number } else if a.len() < 1.0 { 1.0+(b.x-a.x)/100.0 } else { b.len()/a.len()*(if a.dot(b) < 0.0 { -1.0 } else { 1.0 }) }
+        if snap { factor = step(factor,if k.mods.shift { 0.01 } else { 0.1 }) }
+        change = cols(stretched(unit(0),basis,mask,factor),stretched(unit(1),basis,mask,factor),stretched(unit(2),basis,mask,factor),auto.stage.V3 {})
+        line = "Scale${t.label()} ${t.value(factor)}×"
+    } else {
+        let axis = eye.times(-1.0); let degrees = t.angle*180.0/std.f32.PI
+        if t.ball {
+            let dx = t.cursor.x-s.from.x; let dy = t.cursor.y-s.from.y
+            let view = s.cam.view(); let right = auto.stage.v3(view[0],view[4],view[8]); let up = eye.cross(right)
+            let by = up.times(dx).plus(right.times(dy)); degrees = by.len()*0.5
+            if by.len() > 0.0 { axis = by.unit() }
+        } else if t.axis != 0 {
+            axis = col(basis,tone(t.axis))
+            if axis.dot(eye) >= 0.0 { degrees = -degrees }
+        }
+        if typed { degrees = number } else if snap { degrees = step(degrees,if k.mods.shift { 1.0 } else { 5.0 }) }
+        change = about(axis,degrees*std.f32.PI/180.0)
+        line = "Rotate${t.label()} ${t.value(degrees)}°"
+    }
+    if s.tool != .Move { change = moved(change,o.minus(auto.stage.turned(change,o))) }
+    s.grip.now = moved(s.grip.pivot,auto.stage.at(change,o))
+    s.went = false
+    for j in 0..s.grip.which.len() {
+        let i = s.grip.which[j]; let m = auto.stage.mul(change,s.grip.was[j])
+        s.set.items[i].place = m
+        if m != s.grip.was[j] { s.went = true }
+    }
+    s.keys.line = line; s.by_hand = k.now; s.changed()
+}

@@ -1,0 +1,144 @@
+// One thing in few words, and what is wrong with the library.
+namespace autoasset
+
+/// An ID stays. A name becomes the ID of the one thing or pack called so; with several it fails and names them.
+fn named(mut db: Db,word: str) -> str needs { Sqlite } fails { Failed } {
+    if word=="" || db.number("SELECT EXISTS(SELECT 1 FROM assets WHERE id=?1) OR EXISTS(SELECT 1 FROM packs WHERE id=?1)",[txt(word)])?==1 { return word.clone() }
+    let q=db.query(r#"SELECT id,'pack',name FROM packs WHERE name=?1 COLLATE NOCASE UNION ALL
+        SELECT a.id,a.kind,p.name FROM assets a JOIN packs p ON p.id=a.pack_id WHERE a.name=?1 COLLATE NOCASE LIMIT 9"#,[txt(word)])?
+    let ids_: Vec<str> = []
+    let choices: Vec<str> = []
+    while q.step()? { ids_.push(q.get_text(0)); choices.push("${q.get_text(0)} (${q.get_text(1)}, ${q.get_text(2)})") }
+    if ids_.len()==1 { return ids_[0].clone() }
+    if ids_.len()>8 { choices[8]="and more" }
+    if ids_.len()>1 { fail Failed { code:AMBIGUOUS,message:"several things are called $word: ${std.text.join(choices,", ")}" } }
+    word.clone()
+}
+
+/// The license with what it rests on. `rtrim` keeps an excerpt from ending in half a line of spaces.
+const EVIDENCE: str = r#"json_patch('{}',json_object('name',coalesce(license_note,license,'unknown'),
+ 'from',CASE WHEN license_note NOT NULL THEN 'a note' WHEN license IS NULL THEN NULL WHEN license_inherited THEN 'the collection it is in' ELSE 'the pack' END,
+ 'file',license_file,'words',CASE WHEN length(license_excerpt)>240 THEN rtrim(substr(license_excerpt,1,240))||'…' ELSE license_excerpt END))"#
+
+fn brief(mut db: Db,r: Request,to: str,remote: bool) -> str needs { Sqlite,std.sys.Fs } fails { Failed } {
+    let id=r.arg(0)
+    let target=target_for(mut db,id)?
+    let row=""
+    if target.starts_with("p:") {
+        row=db.first(r#"SELECT json_patch('{}',json_object('id',id,'name',name,'assets',asset_count,'counts',
+            json_object('model',models,'image',images,'audio',audio,'font',fonts,'video',videos),'bytes',bytes,'origin',origin_url)) FROM packs WHERE id=?"#,[txt(id)])?
+        notes_for(mut db,target,mut row,false,true)?
+        append_field(mut row,"license",db.first("SELECT $EVIDENCE FROM packs WHERE id=?",[txt(id)])?)
+        append_field(mut row,"locations",array(db.list("SELECT json_quote(rtrim(s.path||'/'||r.root,'/')) FROM pack_roots r JOIN sources s ON s.id=r.source_id WHERE pack_id=?",[txt(id)])?))
+        append_field(mut row,"next",std.json.encode(way(remote,"search --pack $id --text","search {\"pack\":\"$id\"}")))
+        return row
+    }
+    row=db.first(r#"SELECT json_patch('{}',json_object('id',id,'name',name,'kind',kind,'formats',json('["'||replace(formats,',','","')||'"]'),
+        'width',width,'height',height,'duration',round(duration,2),'triangles',triangles,'materials',materials)) FROM assets WHERE id=?"#,[txt(id)])?
+    notes_for(mut db,target,mut row,false,true)?
+    let report=Materialized { asset:id.clone(),name:"",pack:"",license:.None }
+    let found=try asset_selection(mut db,r,Progress {},mut report)
+    let pack=if found is .Ok(.Some(s)) { s.pack.clone() } else { db.first("SELECT pack_id FROM assets WHERE id=?",[txt(id)])? }
+    append_field(mut row,"pack",db.first("SELECT json_object('id',id,'name',name) FROM packs WHERE id=?",[txt(pack)])?)
+    append_field(mut row,"license",db.first("SELECT $EVIDENCE FROM packs WHERE id=?",[txt(pack)])?)
+    if found is .Err(e) { append_field(mut row,"problem",std.json.encode(e.message)) }
+    if found is .Ok(.Some(s)) {
+        let base=base_of(s)?
+        let from=if base=="" { 0u64 } else { base.len()+1 }
+        let bytes=0i64
+        for p in s.paths { bytes+=db.number("SELECT size FROM files WHERE source_id=? AND path=?",[Val.Int(s.src),txt(p)])? }
+        append_field(mut row,"file",std.json.encode("${s.root}/${s.paths[0]}"))
+        append_field(mut row,"needs",std.json.encode([p[from..].clone().replace("!/","/") for p in s.paths[s.own..]]))
+        append_field(mut row,"missing_references",std.json.encode(report.missing_references))
+        append_field(mut row,"copies","{\"files\":${s.paths.len()},\"bytes\":$bytes}")
+        if to!="" {
+            let dry=Request { cmd:"materialize",args:[id.clone(),to.clone()],opt:r.opt.clone(),formats:r.formats.clone() }
+            dry.opt.insert("dry_run","true")
+            let plan=std.json.Cursor.new(materialize(mut db,dry)?)
+            append_field(mut row,"to",std.json.encode(to))
+            append_field(mut row,"already_there",raw(plan,"skipped_existing"))
+            append_field(mut row,"conflicts",if raw(plan,"conflicts")=="" { "[]" } else { raw(plan,"conflicts") })
+            if raw(plan,"redirected_to")!="" { append_field(mut row,"redirected_to",raw(plan,"redirected_to")) }
+        }
+        let dest=if to!="" { to.clone() } else { "FOLDER" }
+        append_field(mut row,"next",std.json.encode(way(remote,"materialize $id ${quoted(dest)} --license --text","materialize {\"id\":\"$id\",\"dest\":${std.json.encode(dest)},\"license\":true}")))
+    }
+    row
+}
+
+@derive(std.Json) struct Trouble { code: str, message: str, blocks: bool, count: u64, places: Vec<str>, next: str }
+
+fn hand(remote: bool,line: str) -> str { if remote { "Ask the person to run `autoasset $line`" } else { "autoasset $line" } }
+fn check(mut db: Db,remote: bool) -> str needs { Sqlite,std.sys.Fs } fails { Failed } {
+    let all: Vec<Trouble> = []
+    let folders=db.number("SELECT count(*) FROM sources")?
+    if folders==0 { all.push(Trouble { code:"no_folders",message:"The library has no folders yet",blocks:true,count:0,places:[],next:hand(remote,"add FOLDER") }) }
+    let gone: Vec<str> = []
+    for p in db.list("SELECT path FROM sources ORDER BY id",[])? { if !(std.sys.Fs.exists(p) ?? false) { gone.push(p.clone()) } }
+    if gone.len()>0 { all.push(Trouble { code:"folder_gone",message:"Folders that can't be reached",blocks:true,count:gone.len(),places:gone,next:hand(remote,"sources") }) }
+    let fresh=db.list("SELECT path FROM sources WHERE scanned_at IS NULL ORDER BY id",[])?
+    if fresh.len()>0 { all.push(Trouble { code:"not_scanned",message:"Folders nobody has looked through yet",blocks:true,count:fresh.len(),places:fresh,next:hand(remote,"scan") }) }
+    for (code,message,blocks,from,name,next) in [
+        ("unfinished","Packs that aren't read to the end",true,"packs WHERE state!='ready'","name",hand(remote,"scan"))
+        ("unreadable","Files that can't be read",false,"files f JOIN sources s ON s.id=f.source_id WHERE error NOT NULL","s.path||'/'||f.path||': '||error",hand(remote,"scan"))
+        ("no_license","Packs without a known license",false,"packs WHERE asset_count>0 AND coalesce(license_note,license) IS NULL","id||'  '||name",way(remote,"annotate PACK_ID --license NAME",r#"annotate {"id":"PACK_ID","license":"NAME"}"#))
+    ] {
+        let n=db.number("SELECT count(*) FROM $from")?.to_u64()
+        if n>0 { all.push(Trouble { code:code.clone(),message:message.clone(),blocks,count:n,places:db.list("SELECT $name FROM $from ORDER BY 1 LIMIT 5",[])?,next:next.clone() }) }
+    }
+    let ok=true
+    for t in all { if t.blocks { ok=false } }
+    "{\"ok\":$ok,\"packs\":${db.number("SELECT count(*) FROM packs WHERE asset_count>0")?},\"assets\":${db.number("SELECT count(*) FROM assets")?},\"problems\":${std.json.encode(all)}}"
+}
+
+/// Both of them in words, for --text and a terminal.
+fn brief_text(v: std.json.Cursor) -> str fails { std.json.Bad } {
+    let out: Vec<str> = []
+    let facts: Vec<str> = []
+    if field(v,"kind")!="" {
+        let formats: Vec<str> = std.json.decode(raw(v,"formats"))?
+        facts=[field(v,"kind"),std.text.join(formats,"/")]
+        if raw(v,"triangles")!="" { facts.push("${count(v,"triangles")} triangles") }
+        if count(v,"width")>0 { facts.push("${count(v,"width")}×${count(v,"height")} pixels") }
+        if raw(v,"duration")!="" { facts.push("${decimal(v.f64_or("duration",0.0)?)} s") }
+    } else { facts=["pack","${counts(v)?}"] }
+    out.push("${field(v,"name")}  (${std.text.join(facts,", ")})  ${field(v,"id")}")
+    if field(v,"description")!="" { out.push(field(v,"description")) }
+    if raw(v,"pack")!="" { let p=v.field("pack")?; out.push("Pack: ${field(p,"name")}  ${field(p,"id")}") }
+    if field(v,"origin")!="" { out.push("From: ${field(v,"origin")}") }
+    let l=v.field("license")?
+    let where=if field(l,"file")!="" { ", in ${field(l,"file")}" } else if field(l,"from")!="" { ", from ${field(l,"from")}" } else { "" }
+    out.push("License: ${field(l,"name")}$where")
+    if field(l,"words")!="" { out.push("  “${std.text.join([w.clone() for w in field(l,"words").split_whitespace()]," ")}”") }
+    if field(v,"file")!="" { out.push("File: ${field(v,"file")}") }
+    if raw(v,"locations")!="" { let at: Vec<str> = std.json.decode(raw(v,"locations"))?; for p in at { out.push("Folder: $p") } }
+    if field(v,"problem")!="" { out.push("Problem: ${field(v,"problem")}") }
+    if raw(v,"needs")!="" {
+        let needs: Vec<str> = std.json.decode(raw(v,"needs"))?
+        let missing: Vec<str> = std.json.decode(raw(v,"missing_references"))?
+        out.push(if needs.is_empty() { "Needs no other files" } else { "Needs: ${std.text.join(needs,", ")}" })
+        if !missing.is_empty() { out.push("Missing: ${std.text.join(missing,", ")}") }
+        let c=v.field("copies")?; out.push("A copy is ${count(c,"files")} ${if count(c,"files")==1 { "file" } else { "files" }}, ${count(c,"bytes")} bytes")
+    }
+    if raw(v,"conflicts")!="" {
+        let same: Vec<str> = std.json.decode(raw(v,"already_there"))?
+        let other: Vec<str> = std.json.decode(raw(v,"conflicts"))?
+        if !same.is_empty() { out.push("Already there: ${std.text.join(same,", ")}") }
+        for p in other { out.push("Different file there: $p") }
+        if other.is_empty() { out.push("Nothing different is in the way") } else { out.push("It would go to ${field(v,"redirected_to")}") }
+    }
+    if field(v,"next")!="" { out.push("Next: ${field(v,"next")}") }
+    std.text.join(out,"\n")
+}
+fn check_text(v: std.json.Cursor) -> str fails { std.json.Bad } {
+    let out: Vec<str> = ["${count(v,"assets")} assets in ${count(v,"packs")} packs"]
+    let all: Vec<Trouble> = std.json.decode(raw(v,"problems"))?
+    if all.is_empty() { out.push("Nothing is wrong") }
+    for t in all {
+        out.push("${if t.blocks { "!" } else { "-" }} ${t.message}${if t.count>0 { ": ${t.count}" } else { "" }}")
+        for p in t.places { out.push("    $p") }
+        if t.count>t.places.len() { out.push("    and ${t.count-t.places.len()} more") }
+        out.push("  Next: ${t.next}")
+    }
+    std.text.join(out,"\n")
+}

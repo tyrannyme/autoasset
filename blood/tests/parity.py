@@ -126,7 +126,13 @@ def run(binary, home, source):
     cli("materialize", model, dest, "--license")
     with mcp(binary, home) as call:
         for method in ["initialize", "ping", "tools/list", "unknown"]:
-            results[method] = call(method, {})
+            answer = results[method] = call(method, {})
+            if method == "initialize":
+                del answer["result"]["instructions"]
+            if method == "tools/list":
+                answer["result"]["tools"] = [t for t in answer["result"]["tools"] if t["name"] not in {"guide", "show", "check"}]
+                for t in answer["result"]["tools"]:
+                    t["inputSchema"]["properties"].pop("dry_run", None)
         for name, params in [("library", {}), ("search", {"query": "ship"}),
                              ("get", {"id": model}), ("get", {"id": "absent"}),
                              ("annotate", {"id": model, "tags": ["ocean"]}),
@@ -136,7 +142,9 @@ def run(binary, home, source):
                 if part["type"] == "image":
                     assert base64.b64decode(part["data"]).startswith(b"\x89PNG")
                     del part["data"]
-                elif not answer.get("isError"):
+                elif answer.get("isError"):
+                    part["text"] = part["text"].split("\nNext: ")[0]
+                else:
                     part["text"] = json.loads(part["text"])
             results[f"tool {name} {params.get('id', '')}"] = answer
     with server(binary, home, "--no-index") as api:

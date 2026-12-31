@@ -1,0 +1,108 @@
+namespace auto.space
+
+fn editing() -> (Space,auto.look.Look) {
+    let s = Space { w: 800.0, h: 600.0, picks: true, chosen: [0,1,2], fixed: [2],
+        cam: auto.stage.Camera { at: auto.stage.V3 {}, eye: auto.stage.v3(0.0,0.0,8.0) } }
+    for x in [-1.0f32,1.0,3.0] { s.set.items.push(auto.stage.Item { mesh: 0, place: moved(auto.stage.still(),unit(0).times(x)) }) }
+    let k = auto.look.Look { w: 800.0, h: 600.0, by_key: true, now: 1000000000 }
+    bind(mut k.commands,true,[])
+    (move s,move k)
+}
+fn press_key(mut s: Space, mut k: auto.look.Look, ch: u32) {
+    let _ = s.input(mut k,ui.engine.HostEvent { kind: ui.engine.EV_TEXT, mods: 0, a: 0, b: ch.to_i32(), t_ns: 0 })
+}
+test "the stage owns view keys in both places and editing keys only in scenes" {
+    let l: Vec<auto.look.Command> = [auto.look.Command { id: 10, name: "Approve", key: "Ctrl Enter" }]
+    bind(mut l,false,[])
+    assert l[0].key == "Ctrl Enter"
+    for c in l { assert (c.action == 0 || c.action >= FRONT && c.action <= HOME) && c.key != "A" && c.key != "G" }
+    let commands: Vec<auto.look.Command> = []
+    for id in SHOT..REDO+1 { commands.push(auto.look.Command { id, name: "Action" }) }
+    bind(mut commands,true,[])
+    for c in commands {
+        assert c.action == c.id && c.key.len() > 0
+        for other in commands { if other.id != c.id { assert c.key != other.key && c.key != other.also } }
+    }
+    let k = auto.look.Look { w: 800.0, h: 600.0, commands }
+    assert k.item(MOVE).key == "G" && k.command(MOVE).aliases.contains("grab")
+    assert k.item(SHOT).key == "0" && k.command(DELETE).also == "Del"
+    assert k.item(GROUP).key == "M" && k.command(GROUP).also == "Ctrl G"
+    assert k.item(auto.look.SEARCH).key == "F3"
+}
+test "the second axis follows the active object's rotation and the third releases it" {
+    let (s,k) = editing()
+    s.set.items[1].place = moved(about(unit(2),std.f32.PI*0.5),unit(0))
+    let _ = s.control(mut k,.Run { id: MOVE })
+    press_key(mut s,mut k,'x'); press_key(mut s,mut k,'2')
+    assert s.set.items[0].place[12] == 1.0 && s.set.items[1].place[12] == 3.0
+    press_key(mut s,mut k,'x')
+    assert s.keys.line == "Move local X 2 m" && s.set.items[0].place[13] == 2.0
+    press_key(mut s,mut k,'x')
+    assert s.keys.axis == 0 && s.set.items[0].place[12] == 1.0 && s.set.items[0].place[13] == 0.0
+    s.restore(); k.capture = false; s.chosen = [2]; s.begin(mut k,.Turn)
+    assert !k.capture && !s.has_move()
+}
+test "every scale axis and its complement change only those dimensions, even across zero" {
+    for i in 0..3u32 { for plane in [false,true] {
+        let (s,k) = editing(); s.begin(mut k,.Size); k.mods.shift = plane
+        press_key(mut s,mut k,'x'+i); k.mods.shift = false; press_key(mut s,mut k,'-'); press_key(mut s,mut k,'2')
+        for j in 0..3u32 {
+            let expected: f32 = if (i == j) != plane { -2.0 } else { 1.0 }
+            assert s.set.items[0].place[j.to_u64()*5] == expected
+        }
+        assert s.set.items[2].place[0] == 1.0 && s.set.items[2].place[12] == 3.0
+    } }
+}
+test "a step builds on the previous destination and the view keeps its pivot" {
+    let (s,k) = editing()
+    for (id,side) in [(FRONT,auto.stage.Side.Front),(RIGHT,.Right),(TOP,.Top),(BACK,.Back),(LEFT,.Left),(BOTTOM,.Bottom)] {
+        s.navigate(k,id); let .Some(t) = s.turn else { assert false; return }
+        assert t.to.side() == .Some(side) && s.tall > 0.0 && t.to.at.len() == 0.0
+    }
+    s.navigate(k,FRONT)
+    for _ in 0..6 { s.navigate(k,TURN_RIGHT) }
+    let .Some(t) = s.turn else { assert false; return }
+    assert t.to.side() == .Some(.Right) && s.tall == 0.0
+    for _ in 0..6 { s.navigate(k,TURN_LEFT) }
+    s.navigate(k,UP); s.navigate(k,DOWN); s.navigate(k,FLAT)
+    assert s.cam.side() == .Some(.Front) && s.tall > 0.0
+    s.navigate(k,FLAT); assert std.f32.abs(s.cam.eye.z-8.0) < 0.001
+}
+test "double A uses the press times, not the frames in which they arrived" {
+    let (s,k) = editing()
+    for (id,time,n) in [(ALL,10u64,2u64),(ALL,200,0),(ALL,500,2),(ALL,1000,2),(INVERT,1100,0),(INVERT,1200,2),(NONE,1300,0)] {
+        k.pressed_at = time*1000000; k.now += 1000000000
+        let h = s.control(mut k,.Run { id }); assert h is .Some(.Chosen) && s.chosen.len() == n && !s.chosen.contains(2)
+    }
+}
+test "middle drag orbits, Shift slides, Ctrl zooms and wheel zooms a flat review" {
+    for i in 0..3 {
+        let (s,k) = editing(); let t = auto.look.Touch { x: 400.0, y: 300.0, hand: .Down, middle: true, shift: i == 1, ctrl: i == 2 }
+        let _ = s.touch(k,t); t.hand = .Drag; t.x += 42.0; t.y -= 40.0; let _ = s.touch(k,t); t.hand = .Up
+        assert s.touch(k,t) is .Nothing
+        if i == 0 { assert s.cam.at.len() == 0.0 && s.cam.eye.x != 0.0 }
+        if i == 1 { assert s.cam.at.x != 0.0 && s.cam.eye.x == s.cam.at.x }
+        if i == 2 { assert s.cam.eye.minus(s.cam.at).len() < 8.0 }
+        s.picks = false; s.tall = 4.0; t.hand = .Wheel; t.wheel = -100.0
+        let _ = s.touch(k,t); assert s.tall < 4.0
+    }
+}
+test "pointer previews snap from the original and typed values beat snapping" {
+    let (s,k) = editing(); s.begin(mut k,.Move); press_key(mut s,mut k,'x')
+    s.keys.cursor.x += 37.0; s.preview(k)
+    let free = s.set.items[0].place[12]
+    assert free > -1.0
+    k.mods.ctrl = true; s.preview(k)
+    assert s.set.items[0].place[12] == step(free,0.25)
+    press_key(mut s,mut k,'1'); press_key(mut s,mut k,'.'); press_key(mut s,mut k,'3')
+    assert std.f32.abs(s.set.items[0].place[12]-0.3) < 0.0001
+    let .Moved { which, was } = s.finish() else { assert false; return }
+    assert which == [0u64,1] && was[0][12] == -1.0 && was[1][12] == 1.0 && s.finish() is .Nothing
+}
+test "trackball motion tilts the view-facing axis and Escape restores the group" {
+    let (s,k) = editing(); s.begin(mut k,.Turn); press_key(mut s,mut k,'r')
+    s.keys.cursor.x += 50.0; s.keys.cursor.y -= 25.0; s.preview(k)
+    assert std.f32.abs(s.set.items[0].place[2]) > 0.1 && std.f32.abs(s.set.items[0].place[6]) > 0.1
+    let h = s.input(mut k,ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 0, a: 27, b: 0, t_ns: 0 })
+    assert h is .Cancelled && !k.capture && s.set.items[0].place == moved(auto.stage.still(),unit(0).times(-1.0))
+}

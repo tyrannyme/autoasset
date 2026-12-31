@@ -7,7 +7,10 @@ Usage: autoasset [OPTIONS] [COMMAND]
 
 Without a command it opens the window.
 
+Start with `autoasset guide`.
+
 Commands:
+  guide        Find, look, copy: one page, and more by topic
   add          Add a folder of assets to the library
   remove       Remove a source from the catalog and leave its files in place
   sources      List library folders
@@ -15,10 +18,11 @@ Commands:
   thumbs       Make missing thumbnails
   reframe      Check existing model thumbnails for framing changes
   overview     The library at a glance
-  packs        Browse or search packs
+  packs        Browse or search packs (also: list)
   search       Search assets
   counts       Count matching assets by kind
-  show         Show one asset or pack
+  show         Show one asset or pack (--brief for the short version)
+  check        Everything that is wrong with the library, and what to do
   thumb        Write an asset's or pack's thumbnail to a PNG file
   materialize  Copy an asset with its dependencies or a whole pack into a folder
   annotate     Write a description, tags or license call for an asset or pack
@@ -36,29 +40,34 @@ Options:
   -h, --help         Print help
   -V, --version      Print version"#
 
+const COMMANDS: str = "guide add remove sources scan thumbs reframe overview packs list search counts show check thumb materialize annotate revert notes serve mcp ai help"
+/// No such command. It ends with 1, as in 0.1.1.
+const UNKNOWN: i32 = -5
+
 fn options(cmd: str) -> str fails { Failed } {
     match cmd {
         "add"=>"exclude",
-        "reframe" | "remove" | "sources" | "show" | "overview" | "notes" | "thumb" | "mcp"=>"",
+        "reframe" | "remove" | "sources" | "overview" | "notes" | "thumb" | "mcp" | "guide" | "check"=>"",
+        "show"=>"brief to pack format",
         "scan"=>"threads no_thumbs",
         "thumbs"=>"threads kind",
         "search"=>"kind pack license format min_triangles max_triangles min_width max_width min_duration max_duration missing sort limit offset",
         "counts"=>"pack license format min_triangles max_triangles min_width max_width missing sort limit offset",
         "packs"=>"kind license sort missing limit offset",
         "annotate"=>"description tags license author origin",
-        "materialize"=>"plan pack format all overwrite license",
+        "materialize"=>"plan dry_run pack format all overwrite license",
         "revert"=>"ai field",
         "serve"=>"addr rescan_minutes no_index threads",
         "ai"=>"provider model scope pack limit concurrency dry_run",
         "bench-queries"=>"queries runs",
-        _=> { fail bad("unknown command $cmd") }
+        _=> { fail Failed { code:UNKNOWN,message:"unknown command $cmd${meant(cmd,COMMANDS.split(" "))}" } }
     }
 }
 fn usage(cmd: str) -> str fails { Failed } {
     if cmd=="" { return HELP.clone() }
     let positional=match cmd {
         "add"=>" <PATH>","remove"=>" <SOURCE_ID>","show" | "annotate" | "notes"=>" <ID>","revert"=>" <TARGET>",
-        "search" | "packs" | "counts"=>" [QUERY]...","thumb"=>" <ID> <OUT>","materialize"=>" <ID>... <DEST>",_=>""
+        "search" | "packs" | "counts"=>" [QUERY]...","guide"=>" [list|TOPIC]","thumb"=>" <ID> <OUT>","materialize"=>" <ID>... <DEST>",_=>""
     }
     let text="Usage: autoasset $cmd [OPTIONS]$positional"
     for k in options(cmd)?.split(" ") {
@@ -82,7 +91,7 @@ fn parse(args: Vec<str>) -> Request fails { Failed } {
         i+=1
         if !literal && a=="--" { literal=true; continue }
         if literal || !a.starts_with("-") || a=="-" {
-            if r.cmd=="" { r.cmd=a } else { r.args.push(a) }
+            if r.cmd=="" { r.cmd=if a=="list" { "packs" } else { a } } else { r.args.push(a) }
             continue
         }
         if a=="-h" { r.opt.insert("help","true"); continue }
@@ -95,10 +104,13 @@ fn parse(args: Vec<str>) -> Request fails { Failed } {
         // an internal field for positional search words.
         if !(k is "home" | "text" | "json" | "version" | "help") {
             if r.cmd=="" || k=="" || option.before.contains("_") || !options(r.cmd)?.split(" ").contains(k) {
-                fail unexpected(option.before)
+                let names=[ "--${n.replace("_","-")}" for n in "${options(r.cmd) ?? ""} json text home help".trim().split(" ")]
+                let e=unexpected(option.before)
+                e.message.push(meant(option.before,names))
+                fail e
             }
         }
-        let flag=k is "json" | "text" | "no_thumbs" | "no_index" | "dry_run" | "overwrite" | "plan" | "all" | "ai" | "help" | "version" ||
+        let flag=k is "json" | "text" | "no_thumbs" | "no_index" | "dry_run" | "brief" | "overwrite" | "plan" | "all" | "ai" | "help" | "version" ||
             (k=="license" && r.cmd=="materialize")
         let v="true"
         if short && option.before.len()>2 { v=a[2..].clone() }
@@ -138,7 +150,9 @@ fn validate(r: Request) fails { Failed } {
         "materialize" if r.get("plan")=="true" && r.args.len()>=2 => r.args.len(),
         "thumb" | "materialize"=>2u64,
         "search" | "packs" | "counts"=>r.args.len(),
+        "guide" if r.args.len()<2 => r.args.len(),
         _=>0u64
     }
+    if r.cmd=="show" && r.opt.contains("to") && r.get("brief")!="true" { fail bad("--to needs --brief") }
     if n!=r.args.len() { fail bad(usage(r.cmd)?) }
 }
