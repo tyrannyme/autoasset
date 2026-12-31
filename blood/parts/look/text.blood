@@ -1,6 +1,8 @@
 // Words in several lines, and the box you write them in.
 namespace auto.look
 
+const CARET_NS: u64 = 530000000
+
 /// Where a text breaks when it is `w` wide: from and to, in bytes, a pair for each line. The
 /// first line begins `indent` further in.
 pub fn breaks<M>(mut v: ui.View<M>, text: str, t: auto.look.type.Type, w: f32, indent: f32 = 0.0) -> Vec<(u64,u64)> {
@@ -142,7 +144,7 @@ pub fn area(mut v: ui.View<Do>, k: Look, key: str, id: u32, t: Text, hint: str, 
             if i-skip >= show+more { break }
             let (a,b) = at[i]; let y = (i-skip).to_f32()*f.line
             paint_words(mut v,t.text[a..b],f,auto.look.color.text(),0.0,y,w+2.0)
-            if on && i == here && ((k.now-k.blink)/530000000)%2 == 0 {
+            if on && i == here && ((k.now-k.blink)/CARET_NS)%2 == 0 {
                 let x = v.measure_text(t.text[a..t.at],ft)
                 let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(std.f32.floor(x),y+(f.line-f.size-3.0)*0.5,1.0,f.size+3.0), fill: auto.look.color.text() })
             }

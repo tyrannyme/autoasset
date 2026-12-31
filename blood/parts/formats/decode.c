@@ -104,11 +104,13 @@ size_t studio_positions(int kind, const unsigned char *src, size_t len,
 }
 
 // Native-rate PCM. A zero-length destination requests only the stream facts.
-// Read interleaved blocks and average channels in float before writing mono.
+// Bit 0 selects Vorbis over MP3. Bit 1 requests stereo instead of a mono average.
 int studio_wave(int codec, const unsigned char *src, size_t len, uint64_t *info,
                 size_t fields, float *dst, size_t cap) {
-  if (!len || fields < 3 || len > INT_MAX)
+  if (!len || fields < 3 || len > INT_MAX || codec < 0 || codec > 3)
     return 0;
+  const int stereo = codec & 2;
+  codec &= 1;
   drmp3 mp;
   stb_vorbis *ogg = NULL;
   if (codec == 0) {
@@ -129,7 +131,9 @@ int studio_wave(int codec, const unsigned char *src, size_t len, uint64_t *info,
   }
   size_t n = 0, channels = info[1];
   int valid = info[0] && channels && channels <= 8 && info[2];
-  if (valid && cap && cap >= info[2]) {
+  if (stereo && channels > 2)
+    valid = 0;
+  if (valid && cap && cap / (stereo ? 2 : 1) >= info[2]) {
     float pcm[4096];
     while (n < info[2]) {
       size_t count = 4096 / channels;
@@ -141,6 +145,12 @@ int studio_wave(int codec, const unsigned char *src, size_t len, uint64_t *info,
       if (got <= 0)
         break;
       for (int i = 0; i < got; ++i) {
+        if (stereo) {
+          dst[2 * n] = pcm[i * channels];
+          dst[2 * n + 1] = pcm[i * channels + channels - 1];
+          ++n;
+          continue;
+        }
         float sum = 0;
         for (size_t j = 0; j < channels; ++j)
           sum += pcm[i * channels + j];

@@ -58,8 +58,28 @@ pub fn probe(codec: Audio,src: [u8]) -> AudioInfo needs { Reader } fails { Error
 pub fn waveform(codec: Audio,src: [u8],max_frames: u64) -> Vec<f32> needs { Reader } fails { Error } {
     if max_frames==0 { fail .Limit }
     let info = probe(codec,src)?
-    if info.frames>max_frames { fail .Limit }
+    samples(codec,src,info,max_frames,false)?
+}
+
+/// Native-rate interleaved L,R floats. Duplicate mono. Reject surround rather than discarding channels.
+/// The limit counts frames per channel, including any declared Vorbis end padding.
+pub fn stereo(codec: Audio,src: [u8],max_frames: u64) -> audio.Buffer needs { Reader } fails { Error } {
+    if max_frames==0 { fail .Limit }
+    let info = probe(codec,src)?
+    if info.channels!=1 && info.channels!=2 { fail .Invalid }
+    let pcm = samples(codec,src,info,max_frames,true)?
+    audio.Buffer { sample_rate: info.sample_rate, samples: move pcm }
+}
+
+priv fn samples(codec: Audio,src: [u8],info: AudioInfo,max_frames: u64,pair: bool) -> Vec<f32> needs { Reader } fails { Error } {
+    let width = if pair { 2u64 } else { 1u64 }
+    if info.frames>max_frames || info.frames>std.u64.MAX/(width*4) { fail .Limit }
     if codec is .Wav {
+        if pair {
+            let wav = try { audio.decode_wav(src)? } catch { _ => fail .Invalid }
+            if wav.samples.len()/2>max_frames { fail .Limit }
+            return move wav.samples
+        }
         let wav = try { audio.decode_wav_mono(src)? } catch { _ => fail .Invalid }
         if wav.samples.len()>max_frames { fail .Limit }
         return move wav.samples
@@ -76,24 +96,28 @@ pub fn waveform(codec: Audio,src: [u8],max_frames: u64) -> Vec<f32> needs { Read
         let bytes = step/channels
         let scale = 1.0f64
         for _ in 1..stream.format.bits_per_sample.to_u64() { scale *= 2.0 }
-        let mono = Vec.filled(clip.pcm_le.len()/step,0.0f32)
-        for i in 0..mono.len() {
+        let frames = clip.pcm_le.len()/step
+        let pcm = Vec.filled(frames*width,0.0f32)
+        for i in 0..frames {
             let sum = 0.0f64
             for c in 0..channels {
                 let a = i*step+c*bytes
                 let hi = clip.pcm_le[a+bytes-1].to_i32()
                 let value = (if hi>=128 {hi-256} else {hi}).to_f64()
                 for k in 1..bytes { value = value*256.0+clip.pcm_le[a+bytes-1-k].to_f64() }
-                sum += value
+                if pair { pcm[i*2+c] = (value/scale).to_f32() } else { sum += value }
             }
-            mono[i] = (sum/(scale*channels.to_f64())).to_f32()
+            if !pair { pcm[i] = (sum/(scale*channels.to_f64())).to_f32() }
+            else if channels==1 { pcm[i*2+1] = pcm[i*2] }
         }
-        return move mono
+        return move pcm
     }
     let meta = Vec.filled(3,0u64)
-    let mono = Vec.filled(info.frames,0.0f32)
-    if Reader.wave(if codec is .Mp3 {0} else {1},src,mut meta,mut mono)==0 { fail .Invalid }
+    let pcm = Vec.filled(info.frames*width,0.0f32)
+    // Low bit selects Vorbis, bit 1 requests interleaved stereo.
+    let kind: i32 = if codec is .Mp3 {0} else {1}
+    if Reader.wave(kind + (if pair {2} else {0}),src,mut meta,mut pcm)==0 { fail .Invalid }
     if meta[2]==0 || meta[2]>info.frames { fail .Invalid }
-    mono.truncate(meta[2])
-    move mono
+    pcm.truncate(meta[2]*width)
+    move pcm
 }

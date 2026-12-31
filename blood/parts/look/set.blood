@@ -1,0 +1,132 @@
+// A section that is there only while it is on, and a colour.
+namespace auto.look
+
+const SWITCH: f32 = 26.0
+/// A part of a panel that can be off: its name, and a switch at the right. While it is off, only that line is there.
+/// A press anywhere on the line is `d`. For a command: `on` is `k.command(ID).on`, and `d` is `does(k,ID)`.
+pub fn switched(mut v: ui.View<Do>, k: Look, key: str, name: str, on: bool, d: Does, last: bool, w: f32, body: |mut ui.View<Do>| -> ()) {
+    section(mut v,key,"",last) { mut v =>
+        press(mut v,k,"switch",ui.Box { h: .Fixed(26.0), pad: ui.Insets.xy(10.0,0.0) },lane(false),d) { mut v =>
+            let ground = auto.look.color.ground(); let faint: f32 = if d.off { 0.4 } else { 1.0 }
+            words(mut v,"t",name,auto.look.type.HEAD,auto.look.color.part(ground,auto.look.color.soft(),faint)); v.space()
+            v.stack("s",ui.Box.fixed(SWITCH,14.0)) { mut v =>
+                let r = auto.look.corner.KEY; let track = if on { auto.look.color.answer() } else { auto.look.color.field() }; let dot = if on { auto.look.color.on_answer() } else { auto.look.color.soft() }
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,0.0,SWITCH,14.0), fill: auto.look.color.part(ground,track,faint), radius: r+1.0, border_w: 1.0, border_color: if on { auto.look.color.part(ground,track,faint) } else { auto.look.color.line() } })
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(if on { SWITCH-13.0 } else { 3.0 },3.0,10.0,8.0), fill: auto.look.color.part(ground,dot,faint), radius: r-1.0 })
+            }
+        }
+        let _ = w; if on { body(mut v) }
+    }
+}
+
+// ---- a colour
+/// A colour as a hue, how full it is and how bright, each from 0 to 1. The hue is still known when it is grey.
+@derive(Copy, Eq) pub struct Hue { h: f32 = 0.0, s: f32 = 0.0, v: f32 = 0.0 }
+@derive(Copy) pub struct Painting { me: ui.Id, at: Hue }
+/// "#d08a3c", "d08a3c" or "fff" as 0xd08a3c. None while it isn't a colour yet.
+pub fn rgb(text: str) -> Option<u32> {
+    let s = text.trim(); let s = if s.starts_with("#") { s[1..].clone() } else { s.clone() }; let n: u32 = 0
+    if s.len() != 6 && s.len() != 3 { return .None }
+    for i in 0..s.len() {
+        let c = s.byte(i).to_u32(); let d = if c >= 48 && c <= 57 { c-48 } else if c >= 97 && c <= 102 { c-87 } else if c >= 65 && c <= 70 { c-55 } else { return .None }
+        n = if s.len() == 3 { n*256+d*17 } else { n*16+d }
+    }
+    .Some(n)
+}
+/// 0xd08a3c as "#d08a3c".
+pub fn hexed(c: u32) -> str { let s = "#"; for i in 0..6u32 { let d = c >> (20-i*4) & 15u32; s = "$s${["0","1","2","3","4","5","6","7","8","9","a","b","c","d","e","f"][d.to_u64()]}" }; s }
+pub fn Hue.rgb(q: Hue) -> u32 {
+    let n: u32 = 0
+    for k in [5.0f32,3.0,1.0] { let x = k+q.h*6.0; let x = x-6.0*std.f32.floor(x/6.0); let f = std.f32.clamp(std.num.min<f32>(x,4.0-x),0.0,1.0); n = n*256+std.f32.round(255.0*q.v*(1.0-q.s*f)).to_u32() }
+    n
+}
+/// `was` keeps its hue where the colour has none.
+pub fn hue(c: u32, was: Hue) -> Hue {
+    if was.rgb() == c { return was }
+    let r = (c >> 16u32 & 255u32).to_f32()/255.0; let g = (c >> 8u32 & 255u32).to_f32()/255.0; let b = (c & 255u32).to_f32()/255.0
+    let hi = std.num.max<f32>(r,std.num.max<f32>(g,b)); let d = hi-std.num.min<f32>(r,std.num.min<f32>(g,b)); if d <= 0.0 { return Hue { h: was.h, s: if hi <= 0.0 { was.s } else { 0.0 }, v: hi } }
+    let h = if hi == r { (g-b)/d } else if hi == g { 2.0+(b-r)/d } else { 4.0+(r-g)/d }
+    Hue { h: (if h < 0.0 { h+6.0 } else { h })/6.0, s: d/hi, v: hi }
+}
+/// A name and a colour: a press on the colour opens a picker under it, and its code can be typed. `c` is 0xRRGGBB.
+/// Every change arrives as Do.Write with a whole colour, "#d08a3c": `rgb` reads it. A pull in the picker is a step of its
+/// own for undo: Do.Touch comes with `.Down` before its first change and with `.Up` after its last. `w` is the panel's width.
+pub fn color(mut v: ui.View<Do>, k: Look, key: str, id: u32, name: str, c: u32, w: f32) {
+    let me = v.scope_id().child(key)
+    v.col(key,ui.Box { h: .Hug }) { mut v =>
+        fact(mut v,"at",name) { mut v =>
+            let write = v.scope_id().child("box").child("words"); let st = v.style(field_box(k,write,auto.look.corner.TOOL)); let now = auto.look.color.hex(c)
+            v.row("box",ui.Box { w: .Fixed(w-102.0), h: .Fixed(auto.look.size.VALUE), align: .Center, style: st }) { mut v =>
+                let r = auto.look.corner.TOOL-1.0
+                v.row("in",ui.Box { w: .Fixed(30.0), h: .Fill, align: .Center, pad: ui.Insets.all(1.0) }) { mut v =>
+                    press(mut v,k,"open",ui.Box { w: .Fixed(28.0), h: .Fixed(auto.look.size.VALUE-2.0) },Face { ground: .Some(now), over: .Some(now), radii: ui.CornerRadii.new(r,0.0,0.0,r), ring: 0.0 },Does { what: .Base { act: .Paint { me, at: hue(c,Hue {}) } }, tip: "Choose a colour" }) { mut v => () }
+                }
+                let text = if k.has_focus(write) && k.typing is .Some((at,t)) { if at == write { t.clone() } else { hexed(c) } } else { hexed(c) }
+                v.spacer("g",.Fixed(7.0),.Fixed(1.0)); typed(mut v,k,"words",id,"#",text,w-102.0-30.0-7.0-7.0,auto.look.size.VALUE,auto.look.type.BODY,|move s| Do.Base { act: .Hex { id, me: write, text: s } })
+            }
+        }
+        if k.painting is .Some(p) { if p.me == me { picker(mut v,k,id,me,hue(c,p.at),std.f32.floor(w-20.0)) } }
+    }
+}
+// How full from left to right, how bright from top to bottom, and the hue in a strip under it.
+fn picker(mut v: ui.View<Do>, k: Look, id: u32, me: ui.Id, q: Hue, w: f32) {
+    let high: f32 = 104.0; let line = auto.look.color.line()
+    v.col("pick",ui.Box { h: .Hug, gap: 6.0, pad: ui.Insets { left: 10.0, right: 10.0, top: 4.0, bottom: 8.0 } }) { mut v =>
+        field_of(mut v,k,id,me,"full",q,w,high) { mut v =>
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,0.0,w,high), fill: line })
+            let nx = std.f32.ceil((w-2.0)/4.0).to_u64(); let ny = std.f32.ceil((high-2.0)/3.0).to_u64()
+            for y in 0..ny { for x in 0..nx {
+                let l = 1.0+x.to_f32()*4.0; let t = 1.0+y.to_f32()*3.0; let r = std.num.min<f32>(w-1.0,l+4.0); let b = std.num.min<f32>(high-1.0,t+3.0)
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(l,t,r-l,b-t), fill: auto.look.color.hex(Hue { h: q.h, s: x.to_f32()/(nx-1).to_f32(), v: 1.0-y.to_f32()/(ny-1).to_f32() }.rgb()) })
+            } }
+            let x = std.f32.round(1.0+q.s*(w-2.0)); let y = std.f32.round(1.0+(1.0-q.v)*(high-2.0))
+            for (r,c) in [(7.0f32,auto.look.color.on_answer()),(6.0,auto.look.color.answer_over()),(4.0,auto.look.color.on_answer())] { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x-r,y-r,r*2.0,r*2.0), fill: c, radius: r }) }
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x-3.0,y-3.0,6.0,6.0), fill: auto.look.color.hex(q.rgb()), radius: 3.0 })
+        }
+        field_of(mut v,k,id,me,"hue",q,w,14.0) { mut v =>
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,1.0,w,12.0), fill: line }); let n = std.f32.ceil((w-2.0)/2.0).to_u64()
+            for x in 0..n { let l = 1.0+x.to_f32()*2.0; let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(l,2.0,std.num.min<f32>(2.0,w-1.0-l),10.0), fill: auto.look.color.hex(Hue { h: x.to_f32()/n.to_f32(), s: 1.0, v: 1.0 }.rgb()) }) }
+            let x = std.f32.round((w-8.0)*q.h); let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x-1.0,-1.0,10.0,16.0), fill: auto.look.color.on_answer(), radius: auto.look.corner.KEY+1.0 })
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x,0.0,8.0,14.0), fill: auto.look.color.answer(), radius: auto.look.corner.KEY })
+        }
+    }
+}
+fn one(x: f32) -> f32 { std.f32.clamp(x,0.0,1.0) }
+fn field_of(mut v: ui.View<Do>, k: Look, id: u32, me: ui.Id, key: str, q: Hue, w: f32, h: f32, body: |mut ui.View<Do>| -> ()) {
+    let my = v.scope_id().child(key); let strip = key == "hue"
+    v.stack(key,ui.Box.fixed(w,h)) { mut v =>
+        body(mut v)
+        if k.ring && k.focus == my { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(-2.0,-2.0,w+4.0,h+4.0), fill: ui.Color.clear(), radius: auto.look.corner.KEY, border_w: 1.5, border_color: auto.look.color.text() }) }
+        v.spacer("slides",.Fixed(0.0),.Fixed(0.0))       // the arrow keys belong here
+    }
+    v.on_input_masked(ui.InputMask.pointer().with(.Key),|move e| {
+        if e.kind is .Key { key, repeat: _ } {
+            let (x,y): (f32,f32) = match key { .Left => (-0.02,0.0), .Right => (0.02,0.0), .Up => (0.0,0.02), .Down => (0.0,-0.02), _ => return .Pass }
+            let to = if strip { Hue { h: std.num.min<f32>(0.999,one(q.h+x+y)), s: q.s, v: q.v } } else { Hue { h: q.h, s: one(q.s+x), v: one(q.v+y) } }
+            return .Send(Do.Base { act: .Mix { id, me, to, touch: touch_of(k,e), key: true } })
+        }
+        let t = touch_of(k,e); if t.hand is .Move || t.hand is .Leave { return .Pass }
+        let to = if strip { Hue { h: std.num.min<f32>(0.999,one((t.x-4.0)/(t.w-8.0))), s: q.s, v: q.v } } else { Hue { h: q.h, s: one((t.x-1.0)/(t.w-2.0)), v: 1.0-one((t.y-1.0)/(t.h-2.0)) } }
+        .Send(Do.Base { act: .Mix { id, me, to, touch: t, key: false } })
+    })
+}
+// What the base does with all this.
+fn mixing<T: Tool>(mut a: Both<T>, id: u32, me: ui.Id, to: Hue, touch: Touch, key: bool) {
+    let t = touch; a.look.painting = .Some(Painting { me, at: to })
+    if key || t.hand is .Down { t.hand = .Down; a.tool.on(mut a.look,.Touch { id, touch: t }) }
+    if key || t.hand is .Down || t.hand is .Drag { a.tool.on(mut a.look,.Write { id, text: hexed(to.rgb()) }) }
+    if key || t.hand is .Up { t.hand = .Up; a.tool.on(mut a.look,.Touch { id, touch: t }) }
+}
+
+// ---- a number in its box
+// As many of its decimals as fit.
+fn fits<M>(mut v: ui.View<M>, text: str, t: auto.look.type.Type, room: f32) -> str {
+    let s = text.clone(); let n: u64 = 0; let dot = false; for i in 0..s.len() { if dot { n += 1 }; if s.byte(i) == 46 { dot = true } }
+    let x = try { std.num.parse_f64(text.trim())? } catch { _ => return s }
+    while n > 0 && v.measure_text(s,font(t)) > room {
+        n -= 1; let ten: f64 = 1.0; for _ in 0..n { ten *= 10.0 }
+        let q = std.f64.round(std.f64.abs(x)*ten).to_u64(); let whole = q/ten.to_u64(); let rest = "${q%ten.to_u64()+ten.to_u64()}"
+        s = "${if x < 0.0 && q > 0 { "-" } else { "" }}$whole${if n > 0 { "." } else { "" }}${if n > 0 { rest[1..].clone() } else { "" }}"
+    }
+    s
+}

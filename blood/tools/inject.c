@@ -23,6 +23,17 @@ int main(int argc,char **argv) {
     int ox=0,oy=0;
     for (int i=1;i<argc;i++) {
         int x,y,ms;
+        // wheelN/MS sends N vertical notches over MS milliseconds. Negative goes up.
+        if (sscanf(argv[i],"wheel%d/%d",&y,&ms)==2) {
+            if (!y || y < -10000 || y > 10000 || ms < 0 || ms > 60000) return 4;
+            int steps=abs(y);
+            for (int j=0;j<steps;j++) {
+                org_kde_kwin_fake_input_axis(input,WL_POINTER_AXIS_VERTICAL_SCROLL,wl_fixed_from_int(y<0?-15:15));
+                wl_display_flush(d);
+                usleep(1000*ms/steps);
+            }
+            continue;
+        }
         if (sscanf(argv[i],"glide%d,%d/%d",&x,&y,&ms)==3) {     // like a hand: 250 small moves a second
             for (int j=1;j*4<=ms;j++) {
                 double t=j*4.0/ms;
@@ -30,11 +41,6 @@ int main(int argc,char **argv) {
                 wl_display_flush(d); usleep(4000);
             }
             ox=x; oy=y; continue;
-        }
-        if (sscanf(argv[i],"wheel%d/%d",&x,&ms)==2) {           // so many notches down, or up when negative, spread over that time
-            int n=abs(x);
-            for (int j=0;j<n;j++) { org_kde_kwin_fake_input_axis(input,0,wl_fixed_from_int(x<0?-15:15)); wl_display_flush(d); usleep(1000*ms/n); }
-            continue;
         }
         if (sscanf(argv[i],"%d,%d",&x,&y)==2)
             org_kde_kwin_fake_input_pointer_motion_absolute(input,wl_fixed_from_int(ox=x),wl_fixed_from_int(oy=y));

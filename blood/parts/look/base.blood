@@ -77,6 +77,10 @@ pub enum Act {
     Nothing
     Slide { id: ui.Id, y: f32 }
     Nudge { id: u32, touch: Touch }
+    Into { id: u32, words: ui.Id, touch: Touch }
+    Paint { me: ui.Id, at: Hue }
+    Mix { id: u32, me: ui.Id, to: Hue, touch: Touch, key: bool }
+    Hex { id: u32, me: ui.Id, text: str }
     Cursor { id: ui.Id, to: ui.PointerCursor }
     Grip { hand: Hand, x: f32, fold: u32 }
 }
@@ -182,11 +186,13 @@ pub struct Look {
     scrolls: Vec<Scrolled> = []
     wake: u64 = 0                    // draw again at this time
     blink: u64 = 0                   // when the caret last moved
-    beat: u64 = 0                    // how often it has come or gone since, as last drawn
     pub pose: Pose = .Live           // draw parts as if the mouse or the keyboard were on them
     pull: Pull = .None               // what the left button does to one of many
     load: Option<Load> = .None       // what the mouse carries
     onto: ui.Id = ui.NO_KEY          // the place under it that takes it
+    painting: Option<Painting> = .None   // the colour whose picker is open
+    typing: Option<(ui.Id,str)> = .None  // what is typed in a colour's field, also while it isn't a colour yet
+    began_x: Option<f32> = .None     // where the mouse went down on a number, until it is pulled
     x: f32 = -1.0
     y: f32 = -1.0
 }
@@ -267,6 +273,8 @@ pub fn work() -> ui.Id { id("beside").child("row").child("work") }
 pub fn in_panel(list: str, section: str, row: str) -> ui.Id { id("beside").child("row").child("panel").child(list).child("list").child(section).child(row) }
 /// The words of a `field` with the key `key` in that row, for `focus_on` and `has_focus`.
 pub fn words_in(list: str, section: str, row: str, key: str) -> ui.Id { in_panel(list,section,row).child(key).child("words") }
+/// The words of a `field` with the key `key`, drawn straight in a `dialog`.
+pub fn dialog_words(key: str) -> ui.Id { ui.key("window").child("dialog").child("box").child("in").child("all").child(key).child("words") }
 /// The words of a `search` whose key is `key`, drawn in `at`.
 pub fn search_words(at: ui.Id, key: str) -> ui.Id { at.child("$key at").child("box").child(key) }
 /// The `list` itself, for `scroll_to` and `many`.

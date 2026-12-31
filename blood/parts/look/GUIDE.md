@@ -117,6 +117,8 @@ starter's mark with its grey fold.
 | something to do with one thing on the work | a few tools at the left, once it's picked |
 | its values, a list, facts or settings | `beside`: a panel with `head`, `list`, `section`, `row`, `fact` |
 | a number | `value`. A feeling for more or less: `slider` |
+| a colour | `color`: a press opens a picker under it, and the code can be typed. The tool gets only whole colours |
+| a part of the settings that can be off, like fog or water | `switched`: a switch in its head, and nothing under it while it is off |
 | words | `field` for one line, where Enter sends `Do.Enter`; `paper` for several |
 | something about one spot of the work | `ask`, then `opened`. In 3D, `space.beside` says where the box stands. Elsewhere: beside the spot, never on it |
 | a hint that ends with a word to press, like Change | `hinted` instead of `dock` |
@@ -132,6 +134,7 @@ starter's mark with its grey fold.
 | to say where the open thing is from, and go there | `detail` in the `bar`, with the command as `opens` |
 | many things with a picture | `auto.wall`. One that has none says why in its middle: `sign` and `words`. A group whose name says it all, like Favourites, has `dot: false` |
 | a model or a scene | `auto.space` |
+| lamps in a scene | `lamp_shapes` in `auto.space`: each lamp is a thing like any other, and a spot has a mark it is aimed at. `aim_lamps` after every move, `beams` over the stage |
 
 `tools/window gallery`, then `build/gallery`, shows every part in every state. Its code, `look/sheet.blood`, is
 the example for each of them. What a part needs to know stands in the comment above it.
@@ -142,6 +145,7 @@ the example for each of them. What a part needs to know stands in the comment ab
   Enter in the focused field sends `Do.Enter { id }`. In an exhaustive match, handle that case
   alongside `Do.Write`. Show the words as typed while `k.has_focus(auto.look.words_in(…))`,
   and the current value after that. Use `k.focus_on` with the same id to put the keyboard there.
+  To focus a field when opening a dialog, use `auto.look.dialog_words(KEY)` in the command that opens it.
 - **Lists** scroll with `k.scroll_to(auto.look.list_in("mylist"),y)`; `k.scroll_in` brings one row in sight, also in a
   list that opens just now. Give a long one to `many`, which draws only what is near. Blood
   measures about 1,000 different texts at a time, and guesses the width of the rest.

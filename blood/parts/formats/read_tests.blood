@@ -33,6 +33,9 @@ test "reject missing external buffers and invalid audio" {
         let missing=try { let _=scene_info(.Gltf,src,[])?; false } catch { e => e is .Missing }
         assert missing
         for codec in [Audio.Wav,Audio.Mp3,Audio.Vorbis,Audio.Flac] {
+            let bad = try { let _=stereo(codec,b"?",32)?; false } catch { e => e is .Invalid }
+            let zero = try { let _=stereo(codec,b"?",0)?; false } catch { e => e is .Limit }
+            assert bad && zero
             let refused = try { let _=waveform(codec,b"?",32)?; false } catch { _ => true }
             assert refused
         }

@@ -1,5 +1,5 @@
-"""How a window holds with a big library: tools/hidden python3 tests/hands/measure.py PROGRAM CATALOG WORDS_X,Y WALL_X,Y OUT [enter]
-enter: the program searches only when Enter is pressed.
+"""How a window holds with a big library: tools/hidden python3 tests/hands/measure.py PROGRAM CATALOG WORDS_X,Y WALL_X,Y OUT [enter|start]
+enter: the program searches only when Enter is pressed. start: only how it starts.
 
 It is used with a real mouse and keyboard on a desktop nobody sees, and heard through what it sends the desktop:
 every new picture of the window is one line there. So it measures any program the same way.
@@ -28,6 +28,7 @@ def quiet(ms=400, most=6000):
     while time.monotonic() < end and (not shown or time.monotonic() - shown[-1] < ms / 1000): time.sleep(.01)
 while not shown and time.monotonic() - t0 < 8: time.sleep(.005)
 quiet(); print(f"start: first picture {1000*(shown[0]-t0):.0f} ms, at rest {1000*(shown[-1]-t0):.0f} ms, cpu {cpu():.0f} ms, memory {mem()[0]} MB")
+if sys.argv[6:] == ["start"]: p.terminate(); p.wait(5); held.kill(); sys.exit()
 time.sleep(1); see("start")
 def did(name, *a):
     c = cpu(); n = len(shown); t = time.monotonic(); hand(*a); e = time.monotonic(); quiet(300, 2500); l = shown[n:]
@@ -38,6 +39,7 @@ did("move the mouse", words); did("click the field", "ldown", "lup")
 for ch, k in zip("chest", (46, 35, 18, 31, 20)): did(f"type {ch}", f"k{k}")
 if sys.argv[6:] == ["enter"]: did("press Enter", "k28")
 see("found"); did("scroll what was found", wall, "wheel40/1000")
+hand(words, "ldown", "lup"); quiet(300, 1500); did("arrow down 30 rows", *["k108"] * 30); see("rows")
 did("empty it", words, "ldown", "lup", "ctrl1", "k30", "ctrl0", "k14")
 did("scroll all", wall, "wheel60/1500"); did("scroll all back", "wheel-60/600"); see("end")
 time.sleep(1); c = cpu(); n = len(shown); time.sleep(2); print(f"left alone for 2 s: {len(shown)-n} pictures, cpu {cpu()-c:.0f} ms, memory {mem()[0]} MB, of its own {mem()[1]} MB")

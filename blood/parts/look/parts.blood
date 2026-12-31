@@ -327,15 +327,16 @@ pub fn field(mut v: ui.View<Do>, k: Look, key: str, id: u32, hint: str, text: st
     let me = v.scope_id().child(key).child("words"); let st = v.style(field_box(k,me,auto.look.corner.TOOL))
     v.row(key,ui.Box { w: .Fixed(w), h: .Fixed(auto.look.size.VALUE), style: st, pad: ui.Insets.xy(7.0,0.0) }) { mut v => typed(mut v,k,"words",id,hint,text,w-14.0,auto.look.size.VALUE,auto.look.type.BODY,|move s| Do.Write { id, text: s }) }
 }
-/// A number you type, or change by dragging its letter: Do.Write and Do.Touch, both with `id`.
+/// A number you type, or change by dragging its letter: Do.Write and Do.Touch, both with `id`. A click anywhere on it
+/// goes into it. When it has more decimals than fit, the last ones show only while someone is in it.
 pub fn value(mut v: ui.View<Do>, k: Look, key: str, id: u32, letter: str, ink: ui.Color, text: str, w: f32) {
     let t = auto.look.type.BODY; let me = v.scope_id().child(key).child("words"); let st = v.style(field_box(k,me,auto.look.corner.TOOL)); let a = std.f32.ceil(v.measure_text(letter,font(t)))+6.0
     v.row(key,ui.Box { w: .Fixed(w), h: .Fixed(auto.look.size.VALUE), align: .Center, style: st }) { mut v =>
-        v.row("l",ui.Box { w: .Fixed(a), h: .Fill, align: .Center, pad: ui.Insets { left: 6.0 } }) { mut v => words(mut v,"t",letter,t,ink) }
-        let l = me; watch(mut v,k,id,ui.InputMask.pointer()); let _ = l
         // the number stands at the right, as numbers do in a list
-        let room = w-a-10.0; let wide = std.num.min<f32>(room,v.measure_text(text,font(t))+3.0)
-        v.spacer("g",.Fixed(4.0+room-wide),.Fixed(1.0)); typed(mut v,k,"words",id,"",text,wide,auto.look.size.VALUE,t,|move s| Do.Write { id, text: s })
+        let room = w-a-8.0; let text = if k.focus == me { text.clone() } else { fits(mut v,text,t,room-3.0) }; let wide = std.num.min<f32>(room,v.measure_text(text,font(t))+3.0)
+        v.row("l",ui.Box { w: .Fixed(a+2.0+room-wide), h: .Fill, align: .Center, pad: ui.Insets { left: 6.0 } }) { mut v => words(mut v,"t",letter,t,ink) }
+        v.on_input_masked(ui.InputMask.pointer(),|move e| .Send(Do.Base { act: .Into { id, words: me, touch: touch_of(k,e) } }))
+        typed(mut v,k,"words",id,"",text,wide,auto.look.size.VALUE,t,|move s| Do.Write { id, text: s })
     }
 }
 /// A field you search with, over a list. `w` is the panel's width.

@@ -130,10 +130,10 @@ fn bar(mut v: ui.View<Do>, k: Look, b: Bar) {
             let box = v.style(ui.Style { bg: .Some(auto.look.color.head()), border: .Some(auto.look.color.line()), border_w: 1.0, radius: 7.0 })
             v.row("places",ui.Box { w: .Hug, h: .Fixed(auto.look.size.PLACES), style: box, align: .Center, pad: ui.Insets.all(2.0) }) { mut v =>
                 for id in b.places {
-                    let c = k.command(id); let here = c.on; let onto = k.onto == v.scope_id().child("p$id")
-                    press(mut v,k,"p$id",ui.Box { w: .Hug, h: .Fixed(auto.look.size.PLACE), gap: 7.0, pad: ui.Insets { left: 9.0, right: 12.0 } },Face { ground: if here { .Some(auto.look.color.picked()) } else if onto { .Some(auto.look.color.button()) } else { .None }, over: if here { .Some(auto.look.color.picked()) } else { .None }, radii: round(auto.look.corner.TOOL) },does(k,id)) { mut v =>
+                    let c = k.command(id); let here = c.on; let off = c.off || c.away.len() > 0; let onto = k.onto == v.scope_id().child("p$id")
+                    press(mut v,k,"p$id",ui.Box { w: .Hug, h: .Fixed(auto.look.size.PLACE), gap: 7.0, pad: ui.Insets { left: 9.0, right: 12.0 } },Face { ground: if here { .Some(auto.look.color.picked()) } else if onto { .Some(auto.look.color.button()) } else { .None }, over: if here { .Some(auto.look.color.picked()) } else { .None }, radii: round(auto.look.corner.TOOL) },Does { off: false, ..does(k,id) }) { mut v =>       // one that is off says `first`
                         let over = is_over(mut v,k)
-                        let ink = if here || over || onto { T } else { soft }
+                        let ink = if off && !here { auto.look.color.part(auto.look.color.head(),auto.look.color.dim(),0.55) } else if here || over || onto { T } else { soft }
                         icon(mut v,"i",c.icon,auto.look.size.ICON,ink); words(mut v,"t",c.name,auto.look.type.BAR,ink)
                     }
                 }

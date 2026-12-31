@@ -118,25 +118,30 @@ fn Live.model(mut l: Live, mut w: auto.look.Opened<Auto>, seq: u64, move s: Shap
     let parts = s.parts.clone(); let corners = std.mem.replace(mut s.corners,[]); let order = std.mem.replace(mut s.order,[])
     let .Some(m) = auto.stage.load(move corners,move order,true) else { for x in paints { if x > 1 { auto.stage.Card.drop_texture(x) } }; w.app.tool.show_as(seq,.Shut { why: "This model is too big for the graphics card. You can still copy it" }); return }
     for p in parts { let _ = m.part(p.first.to_u32(),p.count.to_u32(),auto.stage.Skin { r: p.r, g: p.g, b: p.b, rough: 0.85, cut: if p.cut { 0.5 } else { 0.0 }, both: true, paint: if p.paint is .Some(i) { paints[i] } else { auto.stage.WHITE } }) }
-    let t = w.app.tool; t.paints = move paints
-    t.stage.set.items = [auto.stage.Item { mesh: m.id, place: auto.stage.still() }]; let b = m.bounds; t.stage.meshes.push(move m); t.stage.aim_at(b,auto.stage.studio(b),false); t.turned = false; t.show_as(seq,.Model); w.app.tool = move t
+    hung(mut w.app.tool,seq,move m,move paints)
+}
+fn hung(mut t: Auto, seq: u64, move m: auto.stage.Mesh, move paints: Vec<u32>) {
+    t.paints = move paints
+    t.stage.set.items = [auto.stage.Item { mesh: m.id, place: auto.stage.still() }]; let b = m.bounds; t.stage.meshes.push(move m); t.stage.aim_at(b,auto.stage.studio(b),false); t.turned = false; t.show_as(seq,.Model)
 }
 /// Take the last model off the card.
 fn Live.clear(mut l: Live, mut t: Auto) needs { auto.stage.Card } {
     let _ = l; for m in t.stage.meshes { auto.stage.Card.drop_mesh(m.id) }; t.stage.meshes.clear(); t.stage.set.items.clear(); for x in t.paints { if x > 1 { auto.stage.Card.drop_texture(x) } }; t.paints.clear(); t.stage.changed()
 }
-fn Live.plays(mut l: Live, mut w: auto.look.Opened<Auto>) needs { auto.audio.Device } {
-    let k = w.app.look.now; let t = w.app.tool; let long = t.pcm.len()/t.sides.to_u64()
-    if t.hush { t.hush = false; if !l.mute { auto.audio.Device.stop() }; w.changed() }
+/// Starts and stops what is heard. True when that is to be drawn.
+fn Live.plays(mut l: Live, mut t: Auto, mut look: auto.look.Look) -> bool needs { auto.audio.Device } {
+    let k = look.now; let long = t.pcm.len()/t.sides.to_u64(); let new = false
+    if t.hush { t.hush = false; if !l.mute { auto.audio.Device.stop() }; new = true }
     if t.start is .Some(s) {
-        t.start = .None; w.changed()
+        t.start = .None; new = true
         if long > 0 { let from = std.num.min<u64>(s,long-1); l.began = k; t.play = .Some(Playing { from, at: from }); if !l.mute && !auto.audio.play_once(t.pcm,t.sides,from,t.rate) { t.play = .None; t.trouble = "Sound can’t be played on this computer now." } }
     }
     if t.play is .Some(p) {
         let at = if l.mute { p.from+(k-l.began)*t.rate.to_u64()/1000000000 } else { let c = auto.audio.Device.clock(); if c == std.u64.MAX { long } else { c } }
         if at >= long { if !l.mute { auto.audio.Device.stop() }; t.play = .None } else { t.play = .Some(Playing { from: p.from, at }) }
-        w.changed(); w.app.look.again(16)
+        new = true; look.again(16)
     }
+    new
 }
 const SAY: [str; 9] = ["","Listing files","Looking in ZIP files","Finding packs","Reading files","Writing the list","Tidying","Making pictures",""]
 fn Live.scan(mut l: Live, mut w: auto.look.Opened<Auto>, signal: autoasset.Progress) {
@@ -149,15 +154,15 @@ fn Live.scan(mut l: Live, mut w: auto.look.Opened<Auto>, signal: autoasset.Progr
     if line != w.app.tool.scan_line || at != w.app.tool.scan_done { w.app.tool.scan_line = line; w.app.tool.scan_done = at; w.changed() }
     w.app.look.again(200)
 }
-/// A copy that takes a while says how far it is, and can be stopped.
-fn Live.copies(mut l: Live, mut w: auto.look.Opened<Auto>, copy: autoasset.Progress) {
-    let t = w.app.tool; let now = w.app.look.now
+/// A copy that takes a while says how far it is, and can be stopped. True when that is to be drawn.
+/// The window's `tool` is handed over with `mut`: `let t = w.app.tool` would copy all of it, wall and library.
+fn Live.copies(mut l: Live, mut t: Auto, mut k: auto.look.Look, now: u64, copy: autoasset.Progress) -> bool {
     if t.no_copy { t.no_copy = false; if t.copying { copy.cancel() } }
-    if !t.copying { l.copy_from = 0; if copy.cancelled() { copy.stop.store(false,.Release) }; if t.copy_said { t.copy_said = false; w.app.look.settled(); w.changed() }; return }
-    if l.copy_from == 0 { l.copy_from = now }; w.app.look.again(200); if now < l.copy_from+600000000 { return }
+    if !t.copying { l.copy_from = 0; if copy.cancelled() { copy.stop.store(false,.Release) }; if t.copy_said { t.copy_said = false; k.settled(); return true }; return false }
+    if l.copy_from == 0 { l.copy_from = now }; k.again(200); if now < l.copy_from+600000000 { return false }
     let n = copy.packs_total.load(.Relaxed); let i = copy.packs_done.load(.Relaxed); let all = copy.files_total.load(.Relaxed); let done = copy.files_done.load(.Relaxed)
-    let (a,b) = if n > 1 { (i,n) } else { (done,all) }; if b == 0 { return }
-    t.copy_done = std.num.max<f32>(0.02,a.to_f32()/b.to_f32()); t.copy_said = true; w.app.look.keep("Copying, ${thousands(a)} of ${thousands(b)}","Stop",STOP_COPY); w.changed()
+    let (a,b) = if n > 1 { (i,n) } else { (done,all) }; if b == 0 { return false }
+    t.copy_done = std.num.max<f32>(0.02,a.to_f32()/b.to_f32()); t.copy_said = true; k.keep("Copying, ${thousands(a)} of ${thousands(b)}","Stop",STOP_COPY); true
 }
 fn Live.save(mut l: Live, mut t: Auto, now: u64) {
     if !t.dirty { l.saved_at = 0; return }
@@ -172,7 +177,7 @@ fn Live.round(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channel
     if w.app.tool.wall.stands(w.place(wall_id())) { w.changed() }
     let k = w.app.look.clone(); if w.app.tool.dress(k) || l.wall_painted { l.wall_painted = false; w.changed() }
     for p in w.app.tool.too_many() { w.sh.release_image(p); w.changed() }
-    l.plays(mut w); l.scan(mut w,signal); l.copies(mut w,copy)
+    let t0 = w.app.look.now; if l.plays(mut w.app.tool,mut w.app.look) { w.changed() }; l.scan(mut w,signal); if l.copies(mut w.app.tool,mut w.app.look,t0,copy) { w.changed() }
     if w.app.tool.solid() { let r = w.place(auto.look.work().child("stage")); if w.app.tool.stage.draw(mut w.sh,k,r) { w.changed() }; let a = w.app.tool.stage.w; let b = w.app.tool.stage.h; if a != w.app.tool.fit_w || b != w.app.tool.fit_h { if w.app.tool.fit_w > 0.0 && !w.app.tool.turned { w.app.tool.stage.fit(k); w.changed() }; w.app.tool.fit_w = a; w.app.tool.fit_h = b } }
     else if w.app.tool.stage.meshes.len() > 0 && !w.app.tool.is_open() { l.clear(mut w.app.tool) }
     if w.app.tool.open is .Some(o) { if o.shown is .Waits { w.app.look.again(100); if k.now > o.since+300000000 { w.changed() } } }

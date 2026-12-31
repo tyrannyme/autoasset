@@ -99,7 +99,9 @@ struct Part { first: u64, count: u64, r: f32, g: f32, b: f32, cut: bool, paint: 
 struct Shape { corners: Vec<f32>, order: Vec<u32>, parts: Vec<Part>, paints: Vec<Paint> }
 
 const SMALL: u64 = 192            // a small picture is this wide and high
-const MOST_FOUND: u64 = 2000
+/// So many come at once; the rest follows when nobody types on.
+const FIRST_FOUND: u64 = 1000
+const MOST_FOUND: u64 = 100000
 
 // ---- reading what the core says
 fn text_of(v: std.json.Value, key: str) -> str { if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" } }
@@ -153,15 +155,13 @@ fn all_packs(mut db: autoasset.Db) -> Got needs { autoasset.Sqlite } fails { aut
     while s.step()? { sources.push(Source { id: s.get_int(0), path: s.get_text(1), scanned: s.get_int(2) }) }
     .Packs { all, sources, things: db.number("SELECT count(*) FROM assets")?.to_u64() }
 }
-fn found(mut db: autoasset.Db, seq: u64, q: Query) -> Got needs { autoasset.Sqlite } fails { autoasset.Failed } {
+fn found(mut db: autoasset.Db, seq: u64, q: Query, most: u64) -> Got needs { autoasset.Sqlite } fails { autoasset.Failed } {
     let packs: Vec<str> = []; let all: Vec<Asset> = []; let total: u64 = 0
     if q.words != "" && q.pack == "" { let p = Query { sort: "", ..q.clone() }; for v in rows_of(parsed(autoasset.search(mut db,asked(p,"packs",24,0),false)?),"items") { packs.push(text_of(v,"id")) } }
-    // a pack hangs whole, words only bring the best
     if q.other != "" {
-        for id in [q.pack.clone(),q.other.clone()] { let one = found(mut db,seq,Query { pack: id.clone(), other: "", ..q.clone() })?; if one is .Found { all: l, total: n, .. } { total += n; for a in l { all.push(a.clone()) } } }
+        for id in [q.pack.clone(),q.other.clone()] { let one = found(mut db,seq,Query { pack: id.clone(), other: "", ..q.clone() },most)?; if one is .Found { all: l, total: n, .. } { total += n; for a in l { all.push(a.clone()) } } }
         return .Found { seq, packs, all, total }
     }
-    let most: u64 = if q.pack != "" && q.words == "" { 100000 } else { MOST_FOUND }
     while all.len() < most {
         let want = std.num.min<u64>(5000,most-all.len()); let page = parsed(autoasset.search(mut db,asked(q,"search",want,all.len()),false)?); total = count_of(page,"total"); let items = rows_of(page,"items")
         for v in items { all.push(Asset.of(v)) }
@@ -177,8 +177,12 @@ fn desk(home: str, host: u64, asks: std.sync.Channel<Ask>, got: std.sync.Channel
         let a = if std.mem.replace(mut next,.None) is .Some(a) { a } else { try { asks.recv()? } catch { _ => return } }
         // of several searches only the last one still matters
         while a is .Find { seq: _, query: _ } { match asks.try_recv() { .Ok(b) => { if b is .Find { seq: _, query: _ } { let _ = got.send(.Skipped); a = b } else { next = .Some(b); break } }, .Err(_) => break } }
-        let g = try { match a.clone() { .Packs => all_packs(mut db)?, .Find { seq, query } => found(mut db,seq,query)?, .Detail { id } => Got.Detail { id: id.clone(), value: parsed(autoasset.detail(mut db,id)?) } } } catch { autoasset.Failed { message, .. } => Got.Trouble { why: "The catalog can’t be read: $message." } }
+        let g = try { match a.clone() { .Packs => all_packs(mut db)?, .Find { seq, query } => found(mut db,seq,query,FIRST_FOUND)?, .Detail { id } => Got.Detail { id: id.clone(), value: parsed(autoasset.detail(mut db,id)?) } } } catch { autoasset.Failed { message, .. } => Got.Trouble { why: "The catalog can’t be read: $message." } }
+        let more = if g is .Found { all, total, .. } { all.len() < total } else { false }
         let _ = got.send(move g); Wake.wake(host)
+        if more && next is .None {
+            match asks.try_recv() { .Ok(b) => next = .Some(b), .Err(_) => if a is .Find { seq, query } { if (try found(mut db,seq,query,MOST_FOUND)) is .Ok(g) { let _ = got.send(move g); Wake.wake(host) } } }
+        }
     }
 }
 
@@ -332,7 +336,7 @@ fn opened(mut db: autoasset.Db, seq: u64, id: str, kind: Kind) -> Got needs { st
             try {
                 let info = auto.formats.probe(codec,data)?; if info.sample_rate == 0 || info.frames > info.sample_rate.to_u64()*1200 { fail auto.formats.Error.Limit }
                 // both sides of a WAV; the readers give the others as one
-                if codec is .Wav && info.channels == 2 { let b = try { audio.decode_wav(data)? } catch { _ => fail auto.formats.Error.Invalid }; if b.samples.is_empty() { fail auto.formats.Error.Invalid }; let n = b.samples.len()/2; .Sound { seq, peaks: peaks(b.samples,2,2048), seconds: n.to_f64()/info.sample_rate.to_f64(), pcm: whole(b.samples), sides: 2, rate: info.sample_rate } }
+                if info.channels == 2 { let b = auto.formats.stereo(codec,data,info.sample_rate.to_u64()*1200)?; if b.samples.is_empty() { fail auto.formats.Error.Invalid }; let n = b.samples.len()/2; .Sound { seq, peaks: peaks(b.samples,2,2048), seconds: n.to_f64()/info.sample_rate.to_f64(), pcm: whole(b.samples), sides: 2, rate: info.sample_rate } }
                 else { let mono = auto.formats.waveform(codec,data,info.sample_rate.to_u64()*1200)?; if mono.is_empty() { fail auto.formats.Error.Invalid }; .Sound { seq, peaks: peaks(mono,1,2048), seconds: mono.len().to_f64()/info.sample_rate.to_f64(), pcm: whole(mono), sides: 1, rate: info.sample_rate } }
             }
             catch { auto.formats.Error.Limit => fail autoasset.bad("This sound is longer than 20 minutes. You can still copy it."), _ => fail autoasset.bad("This sound can’t be read") }

@@ -14,6 +14,7 @@ pub struct Opened<T> {
     x: f32 = 0.0
     y: f32 = 0.0
     fresh: bool = true
+    beat: u64 = 0
     waited: u64 = 0
     drawn: u64 = 0
     later: Vec<(Want,u32)> = []              // lists to scroll once they are drawn
@@ -115,6 +116,17 @@ fn based<T: Tool>(mut a: Both<T>, move act: Act) {
             }
         }
         .Slide { id, y } => a.look.want.push(.Top { id, y })
+        .Into { id, words, touch } => {      // pulling a number changes it; a click goes into its field
+            if touch.hand is .Down { a.look.began_x = if touch.right || touch.middle { .None } else { .Some(touch.x) } }
+            if a.look.began_x is .Some(x) {
+                if touch.hand is .Drag { if std.f32.abs(touch.x-x) < 3.0 { return }; a.look.began_x = .None }
+                if touch.hand is .Up { a.look.began_x = .None; a.look.asked = .Some(words) }
+            }
+            a.tool.on(mut a.look,.Touch { id, touch })
+        }
+        .Paint { me, at } => { let open = if a.look.painting is .Some(p) { p.me == me } else { false }; a.look.painting = if open { .None } else { .Some(Painting { me, at }) } }
+        .Mix { id, me, to, touch, key } => mixing(mut a,id,me,to,touch,key)
+        .Hex { id, me, text } => { a.look.typing = .Some((me,text.clone())); if rgb(text) is .Some(c) { a.tool.on(mut a.look,.Write { id, text: hexed(c) }) } }
         .Nudge { id, touch } => { for hand in [Hand.Down,Hand.Drag,Hand.Up] { let t = touch; t.hand = hand; a.tool.on(mut a.look,.Touch { id, touch: t }) } }
     }
 }
@@ -255,7 +267,7 @@ fn Opened.key<T: Tool>(mut o: Opened<T>, key: ui.KeyIn, mods: ui.Mods) -> bool {
                 }
                 return true
             }
-            .Enter => { take(mut o.app); o.app.look.commands = commands(o.app.tool); if !o.app.look.finding { o.app.look.asked = .Some(ui.NO_KEY) }; o.fresh = true; return true }
+            .Enter => { o.app.look.asked = .None; take(mut o.app); o.app.look.commands = commands(o.app.tool); if !o.app.look.finding && o.app.look.asked is .None { o.app.look.asked = .Some(ui.NO_KEY) }; o.fresh = true; return true }     // a command may want the keyboard in a field
             _ => ()
         }
     }
@@ -268,6 +280,7 @@ fn Opened.key<T: Tool>(mut o: Opened<T>, key: ui.KeyIn, mods: ui.Mods) -> bool {
     if key is .Escape {
         o.fresh = true
         if field && !writing { o.app.look.asked = .Some(ui.NO_KEY); return true }
+        if o.app.look.painting is .Some(_) { o.app.look.painting = .None; return true }
         o.app.look.told = .None; o.app.tool.on(mut o.app.look,.Back); o.app.look.commands = commands(o.app.tool); return true
     }
     let chord = mods.cmd || mods.ctrl
@@ -374,7 +387,12 @@ fn Opened.clock<T: Tool>(mut o: Opened<T>) -> u64 {
         if o.app.look.now >= o.app.look.since+wait { o.app.look.shown = true; o.fresh = true } else { next = std.num.min<u64>(next,(o.app.look.since+wait-o.app.look.now)/1000000+1) }
     }
     if o.app.look.told is .Some(t) { if o.app.look.now >= t.until { o.app.look.told = .None; o.fresh = true } else { next = std.num.min<u64>(next,(t.until-o.app.look.now)/1000000+1) } }
-    if o.app.look.is_writing() { let gone = o.app.look.now-o.app.look.blink; let b = gone%530000000; if gone/530000000 != o.app.look.beat { o.app.look.beat = gone/530000000; o.fresh = true }; next = std.num.min<u64>(next,(530000000-b)/1000000+1) }
+    if o.app.look.is_writing() {
+        let elapsed = o.app.look.now-o.app.look.blink
+        let beat = elapsed/CARET_NS
+        if o.beat != beat { o.beat = beat; o.fresh = true }
+        next = std.num.min<u64>(next,(CARET_NS-elapsed%CARET_NS)/1000000+1)
+    }
     if o.app.look.wake != 0 { if o.app.look.now >= o.app.look.wake { o.app.look.wake = 0; o.fresh = true; next = 0 } else { next = std.num.min<u64>(next,(o.app.look.wake-o.app.look.now)/1000000+1) } }
     next
 }
@@ -399,7 +417,10 @@ pub fn Opened.show<T: Tool>(mut o: Opened<T>) needs { ui.WindowHost, auto.deskto
     let kind = o.scene.step_host_with(o.app,mut o.sh,|a, mut v| draw(a,mut v))
     let active = o.scene.wants_frame()
     let px = o.sh.pixel_size(); if px.w > 0 && o.app.look.w > 0.0 { let q = std.f32.round(px.w.to_f32()/o.app.look.w*24.0)/24.0; if q != o.app.look.scale { o.app.look.scale = q; o.fresh = true } }
-    if o.off { let _ = o.sh.present_offscreen(mut o.scene,kind,true) } else if !(kind is .Idle) || o.sh.has_pending_submit() || o.sh.needs_active_disarm(active) { let _ = o.sh.present(mut o.scene,kind,active) }
+    if o.off { let _ = o.sh.present_offscreen(mut o.scene,kind,true) }
+    else if !(kind is .Idle) || o.sh.has_pending_submit() || o.sh.needs_active_disarm(active) {
+        let _ = o.sh.present(mut o.scene,kind,active)
+    }
     let all = std.mem.replace(mut o.later,[])
     for (q,n) in all { let id = match q.clone() { .Top { id, y: _ } => id, .See { id, y: _, h: _ } => id, _ => ui.NO_KEY }; if o.scene.scroll_range_of(id) is .Some(_) { o.app.look.want.push(q.clone()) } else if n < 3 { o.later.push((q.clone(),n+1)) }; o.fresh = true }
     o.look_at_scrolls(); o.focus_at()

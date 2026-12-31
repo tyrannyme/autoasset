@@ -1,0 +1,72 @@
+// Lamps that stand in a scene. Each is one of `set.items`, so it is picked and moved like any other thing.
+// A spot is two of them: the lamp, and the small mark it is aimed at.
+namespace auto.space
+
+/// The three shapes, loaded once: a bulb, a spot and the mark a spot is aimed at. Push them on `meshes`.
+pub struct LampShapes { pub bulb: auto.stage.Mesh, pub spot: auto.stage.Mesh, pub mark: auto.stage.Mesh }
+/// What is drawn round a lamp that is picked. `item` and `mark` say where the two stand in `set.items`.
+@derive(Copy) pub struct Beam { pub item: u64, pub mark: Option<u64> = .None, pub reach: f32 = 0.0, pub outside: f32 = 36.0, pub ink: ui.Color = ui.Color.srgb(255,186,112,1.0) } // outside: half the cone, in degrees
+
+// A shape turned round its upright line: (radius, height) from the top down, each step flat on its own.
+fn wheel(line: [(f32,f32)], around: u64) -> (Vec<f32>,Vec<u32>) {
+    let corners: Vec<f32> = []; let order: Vec<u32> = []
+    for s in 0..line.len()-1 {
+        let (r0,y0) = line[s]; let (r1,y1) = line[s+1]; let first = (corners.len()/12).to_u32(); let n = auto.stage.v3(0.0,r1-r0,y0-y1).unit()
+        for i in 0..around+1 { let (a,b) = std.f32.sin_cos(std.f32.TAU*i.to_f32()/around.to_f32()); for (r,y) in [(r0,y0),(r1,y1)] { for k in [a*r,y,b*r,a*n.z,n.y,b*n.z,0.0,0.0,1.0,1.0,1.0,1.0] { corners.push(k) } } }
+        for i in 0..around.to_u32() { let a = first+i*2; for k in [a,a+1,a+2,a+2,a+1,a+3] { order.push(k) } }
+    }
+    (move corners,move order)
+}
+fn shape(line: [(f32,f32)], around: u64) -> Option<auto.stage.Mesh> needs { auto.stage.Card } {
+    let (c,o) = wheel(line,around); let n = o.len().to_u32(); let .Some(m) = auto.stage.load(move c,move o) else { return .None }
+    // it glows a little, so that it is found in the dark, and throws no shadow: its light comes from its middle
+    if m.part(0,n,auto.stage.Skin { rough: 1.0, metal: -1.0, glow: auto.stage.v3(0.16,0.16,0.16), casts: false, both: true }) { .Some(m) } else { .None }
+}
+pub fn lamp_shapes() -> Option<LampShapes> needs { auto.stage.Card } {
+    let ball: Vec<(f32,f32)> = [(0.0,0.95),(0.17,0.95),(0.17,0.6),(0.24,0.5)]; for i in 0..9u64 { let (s,c) = std.f32.sin_cos(std.f32.PI*(0.17+0.83*i.to_f32()/8.0)); ball.push((0.5*s,0.5*c)) }
+    let .Some(bulb) = shape(ball,20) else { return .None }
+    let .Some(spot) = shape([(0.0,0.75),(0.2,0.75),(0.2,0.35),(0.5,-0.4),(0.42,-0.4),(0.0,0.1)],24) else { return .None }
+    let .Some(mark) = shape([(0.0,0.5),(0.5,0.0),(0.0,-0.5)],4) else { return .None }
+    .Some(LampShapes { bulb: move bulb, spot: move spot, mark: move mark })
+}
+/// Where a lamp stands so that it shines from `at` toward `to`. `size` is how wide it looks, in metres.
+pub fn aimed(at: auto.stage.V3, to: auto.stage.V3, size: f32) -> [f32; 16] {
+    let d = at.minus(to); let y = if d.dot(d) < 0.000001 { auto.stage.v3(0.0,1.0,0.0) } else { d.unit() }
+    let x = (if std.f32.abs(y.y) > 0.999 { auto.stage.v3(1.0,0.0,0.0) } else { auto.stage.v3(0.0,1.0,0.0).cross(y) }).unit(); let z = x.cross(y)
+    cols(x.times(size),y.times(size),z.times(size),at)
+}
+/// Which way item `i` shines, when it is a spot.
+pub fn Space.shines(s: Space, i: u64) -> auto.stage.V3 { col(s.set.items[i].place,1).times(-1.0).unit() }
+/// Call this when something moved, and before you read where the lamps stand: every spot looks at its mark again.
+/// One that was turned itself takes its mark along.
+pub fn Space.aim_lamps(mut s: Space, all: [Beam]) {
+    for b in all {
+        let .Some(m) = b.mark else { continue }
+        if b.item >= s.set.items.len() || m >= s.set.items.len() { continue }
+        let p = s.set.items[b.item].place; let at = col(p,3); let to = col(s.set.items[m].place,3); let far = to.minus(at).len()
+        if s.tool == .Turn && s.chosen.contains(b.item) && !s.chosen.contains(m) { let q = at.plus(s.shines(b.item).times(far)); let place = s.set.items[m].place; place[12] = q.x; place[13] = q.y; place[14] = q.z; s.set.items[m].place = place }
+        else { s.set.items[b.item].place = aimed(at,to,col(p,0).len()) }
+    }
+    s.changed()
+}
+/// Over the stage: how far each picked lamp reaches, and for a spot its cone and the line to its mark.
+pub fn beams(mut v: ui.View<auto.look.Do>, key: str, s: Space, all: Vec<Beam>) {
+    let l = s.lens(); let shown: Vec<(Vec<auto.stage.V3>,ui.Color,bool)> = []
+    for b in all {
+        if b.item >= s.set.items.len() || !(s.chosen.contains(b.item) || (if b.mark is .Some(m) { s.chosen.contains(m) } else { false })) { continue }
+        let at = col(s.set.items[b.item].place,3); let round: Vec<auto.stage.V3> = []
+        let spot = b.mark is .Some(_); let d = if spot { s.shines(b.item) } else { s.cam.eye.minus(at).unit() }; let up = if std.f32.abs(d.y) > 0.95 { auto.stage.v3(1.0,0.0,0.0) } else { auto.stage.v3(0.0,1.0,0.0) }
+        let x = up.cross(d).unit(); let y = d.cross(x); let (sn,cs) = std.f32.sin_cos(std.f32.clamp(b.outside,1.0,89.0)*std.f32.PI/180.0); let r = if spot { b.reach*sn } else { b.reach }; let o = if spot { at.plus(d.times(b.reach*cs)) } else { at }
+        for i in 0..65u64 { let (p,q) = std.f32.sin_cos(std.f32.TAU*i.to_f32()/64.0); round.push(o.plus(x.times(q*r)).plus(y.times(p*r))) }
+        if spot { for i in 0..4u64 { shown.push(([at,round[i*16]],b.ink,false)) }; if b.mark is .Some(m) { if m < s.set.items.len() { shown.push(([at,col(s.set.items[m].place,3)],b.ink,true)) } } }
+        shown.push((move round,b.ink,false))
+    }
+    if shown.len() == 0 { return }
+    let size = ui.Size { w: s.w, h: s.h }; let near = s.light.radius*0.002; let tall = s.tall > 0.0
+    v.canvas(key,size) { mut c, _t =>
+        for (line,ink,strong) in shown { for i in 1..line.len() {
+            let a = l.pixel(line[i-1]); let b = l.pixel(line[i]); if !tall && (a.z <= near || b.z <= near) { continue }
+            c.line(pt((a.x,a.y)),pt((b.x,b.y)),ui.canvas.StrokeStyle { width: if strong { 1.5 } else { 1.0 }, ink: ink.with_alpha(if strong { 0.9 } else { 0.5 }) })
+        } }
+    }
+}
