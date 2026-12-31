@@ -31,7 +31,7 @@ Whichever you pick, [scan your folders](#quick-start) from the command line firs
 
 ## Install
 
-For each tagged version, download the Linux or Windows archive from [GitHub Releases](https://github.com/tyrannyme/autoasset/releases). Unpack it and put `autoasset` and `autoasset-app` on your `PATH`. Until the first tag, build from source.
+Download the Linux or Windows archive from [GitHub Releases](https://github.com/tyrannyme/autoasset/releases). Unpack it and put `autoasset` and `autoasset-app` on your `PATH`.
 
 **To build from source**, you need Rust 1.100 or newer, a C compiler and CMake. SQLite is bundled. On Linux, install the [development packages for the desktop app](CONTRIBUTING.md#setup) first.
 
