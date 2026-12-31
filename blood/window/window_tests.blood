@@ -37,6 +37,12 @@ test "every command of an open sound and of an open model has its menu and its o
     let t = sample(); t.open = .Some(Opened { thing: t.things[0].clone(), shown: .Sound }); t.hears(1.0,[0u8,255]); assert std.text.join(auto.look.faults(t)," ") == ""
     t.quiet(); t.open = .Some(Opened { thing: t.things[0].clone(), shown: .Model }); assert std.text.join(auto.look.faults(t)," ") == ""
 }
+/// The kit reads these names of keys, and one plain letter. Another sign would show, and do nothing.
+test "every key that a command shows is one that can be pressed" {
+    let t = sample(); t.open = .Some(Opened { thing: t.things[0].clone(), shown: .Model })
+    let known: Vec<str> = ["Esc","Tab","↵","←","→","↑","↓","Del","Backspace","Home","End","Space"]
+    for c in all_commands(t) { for key in [c.key.clone(),c.also.clone()] { if key == "" { continue }; let l = key.split(" "); let last = l[l.len()-1].clone(); assert last.len() == 1 || known.contains(last) || last.starts_with("F") } }
+}
 test "the way back says where it leads, and goes there" {
     let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }
     assert t.leads() == ""

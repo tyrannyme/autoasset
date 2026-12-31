@@ -40,6 +40,7 @@ with tempfile.TemporaryDirectory() as temp:
     assert short["license"]["name"] == "MIT" and "Permission is hereby granted" in short["license"]["words"]
     assert sorted(short["needs"]) == ["OBJ/ship.mtl", "Textures/sail.png"] and short["copies"]["files"] == 3
     assert short["id"] == data("show", "SHIP", "--brief")["id"]
+    assert short["file"] == str(base/"library/Ship Kit/OBJ/ship.obj"), short["file"]
     assert cli("show", ship["id"], "--brief", "--text").count("\n") < 12
     dry = data("materialize", ship["id"], "assets", "--license", "--dry-run")
     assert dry["dry_run"] and not list(project.iterdir())

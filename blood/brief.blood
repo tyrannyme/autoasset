@@ -29,7 +29,7 @@ fn brief(mut db: Db,r: Request,to: str,remote: bool) -> str needs { Sqlite,std.s
             json_object('model',models,'image',images,'audio',audio,'font',fonts,'video',videos),'bytes',bytes,'origin',origin_url)) FROM packs WHERE id=?"#,[txt(id)])?
         notes_for(mut db,target,mut row,false,true)?
         append_field(mut row,"license",db.first("SELECT $EVIDENCE FROM packs WHERE id=?",[txt(id)])?)
-        append_field(mut row,"locations",array(db.list("SELECT json_quote(rtrim(s.path||'/'||r.root,'/')) FROM pack_roots r JOIN sources s ON s.id=r.source_id WHERE pack_id=?",[txt(id)])?))
+        append_field(mut row,"locations",std.json.encode([written(p) for p in db.list("SELECT rtrim(s.path||'/'||r.root,'/') FROM pack_roots r JOIN sources s ON s.id=r.source_id WHERE pack_id=?",[txt(id)])?]))
         append_field(mut row,"next",std.json.encode(way(remote,"search --pack $id --text","search {\"pack\":\"$id\"}")))
         return row
     }
@@ -47,7 +47,7 @@ fn brief(mut db: Db,r: Request,to: str,remote: bool) -> str needs { Sqlite,std.s
         let from=if base=="" { 0u64 } else { base.len()+1 }
         let bytes=0i64
         for p in s.paths { bytes+=db.number("SELECT size FROM files WHERE source_id=? AND path=?",[Val.Int(s.src),txt(p)])? }
-        append_field(mut row,"file",std.json.encode("${s.root}/${s.paths[0]}"))
+        append_field(mut row,"file",std.json.encode(written("${s.root}/${s.paths[0]}")))
         append_field(mut row,"needs",std.json.encode([p[from..].clone().replace("!/","/") for p in s.paths[s.own..]]))
         append_field(mut row,"missing_references",std.json.encode(report.missing_references))
         append_field(mut row,"copies","{\"files\":${s.paths.len()},\"bytes\":$bytes}")
@@ -74,9 +74,9 @@ fn check(mut db: Db,remote: bool) -> str needs { Sqlite,std.sys.Fs } fails { Fai
     let folders=db.number("SELECT count(*) FROM sources")?
     if folders==0 { all.push(Trouble { code:"no_folders",message:"The library has no folders yet",blocks:true,count:0,places:[],next:hand(remote,"add FOLDER") }) }
     let gone: Vec<str> = []
-    for p in db.list("SELECT path FROM sources ORDER BY id",[])? { if !(std.sys.Fs.exists(p) ?? false) { gone.push(p.clone()) } }
+    for p in db.list("SELECT path FROM sources ORDER BY id",[])? { if !(std.sys.Fs.exists(p) ?? false) { gone.push(written(p)) } }
     if gone.len()>0 { all.push(Trouble { code:"folder_gone",message:"Folders that can't be reached",blocks:true,count:gone.len(),places:gone,next:hand(remote,"sources") }) }
-    let fresh=db.list("SELECT path FROM sources WHERE scanned_at IS NULL ORDER BY id",[])?
+    let fresh=[written(p) for p in db.list("SELECT path FROM sources WHERE scanned_at IS NULL ORDER BY id",[])?]
     if fresh.len()>0 { all.push(Trouble { code:"not_scanned",message:"Folders nobody has looked through yet",blocks:true,count:fresh.len(),places:fresh,next:hand(remote,"scan") }) }
     for (code,message,blocks,from,name,next) in [
         ("unfinished","Packs that aren't read to the end",true,"packs WHERE state!='ready'","name",hand(remote,"scan"))
@@ -84,7 +84,7 @@ fn check(mut db: Db,remote: bool) -> str needs { Sqlite,std.sys.Fs } fails { Fai
         ("no_license","Packs without a known license",false,"packs WHERE asset_count>0 AND coalesce(license_note,license) IS NULL","id||'  '||name",way(remote,"annotate PACK_ID --license NAME",r#"annotate {"id":"PACK_ID","license":"NAME"}"#))
     ] {
         let n=db.number("SELECT count(*) FROM $from")?.to_u64()
-        if n>0 { all.push(Trouble { code:code.clone(),message:message.clone(),blocks,count:n,places:db.list("SELECT $name FROM $from ORDER BY 1 LIMIT 5",[])?,next:next.clone() }) }
+        if n>0 { all.push(Trouble { code:code.clone(),message:message.clone(),blocks,count:n,places:[if code=="unreadable" { written(p) } else { p.clone() } for p in db.list("SELECT $name FROM $from ORDER BY 1 LIMIT 5",[])?],next:next.clone() }) }
     }
     let ok=true
     for t in all { if t.blocks { ok=false } }

@@ -16,6 +16,15 @@ fn native(path: str) -> str {
     path.strip_prefix("\\\\?\\") ?? path.clone()
 }
 
+/// A path as a person writes it on this system. What stands in a ZIP, and an error behind the path, stay as they are.
+fn written(path: str) -> str {
+    if !(std.os.target() is .Windows) { return path.clone() }
+    let p=native(path)
+    let end=p.find("!/") ?? (p.find(": ") ?? p.len())
+    let folder=p[..end].clone(); let rest=p[end..].clone()
+    "${folder.replace("/","\\")}$rest"
+}
+
 // An older Windows scan used native separators for relative paths and
 // could merge unrelated folders. Keep file IDs and recompute sidecar facts.
 fn repair_paths(mut db: Db,src: i64) -> bool needs { Sqlite } fails { Failed } {
