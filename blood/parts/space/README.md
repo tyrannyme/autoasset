@@ -53,7 +53,7 @@ In your package: `Dep { name: "auto.space", allow_ffi: true }`, `Dep { name: "au
 - After you moved something yourself, call `changed`. For snow or sparks, which throw no shadow, call `again`, which costs less.
 - For a scene, set `picks`. Then `touch` says `.Chosen`, `.Moving` and `.Moved`, with where each thing was, for undo.
 - **Keys:** `bind` adds the ones Blender has (1, 3 and 7 for the sides, G, R and S to move, turn and size) to your commands, and `control` carries them out. Call it first in your `on`. For
-  a view where nothing can be changed, say `false`: then only the looking around comes along. [All the keys](../../docs/design.md#stage-keys).
+  a view where nothing can be changed, say `false`: then only the looking around comes along. [All the keys](../../docs/autobody/stage-keys.md).
 - `.Cancelled` means that everything is back where it was, as after Escape. Write nothing down for undo.
 - Before a command that changes the scene, call `finish`: the hand may still hold something.
 - On a slow card the picture has fewer dots while the hand moves, and is sharp again when it rests.

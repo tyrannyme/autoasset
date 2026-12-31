@@ -331,13 +331,14 @@ fn none(mut v: ui.View<auto.look.Do>, k: auto.look.Look, empty: str, clear: auto
 }
 /// The strip over the wall: a search at the left, and at the right the tool that opens the panel.
 /// The words arrive as Do.Write with `id`. `w` is the work's width. Inside something, `back` is the command
-/// that leads out and `to` the name of where it leads: "‹ Library" stands before the search.
-pub fn strip(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, id: u32, hint: str, text: str, w: f32, right: auto.look.Handle, back: u32 = 0, to: str = "") {
+/// that leads out and `to` the name of where it leads: "‹ Library" stands before the search. `behind` puts it after the search instead,
+/// for what someone found from the outermost place: there it comes with the first letter, and the field must not move under it.
+pub fn strip(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, id: u32, hint: str, text: str, w: f32, right: auto.look.Handle, back: u32 = 0, to: str = "", behind: bool = false) {
     let ground = auto.look.color.ground(); let st = v.style(ui.Style { bg: .Some(ground) })
     v.row(key,ui.Box { h: .Fixed(auto.look.size.STRIP), style: st }) { mut v =>
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,auto.look.size.STRIP-1.0,w,1.0), fill: auto.look.color.line() })
-        let b: f32 = if back != 0 { auto.look.back(mut v,k,"back",back,to); auto.look.back_wide(mut v,to) } else { 0.0 }
-        v.col("s",ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { top: 1.0 } }) { mut v => auto.look.search(mut v,k,"look",id,hint,text,std.num.min<f32>(316.0,w-160.0-b)) }; v.space(); auto.look.flat(mut v,k,right)
+        let b: f32 = if back != 0 { auto.look.back_wide(mut v,to) } else { 0.0 }; if back != 0 && !behind { auto.look.back(mut v,k,"back",back,to) }
+        v.col("s",ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { top: 1.0 } }) { mut v => auto.look.search(mut v,k,"look",id,hint,text,std.num.min<f32>(316.0,w-160.0-b)) }; if back != 0 && behind { auto.look.back(mut v,k,"back",back,to) }; v.space(); auto.look.flat(mut v,k,right)
     }
 }
 /// The keyboard's place in the strip's field, when the strip is `at`.

@@ -128,6 +128,7 @@ fn based<T: Tool>(mut a: Both<T>, move act: Act) {
         .Find { text } => { a.look.text = text; a.look.at = 0; a.look.typed_x = a.look.x; a.look.typed_y = a.look.y; a.look.want.push(.Top { id: find_list(), y: 0.0 }) }
         .Mark { n } => if a.look.typed_x != a.look.x || a.look.typed_y != a.look.y { a.look.at = n }       // a mouse that lies still picks nothing
         .Focus { id } => a.look.asked = .Some(id)
+        .Empty { id, words } => { a.look.asked = .Some(words); a.tool.on(mut a.look,.Write { id, text: "" }) }
         .Take { n } => { a.look.at = n; take(mut a) }
         .Word => { let id = a.look.heard(); if id != 0 { run(mut a,id) } }
         .Writing { id, on } => { if on { a.look.writing = id; a.look.blink = a.look.now } else if a.look.writing == id { a.look.writing = ui.NO_KEY } }
@@ -595,7 +596,8 @@ fn Opened.act<T: Tool>(mut o: Opened<T>, s: str) needs { ui.WindowHost, auto.des
             if left <= 0.0 { o.waited = 0; o.step += 1 } else { o.pass(if left < 16.0 { left.to_u64()+1 } else { 16 }); o.waited += 1 }
         }
         // from here on things move, as they do for a person. Then `film FOLDER MS` makes a picture for every 60th of a second
-        "motion" => { o.app.look.cuts = false; o.scene.prefer(prefers(o.app.look)); o.step += 1 }
+        // Draw the current positions once so the next action has somewhere to start.
+        "motion" => { o.app.look.cuts = false; o.scene.prefer(prefers(o.app.look)); o.fresh = true; o.step += 1 }
         "still" => { o.app.look.still = true; o.scene.prefer(prefers(o.app.look)); o.step += 1 }
         "film" => {
             let words = rest.split(" ")

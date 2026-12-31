@@ -9,7 +9,7 @@ Saved things: **lists** and **opened** live in `app.json` beside the catalog, in
 The main job: find the thing I own, see or hear it, get it into my project.
 
 - **Library** is the first place and one wall. At rest it hangs every pack, by kind. Words in the search turn it into what matches: packs called so, then things by kind. A kind with something that has all the words comes before the others, and what has no picture stands behind what has one. A click on a pack hangs that pack's things on the same wall. A click on a thing shows it as large as the window.
-- **"Library" always leads to every pack**, from anywhere. “All packs” in the title bar does the same from an open thing or a pack. One step out is the button under it, Backspace or Esc.
+- **"Library" always leads to every pack**, from anywhere. “All packs” in the title bar does the same from an open thing or a pack. On what a search found it stands behind the search field. One step out is the button under it, Backspace or Esc.
 - **Lists** is the second place: what was put aside for a game, each list a group on the wall.
 - The keyboard stands in the search at the start, because the first thing a person does is type. Later a letter on the wall begins a new search. Single letters are commands only on an open thing or with something picked.
 - Every number counts what matches: the bar, the heads on the wall and the panel say the same.

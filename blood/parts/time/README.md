@@ -42,7 +42,7 @@ pub fn main() -> u8 {
 
 In your package: `Dep { name: "auto.time", allow_ffi: true }`, and the three of [`auto.look`](../look).
 
-[The design guide](../../docs/design.md#time) says what the hand does with it and what to give it. [The timeline example](../../examples/timeline/main.blood) has
+[The design guide](../../docs/autobody/time.md) says what the hand does with it and what to give it. [The timeline example](../../examples/timeline/main.blood) has
 a film, a song and an animation, with things to drag and undo.
 
 ## Good to know

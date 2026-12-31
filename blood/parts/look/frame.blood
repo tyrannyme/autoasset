@@ -121,9 +121,22 @@ fn window_button(mut v: ui.View<Do>, k: Look, key: str, i: auto.look.icon.Icon, 
     let f = Face { over: .Some(if close { red } else { auto.look.color.over(bar) }), down: .Some(if close { red } else { auto.look.color.down(bar) }) }
     press(mut v,k,key,ui.Box { w: .Fixed(auto.look.size.WINDOW_BUTTON), h: .Fixed(43.0), justify: .Center },f,Does { what: .Base { act: .Window { what } } }) { mut v => icon(mut v,"i",i,18.0,auto.look.color.text()) }
 }
+// How wide a place in the bar is, with its word or without.
+fn place_wide(mut v: ui.View<Do>, k: Look, id: u32, bare: bool) -> f32 { if bare { 34.0 } else { 28.0+auto.look.size.ICON+v.measure_text(k.command(id).name,font(auto.look.type.BAR)) } }
+// When the bar gets tight, the places lose their words first, all but the one you are in. Then the name loses what stands behind it.
+// The name has at least 230 of its own, and undo has its room before it's there, so that little changes with each thing that is opened.
+fn bar_tight(mut v: ui.View<Do>, k: Look, b: Bar) -> (bool,bool) {
+    let f = font(auto.look.type.BAR); let w = 110.0+v.measure_text("Menu",f)+(if std.os.macos() { 80.0 } else { 3.0*auto.look.size.WINDOW_BUTTON }); let long: f32 = 0.0; let short: f32 = 0.0
+    if b.home != 0 && !k.command(b.home).on { w += 35.0+v.measure_text(k.command(b.home).name,f) }
+    if b.places.len() > 0 { w += 20.0; for id in b.places { long += place_wide(mut v,k,id,false); short += place_wide(mut v,k,id,!k.command(id).on) } }
+    if b.news.len() > 0 { w += 41.0+v.measure_text(b.news,font(auto.look.type.BODY))+v.measure_text("Show",font(auto.look.type.STRONG)) }
+    let name = 24.0+v.measure_text(b.name,f)+(if b.before != 0 { 36.0 } else { 0.0 })+(if b.after != 0 { 36.0 } else { 0.0 }); let all = name+(if b.detail.len() > 0 { 8.0+v.measure_text(b.detail,font(auto.look.type.NAME)) } else { 0.0 })
+    let tight = w+long+std.num.max<f32>(230.0,all) > k.w; (tight,tight && w+short+all > k.w)
+}
 fn bar(mut v: ui.View<Do>, k: Look, b: Bar) {
     let ground = auto.look.color.bar(); let T = auto.look.color.text(); let soft = auto.look.color.soft()
     let st = v.style(ui.Style { bg: .Some(ground) })
+    let (tight,tighter) = bar_tight(mut v,k,b)
     v.row("bar",ui.Box { h: .Fixed(auto.look.size.BAR), style: st, align: .Center }) { mut v =>
         let w = k.w; lit(mut v,ground,w)
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,43.0,w,1.0), fill: auto.look.color.line() })
@@ -145,17 +158,18 @@ fn bar(mut v: ui.View<Do>, k: Look, b: Bar) {
             let box = v.style(ui.Style { bg: .Some(auto.look.color.head()), border: .Some(auto.look.color.line()), border_w: 1.0, radius: 7.0 })
             // the light goes from place to place: as long as it is on its way, it is drawn here and not by the place itself
             let x: f32 = 2.0; let to_x: f32 = 0.0; let to_w: f32 = 0.0
-            for id in b.places { let c = k.command(id); let w = 28.0+auto.look.size.ICON+v.measure_text(c.name,font(auto.look.type.BAR)); if c.on { to_x = x; to_w = w }; x += w }
+            for id in b.places { let c = k.command(id); let w = place_wide(mut v,k,id,tight && !c.on); if c.on { to_x = x; to_w = w }; x += w }
             let goes = false; let light = ui.Rect.new(0.0,(auto.look.size.PLACES-auto.look.size.PLACE)*0.5,0.0,auto.look.size.PLACE)
             if to_w > 0.0 && !k.cuts { light.x = glide(mut v,k,"light x",to_x); light.w = glide(mut v,k,"light w",to_w); goes = std.f32.abs(light.x-to_x)+std.f32.abs(light.w-to_w) > 0.2 }
             v.row("places",ui.Box { w: .Hug, h: .Fixed(auto.look.size.PLACES), style: box, align: .Center, pad: ui.Insets.all(2.0) }) { mut v =>
                 if goes { let _ = v.paint_rect(ui.PaintRect { at: light, fill: auto.look.color.picked(), radius: auto.look.corner.TOOL }) }
                 for id in b.places {
                     let c = k.command(id); let here = c.on; let off = c.off || c.away.len() > 0; let onto = k.onto == v.scope_id().child("p$id")
-                    press(mut v,k,"p$id",ui.Box { w: .Hug, h: .Fixed(auto.look.size.PLACE), gap: 7.0, pad: ui.Insets { left: 9.0, right: 12.0 } },Face { ground: if here && !goes { .Some(auto.look.color.picked()) } else if onto { .Some(auto.look.color.button()) } else { .None }, over: if here && !goes { .Some(auto.look.color.picked()) } else { .None }, radii: round(auto.look.corner.TOOL) },Does { off: false, ..does(k,id) }) { mut v =>       // one that is off says `first`
+                    let bare = tight && !here
+                    press(mut v,k,"p$id",if bare { ui.Box { w: .Fixed(34.0), h: .Fixed(auto.look.size.PLACE), justify: .Center } } else { ui.Box { w: .Hug, h: .Fixed(auto.look.size.PLACE), gap: 7.0, pad: ui.Insets { left: 9.0, right: 12.0 } } },Face { ground: if here && !goes { .Some(auto.look.color.picked()) } else if onto { .Some(auto.look.color.button()) } else { .None }, over: if here && !goes { .Some(auto.look.color.picked()) } else { .None }, radii: round(auto.look.corner.TOOL) },Does { off: false, ..does(k,id) }) { mut v =>       // one that is off says `first`
                         let over = is_over(mut v,k)
                         let ink = if off && !here { auto.look.color.part(auto.look.color.head(),auto.look.color.dim(),0.55) } else if here || over || onto { T } else { soft }
-                        icon(mut v,"i",c.icon,auto.look.size.ICON,ink); words(mut v,"t",c.name,auto.look.type.BAR,ink)
+                        icon(mut v,"i",c.icon,auto.look.size.ICON,ink); if !bare { words(mut v,"t",c.name,auto.look.type.BAR,ink) }
                     }
                 }
             }
@@ -167,7 +181,7 @@ fn bar(mut v: ui.View<Do>, k: Look, b: Bar) {
         v.row("name",ui.Box { w: .Fill, h: .Fixed(43.0), align: .Center, justify: .Center, gap: 8.0, pad: ui.Insets.xy(12.0,0.0) }) { mut v =>
             if b.before != 0 { let c = k.command(b.before); icon_button(mut v,k,"before",c.icon,does(k,b.before),28.0,26.0,auto.look.size.ICON,ground) }
             words(mut v,"n",b.name,auto.look.type.BAR,T)
-            if b.detail.len() > 0 { if b.opens != 0 { link(mut v,k,"d",b.detail,auto.look.type.NAME,does(k,b.opens),soft) } else { words(mut v,"d",b.detail,auto.look.type.NAME,soft) } }
+            if b.detail.len() > 0 && !tighter { if b.opens != 0 { link(mut v,k,"d",b.detail,auto.look.type.NAME,does(k,b.opens),soft) } else { words(mut v,"d",b.detail,auto.look.type.NAME,soft) } }
             if b.after != 0 { let c = k.command(b.after); icon_button(mut v,k,"after",c.icon,does(k,b.after),28.0,26.0,auto.look.size.ICON,ground) }
         }
         if b.news.len() > 0 {
@@ -393,7 +407,13 @@ fn search_box(mut v: ui.View<Do>, k: Look, key: str, id: u32, hint: str, text: s
         let st = v.style(ui.Style { bg: .Some(auto.look.color.field()), radius: auto.look.corner.TOOL, border_w: 1.0, border: .Some(if k.focus == me { auto.look.color.soft() } else { auto.look.color.line() }) })
         v.row("box",ui.Box { w: .Fixed(w), h: .Fixed(auto.look.size.FIELD), align: .Center, gap: 8.0, style: st, pad: ui.Insets.xy(7.0,0.0) }) { mut v =>
             icon(mut v,"i",auto.look.icon.SEARCH,auto.look.size.ICON_ROW,auto.look.color.soft())
-            typed(mut v,k,key,id,hint,text,w-36.0,26.0,auto.look.type.BODY,send)
+            // with words in it, a cross takes them out again. The keyboard stays in the field
+            let cross = id != 0 && text.len() > 0
+            typed(mut v,k,key,id,hint,text,w-36.0-(if cross { 24.0 } else { 0.0 }),26.0,auto.look.type.BODY,send)
+            if cross {
+                let f = Face { over: .Some(auto.look.color.over(auto.look.color.field())), down: .Some(auto.look.color.down(auto.look.color.field())), radii: round(auto.look.corner.KEY) }
+                press(mut v,k,"empty",ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), justify: .Center },f,Does { what: .Base { act: .Empty { id, words: me } }, tip: "Empty the field" }) { mut v => icon(mut v,"i",auto.look.icon.CLOSE,auto.look.size.ICON_TINY,auto.look.color.soft()) }
+            }
         }
     }
 }

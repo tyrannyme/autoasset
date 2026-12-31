@@ -79,6 +79,7 @@ pub enum Act {
     Window { what: u32 }
     Find { text: str }
     Focus { id: ui.Id }
+    Empty { id: u32, words: ui.Id }
     Mark { n: u64 }
     Take { n: u64 }
     Word
