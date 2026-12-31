@@ -51,6 +51,10 @@ In your package: `Dep { name: "auto.stage", allow_ffi: true }`
 - A skin's pictures are glTF's: in `roughness`, red is occlusion, green is roughness and blue is metal. Red counts only when `occlusion` is above 0.
 - Pictures repeat and are smoothed. `stop_u` and `stop_v` end them at their edges. `pixels` keeps a small one's dots as sharp squares.
 - **Light:** `studio` is for one model, `outdoors` for a scene with many.
+- **Ground grid.** Set `Look.grid` to true. `Light.lines` takes a linear colour and `lines_strength` is its opacity over the picture.
+  For quiet lines with stronger axes, set `lines_strength` to 0.05, `lines_fifth` to 0, `lines_axes` to 0.05 and `lines_reach` to 3.
+  Every fifth line adds `lines_strength` times `lines_fifth`. The world axes add `lines_axes` directly.
+  The grid starts fading a quarter of the way to `lines_reach`, measured in scene radii from the middle.
 - `picture` waits until it's done and gives RGBA. In a window call `draw`, then `Card.take`, or leave it to `auto.space`.
 - **A cut-out** has `behind: .Nothing` in the light and `bare: true` in the look. What isn't the model is clear.
 - There is room for 4,096 meshes and 4,096 textures. What is covered isn't lit, so a crowd costs little: 258 copies at 1840 x 936 take 8 ms on a processor's built-in card.

@@ -1,6 +1,6 @@
 The directories here, `../patches/blood`, `../tools` and `../tests/desktop` are copies from Auto
-parts 0.4.22 at commit 2cdbdc6, archive SHA-256
-`91121512dd82347e3ed0dd8e269d89f30e7465cf20ec8f42ce90516bade785eb`, under the MIT license in
+parts 0.4.23 at commit 1ee6af5, archive SHA-256
+`f5e589165a176ce8fd477a1e5b3c6c8dcc3762f712411fd887354cc57e22dd61`, under the MIT license in
 [LICENSE](LICENSE). `../tools/take` puts a newer kit in. `../tools/test` and `../tools/take` are
 Autoasset's own.
 

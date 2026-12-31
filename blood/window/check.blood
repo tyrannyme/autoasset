@@ -4,7 +4,7 @@ namespace autoasset.window
 
 fn on_wall(t: Auto) -> Counts {
     let c = Counts {}
-    for g in t.wall.groups { for x in g.tiles { if x.n >= PACK { continue }; c.total += 1; match t.things[x.n].kind { .Model => c.models += 1, .Picture => c.pictures += 1, .Sound => c.sounds += 1, .Music => c.music += 1, .Font => c.fonts += 1, .Other => {} } } }
+    for g in t.wall.groups { for x in g.tiles { if x.n >= PACK { continue }; c.total += 1; match t.things[t.row(x.n) ?? 0].kind { .Model => c.models += 1, .Picture => c.pictures += 1, .Sound => c.sounds += 1, .Music => c.music += 1, .Font => c.fonts += 1, .Other => {} } } }
     c
 }
 fn alike(a: Counts, b: Counts) -> bool { a.total == b.total && a.models == b.models && a.pictures == b.pictures && a.sounds == b.sounds && a.music == b.music && a.fonts == b.fonts }
@@ -15,7 +15,7 @@ fn check(home: str, part: u64, parts: u64) needs { autoasset.Sqlite, std.sys.Fs,
     if all_packs(mut db)? is .Packs { all, sources: _, things } { t.packs = all.clone(); whole = things }
     let tile: u64 = 0; let wall: u64 = 0; let panel: u64 = 0; let packs: u64 = 0; let things: u64 = 0
     for i in 0..t.packs.len() {
-        if i%parts != part { continue }; let p = t.packs[i]; let q = Query { pack: p.id.clone(), sort: "name" }; let c = counted(mut db,q)?
+        if i%parts != part { continue }; let p = t.packs[i].clone(); let q = Query { pack: p.id.clone(), sort: "name" }; let c = counted(mut db,q)?
         if found(mut db,1,q,MOST_FOUND)? is .Found { all, total, .. } { t.pack = p.id.clone(); t.words = ""; t.things = all.clone(); t.hang(); let h = on_wall(t); packs += 1; things += h.total; if p.things != h.total { tile += 1 }; if total != h.total { wall += 1 }; if !alike(h,c) { panel += 1 } }
     }
     std.sys.Stdio.eprintln("$packs packs, $things things on their walls. Different: $tile tiles, $wall totals, $panel panels")

@@ -7,6 +7,7 @@ shareable extern service Wake { fn wake(host: u64) = "window_wake" }
 @derive(Copy, Eq) enum Kind { Model, Picture, Sound, Music, Font, Other }
 /// One thing in the library.
 struct Asset {
+    n: u64 = 0                    // its own number, once it hangs: see `numbers`
     id: str
     name: str
     kind: Kind
@@ -25,6 +26,7 @@ struct Asset {
     by: str = ""                  // another word for the one searched for, which found it: "oak" for wood
 }
 struct PackRow {
+    n: u64 = 0
     id: str
     name: str
     kind: Kind

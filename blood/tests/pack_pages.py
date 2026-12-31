@@ -39,7 +39,7 @@ def check(binary, home):
                 assert row["id"] not in found and row["pack"]["id"] == key and row["path"], i
                 found.add(row["id"])
                 counts[row["kind"]] += 1
-        assert counts == Counter(pack["counts"]) and len(found) == expected[key], i
+        assert counts == Counter({k: n for k, n in pack["counts"].items() if n}) and len(found) == expected[key], i
     print(len(packs), "packs,", sum(expected.values()), "memberships, all pages and kind counts agree")
 
 

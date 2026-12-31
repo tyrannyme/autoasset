@@ -19,7 +19,7 @@ Keep the two implementations in separate homes while comparing them. The command
 
 For Windows, `window/windows` makes the code on Linux and compiles it on a Windows computer with clang and the MSVC build tools. All Windows checks ran without a visible window.
 
-[Auto parts 0.4.22](parts/NOTICE.md) supplies the model and audio readers. [BLAKE3 1.8.9](c/blake3/NOTICE.md) hashes file buffers. Both are source copies with notices. SQLite 3.55.0 builds with FTS5. The lockfile pins the Blood packages. The CPU renderer needs no GPU. EXR, Radiance HDR and bitmap-backed ICO thumbnails require FFmpeg on PATH. PNG-backed icons decode directly. Only the optional provider command uses curl, with credentials supplied at runtime.
+[Auto parts 0.4.23](parts/NOTICE.md) supplies the model and audio readers. [BLAKE3 1.8.9](c/blake3/NOTICE.md) hashes file buffers. Both are source copies with notices. SQLite 3.55.0 builds with FTS5. The lockfile pins the Blood packages. The CPU renderer needs no GPU. EXR, Radiance HDR and bitmap-backed ICO thumbnails require FFmpeg on PATH. PNG-backed icons decode directly. Only the optional provider command uses curl, with credentials supplied at runtime.
 
 ### A first job
 
@@ -105,6 +105,7 @@ check_autoasset tests/catalog.py "$R" "$B"
 check_autoasset tests/parity.py "$R" "$B"
 check_autoasset tests/search_words.py "$R" "$B"
 check_autoasset tests/useful.py "$B"
+check_autoasset tests/walk.py "$B"
 check_autoasset tests/models.py "$R" "$B"
 check_autoasset tests/studio.py "$B"
 check_autoasset tests/reframe.py "$B"

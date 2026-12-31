@@ -125,6 +125,9 @@ pub const LAMPS: u64 = 12
     floor: f32                       // height of the ground
     lines: V3 = v3(1.0,1.0,1.0)    // ground grid ink in linear light
     lines_strength: f32 = 0.05
+    lines_fifth: f32 = 1.2          // additional multiple of lines_strength every fifth line
+    lines_axes: f32 = 0.0           // extra opacity at x = 0 and z = 0
+    lines_reach: f32 = 11.0         // distance from the middle in scene radii
     to_sun: V3, sun: V3 = v3(2.05,2.05,2.05)
     sky: V3 = v3(1.0,1.0,1.0), earth: V3 = v3(0.39675623,0.39675623,0.42326766)
     room: f32 = 0.32                 // strength of the room's shine
@@ -178,7 +181,7 @@ fn view(l: Lens, t: Light) -> Vec<f32> {
     let (back,top,low) = match t.behind { .Ground => (0.0f32,V3 {},V3 {}), .Color(p) => (1.0f32,p,p), .Sky(p,q) => (2.0f32,p,q), .Nothing => (3.0f32,V3 {},V3 {}), .Painted(w) => (4.0f32,w.top,w.low), .Around => (5.0f32,V3 {},V3 {}) }
     for k in [l.cam.eye.x,l.cam.eye.y,l.cam.eye.z,if crisp { step_out } else { r*0.006 }, t.to_sun.x,t.to_sun.y,t.to_sun.z,t.room,
         t.sky.x,t.sky.y,t.sky.z,0.42, t.earth.x,t.earth.y,t.earth.z,t.floor, t.sun.x,t.sun.y,t.sun.z,0.285, c.x,c.z,r,0.13,
-        l.w,l.h,step,r*11.0, t.lines.x,t.lines.y,t.lines.z,std.f32.clamp(t.lines_strength,0.0,1.0), 14.0,if crisp { soft } else { 0.0 },t.exposure,if crisp { 0.0003 } else { 0.0004 },
+        l.w,l.h,step,r*std.f32.clamp(t.lines_reach,0.001,20.0), t.lines.x,t.lines.y,t.lines.z,std.f32.clamp(t.lines_strength,0.0,1.0), 14.0,if crisp { soft } else { 0.0 },t.exposure,if crisp { 0.0003 } else { 0.0004 },
         -(z.x),-(z.y),-(z.z),if l.tall > 0.0 { 1.0 } else { 0.0 }, top.x,top.y,top.z,back, low.x,low.y,low.z,SUNS.to_f32(), t.fog.x,t.fog.y,t.fog.z,t.thick] { out.push(k) }
     let w = match t.behind { .Painted(w) => w, _ => Weather { top, low } }; let f = t.finish; let p = t.pool; let lit: Vec<Lamp> = []
     for a in t.lamps { if a.reach > 0.0 { lit.push(a) } }
@@ -189,7 +192,12 @@ fn view(l: Lens, t: Light) -> Vec<f32> {
     for i in 0..LAMPS { let a = if i < lit.len() { lit[i] } else { Lamp {} }; let d = a.dir.unit(); let open = a.outside > 0.0
         for k in [a.place.x,a.place.y,a.place.z,a.reach, a.power.x,a.power.y,a.power.z,a.decay, d.x,d.y,d.z,if open { cone(a.outside) } else { -1.0 }, if open { cone(a.inside) } else { -1.0 },first[i],0.0,0.0] { out.push(k) } }
     let a = t.around; let turn = a.turn/360.0; for k in [turn-std.f32.floor(turn),a.strength,a.blur,a.id.to_f32()] { out.push(k) }
-    for i in 0..9u64 { for k in 0..3u64 { out.push(a.soft[i*3+k]) }; out.push(if i == 0 { l.dots } else { 0.0 }) }
+    for i in 0..9u64 { for k in 0..3u64 { out.push(a.soft[i*3+k]) }; out.push(match i {
+        0 => l.dots
+        1 => std.num.max<f32>(0.0,t.lines_fifth)
+        2 => std.f32.clamp(t.lines_axes,0.0,1.0)
+        _ => 0.0
+    }) }
     // as wide as makes a point far away blur by `most` where 4 * open is 1
     let q = t.focus; for k in [if q.open > 0.0 && q.most > 0.0 { 4.0*q.open*q.most*l.h/1080.0*q.far*2.0/(lens[5]*l.h) } else { 0.0 },q.far,4.0*q.open,0.0, 0.0,0.0,0.0,0.0] { out.push(k) } // the last four are the card's own
     move out

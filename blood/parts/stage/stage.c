@@ -178,7 +178,7 @@ static int build(void) {
     shapes[P_FIRST_CUT] = (Shape){"body_vs", "cut_fs", RGBA, 4, 4, -1, 1, 1, 0, 0, 0, {v, S.l_none, k}};
     static const char *const spark[4] = {"spark_over_fs", "spark_add_fs", "round_over_fs", "round_add_fs"};
     for (int i = 0; i < 4; i++) shapes[P_SPARK + i] = (Shape){i < 2 ? "spark_vs" : "spark_round_vs", spark[i], RGBA, 4, SPARK, i & 1 ? 3 : 1, 1, 0, 0, 0, 0, {v, S.l_half}};
-    const int both[] = {P_BODY, P_BODY_BOTH, P_CLEAR, P_CLEAR_IN, P_TINT, P_TINT_IN, P_GLASS, P_GLASS_IN, P_POOL, P_SKY, P_BACK, P_GRID, P_FILL, P_LINE, P_FIRST, P_FIRST_BOTH, P_FIRST_CUT, P_SPARK, P_SPARK_ADD, P_ROUND, P_ROUND_ADD};
+    const int both[] = {P_BODY, P_BODY_BOTH, P_CLEAR, P_CLEAR_IN, P_TINT, P_TINT_IN, P_GLASS, P_GLASS_IN, P_POOL, P_SKY, P_BACK, P_FILL, P_LINE, P_FIRST, P_FIRST_BOTH, P_FIRST_CUT, P_SPARK, P_SPARK_ADD, P_ROUND, P_ROUND_ADD};
     for (size_t i = 0; i < sizeof both / sizeof *both; i++) lights[both[i]] = 1;
     WGPUBindGroupLayout m = S.l_fine;
     shapes[P_FINE] = (Shape){"body_vs", "body_fine_fs", RGBA, 4, 4, 0, 1, 1, 1, 0, 0, {v, m, k}};
@@ -296,11 +296,15 @@ static int initialize(uint32_t low) {
 void stage_card(uint8_t *out, size_t n) { memset(out, 0, n); size_t k = strlen(S.name); memcpy(out, S.name, k < n ? k : n); }
 
 #include "sky.h"
-static WGPURenderPassEncoder pass(WGPUCommandEncoder e, WGPUTextureView c, WGPUTextureView resolve, WGPUTextureView z) {
+enum DepthUse { NormalDepth, KeepDepth, ReadDepth };
+static WGPURenderPassEncoder depth_pass(WGPUCommandEncoder e, WGPUTextureView c, WGPUTextureView resolve, WGPUTextureView z, enum DepthUse depth) {
     WGPURenderPassColorAttachment ca = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT; ca.view = c; ca.resolveTarget = resolve; ca.loadOp = WGPULoadOp_Clear; ca.storeOp = resolve ? WGPUStoreOp_Discard : WGPUStoreOp_Store;
-    WGPURenderPassDepthStencilAttachment za = WGPU_RENDER_PASS_DEPTH_STENCIL_ATTACHMENT_INIT; za.view = z; za.depthLoadOp = WGPULoadOp_Clear; za.depthStoreOp = c ? WGPUStoreOp_Discard : WGPUStoreOp_Store; za.depthClearValue = 1;
+    WGPURenderPassDepthStencilAttachment za = WGPU_RENDER_PASS_DEPTH_STENCIL_ATTACHMENT_INIT; za.view = z; za.depthLoadOp = depth == ReadDepth ? WGPULoadOp_Load : WGPULoadOp_Clear; za.depthStoreOp = c && depth != KeepDepth ? WGPUStoreOp_Discard : WGPUStoreOp_Store; za.depthClearValue = 1;
     WGPURenderPassDescriptor d = WGPU_RENDER_PASS_DESCRIPTOR_INIT; d.colorAttachmentCount = c ? 1 : 0; d.colorAttachments = &ca; if (z) d.depthStencilAttachment = &za;
     return wgpuCommandEncoderBeginRenderPass(e, &d);
+}
+static WGPURenderPassEncoder pass(WGPUCommandEncoder e, WGPUTextureView c, WGPUTextureView resolve, WGPUTextureView z) {
+    return depth_pass(e, c, resolve, z, NormalDepth);
 }
 static void submit(WGPUCommandEncoder e) { WGPUCommandBuffer c = wgpuCommandEncoderFinish(e, NULL); wgpuQueueSubmit(S.q, 1, &c); wgpuCommandBufferRelease(c); wgpuCommandEncoderRelease(e); }
 #include "finish.h"
@@ -672,12 +676,25 @@ int32_t stage_draw(const float *told, size_t nv, const float *items, size_t ni, 
         }
     }
     Scene all_of = {view, items, which, n, what, fine, view[139] > 0 && !(what & 4), fine ? lit : crisp ? S.g_crisp : S.g_shadow, NULL};
+    // White grid ink is a display colour. In an HDR scene blend it with the
+    // handles after tone mapping, keeping the scene depth to hide covered lines.
+    const int grid = light && (what & 2);
+    // Settling jitters the projection. Keep the unjittered overlay from the first draw.
+    const int reuse_overlay = grid && step && F.over;
+    if (grid) all_of.what &= ~2u;
     S.light = light; if (light && parts) fills(e, view, items, which, n, parts); if (without >= 0) look_around(e, all_of, without, near, parts); WGPUBindGroup eye = eye_for(view);
     if (all_of.pool) { mirrored(e, all_of, w, h); all_of.mirror = group(S.l_across, (Thing[]){{.t = S.pool}}, 1, 0); }
-    p = pass(e, light ? F.ms : S.ms, light ? F.light : S.color, S.z); scene(p, eye, all_of); sparks(p, fx); now = -1; if (all_of.mirror) wgpuBindGroupRelease(all_of.mirror);
-    S.light = 0; if (light && over) { leave(p); make(&F.over_t, &F.over, w, h, WGPUTextureFormat_RGBA8Unorm, WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding, 1); p = pass(e, S.ms, F.over, S.z); wgpuRenderPassEncoderSetBindGroup(p, 0, eye, 0, NULL); }
-    for (size_t i = n + picked, r; (r = runs(NULL, which, all, &i)); i += r) { if (!(m = hold(p, which[i]))) continue; if (!use(p, &now, P_OVER)) break; wgpuRenderPassEncoderDrawIndexed(p, m->count, (uint32_t)r, 0, 0, (uint32_t)i); }
-    leave(p); if (lit) wgpuBindGroupRelease(lit); if (step) settle(e, eye, step); F.rested = light ? step : -1; if (light) finish(e, eye, view, over ? F.over : F.none);
+    p = depth_pass(e, light ? F.ms : S.ms, light ? F.light : S.color, S.z, grid && !reuse_overlay ? KeepDepth : NormalDepth); scene(p, eye, all_of); sparks(p, fx); now = -1; if (all_of.mirror) wgpuBindGroupRelease(all_of.mirror);
+    S.light = 0;
+    if (light && (over || grid) && !reuse_overlay) {
+        leave(p);
+        make(&F.over_t, &F.over, w, h, WGPUTextureFormat_RGBA8Unorm, WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding, 1);
+        p = depth_pass(e, S.ms, F.over, S.z, grid ? ReadDepth : NormalDepth);
+        wgpuRenderPassEncoderSetBindGroup(p, 0, eye, 0, NULL);
+        if (grid && use(p, &now, P_GRID)) wgpuRenderPassEncoderDraw(p, 6, 1, 6, 0);
+    }
+    if (!reuse_overlay) for (size_t i = n + picked, r; (r = runs(NULL, which, all, &i)); i += r) { if (!(m = hold(p, which[i]))) continue; if (!use(p, &now, P_OVER)) break; wgpuRenderPassEncoderDrawIndexed(p, m->count, (uint32_t)r, 0, 0, (uint32_t)i); }
+    leave(p); if (lit) wgpuBindGroupRelease(lit); if (step) settle(e, eye, step); F.rested = light ? step : -1; if (light) finish(e, eye, view, (over || grid) ? F.over : F.none);
     if (picked) {
         if (!S.mask) {
             S.mask_t = texture(w, h, WGPUTextureFormat_R8Unorm, WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding, 1, 1); S.mask_ms_t = texture(w, h, WGPUTextureFormat_R8Unorm, WGPUTextureUsage_RenderAttachment, 1, 4);

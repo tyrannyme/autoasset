@@ -113,7 +113,10 @@ test "a window and a finished picture show an effect, but not behind a wall" {
 test "ground grid defaults and the scene ink reach the shader" {
     let l = lens(0.0); let t = studio(box()); let a = view(l,t)
     assert a[92]==1.0 && a[93]==1.0 && a[94]==1.0 && a[95]==0.05
+    assert a[347]==1.2 && a[351]==0.0 && near(a[91],11.0*t.radius)
     t.lines = tint(0x9aa5a5); t.lines_strength = 0.26
+    t.lines_fifth = 0.0; t.lines_axes = 0.04; t.lines_reach = 3.0
     let b = view(l,t)
+    assert b[347]==0.0 && b[351]==0.04 && near(b[91],3.0*t.radius)
     assert b[92]==t.lines.x && b[93]==t.lines.y && b[94]==t.lines.z && b[95]==0.26
 }

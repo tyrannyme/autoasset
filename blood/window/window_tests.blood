@@ -2,35 +2,39 @@ namespace autoasset.window
 
 fn sample() -> Auto {
     let t = Auto { home: "/nowhere", now: 1800000000, ready: true }
-    t.packs = [PackRow { id: "a", name: "Harbor", kind: .Model, things: 2, bytes: 1, license: "", added: 0, counts: [2,0,0,0] }, PackRow { id: "b", name: "Meadow", kind: .Model, things: 1, bytes: 1, license: "", added: 0, counts: [1,0,0,0] }]
-    t.things = [Asset { id: "1", name: "Barrel", kind: .Model, pack: "a", of: "Harbor", path: "Harbor/barrel.glb" }, Asset { id: "2", name: "Crate", kind: .Model, pack: "a", of: "Harbor", path: "Harbor/crate.glb" }]
-    t.total = 3; t
+    t.packs = [PackRow { n: PACK+1, id: "a", name: "Harbor", kind: .Model, things: 2, bytes: 1, license: "", added: 0, counts: [2,0,0,0] }, PackRow { n: PACK+2, id: "b", name: "Meadow", kind: .Model, things: 1, bytes: 1, license: "", added: 0, counts: [1,0,0,0] }]
+    t.things = [Asset { n: 1, id: "1", name: "Barrel", kind: .Model, pack: "a", of: "Harbor", path: "Harbor/barrel.glb" }, Asset { n: 2, id: "2", name: "Crate", kind: .Model, pack: "a", of: "Harbor", path: "Harbor/crate.glb" }]
+    t.total = 3; t.numbers(); t
 }
 test "every command can be found, and every menu leads somewhere" {
     let l = auto.look.faults(sample())
     assert std.text.join(l," ") == ""
 }
 test "after a scan the same things are picked and open" {
-    let t = sample(); t.wall.chosen = [1,PACK+1]; t.wall.last = .Some(1)
-    t.open = .Some(Opened { thing: t.things[1].clone(), order: [0,1], at: 1 })
-    let was = std.mem.replace(mut t.things,[]); t.things = [Asset { id: "0", name: "Anchor", kind: .Model }, was[1].clone(), was[0].clone()]; t.moved(was)
-    assert t.wall.chosen == [1,PACK+1]
-    if t.open is .Some(o) { assert o.order == [2,1]; assert o.at == 1 } else { assert false }
-    let gone = std.mem.replace(mut t.things,[]); t.moved(gone)
-    assert t.wall.chosen == [PACK+1]
+    let t = sample(); for i in 0..2u64 { t.things[i].n = 0; t.packs[i].n = 0 }; t.numbers()
+    // the catalog hands them out new, in another order, and with one before them
+    let was = t.things.clone(); let packs = t.packs.clone(); let one = was[0].n; let two = was[1].n; let b = packs[1].n
+    assert one != two && one < PACK && two < PACK && b >= PACK && b != packs[0].n
+    t.wall.chosen = [two,b]; t.wall.last = .Some(two); t.open = .Some(Opened { thing: was[1].clone(), order: [one,two], at: 1 })
+    t.things = [Asset { id: "0", name: "Anchor", kind: .Model }, Asset { n: 0, ..was[1].clone() }, Asset { n: 0, ..was[0].clone() }]; t.packs = [PackRow { n: 0, ..packs[1].clone() }, PackRow { n: 0, ..packs[0].clone() }]; t.numbers()
+    assert t.wall.chosen == [two,b] && t.row(two) == .Some(1) && t.row(b) == .Some(0) && t.things[2].n == one
+    if t.open is .Some(o) { assert o.order == [one,two] && o.at == 1 } else { assert false }
+    // others are gone: what is open keeps its place among those that are left
+    t.things = [Asset { n: 0, ..was[1].clone() }]; t.numbers(); if t.open is .Some(o) { assert o.order == [two] && o.at == 0 } else { assert false }
+    t.things = []; t.numbers(); assert t.wall.chosen == [b] && t.row(two) is .None
     if t.open is .Some(o) { assert o.order.is_empty() } else { assert false }
-    t.packs = [t.packs[1].clone()]; t.packs_moved(["a","b"]); assert t.wall.chosen == [PACK]
+    t.packs = []; t.numbers(); assert t.wall.chosen.is_empty()
 }
 test "all packs are picked, or all things, and never both" {
-    let t = sample(); t.wall.groups = [auto.wall.Group { name: "Packs", dot: false, tiles: [t.pack_tile(0),t.pack_tile(1)] }, auto.wall.Group { name: "3D models", dot: false, tiles: [auto.wall.Tile { n: 0, name: "Barrel" }, auto.wall.Tile { n: 1, name: "Crate" }] }]
-    t.pick_all(); assert t.wall.chosen == [PACK,PACK+1]
-    t.wall.choose_none(); t.words = "b"; t.pick_all(); assert t.wall.chosen == [0,1]
-    t.wall.chosen = [PACK+1]; t.pick_all(); assert t.wall.chosen == [PACK,PACK+1]
+    let t = sample(); t.wall.groups = [auto.wall.Group { name: "Packs", dot: false, tiles: [t.pack_tile(0),t.pack_tile(1)] }, auto.wall.Group { name: "3D models", dot: false, tiles: [auto.wall.Tile { n: 1, name: "Barrel" }, auto.wall.Tile { n: 2, name: "Crate" }] }]
+    t.pick_all(); assert t.wall.chosen == [PACK+1,PACK+2]
+    t.wall.choose_none(); t.words = "b"; t.pick_all(); assert t.wall.chosen == [1,2]
+    t.wall.chosen = [PACK+2]; t.pick_all(); assert t.wall.chosen == [PACK+1,PACK+2]
 }
 test "packs without a picture hang behind the others, on the whole wall and in a search" {
     let t = sample(); t.packs[0].bare = true; t.things = []
-    t.hang(); assert t.wall.order() == [PACK+1,PACK] && t.shown_packs == 2
-    t.packs[0].name = "Meadow 0"; t.words = "meadow"; t.matching = ["a","b"]; t.hang(); assert t.wall.order() == [PACK+1,PACK]
+    t.hang(); assert t.wall.order() == [PACK+2,PACK+1] && t.shown_packs == 2
+    t.packs[0].name = "Meadow 0"; t.words = "meadow"; t.matching = ["a","b"]; t.hang(); assert t.wall.order() == [PACK+2,PACK+1]
 }
 fn k_home(t: Auto) -> bool { for c in all_commands(t) { if c.id == HOME { return c.on } }; false }
 test "every command of an open sound and of an open model has its menu and its own key" {
@@ -48,7 +52,7 @@ test "the way back says where it leads, and goes there" {
     assert t.leads() == ""
     t.words = "tree"; t.open_pack(mut k,"a"); assert t.leads() == "tree" && t.words == ""
     t.open = .Some(Opened { thing: Asset { id: "1", name: "Barrel", kind: .Model, pack: "a", of: "Harbor" } }); assert t.leads() == "Harbor"; t.out(mut k); assert !t.is_open() && t.pack == "a"
-    t.words = "crate"; t.wall.chosen = [0]; t.out(mut k); assert t.pack == "" && t.words == "tree"
+    t.words = "crate"; t.wall.chosen = [1]; t.out(mut k); assert t.pack == "" && t.words == "tree"
     t.words = ""; t.open_pack(mut k,"b"); assert t.leads() == "" && !k_home(t); t.run(mut k,HOME); assert t.at_rest() && k_home(t)
     // from a thing in a pack it goes all the way, whatever was typed there
     t.open_pack(mut k,"b"); t.words = "crate"; t.open = .Some(Opened { thing: Asset { id: "1", name: "Barrel", kind: .Model, pack: "b", of: "Meadow" } }); t.run(mut k,HOME); assert t.at_rest() && !t.is_open()
@@ -138,9 +142,9 @@ test "undoing a copy leaves what the person put beside it" {
 }
 test "a search shows first the kind that has all the words, and what can be seen before what can't" {
     let t = sample(); t.words = "a click sound for the button"
-    t.things = [Asset { id: "1", name: "Button Click", kind: .Sound, of: "Menu sounds", path: "ButtonClick.wav", thumb: "a" }, Asset { id: "2", name: "Button", kind: .Model, path: "Button.blend" }, Asset { id: "3", name: "Big button", kind: .Model, path: "BigButton.glb", thumb: "b" }]
+    t.things = [Asset { n: 1, id: "1", name: "Button Click", kind: .Sound, of: "Menu sounds", path: "ButtonClick.wav", thumb: "a" }, Asset { n: 2, id: "2", name: "Button", kind: .Model, path: "Button.blend" }, Asset { n: 3, id: "3", name: "Big button", kind: .Model, path: "BigButton.glb", thumb: "b" }]
     t.hang(); let l = [g.name.clone() for g in t.wall.groups]; assert std.text.join(l," ") == "Sounds 3D models"
-    assert t.wall.order() == [0,2,1]
+    assert t.wall.order() == [1,3,2]
     t.words = "button"; t.hang(); assert t.wall.groups[0].name == "3D models"
     t.things[1].name = "Chest Wood"; t.words = "the wooden chest"; t.hang(); assert t.wall.groups[0].name == "3D models"
     t.words = "red click"; t.hang(); assert t.wall.groups[0].name == "Sounds"
@@ -187,8 +191,8 @@ test "black lines on nothing get a light ground, and nothing else does" {
     for p in 0..400u64 { px[p*4+3] = 255 }; assert !dark(image.Image { w: 20, h: 20, pixels: px },0,0,20,20)
 }
 test "a letter alone never copies, puts aside, takes out or leads away" {
-    let t = sample(); t.place = LISTS; t.wall.chosen = [0]; let all = all_commands(t)
-    t = sample(); t.wall.chosen = [0,1]; for c in all_commands(t) { all.push(c.clone()) }
+    let t = sample(); t.place = LISTS; t.wall.chosen = [1]; let all = all_commands(t)
+    t = sample(); t.wall.chosen = [1,2]; for c in all_commands(t) { all.push(c.clone()) }
     for c in all { assert c.key.len() != 1 || c.id == FIND || c.away.len() > 0; assert c.also.len() != 1 || c.away.len() > 0 }
     for shown in [Shown.Sound,Shown.Model,Shown.Font] {
         let t = sample(); t.open = .Some(Opened { thing: t.things[0].clone(), shown: shown.clone() }); if shown is .Sound { t.hears(1.0,[Slot {}]) }
@@ -196,7 +200,7 @@ test "a letter alone never copies, puts aside, takes out or leads away" {
     }
 }
 test "a word that is typed on an open thing goes to the search, and its first letters are taken back as keys" {
-    let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; k.commands = all_commands(t); t.wall.chosen = [1]; t.open = .Some(Opened { thing: t.things[0].clone(), shown: .Model }); k.commands = all_commands(t)
+    let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; k.commands = all_commands(t); t.wall.chosen = [2]; t.open = .Some(Opened { thing: t.things[0].clone(), shown: .Model }); k.commands = all_commands(t)
     k.by_key = true; k.pressed_at = 1000000000; t.on(mut k,.Run { id: FACTS }); assert t.facts
     k.pressed_at += 90000000; t.on(mut k,.Run { id: WIRE }); assert t.lines; k.by_key = false
     k.pressed_at += 90000000; t.on(mut k,.Edit { id: WORDS, edit: .Put { text: "c" } }); assert t.words == "izc" && !t.is_open() && !t.facts && !t.lines && t.wall.chosen.is_empty() && t.starts
@@ -207,7 +211,7 @@ test "a word that is typed on an open thing goes to the search, and its first le
     k.pressed_at += RUN; t.on(mut k,.Edit { id: WORDS, edit: .Put { text: "c" } }); assert t.words == "c" && t.facts
 }
 test "the first copy asks for the folder, with none filled in" {
-    let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; t.wall.groups = [auto.wall.Group { name: "3D models", dot: false, tiles: [auto.wall.Tile { n: 0, name: "Barrel" }] }]; t.wall.chosen = [0]; t.run(mut k,COPY)
+    let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; t.wall.groups = [auto.wall.Group { name: "3D models", dot: false, tiles: [auto.wall.Tile { n: 1, name: "Barrel" }] }]; t.wall.chosen = [1]; t.run(mut k,COPY)
     assert t.jobs.is_empty() && t.choose == 0; if t.asking is .Some(w) { assert w.text == "" } else { assert false }
     t.run(mut k,PATHED); assert t.asking is .Some(_) && t.jobs.is_empty()
     t.on(mut k,.Write { id: PATH, text: "archer" }); t.run(mut k,PATHED); assert t.jobs.is_empty() && t.own.project == ""; if t.asking is .Some(w) { assert w.wrong } else { assert false }
@@ -215,31 +219,32 @@ test "the first copy asks for the folder, with none filled in" {
     // from then on another folder is asked for with the computer's own window
     t.run(mut k,COPY_TO); assert t.choose == COPY_TO && t.asking is .None
 }
-fn two_hang(mut t: Auto) { t.wall.groups = [auto.wall.Group { name: "3D models", dot: false, tiles: [auto.wall.Tile { n: 0, name: "Barrel" }, auto.wall.Tile { n: 1, name: "Crate" }] }] }
+fn two_hang(mut t: Auto) { t.wall.groups = [auto.wall.Group { name: "3D models", dot: false, tiles: [auto.wall.Tile { n: 1, name: "Barrel" }, auto.wall.Tile { n: 2, name: "Crate" }] }] }
 test "what a menu is about ends with the menu, and what is picked then is meant again" {
     let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; t.kept.shortlists = [List { name: "Mine", items: [] }]; t.pack = "a"; two_hang(mut t); t.nth(mut k,WHOLE,0); assert t.meant()[0].kind == "pack"
     // the menu opens, and closes without an answer
     k.menus = [auto.look.Level { menu: M_LISTS, at: .None, x: 0.0, y: 0.0 }]; let _ = t.unlend(k); assert t.meant()[0].kind == "pack"; k.menus.clear(); let _ = t.unlend(k)
-    t.wall.chosen = [1]; let l = t.meant(); assert l.len() == 1 && l[0].name == "Crate"
+    t.wall.chosen = [2]; let l = t.meant(); assert l.len() == 1 && l[0].name == "Crate"
 }
 test "a press stays with its thing when a search or a scan brings others" {
-    let t = sample(); t.wall.press = .Some(1); let was = std.mem.replace(mut t.things,[]); t.things = [was[1].clone(),was[0].clone()]; t.moved(was); assert t.wall.press == .Some(0)
-    let gone = std.mem.replace(mut t.things,[]); t.moved(gone); assert t.wall.press is .None
-    t.wall.press = .Some(PACK); t.packs = [t.packs[1].clone(),t.packs[0].clone()]; t.packs_moved(["a","b"]); assert t.wall.press == .Some(PACK+1)
+    let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; t.words = "x"; t.hang(); let was = t.things.clone(); t.things = [Asset { n: 0, id: "9", name: "Anchor", kind: .Model, pack: "a" },was[1].clone()]; t.hang()
+    t.open_one(mut k,2); assert t.open is .Some(o) && o.thing.name == "Crate"; t.shut(mut k)
+    // it is gone before the button goes up: nothing opens, and nothing else does either
+    t.open_one(mut k,1); assert !t.is_open()
 }
 test "a thing picked in one list isn't taken out of another" {
-    let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; let one = item(t.things[0]); t.place = LISTS; t.kept.shortlists = [List { name: "A", items: [one.clone()] }, List { name: "B", items: [one.clone()] }]; t.hang(); t.wall.chosen = [0]
-    t.change_lists("adding Crate",[List { name: "A", items: [one.clone()] }, List { name: "B", items: [one.clone()] }, List { name: "C", items: [one] }]); assert t.wall.chosen == [0]
+    let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; let one = item(t.things[0]); t.place = LISTS; t.kept.shortlists = [List { name: "A", items: [one.clone()] }, List { name: "B", items: [one.clone()] }]; t.hang(); let own = t.wall.order(); assert own.len() == 2 && own[0] != own[1]; t.wall.chosen = [own[0]]
+    t.change_lists("adding Crate",[List { name: "A", items: [one.clone()] }, List { name: "B", items: [one.clone()] }, List { name: "C", items: [one] }]); assert t.wall.chosen == [own[0]]
     t.take_out(mut k); assert t.kept.shortlists[0].items.is_empty() && t.kept.shortlists[1].items.len() == 1
 }
 test "one question for a folder at a time, and big copies are asked about one after the other" {
-    let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; two_hang(mut t); t.own.project = "/p"; t.wall.chosen = [0]; t.run(mut k,COPY_TO); assert t.copy_ids == ["1"]
-    t.choosing = true; t.choose = 0; t.wall.chosen = [1]; t.run(mut k,COPY_TO); t.run(mut k,ADD_FOLDER); assert t.copy_ids == ["1"] && t.choose == 0
+    let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; two_hang(mut t); t.own.project = "/p"; t.wall.chosen = [1]; t.run(mut k,COPY_TO); assert t.copy_ids == ["1"]
+    t.choosing = true; t.choose = 0; t.wall.chosen = [2]; t.run(mut k,COPY_TO); t.run(mut k,ADD_FOLDER); assert t.copy_ids == ["1"] && t.choose == 0
     let big = Big { what: "Harbor", ids: ["a"], to: "/p", files: 9000, bytes: 1, free: 0 }; t.weighed(mut k,big); t.weighed(mut k,Big { what: "Meadow", ids: ["b"], ..big })
     if t.sure is .Some(b) { assert b.what == "Harbor" }; t.run(mut k,SURE); if t.sure is .Some(b) { assert b.what == "Meadow" } else { assert false }; t.run(mut k,CANCEL); assert t.sure is .None && t.copying
 }
 test "what was written in a box is there again after Escape" {
-    let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; two_hang(mut t); t.wall.chosen = [0]; t.run(mut k,NEW_LIST); t.on(mut k,.Write { id: NAMING, text: "My game" }); t.run(mut k,CANCEL)
+    let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; two_hang(mut t); t.wall.chosen = [1]; t.run(mut k,NEW_LIST); t.on(mut k,.Write { id: NAMING, text: "My game" }); t.run(mut k,CANCEL)
     t.run(mut k,NEW_LIST); if t.naming is .Some(n) { assert n.text == "My game" && n.with.len() == 1 } else { assert false }; t.run(mut k,NAMED); t.run(mut k,NEW_LIST); if t.naming is .Some(n) { assert n.text == "" }; t.run(mut k,CANCEL)
     t.run(mut k,COPY); t.on(mut k,.Write { id: PATH, text: "/games/mi" }); t.run(mut k,CANCEL); t.run(mut k,COPY); if t.asking is .Some(w) { assert w.text == "/games/mi" } else { assert false }
 }
@@ -311,19 +316,21 @@ test "a list follows what moved, and what is lost can be pointed to" {
     // the thing with the ID that another one in the list has already stays there once
     t.followed([("1",a_model("5","Barrel","b")),("9",a_model("2","Crate","a")),("old",Item { asset: "a", name: "Harbour", pack: "a", kind: "pack" })],["2"],[("old","a")])
     let l = t.kept.shortlists[0].items; assert l.len() == 3 && l[0].asset == "5" && l[1].asset == "2" && l[2].asset == "a" && t.dirty && (t.kept.opened.get("a") ?? 0) == 7 && (t.kept.opened.get("old") ?? 0) == 0
-    t.place = LISTS; t.hang(); assert !t.is_lost(0) && t.is_lost(1); t.wall.chosen = [1]; assert t.lost_one() == .Some(1) && std.text.join(auto.look.faults(t)," ") == ""
+    t.place = LISTS; t.hang(); let own = t.wall.order(); assert !t.is_lost(own[0]) && t.is_lost(own[1]); t.wall.chosen = [own[1]]; assert t.lost_one() == .Some(own[1]) && std.text.join(auto.look.faults(t)," ") == ""
     // it can't be opened or copied: it asks where it is
-    t.open_one(mut k,1); assert !t.is_open(); if t.asking is .Some(w) { assert w.what == POINT } else { assert false }
+    t.open_one(mut k,own[1]); assert !t.is_open(); if t.asking is .Some(w) { assert w.what == POINT } else { assert false }
     t.asking = .Some(Where { what: POINT, text: "/somewhere/crate.glb" }); t.asks.clear(); t.finish_path(mut k); if t.asks[0] is .Point { path, item, beside } { assert path == "/somewhere/crate.glb" && item.asset == "2" && beside.len() == 0 } else { assert false }
     t.jobs.clear(); t.copy_these(mut k,[t.kept.shortlists[0].items[1].clone()],"/project"); assert t.jobs.len() == 0
-    t.pointed(mut k,a_model("2","Crate","a"),[("2",a_model("7","Box","b"))],""); assert t.kept.shortlists[0].items[1].name == "Box" && !t.is_lost(1); t.unstep(mut k,true); assert t.kept.shortlists[0].items[1].asset == "2"
+    t.pointed(mut k,a_model("2","Crate","a"),[("2",a_model("7","Box","b"))],""); assert t.kept.shortlists[0].items[1].name == "Box" && !t.is_lost(t.wall.order()[1]); t.unstep(mut k,true); assert t.kept.shortlists[0].items[1].asset == "2"
     // while folders are read it may still turn up
-    t.astray.insert("2"); t.hang(); t.scanning = true; assert !t.is_lost(1)
+    t.astray.insert("2"); t.hang(); assert t.is_lost(own[1]); t.scanning = true; assert !t.is_lost(own[1])
+    // a folder whose name only changed its case keeps its ID, and the list its new name
+    t.followed([("a",Item { asset: "a", name: "HARBOUR", pack: "a", kind: "pack" })],[],[]); let l = t.kept.shortlists[0].items; assert l.len() == 3 && l[2].name == "HARBOUR" && l[2].asset == "a"
 }
 fn scrolled(y: f32) -> auto.look.Look { auto.look.Look { w: 960.0, h: 600.0, scrolls: [auto.look.Scrolled { id: list_id(), off: y, most: 90000.0, tall: 90500.0 }] } }
 test "a wall dragged by at once asks for what is in sight when it stands, and that comes first" {
     let t = Auto {}; t.wall.w = 700.0; t.wall.h = 500.0; let tiles: Vec<auto.wall.Tile> = []
-    for n in 0..4000u64 { t.things.push(Asset { id: "$n", name: "$n", kind: .Picture, thumb: "$n" }); tiles.push(auto.wall.Tile { n, name: "$n" }) }
+    for n in 0..4000u64 { t.things.push(Asset { n: n+1, id: "$n", name: "$n", kind: .Picture, thumb: "$n" }); tiles.push(auto.wall.Tile { n: n+1, name: "$n" }) }; t.numbers()
     t.wall.groups = [auto.wall.Group { name: "", dot: false, tiles }]
     let _ = t.dress(scrolled(0.0)); assert t.wanted.contains("0"); t.wanted.clear(); t.jobs.clear()
     let _ = t.dress(scrolled(9000.0)); assert t.jobs.len() > 0; t.wanted.clear(); t.jobs.clear()
@@ -334,22 +341,14 @@ test "a wall dragged by at once asks for what is in sight when it stands, and th
 }
 test "what has another word for the one searched for hangs behind the exact ones, and before what has only some" {
     let t = Auto { words: "wood crate" }
-    for (id,name,by) in [("1","Oak Crate","oak"),("2","Wood Wall",""),("3","Wood Crate","")] { t.things.push(Asset { id: id.clone(), name: name.clone(), kind: .Model, by: by.clone(), thumb: "x" }) }
-    t.hang(); assert [x.n for x in t.wall.groups[0].tiles] == [2,0,1]
+    for (id,name,by) in [("1","Oak Crate","oak"),("2","Wood Wall",""),("3","Wood Crate","")] { t.things.push(Asset { n: t.things.len()+1, id: id.clone(), name: name.clone(), kind: .Model, by: by.clone(), thumb: "x" }) }
+    t.hang(); assert [x.n for x in t.wall.groups[0].tiles] == [3,1,2]
     t.note = "Nothing has both words. These have one."; assert t.says() != ""; t.words = ""; assert t.says() == ""
-}
-test "what one looks at is still the same thing when a scan puts others before it" {
-    let t = Auto { place: LIBRARY, words: "x" }; for n in 0..5u64 { t.things.push(Asset { id: "$n", name: "$n", kind: .Picture }) }
-    t.wall.eye = .Some(auto.wall.Eye { n: 3, g: 0, i: 3, top: 0.0, next: [(4,0.0)] })
-    let was = t.things.clone(); t.things = [Asset { id: "new", name: "new", kind: .Picture }]; for a in was { t.things.push(a.clone()) }
-    t.moved(was); assert t.wall.eye is .Some(e) && e.n == 4
-    // it is gone: the next one stays in its place
-    t.wall.eye = .Some(auto.wall.Eye { n: 4, g: 0, i: 4, top: 0.0, next: [(5,0.0)] }); was = t.things.clone(); t.things = [was[0].clone(),was[5].clone()]; t.moved(was); assert t.wall.eye is .Some(e) && e.n == NOBODY && e.next[0].0 == 1
 }
 test "a large tile gets a sharper picture once the wall stands, and it counts for more" {
     let t = Auto {}; t.wall.w = 700.0; t.wall.h = 500.0; t.wall.size = 340.0; let tiles: Vec<auto.wall.Tile> = []
-    for n in 0..4u64 { t.things.push(Asset { id: "$n", name: "$n", kind: .Picture, thumb: "$n", w: 900, h: 900 }); tiles.push(auto.wall.Tile { n, name: "$n" }); t.pictures.insert("$n",ui.ImageId { raw: (n+1).to_u32() }); t.fresh.insert("$n") }
-    t.wall.groups = [auto.wall.Group { name: "", dot: false, tiles }]; let k = scrolled(0.0); let _ = t.dress(k); t.jobs.clear()
+    for n in 0..4u64 { t.things.push(Asset { n: n+1, id: "$n", name: "$n", kind: .Picture, thumb: "$n", w: 900, h: 900 }); tiles.push(auto.wall.Tile { n: n+1, name: "$n" }); t.pictures.insert("$n",ui.ImageId { raw: (n+1).to_u32() }); t.fresh.insert("$n") }
+    t.wall.groups = [auto.wall.Group { name: "", dot: false, tiles }]; t.numbers(); let k = scrolled(0.0); let _ = t.dress(k); t.jobs.clear()
     k.now = 1000000000; t.sharpens(mut k); assert t.jobs.len() == 0; k.now += 200000000; t.sharpens(mut k)
     assert t.jobs.len() > 0 && t.jobs[0] is .Sharper { id, times, .. } && id == "0" && times == 2 && t.weighs("0") == 4
     t.jobs.clear(); t.sharpens(mut k); assert t.jobs.len() == 0

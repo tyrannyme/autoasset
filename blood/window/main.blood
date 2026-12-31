@@ -71,7 +71,7 @@ fn go(args: Vec<str>, mut renewal: Renewal, spot: str, note: str) -> u8 needs { 
         std.tasks.Task.join_ok(move a); std.tasks.Task.join_ok(move b); std.tasks.Task.join_ok(move c); std.tasks.Task.join_ok(move d); std.tasks.Task.join_ok(move e); std.tasks.Task.join_ok(move f); std.tasks.Task.join_ok(move g)
     }
     std.sync.Channel.release(move asks); std.sync.Channel.release(move jobs); std.sync.Channel.release(move chores); std.sync.Channel.release(move got)
-    0
+    if w.failed { 1 } else { 0 }
 }
 
 /// One name for each catalog, the same however its folder is written.

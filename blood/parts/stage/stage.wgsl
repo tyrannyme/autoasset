@@ -26,7 +26,7 @@ struct View {
   pool_at: vec4f, pool_color: vec4f, pool: vec4f, // water: its middle and half its size; its colour and strength, 0 for none; its height, whether it is round; which sample of a picture at rest this is, 0 for none; how many lamps
   lamps: array<Bulb, 12>,
   air: vec4f,                     // a photographed sky: how far it is turned, its strength, how blurred it is behind the work, and which one, 0 for none
-  soft_air: array<vec4f, 9>,      // what a dull surface sees of it. The first w: how many dots a point of the window has, for how wide an outline is
+  soft_air: array<vec4f, 9>,      // what a dull surface sees of it. The first three w values hold pixel scale, fifth-line gain and axis opacity.
   lens: vec4f,                    // for a finished picture: how wide the lens is, how far away things are sharp, how fast they blur. The last: 1 while drawing what water mirrors
   probe: vec4f,                   // where around_map was seen from; the last: 1 when there is one
 }
@@ -539,7 +539,9 @@ fn rule(q: vec2f, s: f32) -> f32 {
 }
 @fragment fn grid_fs(p: Floor) -> @location(0) vec4f {
   let q = p.at.xz; let f = 1.0 - smoothstep(v.reach * 0.25, v.reach, length(q - v.middle));
-  return vec4f(seen_color(v.ink), (rule(q, v.step) * v.grid + rule(q, v.step * 5.0) * v.grid * 1.2) * f);
+  let a = saturate(1.0 - abs(q) / max(fwidth(q), vec2f(0.000001)));
+  let rules = rule(q, v.step) + rule(q, v.step * 5.0) * v.soft_air[1].w;
+  return vec4f(shown(v.ink), saturate((rules * v.grid + max(a.x, a.y) * v.soft_air[2].w) * f));
 }
 
 // ---- mesh lines, and one mip from the next
