@@ -7,7 +7,6 @@ import http.client
 import json
 from pathlib import Path
 import socket
-import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -87,7 +86,7 @@ def run(binary, home, source):
         data = p.stdout.decode()
         if "--text" not in args:
             data = json.loads(data)
-        results[" ".join(map(str, args))] = [p.returncode, data]
+        results.setdefault(" ".join(map(str, args)), []).append([p.returncode, data])
         return data
 
     cli("add", source, "--exclude", "Excluded")
@@ -117,6 +116,9 @@ def run(binary, home, source):
     cli("revert", "1")
     cli("notes", model)
     cli("thumbs", "-j", "1")
+    out = home/"preview.png"
+    cli("thumb", model, out)
+    assert out.read_bytes().startswith(b"\x89PNG")
     dest = home/"export"
     cli("materialize", model, dest, "--license")
     cli("materialize", model, dest, "--license")
@@ -134,7 +136,7 @@ def run(binary, home, source):
                     del part["data"]
                 elif not answer.get("isError"):
                     part["text"] = json.loads(part["text"])
-            results[f"tool {name} {params}"] = answer
+            results[f"tool {name} {params.get('id', '')}"] = answer
     with server(binary, home, "--no-index") as api:
         for path in ["/", "/v1/status", "/v1/overview", "/v1/packs", "/v1/assets?q=ship",
                      "/v1/assets?min_width=10", "/v1/assets/missing", "/v1/files/1", "/v1/files/"+model,

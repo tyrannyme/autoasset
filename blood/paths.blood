@@ -1,0 +1,64 @@
+namespace autoasset
+
+// Catalog keys always have slash separators. A backslash is a legal filename
+// byte on Unix. Only the absolute source root uses native display syntax.
+fn relative(path: str) -> str {
+    if std.os.target() is .Windows { path.replace("\\","/") } else { path.clone() }
+}
+fn canonical(path: str) -> str {
+    if !(std.os.target() is .Windows) || path.starts_with("\\\\?\\") { return path.clone() }
+    if path.starts_with("\\\\") { return "\\\\?\\UNC\\${path[2..]}" }
+    "\\\\?\\$path"
+}
+fn native(path: str) -> str {
+    if !(std.os.target() is .Windows) { return path.clone() }
+    if path.starts_with("\\\\?\\UNC\\") { return "\\\\${path[8..]}" }
+    path.strip_prefix("\\\\?\\") ?? path.clone()
+}
+
+// An older Windows scan used native separators for relative paths and
+// could merge unrelated folders. Keep file IDs and recompute sidecar facts.
+fn repair_paths(mut db: Db,src: i64) -> bool needs { Sqlite } fails { Failed } {
+    if !(std.os.target() is .Windows) { return false }
+    let params=[Val.Int(src)]
+    if db.first("SELECT 1 FROM files WHERE source_id=? AND instr(path,char(92))>0 LIMIT 1",params)?=="" { return false }
+    db.run("UPDATE files SET path=replace(path,char(92),'/') WHERE source_id=? AND instr(path,char(92))>0",params)?
+    db.run("DELETE FROM blobs WHERE hash IN (SELECT hash FROM files WHERE source_id=? AND kind='model')",params)?
+    db.run("UPDATE files SET hash=NULL WHERE source_id=? AND kind='model'",params)?
+    true
+}
+
+fn repair_history(mut db: Db,files: [Entry],previous: Map<str,Known>) needs { Sqlite } fails { Failed } {
+    let successors=Map.new<str,Vec<str>>()
+    for e in files {
+        if e.pack=="" { continue }
+        if previous.get_view(e.path) is .Some(before) && before.pack!="" {
+            let ids=successors.get(before.pack) ?? []
+            if !ids.contains(e.pack) {
+                ids.push(e.pack.clone())
+                successors.insert(before.pack.clone(),ids)
+            }
+        }
+    }
+    for old in successors.keys_view() {
+        let ids=successors.get(old) ?? []
+        if ids.len()==1 && ids.contains(old) { continue }
+        ids.sort()
+        db.run("INSERT OR REPLACE INTO meta VALUES(?,?)",[txt("windows_pack/$old"),txt(std.json.encode(ids))])?
+        for id in ids {
+            if old==id { continue }
+            db.run(r#"INSERT INTO notes(target,field,value,origin,author,created_at,reverted_at)
+                SELECT ?2,field,value,origin,author,created_at,
+                CASE WHEN field='license' AND ?3 THEN coalesce(reverted_at,unixepoch()) ELSE reverted_at END
+                FROM notes n WHERE target=?1 AND NOT EXISTS
+                (SELECT 1 FROM notes WHERE target=?2 AND field=n.field) ORDER BY id"#,
+                [txt("p:$old"),txt("p:$id"),Val.Int(bit(ids.len()>1))])?
+        }
+    }
+}
+
+// Extended Windows paths require native separators even for the suffix.
+fn disk_path(root: str,rel: str) -> str {
+    let path=std.path.join(root,rel)
+    if std.os.target() is .Windows { path.replace("/","\\") } else { path }
+}

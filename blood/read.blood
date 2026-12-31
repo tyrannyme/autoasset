@@ -31,7 +31,7 @@ fn resolve(paths: Vec<str>, from: str, reference: str) -> str {
 fn load(root: str,path: str) -> Vec<u8> needs { std.sys.Fs } fails { Failed } {
     let file = path.split("!/")[0].clone()
     if !safe_relative(file) { fail bad("invalid file path") }
-    let disk = std.path.join(root,file)
+    let disk = disk_path(root,file)
     let stats = Walk {}
     let result: Option<Vec<u8>> = try {
         let size = std.sys.Fs.lstat(disk)?.len
@@ -50,7 +50,7 @@ fn load(root: str,path: str) -> Vec<u8> needs { std.sys.Fs } fails { Failed } {
 }
 
 fn safe_relative(s: str) -> bool {
-    if s.contains("\\") || s.contains(":") || s.contains("\0") { return false }
+    if (std.os.target() is .Windows && (s.contains("\\") || s.contains(":"))) || s.contains("\0") { return false }
     for part in s.split("/") { if part is "" | "." | ".." { return false } }
     true
 }
@@ -99,4 +99,10 @@ needs { auto.formats.Reader,std.sys.Fs } fails { auto.formats.Error } {
     } else if e.ext=="blend" && bytes.len()>12 && std.bytes.starts_with(bytes,"BLENDER") {
         q[11] = Val.Text("{\"blender_version\":${std.json.encode(std.text.from_utf8_lossy(bytes[9..12]))}}")
     }
+}
+
+// TGA lacks a reliable magic number. Use the catalog extension when known.
+fn decode_image(data: [u8],ext: str,caps: image.Caps) -> image.Image needs { std.sys.Process } fails { image.Error } {
+    if ext is "ico" | "hdr" | "exr" { return frame(data,ext,caps)? }
+    if ext=="tga" { image.tga_decode(data,caps)? } else { image.decode(data,caps)? }
 }

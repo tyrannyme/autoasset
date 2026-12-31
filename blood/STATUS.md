@@ -1,41 +1,79 @@
-# The Blood version: paused on 2026-12-25
+# Autoasset in Blood 0.0.28
 
-Blood 0.0.23 is missing too much of what Autoasset needs. The Rust version stays the product. Try again with a newer Blood.
+The headless port runs on x86-64 Linux and Windows. Rust 0.1.1 remains the product. The port still loses some measurements, and the comparisons below cover a sample. The window is separate.
 
-## What the tests showed
+## Build and try it
 
-| Part | Result |
-|---|---|
-| Search | Works with SQLite's own C code, not with Blood's `bsqlite`. On a 40,293-asset catalog made by the Rust version, 5 test queries gave the same row counts and first rows as another SQLite. The four search and grid queries that were timed took 0.2 to 2.2 ms on a busy computer. |
-| BLAKE3 | Works. The same hashes as Rust for 4,000 of 4,000 files, at 1.5 to 1.9 GB/s per core for files of 100 kB and up. |
-| FBX | Works with ufbx through a C shim. The same counts as Rust for 400 random files. |
-| Window | Works, with a cost. 5,999 thumbnails scrolled in a real Windows window at 60 fps: median frame 16.7 ms, worst 27.9 ms over two runs of 600 frames. On Linux it only ran offscreen. |
+From this directory, with Blood 0.0.28 and a C compiler installed, use a fresh catalog outside every source.
 
-The race against Rust was never run: there is no Blood scanner yet.
+```sh
+BLOOD_JOBS=6 nice -n 19 blood build --release -o autoasset
+export AUTOASSET_HOME="$(mktemp -d)"
+./autoasset add /path/to/read-only-library
+nice -n 19 ./autoasset scan -j 8
+./autoasset search stone wall
+./autoasset mcp
+```
 
-## Gaps in Blood 0.0.23
+The program requires an explicit `--home` or `AUTOASSET_HOME`. Keep the two implementations in separate homes. The command, MCP over standard input and HTTP use the same catalog code. Run `./autoasset serve --no-index` to serve an existing catalog without starting a scan, or omit the flag for background indexing. Keep the unauthenticated service on loopback. It can read files and write exports.
 
-- **Dragging files out to other programs:** `ui` has no way to do it, and it's why Autoasset is a desktop app. Not tried: the system's own drag through C. `Window.host_handle` gives a handle, but whether it and the mouse press are enough is unknown.
-- **MP3 and OGG:** no decoder found, and no sound output.
-- **glTF and OBJ:** no readers found. Those and the thumbnail renderer would have to be ported.
-- **The window on Linux:** no file dialogs, no screen reader and no sideways scrolling. It also needs wgpu-native v29, installed separately.
-- **The window everywhere:** 256 uploaded pictures at once, so the grid uploads one picture per row of thumbnails. `Window.screenshot` returned false on Windows.
-- **`bsqlite`:** no `UNINDEXED` columns, no `bm25()`, no correlated `EXISTS` in a select list, no `PRAGMA optimize`.
-- **`zip`:** reads the whole archive into memory and copies every member. Reading the central directory ourselves is the plan; it isn't written.
-- **TLS:** unaudited, so the AI descriptions couldn't move.
-- **Windows builds:** Blood on Linux writes LLVM code (`--emit ir --target x86_64-pc-windows-msvc`), which clang and Microsoft's headers and libraries then finish. The window also needs `dcomp`, `d3d12`, `dxgi`, `dwrite`, `dwmapi` and `uiautomationcore`.
+Windows was built with `blood build --release --emit ir --target x86_64-pc-windows-msvc -o ir` on Linux. Copy that output to Windows and run the generated `bootstrap.ps1` with clang and the MSVC build tools available. Set `CC` to clang and `BLOOD_JOBS` to 5. The result is `blood0.exe`. All Windows checks ran without a window.
 
-## What is built
+[Auto parts 0.1.8](parts/NOTICE.md) supplies the model and audio readers. [BLAKE3 1.8.9](c/blake3/NOTICE.md) hashes file buffers. Both are source copies with notices. SQLite 3.55.0 builds with FTS5. The lockfile pins the Blood packages. The CPU renderer needs no GPU. EXR, Radiance HDR and bitmap-backed ICO thumbnails require FFmpeg on PATH. PNG-backed icons decode directly. Only the optional provider command uses curl, with credentials supplied at runtime.
 
-- `sqlite.blood`, `c/sqlite3.*`: SQLite 3.55.0 and a small wrapper. Used in the search test.
-- `c/ufbx.*`, `c/fbx.c`: ufbx 0.25.0 and the shim. It only counts; it doesn't hand over geometry yet.
-- `classify.blood`, `license.blood`: ported from Rust, and the ported tests pass.
-- `ids.blood`: ported, compiles, **not tested against Rust's IDs**. Blood's `std.text.lower` turns `İ` into `i`, where Rust gives `i` and a combining dot, so a name with that letter would get another pack ID. Greek final sigma wasn't checked.
-- `main.blood`: empty. The program that tested SQLite and ufbx is in the commit before this file.
-- `tries/grid.blood.txt`: the window test. It needs `ui` and `image` as dependencies.
+## Reproduce the comparison
 
-## Next step
+Build the reference from the repository root with `CARGO_PROFILE_RELEASE_DEBUG=0 nice -n 19 cargo build --release -j 6 -p autoasset`. Point `R` at that executable and `B` at the Blood build, using absolute paths. Run these from this directory with Python 3.11 or newer. The pixel checks use Pillow with WebP support. All scripts create disposable sources and catalogs unless source directories are explicitly supplied to the catalog comparison.
 
-1. Check the gaps above against the new Blood, dragging files out first, since that decides whether the window can move at all.
-2. Test `ids.blood` against Rust's IDs, then port `packs.rs` and `group.rs`, then the folder walk, the ZIP list and the indexer.
-3. Scan the same folders with both and compare the catalogs, then run the race.
+```sh
+BLOOD_JOBS=5 nice -n 19 blood test
+check_autoasset() {
+    systemd-run --user --scope --quiet -p MemoryMax=2G -p MemorySwapMax=0 nice -n 19 python3 "$@"
+}
+check_autoasset tests/catalog.py "$R" "$B"
+check_autoasset tests/parity.py "$R" "$B"
+check_autoasset tests/models.py "$R" "$B"
+check_autoasset tests/formats.py "$R" "$B"
+check_autoasset tests/engine.py "$B"
+check_autoasset tests/interrupt.py "$B"
+check_autoasset tests/provider.py "$B"
+check_autoasset ../tests/catalog_paths.py "$B"
+check_autoasset tests/measure.py "$R" "$B" 5 --profile
+```
+
+On Windows use `python -X utf8` in place of the Linux scope. The provider stand-in is Linux only. The Windows path test uses a 0.1.0 reference to create an old catalog. For this run a local build supplied that executable in place of the test's release download.
+
+- **Catalog and search.** Append one or more source directories to the catalog command to compare real folders read-only. It reports every differing row or field by ordinal, including each query and rank, without printing paths or images. It compares counts and the first 100 ordered results for the empty query and all 40 benchmark queries in both packs and assets. Generated inputs gave 401 files, 393 blobs, 7 packs, 388 assets and 392 memberships. All IDs, fields and 82 lists matched.
+- **Three read-only source samples.** Both programs found 2,704 files, 1,219 blobs, 19 packs, 1,153 assets and 1,836 memberships. All IDs and 82 ranked lists matched. Eight fields differed on one cyclic glTF. Rust traverses the same nodes up to a depth limit, counting one triangle 33 times. Blood leaves the six mesh statistics and two corresponding asset fields unknown. This avoids publishing inflated counts.
+- **Duplicate ordering.** The reference scan uses one worker. With four Rust workers, duplicate pack completion order changed 10 of 41 pack result lists in one run. Blood reads with eight workers and writes in sorted order, so scheduling does not decide which copy wins. Performance measurements use equal worker settings.
+- **Clients.** The compared commands, four text views, five MCP tools and 14 HTTP routes matched on both systems, including notes, materialization, missing IDs and thumbnail batches. The comparison checks return codes and parsed JSON, normalizes home paths and omits timestamps, phase durations and compressed byte counts. It checks PNG signatures and WebP framing independently of the pixel comparison. Help, all invalid invocations and exact JSON formatting are outside this guarantee. Dry runs were compared before thumbnails existed. Provider requests and reversions were exercised with an offline curl stand-in only.
+- **Pictures.** All 260 generated thumbnails matched in dimensions and decoded RGBA on Linux, including textured OBJ and a waveform. Cache payloads totaled 43,968 bytes in Rust and 17,140 in Blood. Separate FBX, GLB, glTF with a sidecar, resized PNG, TGA, two ICO variants, EXR and HDR fixtures matched pixels on Linux. Windows checked creation and catalog metadata. These scenes leave complex materials, transparency and unusual encodings unproven.
+- **Recovery.** Both systems passed termination during catalog writes at 64 KiB, 1 MiB and 4 MiB of WAL growth while indexing a 16,000-member archive. On reopen the old rows, notes and search results survived, SQLite and FTS integrity checks passed, and a retry committed the new rows. A separate kill after 1 MiB of thumbnail WAL growth preserved the catalog and a retry completed all 256 thumbnails. These are process termination tests. They do not simulate storage failure or power loss.
+- **Limits.** Loose files over 256 MiB are hashed in chunks without full inspection. In-memory member reads, exports and file responses are limited to 256 MiB. Scene rendering accepts up to one million triangles and waveform decoding is capped at 16 million samples.
+
+## Measurements
+
+Each entry is median elapsed milliseconds followed by peak process memory in MiB where measured. Each pair ran on the same host, alternating order over five runs, with fresh catalogs. The generated library includes 128 one-MiB files and 256 small PNGs alongside the mixed fixture. Linux uses a 2 GiB scope, idle priority and GNU time peak RSS. Windows uses idle priority for timed commands and peak working set. Process launch and output capture count toward elapsed time. These figures are for the fixture, not projections to an entire library.
+
+| Default workers, up to eight | Linux Rust | Linux Blood | Windows Rust | Windows Blood |
+|---|---:|---:|---:|---:|
+| Scan after eviction hint | 260.49 / 15.74 | 82.94 / 15.59 | — | — |
+| Warm scan | 105.23 / 15.83 | 51.29 / 13.85 | 106.85 / 19.32 | 93.68 / 16.54 |
+| Unchanged scan | 5.24 / 12.04 | 3.16 / 6.04 | 29.36 / 9.52 | 27.94 / 6.57 |
+| Start and list sources | 2.70 / 10.62 | 2.18 / 5.66 | 19.71 / 8.30 | 16.55 / 6.35 |
+| First search | 3.80 / 11.06 | 2.71 / 6.28 | 22.28 / 8.90 | 17.98 / 6.73 |
+| Repeated MCP search | 1.015 | 0.288 | 2.560 | 0.454 |
+| Build thumbnails | 84.55 / 15.04 | 75.42 / 10.91 | 63.08 / 15.22 | 56.57 / 12.95 |
+
+Scans exclude thumbnails. Warm tests read the generated files first. Linux also syncs them and requests eviction with POSIX_FADV_DONTNEED, which is advisory. No system-wide caches are flushed. The first search launches a fresh command after scanning. Repeated search averages 50 calls for `stone wall` after a warm-up in one MCP session, including JSON and pipe overhead. The table takes the median of those averages. No repeated-search memory measurement was taken.
+
+| One worker, milliseconds | Linux Rust | Linux Blood | Windows Rust | Windows Blood |
+|---|---:|---:|---:|---:|
+| Scan after eviction hint | 276.53 | 277.36 | — | — |
+| Warm scan | 118.70 | 79.83 | 152.14 | 176.49 |
+| Unchanged scan | 5.53 | 3.12 | 37.04 | 27.70 |
+| Build thumbnails | 90.35 | 85.10 | 81.29 | 64.68 |
+
+**Windows serial scans are slower in Blood.** A second batch also lost, 161.69 ms versus 141.83 ms. The five-run profile puts 108.21 ms in reading and indexing versus 100.37 ms in Rust. Of that Blood time, 76.33 ms went to file reads, 26.93 to hashing and 4.57 to inspection. Directory walking took 12.35 ms versus 9.52 ms. The listing supplies names and kinds, so the scanner requests metadata per file. Full-buffer reads and metadata calls are the first places to investigate. The stage medians do not account for the whole difference. Parallel reads bring the indexing phase down to 27.87 ms versus 50.22 ms.
+
+**Small leads changed sign across runs.** Linux serial scans after eviction were effectively tied in this batch. In an earlier five-run batch, parallel Linux thumbnails took 55.61 ms in Blood versus 51.94 in Rust, and the scan after eviction peaked at 16.01 MiB versus 15.83. Eight workers can each hold a full file buffer. Timing the thumbnail path showed 22–24 ms opening and initializing the cache and 4–12 ms committing status, compared with about 4 ms of parallel image work. The first batch now overlaps cache opening. Windows unchanged scans also lost narrowly in an earlier four-run batch, 27.57 ms versus 27.10. Keep the transaction boundaries and measure larger libraries before drawing a release conclusion.

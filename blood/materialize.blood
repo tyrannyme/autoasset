@@ -4,9 +4,9 @@ namespace autoasset
 /// for each output since a destination may already contain linked folders.
 fn output_path(mut db: Db, path: str) -> str needs { Sqlite,std.sys.Fs } fails { Failed } {
     let absolute = try { std.sys.Fs.resolve(path)? } catch { _ => { fail bad("cannot resolve output path") } }
-    let dest = ids.lower(absolute.replace("\\","/"))
+    let dest = ids.lower(native(absolute).replace("\\","/"))
     for root in db.list("SELECT path FROM sources",[])? {
-        let source = ids.lower(root.replace("\\","/"))
+        let source = ids.lower(native(root).replace("\\","/"))
         if dest==source || dest.starts_with("$source/") || source=="/" {
             fail bad("refusing to write inside a library folder ($root)")
         }
@@ -78,12 +78,12 @@ fn materialize(mut db: Db,r: Request) -> str needs { Sqlite,std.sys.Fs } fails {
         if !safe_relative(rel) { fail bad("unsafe output path") }
         let out = output_path(mut db,std.path.join(dest,rel))?
         if (std.sys.Fs.exists(out) ?? true) && r.get("overwrite")!="true" {
-            report.skipped_existing.push(out)
+            report.skipped_existing.push(canonical(out))
             continue
         }
         let data = load(root,copy[i])?
         try {
-            std.sys.Fs.make_dir_all(std.path.parent(out) ?? dest.clone())?
+            std.sys.Fs.make_dir_all(std.path.parent_in(std.path.host_flavor(),out) ?? dest.clone())?
             if r.get("overwrite")=="true" { std.sys.Fs.write(out,data)? }
             else {
                 let fd = std.sys.Fs.open(out,.CreateNew)?
@@ -92,7 +92,7 @@ fn materialize(mut db: Db,r: Request) -> str needs { Sqlite,std.sys.Fs } fails {
             }
         } catch { _ => { fail bad("cannot write $out") } }
         report.bytes += data.len()
-        report.copied.push(Copied { from: "$root/${copy[i]}", to: out, dependency: i>=own })
+        report.copied.push(Copied { from: "$root/${copy[i]}", to: canonical(out), dependency: i>=own })
     }
     std.json.encode(report)
 }

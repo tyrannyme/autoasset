@@ -1,0 +1,145 @@
+namespace autoasset
+
+fn icon(data: [u8],prefer_depth: bool) -> Option<(u64,u64,u64,u64)> {
+    if data.len()<6 || le(data,0,4)!=65536 { return .None }
+    let count=le(data,4,2)
+    if count==0 || count*16+6>data.len() { return .None }
+    let score=0u64
+    let best=(0u64,0u64,0u64,0u64)
+    for i in 0..count {
+        let at=6+i*16
+        let w=if data[at]==0 { 256u64 } else { data[at].to_u64() }
+        let h=if data[at+1]==0 { 256u64 } else { data[at+1].to_u64() }
+        let rank=if prefer_depth { (le(data,at+6,2)<<17)+w*h } else { w*h }
+        if rank>=score {
+            score=rank
+            best=(w,h,le(data,at+12,4),le(data,at+8,4))
+        }
+    }
+    .Some(best)
+}
+
+fn exr_size(data: [u8]) -> Option<(u64,u64)> {
+    if data.len()<8 || le(data,0,4)!=0x01312f76 { return .None }
+    let pos=8u64
+    while pos<data.len() && data[pos]!=0 {
+        let start=pos
+        for _ in 0..2u64 {
+            while pos<data.len() && data[pos]!=0 { pos+=1 }
+            pos+=1
+        }
+        if pos+4>data.len() { return .None }
+        let n=le(data,pos,4)
+        if pos+4+n>data.len() { return .None }
+        if std.bytes.eq(data[start..pos],b"dataWindow\0box2i\0") && n==16 {
+            let x0=coord32(data,pos+4)
+            let y0=coord32(data,pos+8)
+            let x1=coord32(data,pos+12)
+            let y1=coord32(data,pos+16)
+            if x1<x0 || y1<y0 { return .None }
+            return .Some(((x1-x0+1).to_u64(),(y1-y0+1).to_u64()))
+        }
+        pos+=4+n
+    }
+    .None
+}
+
+fn coord32(data: [u8],pos: u64) -> i64 {
+    let n=le(data,pos,4).to_i64()
+    if n>2147483647 { n-4294967296 } else { n }
+}
+
+fn header_size(data: [u8],ext: str) -> Option<(u64,u64)> {
+    if ext=="ico" { let h=icon(data,false)?; return .Some((h.0,h.1)) }
+    if ext=="exr" { return exr_size(data) }
+    if ext=="hdr" && (std.bytes.starts_with(data,b"#?RADIANCE") || std.bytes.starts_with(data,b"#?RGBE")) {
+        let header=std.text.from_utf8_lossy(data[..std.num.min(8192u64,data.len())])
+        for line in header.lines() {
+            let parts=line.trim().split(" ")
+            if parts.len()==4 && (parts[0] is "-Y" | "+Y" | "+X" | "-X") {
+                let w=std.num.parse_u64(parts[3]) ?? 0u64
+                let h=std.num.parse_u64(parts[1]) ?? 0u64
+                if w>0 && h>0 && w<=32768 && h<=32768 { return .Some((w,h)) }
+            }
+        }
+        return .None
+    }
+    if ext=="psd" && data.len()>=22 && std.bytes.starts_with(data,b"8BPS") {
+        let w=0u64
+        let h=0u64
+        for i in 0..4u64 { w=w*256+data[18+i].to_u64(); h=h*256+data[14+i].to_u64() }
+        return .Some((w,h))
+    }
+    if ext=="ktx2" && data.len()>=28 && std.bytes.starts_with(data,b"\xabKTX 20\xbb\r\n\x1a\n") {
+        return .Some((le(data,20,4),le(data,24,4)))
+    }
+    if (ext is "ase" | "aseprite") && data.len()>=12 && le(data,4,2)==0xa5e0 {
+        return .Some((le(data,8,2),le(data,10,2)))
+    }
+    let header=if ext=="tga" { (try image.tga_inspect(data,image.Caps {})).ok() } else { image.probe(data,image.Caps {}) }
+    let h=header?
+    .Some((h.w.to_u64(),h.h.to_u64()))
+}
+
+// Optional codecs use a fixed decoder and pipes. No filenames, URLs or
+// extracted files. Read one bounded frame and consume the child on every exit.
+fn frame(data: [u8],ext: str,caps: image.Caps) -> image.Image needs { std.sys.Process } fails { image.Error } {
+    if ext=="ico" {
+        let .Some(item)=icon(data,true) else { fail .Malformed }
+        if item.2>data.len() || item.3>data.len()-item.2 { fail .Malformed }
+        let bytes=data[item.2..item.2+item.3]
+        if std.bytes.starts_with(bytes,b"\x89PNG") { return image.decode(bytes,caps)? }
+    }
+    if !(ext is "exr" | "hdr" | "ico") { fail .Unsupported }
+    let .Some(size)=header_size(data,ext) else { fail .Malformed }
+    if size.0>32768 || size.1>32768 || size.0*size.1>caps.max_pixels { fail .Unsupported }
+    let cmd=std.sys.command("ffmpeg")
+    cmd.timeout_ns=30000000000
+    cmd.args=["-nostdin","-v","quiet","-protocol_whitelist","pipe","-threads","1","-max_pixels","67108864","-f"]
+    if ext=="ico" { cmd.args.push("ico") }
+    else { cmd.args.append_move(["image2pipe","-frame_size","${data.len()}","-c:v",ext.clone()]) }
+    cmd.args.append_move(["-i","pipe:0","-frames:v","1","-threads","1","-pix_fmt","rgba","-c:v","png","-f","image2pipe","pipe:1"])
+    let out=std.bytes.Bytes.new()
+    try {
+        let child=std.sys.spawn_io(cmd,std.sys.SpawnOptions.piped())?
+        let ok=try {
+            child.write_all(data)?
+            child.close_stdin()
+            while out.len()<268435456 && child.read_stdout_some(mut out)?>0 {}
+            out.len()<268435456
+        } catch { _=>false }
+        if !ok { child.abort(); fail image.Error.Malformed }
+        let status=child.close_exit()?
+        if !(status is .Code { code:0 }) { fail image.Error.Malformed }
+    } catch { std.sys.IoError { .. } => { fail image.Error.Unsupported }, _=>? }
+    image.decode(out.view_of(),caps)?
+}
+
+// Each output pixel owns a rectangular block of whole source pixels.
+// Round the average of each channel, including alpha, to the nearest byte.
+fn shrink(img: image.Image,w: u32,h: u32) -> image.Image {
+    let dx=img.w.to_f32()/w.to_f32()
+    let dy=img.h.to_f32()/h.to_f32()
+    let pixels=Vec.filled(w.to_u64()*h.to_u64()*4,0u8)
+    for y in 0..h.to_u64() {
+        let top=y.to_f32()*dy
+        let a=std.num.min(std.f32.ceil(top).to_u64(),img.h.to_u64()-1)
+        let b=std.num.clamp(std.f32.ceil(top+dy).to_u64(),a+1,img.h.to_u64())
+        for x in 0..w.to_u64() {
+            let left=x.to_f32()*dx
+            let l=std.num.min(std.f32.ceil(left).to_u64(),img.w.to_u64()-1)
+            let r=std.num.clamp(std.f32.ceil(left+dx).to_u64(),l+1,img.w.to_u64())
+            let n=(r-l)*(b-a)
+            let sum=[n/2,n/2,n/2,n/2]
+            for sy in a..b {
+                let offset=sy*img.w.to_u64()
+                for sx in l..r {
+                    for c in 0..4u64 { sum[c]+=img.pixels[(offset+sx)*4+c].to_u64() }
+                }
+            }
+            let dst=(y*w.to_u64()+x)*4
+            for c in 0..4u64 { pixels[dst+c]=(sum[c]/n).to_u8() }
+        }
+    }
+    image.Image { w,h,pixels }
+}

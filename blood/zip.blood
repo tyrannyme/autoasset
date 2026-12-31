@@ -85,8 +85,11 @@ needs { std.sys.Fs } fails { BadZip, std.sys.IoError } {
 }
 
 fn contents(root: str,e: Entry) -> Vec<u8> needs { std.sys.Fs } fails { BadZip, std.sys.IoError } {
+    // Reused metadata has no local header offset. Resolve one on demand
+    // only when a changed pack needs the actual document or sidecar.
+    if e.cached { return try { load(root,e.path)? } catch { _ => { fail BadZip {} } } }
     let path = e.path.split("!/")[0].clone()
-    let fd = std.sys.Fs.open(std.path.join(root,path),.ReadNonBlockNoFollow)?
+    let fd = std.sys.Fs.open(disk_path(root,path),.ReadNonBlockNoFollow)?
     defer { let _ = try std.sys.Fs.close(fd) }
     if e.size > 268435456 { fail BadZip {} }
     if path == e.path { return std.sys.Fs.read_exact_at(fd,0,e.size)? }

@@ -100,10 +100,9 @@ Settled while building v0. Newest at the bottom of each section.
 
 ## The Blood version
 
-`blood/` is a start on rewriting Autoasset in [Blood](https://github.com/anomalyco/blood), paused on 2026-12-25: `blood/STATUS.md` says why and what comes next. The Rust version is the product. The product decisions above hold for both.
+Rust remains the product. The [headless comparison](../blood/STATUS.md) records the Blood 0.0.28 build, remaining differences, recovery checks and timings. The earlier grid experiment under `blood/tries/` is separate from this work.
 
-- **SQLite's own C code, not Blood's `bsqlite`.** `bsqlite` 0.0.23 has no `UNINDEXED` columns, no `bm25()`, no correlated `EXISTS` in a select list and no `PRAGMA optimize`, and search needs the first three. With the same SQLite the Rust version bundles, both programs can open one catalog.
-- **ufbx reads FBX, through a small C shim** (`c/fbx.c`), as in the Rust version. 400 random files gave the same counts in both.
-- **The `zip` package isn't used to list archives**: it needs the whole archive and copies every member, and libraries hold archives of 2 GB. We read the central directory ourselves and inflate one member at a time with `std.compress`.
-- **The grid uploads one picture per row of thumbnails.** `ui` allows 256 uploaded images, fewer than a full screen plus its margins on a large display.
-- **`ui` can't drag files out to other programs.** The Rust app can. Open.
+- **One catalog engine serves all clients.** The command and standard-input MCP server open it directly. HTTP runs the same operations with a background indexer. SQLite WAL coordinates processes, so local commands need no resident service. The port requires its own explicit catalog directory.
+- **SQLite 3.55.0 with FTS5 preserves ranking.** The schema and queries use unindexed columns, BM25 and correlated subqueries. Parallel workers read and inspect files. A single ordered writer commits the scan together with its search indexes. Thumbnails commit in a separate cache before the catalog marks them available.
+- **Keep paths portable.** Relative paths and ZIP members use slashes. Convert to host paths at the filesystem boundary. Repair old Windows pack boundaries and preserve annotations during a scan. Read the ZIP central directory and inflate individual members on demand.
+- **Keep the readers local.** Auto parts supplies the scene and audio readers as a versioned source copy with notices. The renderer runs on the CPU. File hashing uses the published BLAKE3 implementation with runtime instruction selection.

@@ -34,9 +34,9 @@ fn parse(args: Vec<str>) -> Request fails { Failed } {
     r
 }
 fn array(items: Vec<str>) -> str { "[${std.text.join(items,",")}]" }
-fn dispatch(mut db: Db, home: str, r: Request) -> str needs { Digest,Sqlite,auto.formats.Reader,std.tasks.Tasks,std.sys.Clock,std.sys.Fs } fails { Failed } {
+fn dispatch(mut db: Db, home: str, r: Request,progress: Progress) -> str needs { std.sys.Process,Digest,Sqlite,auto.formats.Reader,std.tasks.Tasks,std.sys.Clock,std.sys.Fs } fails { Failed } {
     if r.cmd=="bench-queries" { return benchmark(mut db,r)? }
-    if r.cmd=="thumbs" { return thumbs(mut db,home,r)? }
+    if r.cmd=="thumbs" { return thumbs(mut db,home,r,progress)? }
     if r.cmd=="thumb" {
         let data=thumb_png(mut db,home,r.arg(0))?
         if data.is_empty() { fail bad("no thumbnail yet") }
@@ -52,7 +52,7 @@ fn dispatch(mut db: Db, home: str, r: Request) -> str needs { Digest,Sqlite,auto
     if r.cmd=="add" {
         let path = try {
             let dir = std.sys.Fs.resolve(r.arg(0))?
-            if !(std.sys.Fs.stat(dir)?.kind is .Dir) { "" } else { dir }
+            if !(std.sys.Fs.stat(dir)?.kind is .Dir) { "" } else { canonical(dir) }
         } catch { _ => "" }
         if path=="" { fail bad("no such folder: ${r.arg(0)}") }
         db.run("INSERT INTO sources(path,exclude,added_at) VALUES(?,?,unixepoch()) ON CONFLICT(path) DO UPDATE SET exclude=excluded.exclude",[txt(path),txt(std.json.encode(r.exclude))])?
@@ -66,12 +66,12 @@ fn dispatch(mut db: Db, home: str, r: Request) -> str needs { Digest,Sqlite,auto
         errdefer { sources.done(); let _ = try db.exec("ROLLBACK") }
         while sources.step()? {
             let exclude: Vec<str> = std.json.decode(sources.get_text(2)) ?? []
-            scans.push(scan(mut db,sources.get_int(0),sources.get_text(1),exclude,r.workers())?)
+            scans.push(scan(mut db,sources.get_int(0),sources.get_text(1),exclude,r.workers(),progress)?)
         }
         if scans.is_empty() { fail bad("no library folders yet; add one with `autoasset add <folder>`") }
         db.exec("COMMIT")?
         let out="{\"scans\":${std.json.encode(scans)}}"
-        if !r.opt.contains("no_thumbs") { append_field(mut out,"thumbnails",thumbs(mut db,home,r)?) }
+        if !r.opt.contains("no_thumbs") { append_field(mut out,"thumbnails",thumbs(mut db,home,r,progress)?) }
         return out
     }
     fail bad("unknown command ${r.cmd}")
@@ -87,7 +87,7 @@ fn run() -> str needs { Digest,Sqlite,auto.formats.Reader,std.tasks.Tasks,std.sy
     defer { db.close() }
     if r.cmd=="serve" { serve(home,r)?; return "" }
     if r.cmd=="mcp" { mcp(mut db,home)?; return "" }
-    let out=if r.cmd=="ai" { describe(mut db,home,r)? } else { dispatch(mut db,home,r)? }
+    let out=if r.cmd=="ai" { describe(mut db,home,r)? } else { dispatch(mut db,home,r,Progress {})? }
     if !r.opt.contains("json") && (r.opt.contains("text") || std.sys.Stdio.is_tty(1)) {
         return human(r.cmd,out) ?? out.clone()
     }

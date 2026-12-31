@@ -166,8 +166,8 @@ pub fn Stmt.maybe_text(s: Stmt, c: i32) -> Option<str> needs { Sqlite } { if s.i
 pub fn Stmt.maybe_blob(s: Stmt, c: i32) -> Option<Vec<u8>> needs { Sqlite } { if s.is_null(c) { .None } else { .Some(s.get_blob(c)) } }
 
 /// The first column of the first row as a number, or 0.
-pub fn Db.number(mut db: Db, sql: str) -> i64 needs { Sqlite } fails { Failed } {
-    let s = db.prepare(sql)?
+pub fn Db.number(mut db: Db, sql: str,params: [Val] = []) -> i64 needs { Sqlite } fails { Failed } {
+    let s = db.query(sql,params)?
     let n = if s.step()? { s.get_int(0) } else { 0i64 }
     s.done()
     n

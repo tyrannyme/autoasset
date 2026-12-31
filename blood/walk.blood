@@ -3,7 +3,7 @@ namespace autoasset
 struct Entry {
     path: str, size: u64, mtime: i64, ext: str, kind: classify.Kind,
     role: classify.Role = .Other, pack: str = "", rel: str = "",
-    hash: Vec<u8> = [], id: i64 = 0, zip: Member = Member {}
+    hash: Vec<u8> = [], id: i64 = 0, zip: Member = Member {}, cached: bool = false
 }
 
 @derive(std.Json) struct Walk {
@@ -25,18 +25,28 @@ fn entry(path: str, size: u64, mtime: i64) -> Entry {
     Entry { path: path.clone(), size, mtime, ext, kind, role: if archive { .Archive } else { .Other } }
 }
 
+fn exclusion(s: str) -> str {
+    let path=relative(s)
+    let i=0u64
+    let j=path.len()
+    while i<j && path.byte(i)=='/' { i+=1 }
+    while j>i && path.byte(j-1)=='/' { j-=1 }
+    path[i..j].clone()
+}
+
 fn walk(root: str, exclude: Vec<str>, mut report: Report) -> Vec<Entry> needs { std.sys.Fs } fails { Failed } {
+    let ignored=[exclusion(s) for s in exclude]
     let dirs: Vec<str> = [""]
     let files: Vec<Entry> = []
     while !dirs.is_empty() {
         let dir = dirs.pop() ?? ""
-        let listing = try { std.sys.Fs.list(std.path.join(root,dir))? } catch {
+        let listing = try { std.sys.Fs.list(disk_path(root,dir))? } catch {
             _ => { fail Failed { code: 1, message: "cannot list $root/$dir" } }
         }
         for item in listing {
             let name = item.name.clone()
             let path = if dir == "" { name.clone() } else { "$dir/$name" }
-            if exclude.contains(path) { continue }
+            if ignored.contains(path) { continue }
             if item.kind is .Dir {
                 if !classify.is_skipped_dir(name) {
                     dirs.push(path)
@@ -45,7 +55,7 @@ fn walk(root: str, exclude: Vec<str>, mut report: Report) -> Vec<Entry> needs { 
                 continue
             }
             if item.kind is .Symlink { report.walk.symlinks += 1; continue }
-            let stat = try { std.sys.Fs.lstat(std.path.join(root,path))? } catch {
+            let stat = try { std.sys.Fs.lstat(disk_path(root,path))? } catch {
                 _ => { report.walk.unreadable += 1; continue }
             }
             if !(stat.kind is .File) { report.walk.unreadable += 1; continue }
@@ -65,17 +75,28 @@ fn walk(root: str, exclude: Vec<str>, mut report: Report) -> Vec<Entry> needs { 
 }
 
 
-fn archives(root: str, mut files: Vec<Entry>, mut report: Report, previous: Map<str,Known>)
-needs { std.sys.Fs } {
+fn archives(mut db: Db,src: i64,root: str, mut files: Vec<Entry>, mut report: Report, previous: Map<str,Known>)
+needs { Sqlite,std.sys.Fs } fails { Failed } {
     let disk = files.len()
     for i in 0..disk {
         if !(files[i].role is .Archive) { continue }
         let path = files[i].path.clone()
-        let dir: Option<Vec<Entry>> = try zip_list(std.path.join(root,path),path,files[i].size,files[i].mtime,mut report.walk)
+        if previous.get_view(path) is .Some(old) && old.time==files[i].mtime && old.size==files[i].size {
+            // The next byte after the '/' in '!/' is '0'. Bound the prefix
+            // in the (source_id,path) index without scanning other archives.
+            let q=db.query("SELECT path,size,mtime FROM files WHERE source_id=? AND path>=? AND path<?",
+                [Val.Int(src),txt("$path!/"),txt("$path!0")])?
+            while q.step()? {
+                let member=entry(q.get_text(0),q.get_int(1).to_u64(),q.get_int(2))
+                member.cached=true
+                files.push(member)
+            }
+            report.zips_reused+=1
+            continue
+        }
+        let dir: Option<Vec<Entry>> = try zip_list(disk_path(root,path),path,files[i].size,files[i].mtime,mut report.walk)
         if dir is .Some(members) {
-            if previous.get_view(path) is .Some(old) && old.time==files[i].mtime && old.size==files[i].size {
-                report.zips_reused += 1
-            } else { report.zips_listed += 1 }
+            report.zips_listed+=1
             for member in members { files.push(member.clone()) }
         } else { report.zip_errors += 1 }
     }

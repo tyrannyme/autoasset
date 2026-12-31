@@ -22,12 +22,16 @@ fn waveform(samples: [f32]) -> image.Image fails { Failed } {
     image.Image { w:256,h:128,pixels }
 }
 
-struct Job { hash: Vec<u8>, path: str, root: str, kind: str, ext: str, pack: u64 }
+struct Job { hash: Vec<u8>, path: str, root: str, kind: str, ext: str, pack: u64, size: u64 }
 struct Thumbnail { w: u32=0,h: u32=0, data: Vec<u8> =[], seconds: f64=0.0 }
 
 fn picture(job: Job, paths: Vec<str>) -> image.Image
-needs { std.sys.Fs,auto.formats.Reader } fails { Failed,image.Error,auto.formats.Error } {
-    let data=load(job.root,job.path)?
+needs { std.sys.Process,std.sys.Fs,auto.formats.Reader } fails { Failed,image.Error,auto.formats.Error } {
+    // The catalog already has the input size. Avoid a separate path lookup
+    // for every loose image. A changed file will be retried on the next scan.
+    let data=if job.path.contains("!/") { load(job.root,job.path)? } else {
+        try { contents(job.root,entry(job.path,job.size,0))? } catch { _ => { fail bad("cannot read thumbnail input") } }
+    }
     if job.kind=="model" {
         let codec=mesh(job.ext)
         let refs=external(codec,data,job.root,job.path,paths)?
@@ -38,15 +42,15 @@ needs { std.sys.Fs,auto.formats.Reader } fails { Failed,image.Error,auto.formats
     if job.kind=="audio" {
         return waveform(auto.formats.waveform(audio_codec(job.ext),data,16000000)?)?
     }
-    let img=image.decode(data,image.Caps { max_pixels:67108864 })?
+    let img=decode_image(data,job.ext,image.Caps { max_pixels:67108864 })?
     let size=std.num.max(img.w,img.h)
     if size<=256 { return img }
     let w=std.num.max(1u32,(img.w*256+size/2)/size)
     let h=std.num.max(1u32,(img.h*256+size/2)/size)
-    image.resize(img,w,h)?
+    shrink(img,w,h)
 }
 
-fn make(job: Job, paths: Vec<str>) -> Thumbnail needs { std.sys.Fs,std.sys.Clock,auto.formats.Reader } {
+fn make(job: Job, paths: Vec<str>) -> Thumbnail needs { std.sys.Process,std.sys.Fs,std.sys.Clock,auto.formats.Reader } {
     let start=std.sys.Clock.now()
     try {
         let img=picture(job,paths)?
@@ -59,15 +63,21 @@ struct ThumbReport {
     made: u64=0, failed: u64=0, by_kind: Map<str,(u64,f64)> = Map.new(), bytes_written: u64=0, seconds: f64=0.0
 }
 
-fn thumbs(mut db: Db, home: str, r: Request) -> str
-needs { Sqlite,std.tasks.Tasks,std.sys.Fs,std.sys.Clock,auto.formats.Reader } fails { Failed } {
+fn make_batch(jobs: Vec<Job>,paths: Vec<Vec<str>>,base: u64,workers: u64) -> Vec<Thumbnail>
+needs { std.sys.Process,std.tasks.Tasks,std.sys.Fs,std.sys.Clock,auto.formats.Reader } {
+    let n=std.num.min(512u64,jobs.len()-base)
+    std.tasks.for_n_bounded(n,workers) { i =>
+        make(jobs[base+i],paths[jobs[base+i].pack])
+    }
+}
+
+fn thumbs(mut db: Db, home: str, r: Request,progress: Progress) -> str
+needs { std.sys.Process,Sqlite,std.tasks.Tasks,std.sys.Fs,std.sys.Clock,auto.formats.Reader } fails { Failed } {
     let start=std.sys.Clock.now()
-    let store=catalog(home,true)?
-    defer { store.close() }
     let q=db.prepare(r#"WITH wanted(hash,pri) AS (
         SELECT preview_hash,0 FROM packs WHERE preview_hash IS NOT NULL UNION ALL
         SELECT thumb_hash,CASE kind WHEN 'image' THEN 1 WHEN 'model' THEN 2 ELSE 3 END FROM assets WHERE thumb_hash IS NOT NULL)
-        SELECT b.hash,b.kind,b.ext,f.path,s.path,s.id,f.pack_id FROM wanted w CROSS JOIN blobs b ON b.hash=w.hash
+        SELECT b.hash,b.kind,b.ext,f.path,s.path,s.id,f.pack_id,f.size FROM wanted w CROSS JOIN blobs b ON b.hash=w.hash
         JOIN files f ON f.id=(SELECT id FROM files WHERE hash=b.hash AND error IS NULL LIMIT 1)
         JOIN sources s ON s.id=f.source_id WHERE b.thumb=0 GROUP BY b.hash ORDER BY min(w.pri),f.pack_id,f.path"#)?
     let jobs: Vec<Job> = []
@@ -90,15 +100,26 @@ needs { Sqlite,std.tasks.Tasks,std.sys.Fs,std.sys.Clock,auto.formats.Reader } fa
             }
             pack=paths.len()-1
         }
-        jobs.push(Job { hash:q.get_blob(0),kind,ext:q.get_text(2),path:q.get_text(3),root:q.get_text(4),pack })
+        jobs.push(Job { hash:q.get_blob(0),kind,ext:q.get_text(2),path:q.get_text(3),root:q.get_text(4),pack,size:q.get_int(7).to_u64() })
     }
+    progress.files_total.store(jobs.len(),.Relaxed)
+    progress.files_done.store(0,.Relaxed)
+    progress.set("thumbnails")
     let report=ThumbReport {}
+    // The first open creates the cache and switches it to WAL. Render the
+    // first batch while those writes reach disk, then join before using it.
+    let batch: Vec<Thumbnail> = []
+    let opened=scope {
+        let launch=fork { try catalog(home,true) }
+        batch=make_batch(jobs,paths,0,r.workers())
+        std.tasks.Task.join_ok(move launch)
+    }
+    let store=opened?
+    defer { store.close() }
     let base=0u64
     while base<jobs.len() {
-        let n=std.num.min(512u64,jobs.len()-base)
-        let batch=std.tasks.for_n_bounded(n,r.workers()) { i =>
-            make(jobs[base+i],paths[jobs[base+i].pack])
-        }
+        if base!=0 { batch=make_batch(jobs,paths,base,r.workers()) }
+        let n=batch.len()
         store.exec("BEGIN IMMEDIATE")?
         errdefer { let _=try store.exec("ROLLBACK") }
         for i in 0..n {
@@ -130,6 +151,7 @@ needs { Sqlite,std.tasks.Tasks,std.sys.Fs,std.sys.Clock,auto.formats.Reader } fa
         }
         db.exec("COMMIT")?
         base+=n
+        progress.files_done.store(base,.Relaxed)
     }
     report.seconds=(std.sys.Clock.now()-start).to_f64()/1e9
     let summary: Vec<str> = []

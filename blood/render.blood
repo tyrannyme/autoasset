@@ -31,7 +31,7 @@ fn srgb(x: f32) -> f32 {
 }
 
 struct Surface { rgb: [f32;3], texture: image.Image }
-fn surfaces(scene: auto.formats.Scene, root: str,path: str,paths: Vec<str>, linear: bool) -> Vec<Surface> needs { std.sys.Fs } {
+fn surfaces(scene: auto.formats.Scene, root: str,path: str,paths: Vec<str>, linear: bool) -> Vec<Surface> needs { std.sys.Process,std.sys.Fs } {
     let list: Vec<Surface> = []
     let remaining = 33554432u64
     for m in scene.palette {
@@ -42,7 +42,7 @@ fn surfaces(scene: auto.formats.Scene, root: str,path: str,paths: Vec<str>, line
             if ref!="" { data=load(root,ref) ?? [] }
         }
         if remaining>0 && !data.is_empty() {
-            if (try image.decode(data,image.Caps { max_pixels:remaining })) is .Ok(texture) {
+            if (try decode_image(data,classify.ext_of(m.texture),image.Caps { max_pixels:remaining })) is .Ok(texture) {
                 remaining-=texture.w.to_u64()*texture.h.to_u64()
                 img=texture.clone()
             }
@@ -53,7 +53,7 @@ fn surfaces(scene: auto.formats.Scene, root: str,path: str,paths: Vec<str>, line
         }
         list.push(Surface { rgb,texture:img })
     }
-    list.push(Surface { rgb:[0.8,0.8,0.8],texture:image.Image { w:0,h:0,pixels:[] } })
+    list.push(Surface { rgb:if linear { [1.0,1.0,1.0] } else { [0.8,0.8,0.8] },texture:image.Image { w:0,h:0,pixels:[] } })
     list
 }
 

@@ -1,0 +1,24 @@
+namespace autoasset
+
+// Shared by the listener and the indexer. No database handles or paths cross
+// the boundary. A counter is sampled independently, just as in the Rust API.
+struct Progress {
+    state: std.sync.Atomic<u64> = std.sync.Atomic.new(0),
+    phase: std.sync.Atomic<u64> = std.sync.Atomic.new(0),
+    files_total: std.sync.Atomic<u64> = std.sync.Atomic.new(0),
+    files_done: std.sync.Atomic<u64> = std.sync.Atomic.new(0),
+    bytes_total: std.sync.Atomic<u64> = std.sync.Atomic.new(0),
+    bytes_done: std.sync.Atomic<u64> = std.sync.Atomic.new(0),
+    packs_total: std.sync.Atomic<u64> = std.sync.Atomic.new(0),
+    packs_done: std.sync.Atomic<u64> = std.sync.Atomic.new(0),
+    errors: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+}
+
+const PHASES: [str;9] = ["","listing","listing archives","finding packs","reading files","writing file list","tidying","thumbnails","idle"]
+fn Progress.set(p: Progress,name: str) {
+    for i in 0..PHASES.len() { if PHASES[i]==name { p.phase.store(i,.Release); return } }
+}
+fn Progress.snapshot(p: Progress) -> str {
+    let phase=PHASES[p.phase.load(.Acquire)].clone()
+    "{\"phase\":\"$phase\",\"files_total\":${p.files_total.load(.Relaxed)},\"files_done\":${p.files_done.load(.Relaxed)},\"bytes_total\":${p.bytes_total.load(.Relaxed)},\"bytes_done\":${p.bytes_done.load(.Relaxed)},\"packs_total\":${p.packs_total.load(.Relaxed)},\"packs_done\":${p.packs_done.load(.Relaxed)},\"errors\":${p.errors.load(.Relaxed)}}"
+}

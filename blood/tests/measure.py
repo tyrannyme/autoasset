@@ -1,4 +1,4 @@
-"""Linux only. Run in a memory-capped scope, see STATUS.md."""
+"""Measure generated inputs. Run in a memory-capped scope on Linux."""
 import collections
 import json
 import os
@@ -12,7 +12,32 @@ import time
 from fixtures import fixture
 
 
+if os.name == "nt":
+    import ctypes
+    from ctypes import wintypes
+
+    class Counters(ctypes.Structure):
+        _fields_ = [("size", wintypes.DWORD), ("faults", wintypes.DWORD),
+                    ("peak", ctypes.c_size_t), ("other", ctypes.c_size_t*7)]
+
+    def windows_measure(binary, home, *args):
+        stats = Counters()
+        stats.size = ctypes.sizeof(stats)
+        start = time.perf_counter_ns()
+        with subprocess.Popen([binary, "--home", home, *args], stdout=subprocess.PIPE,
+                              creationflags=subprocess.IDLE_PRIORITY_CLASS | subprocess.CREATE_NO_WINDOW) as p:
+            out, _ = p.communicate()
+            ms = (time.perf_counter_ns()-start)/1e6
+            if not ctypes.windll.psapi.GetProcessMemoryInfo(wintypes.HANDLE(int(p._handle)),
+                                                            ctypes.byref(stats), stats.size):
+                raise ctypes.WinError()
+            assert p.returncode == 0, out
+            return ms, stats.peak / 1048576, json.loads(out)
+
+
 def measure(bin_path, home, *args):
+    if os.name == "nt":
+        return windows_measure(bin_path, home, *args)
     stats = home.parent / "rss"
     start = time.perf_counter_ns()
     r = subprocess.run(["/usr/bin/time", "-f", "%M", "-o", stats, bin_path, "--home", home, *args],
@@ -32,21 +57,21 @@ def cache(source, cold):
 
 
 def main():
-    rust, blood = map(Path, sys.argv[1:3])
+    rust, blood = [Path(p).resolve() for p in sys.argv[1:3]]
     repeats = int(sys.argv[3]) if len(sys.argv) > 3 else 5
     with tempfile.TemporaryDirectory() as temp:
         base = Path(temp)
         source = base / "library"
         fixture(source, large=True)
         for f in source.rglob("*"):
-            if f.is_file():
+            if f.is_file() and os.name != "nt":
                 with f.open("rb") as fd:
                     os.fsync(fd.fileno())
         rows = collections.defaultdict(list)
         for i in range(repeats):
             for mode in ("serial", "default"):
                 threads = ["-j", "1"] if mode == "serial" else []
-                for cold in (True, False):
+                for cold in ((False,) if os.name == "nt" else (True, False)):
                     pair = [("rust", rust), ("blood", blood)]
                     for lang, binary in (reversed(pair) if i % 2 else pair):
                         home = base / f"{i}-{mode}-{cold}-{lang}"
@@ -59,6 +84,10 @@ def main():
 
                         result = record("cold" if cold else "warm", "scan", "--no-thumbs", *threads)
                         assert result["scans"][0]["read_errors"] == 0
+                        if "--profile" in sys.argv:
+                            for stage, seconds in result["scans"][0]["seconds"].items():
+                                key = "cold" if cold else "warm"
+                                rows[mode, lang, key+"."+stage].append((1000*seconds, 0))
                         if cold:
                             continue
                         record("first search", "search", "stone", "wall")

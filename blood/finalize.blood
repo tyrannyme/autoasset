@@ -143,7 +143,7 @@ needs { Sqlite, std.sys.Fs } fails { Failed } {
     let params = [Val.Int(src),txt(p.id)]
     let before = db.list("SELECT DISTINCT asset_id FROM asset_files JOIN files ON files.id=file_id WHERE source_id=? AND pack_id=?",params)?
     db.run("DELETE FROM asset_files WHERE file_id IN (SELECT id FROM files WHERE source_id=? AND pack_id=?)",params)?
-    let added = db.number("SELECT CASE WHEN state='ready' THEN $now ELSE added_at END FROM packs WHERE id='${p.id}'")?
+    let added = db.number("SELECT CASE WHEN state='ready' THEN ? ELSE added_at END FROM packs WHERE id=?",[Val.Int(now),txt(p.id)])?
     let counts = [0u64,0,0,0,0]
     let new_ids: Vec<str> = []
     let names = Map.new<str,str>()

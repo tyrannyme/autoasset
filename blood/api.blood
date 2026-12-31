@@ -40,7 +40,7 @@ fn webps(home: str,hashes: Vec<str>,batch: bool) -> http.Response needs { Sqlite
     http.Response.bytes(200,move out).with_content_type("application/x-autoasset-thumbs")
 }
 
-fn route(home: str,signal: std.sync.Atomic<u64>,method: http.Method,target: str,body: str) -> http.Response
+fn route(home: str,signal: Progress,method: http.Method,target: str,body: str) -> http.Response
     needs { Sqlite,std.sys.Fs } fails { Failed } {
     let parts=target.split_once("?") ?? std.text.Pair {before:target.clone(),after:""}
     let path=parts.before.split("/")
@@ -60,9 +60,8 @@ fn route(home: str,signal: std.sync.Atomic<u64>,method: http.Method,target: str,
     let out=""
     if get && parts.before=="/v1/status" {
         let counts=db.first("SELECT json_object('assets',(SELECT count(*) FROM assets),'packs',(SELECT count(*) FROM packs),'packs_indexing',(SELECT count(*) FROM packs WHERE state!='ready'))",[])?
-        let busy=signal.load(.Acquire)==2
-        let phase=if busy { "indexing" } else { "" }
-        out="{\"indexer\":{\"phase\":\"$phase\",\"files_total\":0,\"files_done\":0,\"bytes_total\":0,\"bytes_done\":0,\"packs_total\":0,\"packs_done\":0,\"errors\":0},\"busy\":$busy,\"catalog\":$counts}"
+        let busy=signal.state.load(.Acquire)==2
+        out="{\"indexer\":${signal.snapshot()},\"busy\":$busy,\"catalog\":$counts}"
     } else if get && parts.before=="/v1/overview" {
         out=overview(mut db,false)?
     } else if get && (parts.before=="/v1/assets" || parts.before=="/v1/packs") {
@@ -96,7 +95,7 @@ fn route(home: str,signal: std.sync.Atomic<u64>,method: http.Method,target: str,
         r.args=[id.clone(),dest]
         out=materialize(mut db,r)?
     } else if post && parts.before=="/v1/scan" {
-        let started=signal.compare_exchange(0,1,.AcqRel,.Acquire).1
+        let started=signal.state.compare_exchange(0,1,.AcqRel,.Acquire).1
         out="{\"started\":$started}"
     } else { return api_error(404,"not found") }
     json_response(200,out)

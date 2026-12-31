@@ -33,6 +33,8 @@ def test(binary):
                     break
                 time.sleep(.05)
             assert status["catalog"] == dict(assets=4, packs=5, packs_indexing=0), status
+            assert status["indexer"]["phase"] == "idle"
+            assert status["indexer"]["files_done"] == status["indexer"]["files_total"] == 4
             assert request("/v1/scan", {})[-1]["started"]
             items = request("/v1/assets")[-1]["items"]
         assert {x["id"] for x in items} == {
@@ -45,8 +47,9 @@ def test(binary):
         if sys.platform != "win32":
             (root/"linked").symlink_to(source, target_is_directory=True)
             assert "refusing" in cli("materialize", model["id"], root/"linked"/"sub", ok=False)["error"]
-        cli("add", source, "--exclude", "Excluded", "--exclude", "Ship Kit")
+        cli("add", source, "--exclude", "Excluded", "--exclude", "/Ship Kit/")
         result = cli("scan", "--no-thumbs")["scans"][0]
+        assert result["zips_reused"] == 1 and result["zips_listed"] == 0
         assert result["deleted_files"] == 4 and result["assets_total"] == 3, result
         cli("add", source, "--exclude", "Excluded")
         result = cli("scan", "--no-thumbs")["scans"][0]
