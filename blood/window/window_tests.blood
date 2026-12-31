@@ -320,3 +320,15 @@ test "a list follows what moved, and what is lost can be pointed to" {
     // while folders are read it may still turn up
     t.astray.insert("2"); t.hang(); t.scanning = true; assert !t.is_lost(1)
 }
+fn scrolled(y: f32) -> auto.look.Look { auto.look.Look { w: 960.0, h: 600.0, scrolls: [auto.look.Scrolled { id: list_id(), off: y, most: 90000.0, tall: 90500.0 }] } }
+test "a wall dragged by at once asks for what is in sight when it stands, and that comes first" {
+    let t = Auto {}; t.wall.w = 700.0; t.wall.h = 500.0; let tiles: Vec<auto.wall.Tile> = []
+    for n in 0..4000u64 { t.things.push(Asset { id: "$n", name: "$n", kind: .Picture, thumb: "$n" }); tiles.push(auto.wall.Tile { n, name: "$n" }) }
+    t.wall.groups = [auto.wall.Group { name: "", dot: false, tiles }]
+    let _ = t.dress(scrolled(0.0)); assert t.wanted.contains("0"); t.wanted.clear(); t.jobs.clear()
+    let _ = t.dress(scrolled(9000.0)); assert t.jobs.len() > 0; t.wanted.clear(); t.jobs.clear()
+    for y in [18000.0f32,27000.0,36000.0] { let _ = t.dress(scrolled(y)); assert t.jobs.len() == 0; let _ = t.too_many() }
+    assert t.dress(scrolled(36000.0)) && t.jobs.len() > 0 && !t.dress(scrolled(36000.0))
+    let c = auto.wall.cols(t.wall.size,t.wall.room()); let z = auto.wall.cell(t.wall.size,t.wall.room())
+    assert t.jobs[0] is .Thumbs { all } && (std.num.parse_u64(all[0].0) ?? 0) == ((36000.0-auto.look.size.HEAD)/z).to_u64()*c
+}

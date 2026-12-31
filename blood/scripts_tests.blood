@@ -7,7 +7,7 @@ test "a name is found however its letters are written" {
     assert loose("plain name_01") == "plain name_01"
 }
 test "what has no spaces between words is looked for anywhere, and the rest by its words" {
-    assert runs("赤い 塔 tower") == ["赤い","塔"] && terms("赤い 塔 tower") == ["\"tower\"*"]
+    assert runs("赤い 塔 tower") == ["赤い","塔"] && terms("赤い 塔 tower") == ["(\"tower\" OR \"tower\"*)"]
     assert runs("🚀 rocket") == ["🚀"] && runs("wooden chest").is_empty() && runs("дерево").is_empty()
     assert spelled("❤️").contains("❤") && spelled("ガ").len() == 2
 }

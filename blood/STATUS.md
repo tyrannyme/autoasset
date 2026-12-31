@@ -32,7 +32,7 @@ For Windows, `window/windows` makes the code on Linux and compiles it on a Windo
 - `show`, `get` and `materialize` take a name when only one thing has it. Otherwise they list the ones they found.
 - A wrong command, option, topic or tool gets the nearest right one. Every error has `error`, `code` and `next`. MCP names arguments it doesn't know in `ignored`, because 0.1.1 let them pass.
 
-The names, options and answers of 0.1.1 are unchanged: `tests/parity.py OLD NEW` compares them, `tests/agent.py NEW` does a first job both ways. The pages, schemas and suggestions come from `auto.command` in [Auto parts](parts/NOTICE.md).
+The names, options and answers of 0.1.1 are unchanged, but a search puts the word itself before words that begin with it: `tests/parity.py OLD NEW` compares them, `tests/agent.py NEW` does a first job both ways. The pages, schemas and suggestions come from `auto.command` in [Auto parts](parts/NOTICE.md).
 
 ### Search words and options
 
@@ -104,6 +104,7 @@ check_autoasset() {
 check_autoasset tests/catalog.py "$R" "$B"
 check_autoasset tests/parity.py "$R" "$B"
 check_autoasset tests/search_words.py "$R" "$B"
+check_autoasset tests/useful.py "$B"
 check_autoasset tests/models.py "$R" "$B"
 check_autoasset tests/studio.py "$B"
 check_autoasset tests/reframe.py "$B"

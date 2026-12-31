@@ -134,6 +134,7 @@ struct Auto {
     none: Set<str> = Set.new<str>()
     wanted: Set<str> = Set.new<str>()
     dressed: Vec<(u64,u64)> = []
+    ran: bool = false                     // the wall went by faster than a screen at a time
     dress_at: Seen = Seen {}
     turn: u64 = 0                         // counts what changed on the wall
     // one thing
@@ -439,9 +440,11 @@ fn sign(a: Asset) -> (auto.look.icon.Icon,str) {
 fn Auto.dress(mut t: Auto, k: auto.look.Look) -> bool {
     if t.wall.w <= 0.0 || t.is_open() { return false }
     let off = k.scroll_of(list_id()); let here = Seen { off, w: t.wall.w, h: t.wall.h, size: t.wall.size, turn: t.turn }; if here == t.dress_at { return false }
-    t.dress_at = here
+    // Dragged through faster than anyone can look, nothing is drawn. The first jump asks at once, and so does the end.
+    let far = std.f32.abs(off-t.dress_at.off) > t.wall.h && t.dress_at.w > 0.0; let runs = far && t.ran; t.ran = far
+    t.dress_at = if runs { Seen { off, w: 0.5 } } else { here }
     for (g,i) in t.dressed { if g < t.wall.groups.len() && i < t.wall.groups[g].tiles.len() { t.wall.groups[g].tiles[i].picture = ui.ImageId.none() } }
-    t.dressed.clear(); let c = auto.wall.cols(t.wall.size,t.wall.room()); let z = auto.wall.cell(t.wall.size,t.wall.room()); let y: f32 = 0.0; let low = off-z*3.0; let high = off+t.wall.h+z*3.0; let batch: Vec<(str,Kind)> = []
+    t.dressed.clear(); let c = auto.wall.cols(t.wall.size,t.wall.room()); let z = auto.wall.cell(t.wall.size,t.wall.room()); let y: f32 = 0.0; let low = off-z*3.0; let high = off+t.wall.h+z*3.0; let asks: [Vec<(str,u64)>; 2] = [[],[]]
     for g in 0..t.wall.groups.len() {
         y += auto.look.size.HEAD; let n = t.wall.groups[g].tiles.len(); let rows = auto.wall.rows(n,c); let tall = rows.to_f32()*z
         if y+tall >= low && y <= high {
@@ -452,16 +455,19 @@ fn Auto.dress(mut t: Auto, k: auto.look.Look) -> bool {
                 if key == "" || t.none.contains(key) { if !t.scanning { let (icon,why) = if t.soon.contains(key) { (auto.look.icon.NONE,"No picture yet") } else if m < PACK { sign(t.things[m]) } else { let c = t.packs[m-PACK].counts; (auto.look.icon.EYEOFF,if c[0]+c[1] > 0 { "Can’t be read" } else { "No pictures in it" }) }; t.wall.groups[g].tiles[i].sign = icon; t.wall.groups[g].tiles[i].words = why }; continue }
                 if t.pictures.get_cloned(key) is .Some(p) { t.wall.groups[g].tiles[i].picture = p; t.dressed.push((g,i)); t.used.insert(key.clone(),t.turn) }
                 // one from before a scan stays until the new one is here
-                if (!t.fresh.contains(key) || t.pictures.get_cloned(key) is .None) && !t.wanted.contains(key) && t.wanted.len() < 96 {
-                    t.wanted.insert(key.clone())
-                    if key.starts_with("pack ") { if t.pack_at(key[5..].clone()) is .Some(p) { t.jobs.push(.Face { pack: t.packs[p].id.clone(), preview: t.packs[p].preview.clone(), faces: t.packs[p].faces.clone() }) } }
-                    else if key.starts_with("font ") { t.jobs.push(.Letters { id: key[5..].clone() }) }
-                    else { batch.push((key,t.things[m].kind)); if batch.len() == 8 { t.jobs.push(.Thumbs { all: std.mem.replace(mut batch,[]) }) } }
-                }
+                if (!t.fresh.contains(key) || t.pictures.get_cloned(key) is .None) && !t.wanted.contains(key) && !runs { let top = y+(i/c).to_f32()*z; asks[if top+z > off && top < off+t.wall.h { 0u64 } else { 1 }].push((key,m)) }
             }
         }
         y += tall
     }
+    // what is in sight comes first, then what is near
+    let batch: Vec<(str,Kind)> = []
+    for l in asks { for (key,m) in l {
+        if t.wanted.len() >= 96 || !t.wanted.insert(key.clone()) { continue }
+        if key.starts_with("pack ") { if t.pack_at(key[5..].clone()) is .Some(p) { t.jobs.push(.Face { pack: t.packs[p].id.clone(), preview: t.packs[p].preview.clone(), faces: t.packs[p].faces.clone() }) } }
+        else if key.starts_with("font ") { t.jobs.push(.Letters { id: key[5..].clone() }) }
+        else { batch.push((key.clone(),t.things[m].kind)); if batch.len() == 8 { t.jobs.push(.Thumbs { all: std.mem.replace(mut batch,[]) }) } }
+    } }
     if batch.len() > 0 { t.jobs.push(.Thumbs { all: batch }) }
     true
 }
@@ -472,7 +478,7 @@ fn Auto.too_many(mut t: Auto) -> Vec<ui.ImageId> {
     let l: Vec<(u64,str)> = []; for key in t.pictures.keys_view() { l.push((t.used.get(key) ?? 0,key.clone())) }
     l.sort_by { a, b => a.0.cmp(b.0) }
     for i in 0..l.len()-most { let key = l[i].1.clone(); if l[i].0 == t.turn { break }; if t.pictures.remove(key) is .Some(p) { out.push(p) }; let _ = t.used.remove(key) }
-    t.dress_at = Seen {}; out
+    t.dress_at.w = 0.5; out               // it is dressed once more, from where it stands
 }
 
 fn Auto.stands(t: Auto, k: auto.look.Look) -> Stood { Stood { off: k.scroll_of(list_id()), w: t.wall.w, h: t.wall.h, size: t.wall.size } }
