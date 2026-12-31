@@ -183,7 +183,7 @@ fn view(l: Lens, t: Light) -> Vec<f32> {
     for i in 0..LAMPS { let a = if i < lit.len() { lit[i] } else { Lamp {} }; let d = a.dir.unit(); let open = a.outside > 0.0
         for k in [a.place.x,a.place.y,a.place.z,a.reach, a.power.x,a.power.y,a.power.z,a.decay, d.x,d.y,d.z,if open { cone(a.outside) } else { -1.0 }, if open { cone(a.inside) } else { -1.0 },first[i],0.0,0.0] { out.push(k) } }
     let a = t.around; let turn = a.turn/360.0; for k in [turn-std.f32.floor(turn),a.strength,a.blur,a.id.to_f32()] { out.push(k) }
-    for i in 0..9u64 { for k in 0..3u64 { out.push(a.soft[i*3+k]) }; out.push(0.0) }
+    for i in 0..9u64 { for k in 0..3u64 { out.push(a.soft[i*3+k]) }; out.push(if i == 0 { l.dots } else { 0.0 }) }
     // as wide as makes a point far away blur by `most` where 4 * open is 1
     let q = t.focus; for k in [if q.open > 0.0 && q.most > 0.0 { 4.0*q.open*q.most*l.h/1080.0*q.far*2.0/(lens[5]*l.h) } else { 0.0 },q.far,4.0*q.open,0.0, 0.0,0.0,0.0,0.0] { out.push(k) } // the last four are the card's own
     move out

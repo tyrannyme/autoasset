@@ -150,6 +150,7 @@ pub struct Look {
     pub h: f32
     pub scale: f32 = 1.0             // the screen's pixels to a point
     pub now: u64 = 0                 // nanoseconds
+    pub still: bool = false          // the person asked their computer for less motion: go there at once, and let nothing move by itself
     pub commands: Vec<Command> = []
     pub big: bool = false            // the window fills the screen
     pub on_picture: bool = false     // the work is bright or many-coloured: what stands on it needs a ground

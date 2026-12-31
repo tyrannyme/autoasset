@@ -73,3 +73,30 @@ int studio_result(char *dst, size_t cap) {
   status = 0;
   return r;
 }
+
+// Read is supported by old and new portals. Some wrap the boolean twice.
+// Never start a desktop service or stall a frame waiting for one to appear.
+int studio_still(void) {
+  if (!bus)
+    bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
+  if (!bus)
+    return 0;
+  GVariant *reply = g_dbus_connection_call_sync(
+      bus, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
+      "org.freedesktop.portal.Settings", "Read",
+      g_variant_new("(ss)", "org.gnome.desktop.interface", "enable-animations"),
+      G_VARIANT_TYPE("(v)"), G_DBUS_CALL_FLAGS_NO_AUTO_START, 8, NULL, NULL);
+  if (!reply)
+    return 0;
+  GVariant *v = g_variant_get_child_value(reply, 0);
+  g_variant_unref(reply);
+  while (g_variant_is_of_type(v, G_VARIANT_TYPE_VARIANT)) {
+    GVariant *child = g_variant_get_variant(v);
+    g_variant_unref(v);
+    v = child;
+  }
+  int still = g_variant_is_of_type(v, G_VARIANT_TYPE_BOOLEAN) &&
+              !g_variant_get_boolean(v);
+  g_variant_unref(v);
+  return still;
+}

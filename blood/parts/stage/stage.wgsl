@@ -26,7 +26,7 @@ struct View {
   pool_at: vec4f, pool_color: vec4f, pool: vec4f, // water: its middle and half its size; its colour and strength, 0 for none; its height, whether it is round; which sample of a picture at rest this is, 0 for none; how many lamps
   lamps: array<Bulb, 12>,
   air: vec4f,                     // a photographed sky: how far it is turned, its strength, how blurred it is behind the work, and which one, 0 for none
-  soft_air: array<vec4f, 9>,      // what a dull surface sees of it
+  soft_air: array<vec4f, 9>,      // what a dull surface sees of it. The first w: how many dots a point of the window has, for how wide an outline is
   lens: vec4f,                    // for a finished picture: how wide the lens is, how far away things are sharp, how fast they blur. The last: 1 while drawing what water mirrors
   probe: vec4f,                   // where around_map was seen from; the last: 1 when there is one
 }
@@ -538,12 +538,13 @@ fn around(at: vec2f, r: f32) -> f32 {
   return m;
 }
 @fragment fn outline_fs(@builtin(position) px: vec4f) -> @location(0) vec4f {
-  let c = textureLoad(above, vec2i(px.xy), 0).r; let a = around(px.xy, 2.0); let b = around(px.xy, 3.6);
+  let k0 = view_too.soft_air[0].w; let c = textureLoad(above, vec2i(px.xy), 0).r; let a = around(px.xy, 2.0 * k0); let b = around(px.xy, 3.6 * k0);
   let w = a * (1.0 - c); let k = b * (1.0 - c) * (1.0 - a);
   return vec4f(shown(mix(vec3f(0.063, 0.063, 0.078), vec3f(1.0), w / max(w + k, 0.001))), clamp(w + k, 0.0, 1.0));
 }
 @group(0) @binding(0) var above: texture_2d<f32>;
 @group(0) @binding(1) var above_edge: sampler;
+@group(1) @binding(0) var<uniform> view_too: View;
 @fragment fn half_fs(@builtin(position) px: vec4f) -> @location(0) vec4f {
   return textureSampleLevel(above, above_edge, px.xy * 2.0 / vec2f(textureDimensions(above)), 0.0);
 }

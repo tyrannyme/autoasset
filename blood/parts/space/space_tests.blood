@@ -14,3 +14,7 @@ test "a spot looks at its mark, and a spot that is turned takes the mark along" 
     s.set.items[0].place = aimed(at,at.plus(auto.stage.v3(0.0,0.0,1.0)),0.4); s.aim_lamps(l)
     let q = col(s.set.items[1].place,3); assert q.minus(at.plus(auto.stage.v3(0.0,0.0,far))).len() < 0.001
 }
+test "a slow card draws fewer dots while the hand moves, and one slow picture alone changes nothing" {
+    assert share([0.0,0.0]) == 1.0 && share([900.0,8.0]) == 1.0 && share([0.0,73.0]) == 1.0 && share([18.0,18.0]) == 1.0
+    assert share([28.0,30.0]) == 0.7 && share([73.0,73.0]) == 0.5
+}

@@ -33,6 +33,7 @@ pub fn open<T: Tool>(title: str, w: f32, h: f32, move tool: T, script: Vec<str>)
     scene.prefer(.Instant)
     scene.eph.pointer_x = -1.0; scene.eph.pointer_y = -1.0        // nobody knows yet where the mouse is
     let k = Look { w, h }
+    if !off { k.still = auto.desktop.Desktop.still() != 0 }
     k.commands = commands(tool)
     .Some(Opened<T> { sh: move sh, scene: move scene, app: Both<T> { tool: move tool, look: move k }, off, steps: script.clone() })
 }
@@ -208,6 +209,10 @@ fn Opened.before<T: Tool>(mut o: Opened<T>, ev: ui.engine.HostEvent) -> bool nee
     }
     if kind == ui.engine.EV_UP { if !o.app.look.lets { o.app.look.space = false }; if left { o.app.look.held = false } else { o.app.look.held_other = false } }
     if kind == ui.engine.EV_SCROLL { untip(mut o.app.look); o.fresh = true }        // what it spoke of moves away
+    if kind == ui.engine.EV_FOCUS && !o.off {
+        let still = auto.desktop.Desktop.still() != 0
+        if still != o.app.look.still { o.app.look.still = still; o.fresh = true }
+    }
     if kind == ui.engine.EV_BLUR || kind == ui.engine.EV_RESIZE { o.app.look.menus.clear(); untip(mut o.app.look); o.fresh = true }
     if kind == ui.engine.EV_BLUR { o.app.look.held = false; o.app.look.held_other = false; o.app.look.space = false; let_key(mut o.app) }
     if kind == ui.engine.EV_MODS { o.app.look.mods = ui.engine.mac_mods(ev.mods) }
@@ -433,10 +438,10 @@ pub fn Opened.show<T: Tool>(mut o: Opened<T>) needs { ui.WindowHost, auto.deskto
 }
 /// The tool's own icons, made with icons/icons.py for face 20. Call it once, before the first picture.
 pub fn Opened.icons<T: Tool>(mut o: Opened<T>, font: [u8]) -> bool needs { ui.WindowHost, Fonts } {
-    let path = Vec.filled(512,0u8); let n = Fonts.font_of(font,20,mut path)
+    let spec = Vec.filled(512,0u8); let n = Fonts.font_of(font,20,mut spec)
     if n < 1 { return false }
-    let name = try { std.bytes.to_str(path[0..n.to_u64()])? } catch { _ => return false }
-    o.sh.font(20,name,1)
+    if n.to_u64() > spec.len() { return register(mut o.sh,20,font) }
+    register(mut o.sh,20,spec[0..n.to_u64()])
 }
 /// Where the thing `id` stands in the window: `auto.look.id("stage")`.
 pub fn Opened.place<T: Tool>(o: Opened<T>, id: ui.Id) -> Option<ui.Rect> { o.scene.rect_of(id) }

@@ -28,7 +28,7 @@ stage=build/ir-window; rm -rf "$stage"
 mode=--release; if [[ ${1:-} == --dev ]]; then mode=--dev; fi
 nice -n 19 blood build autoasset.window.main $mode --emit ir -o "$stage"
 shell=$(echo "$stage"/native/p*/linux/shell_linux.c); root=$(dirname "$(dirname "$shell")")
-for p in wayland x11 key-up-linux client-chrome; do patch -s -p3 -d "$root" < patches/$p.patch; done
+for p in wayland shared-linux x11 key-up-linux client-chrome; do patch -s -p3 -d "$root" < patches/$p.patch; done
 sed -i "s/ -lm$/ -lm -lwgpu_native -lwayland-client -lxcb -lxcb-randr -lxkbcommon -lfreetype -lharfbuzz -lfontconfig -lX11 -lgio-2.0 -lglib-2.0 -lgobject-2.0 -lasound -ldl -lpthread/" "$stage/bootstrap.sh"
 # a part that is as it was isn't compiled again: a small change is linked in seconds
 cat > "$prefix/bin/kept-clang" <<'CC'

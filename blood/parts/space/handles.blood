@@ -245,7 +245,7 @@ fn Space.pull(mut s: Space, x: f32, y: f32, ctrl: bool) {
 /// What the mouse draws over the stage while it picks and pulls: the box round what it takes in,
 /// and the line a handle runs along.
 pub fn pulling(mut v: ui.View<auto.look.Do>, key: str, s: Space) {
-    if s.drag == .Box && s.far {
+    if s.drag == .Box && s.went {
         let x = std.num.min<f32>(s.from.x,s.last.x); let y = std.num.min<f32>(s.from.y,s.last.y); let w = std.f32.abs(s.last.x-s.from.x); let h = std.f32.abs(s.last.y-s.from.y)
         v.stack(key,ui.Box { h: .Fill }) { mut v =>
             let r = auto.look.corner.KEY

@@ -8,13 +8,23 @@ pub extern service Fonts {
     fn font(n: i32,mut out: [u8]) -> i32 = "look_font"
     fn font_of(bytes: [u8],n: i32,mut out: [u8]) -> i32 = "look_font_of"
 }
+// Window.font converts a text specification to bytes. A font can also be
+// binary, so pass the original slice through the same host service.
+fn register(mut sh: ui.Window, face: u64, bytes: [u8]) -> bool needs { ui.WindowHost } {
+    if sh.host_handle() == 0 || bytes.is_empty() { return false }
+    sh.fontset_rev = sh.fontset_rev + 1
+    ui.WindowHost.font(sh.host_handle(),face,bytes,1) == 1
+}
 pub fn fonts(mut sh: ui.Window) -> bool needs { ui.WindowHost, Fonts } {
-    let path = Vec.filled(512,0u8)
-    for i in 0..4 {
-        let n = Fonts.font(i.to_i32(),mut path)
+    let spec = Vec.filled(512,0u8)
+    for i in 0..4u64 {
+        let n = Fonts.font(i.to_i32(),mut spec)
         if n < 1 { return false }
-        let name = try { std.bytes.to_str(path[0..n.to_u64()])? } catch { _ => return false }
-        if !sh.font((16+i).to_u8(),name,1) { return false }
+        if n.to_u64() > spec.len() {
+            spec = Vec.filled(n.to_u64(),0u8)
+            if Fonts.font(i.to_i32(),mut spec) != n { return false }
+        }
+        if !register(mut sh,16+i,spec[0..n.to_u64()]) { return false }
     }
     true
 }

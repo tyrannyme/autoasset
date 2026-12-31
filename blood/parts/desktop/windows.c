@@ -5,6 +5,11 @@
 #include <shobjidl.h>
 // after windows.h: it uses its types
 #include <commdlg.h>
+int studio_still(void) {
+  BOOL animate = TRUE;
+  return SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animate, 0) && !animate;
+}
+
 static WCHAR selected[32768];
 static int result;
 static int folder_dialog(void) {

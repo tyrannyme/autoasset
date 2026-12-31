@@ -189,6 +189,12 @@ Enable Undo when `space.has_move()` is true, even on the first drag. In the `.Mo
 handler, restore `was[i]` to item `which[i]` in the undo snapshot. The current selection can change
 during a command. See [the gallery](../../look/gallery.blood) for the complete handler.
 
+After you change what stands there, call `space.changed()`. When something moves by itself and throws no
+shadow, such as snow or sparks, call `space.again()`: the shadows stay as they are, which is quicker.
+When `k.still` is true the person wants less motion: hold such things still. `space.far` is where the camera
+stops seeing. On a slow card the picture has fewer dots while the hand moves, and is sharp again
+once it rests.
+
 ## A part of your own
 
 First try to make it from what is there. If a second tool needs it, it moves to a shared set.

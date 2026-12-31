@@ -171,7 +171,7 @@ static int build(void) {
     shapes[P_HALF_PLAIN] = (Shape){"page_vs", "half_fs", RGBA, 1, 0, 0, 0, 0, 0, 0, 0, {S.l_half}};
     shapes[P_OVER] = (Shape){"body_vs", "over_fs", RGBA, 4, 4, 1, 2, 0, 0, 0, 0, {v}};
     shapes[P_MASK] = (Shape){"body_vs", "mask_fs", WGPUTextureFormat_R8Unorm, 4, 4, 0, 0, 0, 0, 0, 0, {v}};
-    shapes[P_OUTLINE] = (Shape){"page_vs", "outline_fs", RGBA, 1, 0, 1, 0, 0, 0, 0, 0, {S.l_half}};
+    shapes[P_OUTLINE] = (Shape){"page_vs", "outline_fs", RGBA, 1, 0, 1, 0, 0, 0, 0, 0, {S.l_half, v}};
     shapes[P_FIRST] = (Shape){"body_vs", "first_fs", RGBA, 4, 4, -1, 1, 1, 1, 0, 0, {v}};
     shapes[P_FIRST_BOTH] = (Shape){"body_vs", "first_fs", RGBA, 4, 4, -1, 1, 1, 0, 0, 0, {v}};
     shapes[P_PALE] = (Shape){"body_vs", "pale_fs", WGPUTextureFormat_RGBA16Float, 1, 4, 0, 1, 1, 0, 0, 0, {v, S.l_none, k}};
@@ -208,6 +208,17 @@ static int build(void) {
     return 1;
 }
 // low: 0 the strongest card, 1 the one that saves power, 2 the processor. 1 a card draws, 2 the processor draws, 0 nothing can.
+static void card_name(void) {
+    WGPUAdapterInfo in = WGPU_ADAPTER_INFO_INIT; wgpuAdapterGetInfo(S.adapter, &in); snprintf(S.name, sizeof S.name, "%.*s, %s", (int)in.device.length, in.device.data, in.backendType == WGPUBackendType_Vulkan ? "Vulkan" : in.backendType == WGPUBackendType_D3D12 ? "D3D12" : "OpenGL"); S.slow = in.adapterType == WGPUAdapterType_CPU; wgpuAdapterInfoFreeMembers(in);
+}
+
+#ifdef __linux__
+// Only the patched window supplies a shared Vulkan device. Preserve the
+// standalone adapter search for explicit low-power and software requests.
+extern int auto_ui_stage_device(WGPUInstance *, WGPUAdapter *, WGPUDevice *) __attribute__((weak));
+void stage_host_error(void) { atomic_store(&S.broken, 1); }
+#endif
+
 static int device(uint32_t low, int preferred_only) {
     WGPUInstanceDescriptor id = WGPU_INSTANCE_DESCRIPTOR_INIT;
     WGPUInstanceExtras extra = {.chain.sType = (WGPUSType)WGPUSType_InstanceExtras, .backends = WGPUInstanceBackend_Vulkan};
@@ -235,7 +246,7 @@ static int device(uint32_t low, int preferred_only) {
         for (size_t i = 0; i < n; i++) if ((int)i == best) S.adapter = all[i]; else wgpuAdapterRelease(all[i]);
     }
     if (!S.adapter) return 0;
-    WGPUAdapterInfo in = WGPU_ADAPTER_INFO_INIT; wgpuAdapterGetInfo(S.adapter, &in); snprintf(S.name, sizeof S.name, "%.*s, %s", (int)in.device.length, in.device.data, in.backendType == WGPUBackendType_Vulkan ? "Vulkan" : in.backendType == WGPUBackendType_D3D12 ? "D3D12" : "OpenGL"); S.slow = in.adapterType == WGPUAdapterType_CPU; wgpuAdapterInfoFreeMembers(in);
+    card_name();
     WGPUDeviceDescriptor dd = WGPU_DEVICE_DESCRIPTOR_INIT; dd.uncapturedErrorCallbackInfo.callback = trouble;
     WGPULimits most = WGPU_LIMITS_INIT, ask = WGPU_LIMITS_INIT; // room for a finished picture's buffers, where the card has it
     if (wgpuAdapterGetLimits(S.adapter, &most) == WGPUStatus_Success && most.maxStorageBuffersPerShaderStage >= 10 && most.maxComputeInvocationsPerWorkgroup >= 64) {
@@ -255,6 +266,17 @@ static int device(uint32_t low, int preferred_only) {
 }
 
 static int initialize(uint32_t low) {
+#ifdef __linux__
+    if (!low && auto_ui_stage_device && auto_ui_stage_device(&S.inst, &S.adapter, &S.dev)) {
+        card_name();
+        WGPULimits lim = WGPU_LIMITS_INIT;
+        if (wgpuDeviceGetLimits(S.dev, &lim) == WGPUStatus_Success &&
+            lim.maxStorageBuffersPerShaderStage >= 10 && lim.maxComputeInvocationsPerWorkgroup >= 64) {
+            S.can_trace = 1;
+            S.most = lim.maxStorageBufferBindingSize < lim.maxBufferSize ? lim.maxStorageBufferBindingSize : lim.maxBufferSize;
+        }
+    }
+#endif
 #ifdef _WIN32
     // Try a single backend before paying for full adapter enumeration.
     // Explicit software mode still searches every backend.
@@ -665,7 +687,7 @@ int32_t stage_draw(const float *told, size_t nv, const float *items, size_t ni, 
         for (size_t i = n, r; (r = runs(NULL, which, n + picked, &i)); i += r) { if ((m = hold(p, which[i]))) wgpuRenderPassEncoderDrawIndexed(p, m->count, (uint32_t)r, 0, 0, (uint32_t)i); }
         leave(p);
         WGPURenderPassColorAttachment ca = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT; ca.view = S.color; ca.loadOp = WGPULoadOp_Load; ca.storeOp = WGPUStoreOp_Store; WGPURenderPassDescriptor d = WGPU_RENDER_PASS_DESCRIPTOR_INIT; d.colorAttachmentCount = 1; d.colorAttachments = &ca;
-        p = wgpuCommandEncoderBeginRenderPass(e, &d); wgpuRenderPassEncoderSetPipeline(p, S.p[P_OUTLINE]); wgpuRenderPassEncoderSetBindGroup(p, 0, S.g_mask, 0, NULL); wgpuRenderPassEncoderDraw(p, 3, 1, 0, 0); leave(p);
+        p = wgpuCommandEncoderBeginRenderPass(e, &d); wgpuRenderPassEncoderSetPipeline(p, S.p[P_OUTLINE]); wgpuRenderPassEncoderSetBindGroup(p, 0, S.g_mask, 0, NULL); wgpuRenderPassEncoderSetBindGroup(p, 1, eye, 0, NULL); wgpuRenderPassEncoderDraw(p, 3, 1, 0, 0); leave(p);
     }
     return hand_over(s, e, w, h);
 }

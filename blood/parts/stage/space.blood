@@ -72,8 +72,9 @@ pub fn Side.dir(s: Side) -> V3 {
 @derive(Copy, Eq) pub struct Pads { top: f32 = 18.0, bottom: f32 = 92.0 }
 @derive(Copy) pub struct Camera { eye: V3, at: V3 }
 /// A camera and the picture it fills. radius is the size of what it looks at. tall, in metres, makes the view flat: no perspective.
+/// dots is how many dots of the picture a point of the window has: an outline is as wide on every screen.
 /// far, in metres along the view, is where the camera stops seeing; 0: nowhere. Light, shadows and what metal mirrors go on behind it.
-@derive(Copy) pub struct Lens { cam: Camera, w: f32, h: f32, pads: Pads = Pads {}, radius: f32, fov: f32 = FOV, tall: f32 = 0.0, far: f32 = 0.0 }
+@derive(Copy) pub struct Lens { cam: Camera, w: f32, h: f32, pads: Pads = Pads {}, radius: f32, fov: f32 = FOV, tall: f32 = 0.0, far: f32 = 0.0, dots: f32 = 1.0 }
 fn Lens.half(l: Lens) -> f32 { let t = std.f32.tan(l.fov*std.f32.PI/360.0); if l.w >= l.h { t } else { t*l.h/l.w } }
 fn frame(back: V3) -> (V3, V3, V3) {
     let z = back.unit(); let x = v3(0.0,1.0,0.0).cross(z)

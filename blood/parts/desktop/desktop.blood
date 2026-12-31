@@ -1,5 +1,6 @@
 namespace auto.desktop
 pub extern service Desktop {
+    fn still() -> i32 = "studio_still"
     fn drag(host: u64, file: [u8]) -> i32 = "studio_drag"
     fn drag_many(host: u64, files: [u8]) -> i32 = "studio_drag_many"
     fn take(host: u64, mut out: [u8]) -> i32 = "studio_take"
