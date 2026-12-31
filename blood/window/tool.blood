@@ -134,6 +134,7 @@ struct Auto {
     none: Set<str> = Set.new<str>()
     wanted: Set<str> = Set.new<str>()
     dressed: Vec<(u64,u64)> = []
+    note: str = ""                        // nothing has all the words that were searched for
     ran: bool = false                     // the wall went by faster than a screen at a time
     dress_at: Seen = Seen {}
     turn: u64 = 0                         // counts what changed on the wall
@@ -321,19 +322,19 @@ fn Auto.hang(mut t: Auto) {
     t.shown_packs = 0; for g in groups { for x in g.tiles { if x.n >= PACK { t.shown_packs += 1 } } }
     t.wall.groups = move groups; t.dressed.clear(); t.wall.tidy()
 }
-/// Things of a search as a person looks at them: with all the words before those with some, and what has no
+/// Things of a search as a person looks at them: with all the words, then with another word for one, then with some, and what has no
 /// picture behind what has one. The core's order stays otherwise. Says for each kind how far back it goes.
 fn Auto.sorted(t: Auto, mut all: Vec<Vec<auto.wall.Tile>>) -> Vec<u64> {
     let back = [0 for _ in 0..all.len()]; let l = needles(t.words); if l.is_empty() || !(t.order is .Usual) { return back }
     let some = false; let keys: Vec<u64> = []
     for n in 0..t.things.len() {
-        let a = t.things[n]; let part: u64 = if n < LOOKED && has(a,l) { 0 } else { 2 }
+        let a = t.things[n]; let part: u64 = if a.by != "" { 2 } else if n < LOOKED && has(a,l) { 0 } else { 4 }
         if a.thumb == "" && !t.scanning && a.kind != .Font { part += 1 }; keys.push(part*1000000+n)
     }
     let ks = keys.view_of()
     for i in 0..all.len() {
         all[i].sort_by { a, b => ks[a.n].cmp(ks[b.n]) }
-        if all[i].len() > 0 && ks[all[i][0].n] < 2000000 { some = true } else { back[i] = 10 }
+        let k = if all[i].len() > 0 { ks[all[i][0].n]/2000000 } else { 2u64 }; if k == 0 { some = true }; back[i] = k*10
     }
     // nothing has them all: the kind of the best thing comes first
     if !some && t.things.len() > 0 { let k = rank(name_of(t.things[0].kind)); for i in 0..all.len() { if all[i].len() > 0 && rank(name_of(t.things[all[i][0].n].kind)) == k { back[i] = 0 } } }
@@ -740,7 +741,7 @@ fn Auto.take(mut t: Auto, mut k: auto.look.Look, move g: Got) {
             // a scan may have made pictures that weren't there
             t.jobs.push(.Lacking); t.none.clear(); t.soon.clear(); t.fresh.clear(); t.follow(); if t.place == LISTS || t.at_rest() { t.hang() }; if t.place == LIBRARY && (!t.at_rest() || t.few()) { t.ask() } else { t.tally() }
         }
-        .Found { seq, packs, all, total } => if seq == t.seq { t.answered = seq; let was = std.mem.replace(mut t.things,move all); t.moved(was); t.matching = t.also_called(move packs); t.found = total; t.hang(); if std.mem.replace(mut t.back_at,.None) is .Some((n,s)) { t.stand(mut k,n,s) }; if std.mem.replace(mut t.heads,.None) is .Some(m) { if t.marked(m) is .Some(n) { t.open_one(mut k,n) } } }
+        .Found { seq, packs, all, total, note } => if seq == t.seq { t.answered = seq; t.note = note; let was = std.mem.replace(mut t.things,move all); t.moved(was); t.matching = t.also_called(move packs); t.found = total; t.hang(); if std.mem.replace(mut t.back_at,.None) is .Some((n,s)) { t.stand(mut k,n,s) }; if std.mem.replace(mut t.heads,.None) is .Some(m) { if t.marked(m) is .Some(n) { t.open_one(mut k,n) } } }
         .Followed { now, lost, packs } => t.followed(now,lost,packs)
         .Pointed { item, now, why } => t.pointed(mut k,item,now,why)
         .Looked { seq, all } => if seq == t.look_turn { t.look_turn = 0; t.look_got = all }

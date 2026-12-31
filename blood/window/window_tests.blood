@@ -332,3 +332,9 @@ test "a wall dragged by at once asks for what is in sight when it stands, and th
     let c = auto.wall.cols(t.wall.size,t.wall.room()); let z = auto.wall.cell(t.wall.size,t.wall.room())
     assert t.jobs[0] is .Thumbs { all } && (std.num.parse_u64(all[0].0) ?? 0) == ((36000.0-auto.look.size.HEAD)/z).to_u64()*c
 }
+test "what has another word for the one searched for hangs behind the exact ones, and before what has only some" {
+    let t = Auto { words: "wood crate" }
+    for (id,name,by) in [("1","Oak Crate","oak"),("2","Wood Wall",""),("3","Wood Crate","")] { t.things.push(Asset { id: id.clone(), name: name.clone(), kind: .Model, by: by.clone(), thumb: "x" }) }
+    t.hang(); assert [x.n for x in t.wall.groups[0].tiles] == [2,0,1]
+    t.note = "Nothing has both words. These have one."; assert t.says() != ""; t.words = ""; assert t.says() == ""
+}

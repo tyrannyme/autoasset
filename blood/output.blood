@@ -73,9 +73,10 @@ fn human(cmd: str,s: str) -> str fails { std.json.Bad } {
                 if count(row,"width")>0 { facts.push("${count(row,"width")}×${count(row,"height")}") }
                 if (try row.field("duration")) is .Ok(d) { facts.push("${decimal(d.as_f64()?)}s") }
                 let formats: Vec<str> = std.json.decode(raw(row,"formats"))?
-                lines.push("$id  ${pad(field(row,"kind"),6,false)} $name  (${std.text.join(formats,"/")})  ${std.text.join(facts,", ")}  — ${field(row.field("pack")?,"name")}")
+                lines.push("$id  ${pad(field(row,"kind"),6,false)} $name  (${std.text.join(formats,"/")})  ${std.text.join(facts,", ")}  — ${field(row.field("pack")?,"name")}${if (try row.field("matched")) is .Ok(m) { ", for “${m.as_str()?}”" } else { "" }}")
             }
         }
+        if (try v.field("note")) is .Ok(n) { lines.push(n.as_str()?) }
         // the total is counted for the first page only
         let from=count(v,"offset")
         lines.push("(${if raw(v,"total")=="null" { "${from+1} to ${from+shown}" } else { "$shown of ${count(v,"total")}" }}${if count(v,"next_offset")>0 { ", next: --offset ${count(v,"next_offset")}" } else { "" }})")

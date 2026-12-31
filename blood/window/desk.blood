@@ -22,6 +22,7 @@ struct Asset {
     triangles: u64 = 0
     materials: u64 = 0
     bytes: u64 = 0
+    by: str = ""                  // another word for the one searched for, which found it: "oak" for wood
 }
 struct PackRow {
     id: str
@@ -103,7 +104,7 @@ enum Got {
     Packs { all: Vec<PackRow>, sources: Vec<Source>, things: u64 }
     /// A search that a later one overtook.
     Skipped
-    Found { seq: u64, packs: Vec<str>, all: Vec<Asset>, total: u64 }
+    Found { seq: u64, packs: Vec<str>, all: Vec<Asset>, total: u64, note: str }
     Counted { seq: u64, counts: Counts }
     Looked { seq: u64, all: Vec<Asset> }
     Detail { id: str, value: std.json.Value }
@@ -166,7 +167,7 @@ fn Asset.of(v: std.json.Value) -> Asset {
     let seconds = if v.get_view("duration") is .Some(x) { x.as_f64() ?? 0.0 } else { 0.0 }
     let formats = ""; for f in rows_of(v,"formats") { if formats != "" { formats.push(", ") }; formats.push(std.text.ascii_upper_str(f.as_str() ?? "")) }
     let pack = v.get("pack") ?? .Null
-    Asset { id: text_of(v,"id"), name: text_of(v,"name"), kind: kind_of(text_of(v,"kind"),seconds), pack: text_of(pack,"id"), of: text_of(pack,"name"), formats, license: text_of(v,"license"), path: text_of(v,"path"), thumb: text_of(v,"thumb"), w: count_of(v,"width"), h: count_of(v,"height"), seconds, triangles: count_of(v,"triangles"), materials: count_of(v,"materials"), bytes: count_of(v,"bytes") }
+    Asset { id: text_of(v,"id"), name: text_of(v,"name"), kind: kind_of(text_of(v,"kind"),seconds), pack: text_of(pack,"id"), of: text_of(pack,"name"), formats, license: text_of(v,"license"), path: text_of(v,"path"), thumb: text_of(v,"thumb"), w: count_of(v,"width"), h: count_of(v,"height"), seconds, triangles: count_of(v,"triangles"), materials: count_of(v,"materials"), bytes: count_of(v,"bytes"), by: text_of(v,"matched") }
 }
 /// The kind a pack hangs under: fonts from a tenth on, else what it has most of. Its sounds are
 /// music when more than half of them last half a minute.
@@ -225,18 +226,18 @@ fn all_packs(mut db: autoasset.Db) -> Got needs { autoasset.Sqlite } fails { aut
     .Packs { all, sources, things: db.number("SELECT count(*) FROM assets")?.to_u64() }
 }
 fn found(mut db: autoasset.Db, seq: u64, q: Query, most: u64) -> Got needs { autoasset.Sqlite } fails { autoasset.Failed } {
-    let packs: Vec<str> = []; let all: Vec<Asset> = []; let total: u64 = 0
+    let packs: Vec<str> = []; let all: Vec<Asset> = []; let total: u64 = 0; let note = ""
     if q.words != "" && q.pack == "" { let p = Query { sort: "", ..q.clone() }; for v in rows_of(parsed(autoasset.search(mut db,asked(p,"packs",24,0),false)?),"items") { packs.push(text_of(v,"id")) } }
     if q.other != "" {
-        for id in [q.pack.clone(),q.other.clone()] { let one = found(mut db,seq,Query { pack: id.clone(), other: "", ..q.clone() },most)?; if one is .Found { all: l, total: n, .. } { total += n; for a in l { all.push(a.clone()) } } }
-        return .Found { seq, packs, all, total }
+        let whole = false; for id in [q.pack.clone(),q.other.clone()] { let one = found(mut db,seq,Query { pack: id.clone(), other: "", ..q.clone() },most)?; if one is .Found { all: l, total: n, note: w, .. } { total += n; if l.len() > 0 { if w == "" { whole = true }; note = w }; for a in l { all.push(a.clone()) } } }
+        if whole { note = "" }; return .Found { seq, packs, all, total, note }
     }
     while all.len() < most {
-        let want = std.num.min<u64>(5000,most-all.len()); let page = parsed(autoasset.search(mut db,asked(q,"search",want,all.len()),false)?); if all.len() == 0 { total = count_of(page,"total") }; let items = rows_of(page,"items")
+        let want = std.num.min<u64>(5000,most-all.len()); let page = parsed(autoasset.search(mut db,asked(q,"search",want,all.len()),false)?); if all.len() == 0 { total = count_of(page,"total"); note = text_of(page,"note") }; let items = rows_of(page,"items")
         for v in items { all.push(Asset.of(v)) }
         if items.len() < want { break }
     }
-    .Found { seq, packs, all, total }
+    .Found { seq, packs, all, total, note }
 }
 fn looked(mut db: autoasset.Db, seq: u64, words: str) -> Got needs { autoasset.Sqlite } fails { autoasset.Failed } {
     let all: Vec<Asset> = []; for v in rows_of(parsed(autoasset.search(mut db,asked(Query { words: words.clone(), sort: "relevance" },"search",60,0),false)?),"items") { all.push(Asset.of(v)) }

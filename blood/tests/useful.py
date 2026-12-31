@@ -52,7 +52,7 @@ ASKED = {
     "scifi door": {"door sliding", "door airlock"},
 }
 NONE = ["submarine periscope", "train station"]
-FOUND = 8  # nobody wrote "ship" on the fighters, or "wood" on the planks
+FOUND = 10
 
 
 def plain(name):
@@ -103,11 +103,17 @@ def main(binary):
             print(f"{'yes' if 0 < place <= 5 else 'NO '} {place:>2} of {answer['total']:>3}  {took:.0f} ms  {words}: {', '.join(names[:5])}")
         for words in NONE:
             answer = cli(binary, home, "search", words, "--limit=20")
-            print(f"none: {answer['total']}  {words}: {', '.join(i['name'] for i in answer['items'][:5])}")
+            assert ("note" in answer) == bool(answer["items"]), words
+            print(f"none: {answer['total']}  {words}: {', '.join(i['name'] for i in answer['items'][:5])}  {answer.get('note', '')}")
         print(f"{hits} of {len(ASKED)} have a right one in the first five")
         assert hits >= FOUND
         first = cli(binary, home, "search", "car", "--limit=2")["items"]
         assert {plain(i["name"]) for i in first} == ASKED["car"], "a cart came before a car"
+        # another word for it stays behind the word itself, and says so
+        wood = cli(binary, home, "search", "wood", "--limit=50")["items"]
+        others = [i.get("matched") for i in wood]
+        assert others[0] is None and {o for o in others if o} == {"oak", "pine"}
+        assert others == sorted(others, key=bool)
 
 
 if __name__ == "__main__":

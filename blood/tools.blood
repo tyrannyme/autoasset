@@ -63,7 +63,7 @@ const TOOLS: str = r#"[
   },
   {
     "name": "search",
-    "description": "Search individual assets (models, images, sounds, fonts) by text and metadata. Each result has an id, name, kind, formats, pack, license and measured facts (triangles, size in pixels, duration).",
+    "description": "Search individual assets (models, images, sounds, fonts) by text and metadata. Each result has an id, name, kind, formats, pack, license and measured facts (triangles, size in pixels, duration). `matched` on a result is the other word it was found by, such as oak for wood. A `note` says when nothing has all the words.",
     "inputSchema": {
       "type": "object",
       "properties": {

@@ -25,6 +25,24 @@ fn terms(text: str) -> Vec<str> {
     result
 }
 
+/// Everyday words for the same thing: the first finds the others, and each of them finds the first.
+/// They are only looked for in names and tags, only when fewer than 50 things have what was asked for, and come after those.
+const PAIRS: [str; 4] = ["spaceship starship spacecraft starfighter","wood oak pine plank","gun pistol rifle","house cottage hut"]
+struct Other { word: str, find: str }
+fn others(word: str) -> Vec<Other> {
+    let w = if word == "wooden" { "wood" } else if word.len() > 3 && word.ends_with("s") { word[..word.len()-1].clone() } else { word.clone() }
+    let out: Vec<Other> = []
+    for line in PAIRS {
+        let all = line.split(" "); let .Some(at) = all.find_index({ x => x == w }) else { continue }
+        for i in 0..all.len() { if i != at && (i == 0 || at == 0) { out.push(Other { word: all[i].clone(), find: "({name tags} : \"${all[i]}\")" }) } }
+        // a ship or a fighter of a pack about space
+        if all[0] == "spaceship" { for x in ["ship","fighter"] { out.push(Other { word: x.clone(), find: "(name : \"$x\" AND \"space\")" }) } }
+    }
+    out
+}
+/// The word itself, as it stands in a term.
+fn bare(term: str) -> str { term.split("\"")[1].clone() }
+
 const ASSET: str = r#"json_object('id',a.id,'name',a.name,'kind',a.kind,'pack',json_object('id',p.id,'name',p.name),
  'formats',json('["'||replace(a.formats,',','","')||'"]'),'variants',a.variants,'files',a.file_count,'copies',a.copies,
  'bytes',a.bytes,'license',coalesce(p.license_note,p.license),'path',a.rel_path,'added_at',a.added_at,
@@ -57,6 +75,7 @@ fn asset_json(q: Stmt, compact: bool) -> str needs { Sqlite } {
     }
     row
 }
+const RANK: str = "bm25(assets_fts,10.0,2.0,6.0,4.0)"
 const FACTS: str = "a.width,a.height,round(a.duration,2),a.triangles,a.materials"
 fn notes_for(mut db: Db, target: str, mut row: str, detail: bool, compact: bool) needs { Sqlite } fails { Failed } {
     let q = db.query(r#"SELECT field,json_object('value',json(CASE WHEN field='tags' THEN value ELSE json_quote(value) END),
@@ -111,7 +130,7 @@ fn ordering(packs: bool, sort: str, ranked: bool) -> str {
         }
     }
     match sort {
-        "relevance" if ranked => "bm25(assets_fts,10.0,2.0,6.0,4.0)",
+        "relevance" if ranked => RANK,
         "added" => "a.added_at DESC,a.n DESC", "size" => "a.bytes DESC",
         "triangles" => "a.triangles DESC", "duration" => "a.duration DESC", _ => "a.sort"
     }
@@ -139,12 +158,29 @@ fn search(mut db: Db, r: Request, compact: bool) -> str needs { Sqlite } fails {
     // With fewer than 50 full matches, keep them ahead of looser matches.
     let counts=r.cmd=="counts"
     let full: Vec<str> = []
-    if !packs && tokens.len()>=2 {
+    let also: Vec<Vec<Other>> = [others(bare(t)) for t in tokens]; let paired = also.any({ l => !l.is_empty() })
+    let by = Map.new<str,str>()          // what is only there for another word, and that word
+    let note = ""
+    if !packs && (tokens.len()>=2 || paired) {
         let base=if clauses.len()==1 { "assets_fts" } else { "assets_fts JOIN assets a ON a.n=assets_fts.rowid" }
         let where=std.text.join(clauses," AND ")
         args[0]=txt(std.text.join(tokens," AND "))
         full=db.list("SELECT assets_fts.rowid FROM $base WHERE $where LIMIT 50",args)?
-        if full.len()<50 { args[0]=txt(std.text.join(tokens," OR ")) }
+        if full.len()<50 {
+            let any=std.text.join(tokens," OR ")
+            if paired {
+                let each: Vec<str> = []
+                for i in 0..tokens.len() { let l: Vec<str> = [tokens[i].clone()]; for o in also[i] { l.push(o.find.clone()) }; each.push("(${std.text.join(l," OR ")})") }
+                let wide=std.text.join(each," AND ")
+                for i in 0..tokens.len() { for o in also[i] {
+                    args[0]=txt("($wide) AND (${o.find} NOT ${tokens[i]})")
+                    for n in db.list("SELECT assets_fts.rowid FROM $base WHERE $where LIMIT 5000",args)? { if !by.contains(n) { by.insert(n.clone(),o.word.clone()) } }
+                } }
+                any="$any OR ($wide)"
+            }
+            args[0]=txt(any)
+            if full.is_empty() && by.is_empty() && offset==0 { note=if tokens.len()==2 { "Nothing has both words. These have one." } else { "Nothing has all the words. These have some." } }
+        }
     }
     if !counts { kind_filter(r,packs,mut clauses,mut args)? }
     let direct = !packs && !counts && ranked && clauses.len()==1 && !order.starts_with("a.")
@@ -156,10 +192,20 @@ fn search(mut db: Db, r: Request, compact: bool) -> str needs { Sqlite } fails {
     if counts { return db.first("SELECT $BY_KIND FROM $from $wh",args)? }
     let total = if packs || offset==0 { db.first("SELECT count(*) FROM $from $wh",args)? } else { "null" }
     if sort=="relevance" && !full.is_empty() && full.len()<50 {
-        order="assets_fts.rowid IN (SELECT CAST(value AS INTEGER) FROM json_each(?)) DESC,$order"
+        if by.is_empty() { order="assets_fts.rowid IN (SELECT CAST(value AS INTEGER) FROM json_each(?)) DESC,$order" }
         args.push(txt(std.json.encode(full)))
     }
-    let sql = "SELECT $cols FROM $from $wh ORDER BY $order LIMIT ? OFFSET ?"
+    let with=""
+    if sort=="relevance" && !by.is_empty() {
+        // what has the words themselves, or some of them, stands among itself as if there were no pairs
+        let l: Vec<str> = []; for n in by.keys_view() { l.push(n.clone()) }
+        with="WITH own AS MATERIALIZED (SELECT rowid n,$RANK s FROM assets_fts WHERE assets_fts MATCH ?),pair AS MATERIALIZED (SELECT CAST(value AS INTEGER) n FROM json_each(?)) "
+        from="$from LEFT JOIN own ON own.n=assets_fts.rowid LEFT JOIN pair ON pair.n=assets_fts.rowid"
+        let after="pair.n IS NOT NULL DESC,${order.replace(RANK,"CASE WHEN pair.n IS NULL THEN own.s END,$RANK")}"
+        order=if full.is_empty() { after } else { "assets_fts.rowid IN (SELECT CAST(value AS INTEGER) FROM json_each(?)) DESC,$after" }
+        let first: Vec<Val> = [txt(std.text.join(tokens," OR ")),txt(std.json.encode(l))]; for a in args { first.push(a.clone()) }; args=move first
+    }
+    let sql = "${with}SELECT $cols FROM $from $wh ORDER BY $order LIMIT ? OFFSET ?"
     let rows: Vec<str> = []
     let stmt = db.query(sql,args)?
     // one more than asked for: is there a next page?
@@ -176,13 +222,14 @@ fn search(mut db: Db, r: Request, compact: bool) -> str needs { Sqlite } fails {
             rows.push(row)
         } else {
             one.int(1,stmt.get_int(0))
-            if one.step()? { rows.push(asset_json(one,compact)) }
+            if one.step()? { let row=asset_json(one,compact); if by.get_cloned("${stmt.get_int(0)}") is .Some(w) { append_field(mut row,"matched",std.json.encode(w)) }; rows.push(row) }
             one.done()
         }
     }
     let key = if compact && packs { "packs" } else { "items" }
     stmt.done()
-    "{\"total\":$total,\"offset\":$offset$next,\"${key}\":${array(rows)}}"
+    let said = if note=="" || rows.is_empty() { "" } else { ",\"note\":${std.json.encode(note)}" }
+    "{\"total\":$total$said,\"offset\":$offset$next,\"${key}\":${array(rows)}}"
 }
 
 const COMPACT: str = r#"json_object('id',p.id,'name',p.name,'assets',p.asset_count,
