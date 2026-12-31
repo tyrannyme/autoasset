@@ -21,11 +21,13 @@ The first opening of a catalog of 0.1.1, by the window or a command, first makes
 
 `first-opening.log` beside the catalog says when each step of that began, in milliseconds, without names of the person's files. A disk can stop for seconds in any of its flushes. The catalog opens beside the window, so meanwhile the window takes words for the search, says “Your disk is busy” after 2 s, and closes at once. An opening that was cut short begins again at the next start. `tests/hands/slow` tries that with a flush held for 7 s.
 
+On Windows, with an ordinary SATA SSD and three other programs writing as fast as they can, one opening took 25 s and another was not done after 40 s; alone it takes 0.04 s. The log puts all of it into the steps that flush: the copy (8 and 12 s), the new tables (3 and 9 s), closing the catalog (8 and 10 s) and opening the small pictures (6 s and more). Everything between them took a few milliseconds. A flush waits there until what others wrote is on the disk too.
+
 A second start with the same catalog brings the open window to the front and ends, because two windows would each write the lists. Another catalog gets a window of its own.
 
 ## Updates
 
-`auto.update` looks for a new version when the window opens and every hour, only in an installed program. The title bar says so, a dialog tells what is new, and nothing is fetched or replaced until the person says it. The new one comes back where the old one was. When it can't be put in place, the old one opens again and says that. All of that was tried on Linux with a made-up release, also with a spoiled download. People with 0.1.1 have no updater and install this one by hand.
+`auto.update` looks for a new version when the window opens and every hour, only in an installed program. The title bar says so, a dialog tells what is new, and nothing is fetched or replaced until the person says it. The new one comes back where the old one was. When it can't be put in place, the old one opens again and says that. All of that was tried on Linux and Windows with two made-up versions, also with a spoiled download. **One gap on Windows:** when the setup itself fails, the old version is still there and starts, but it doesn't come back by itself. The setup is part of Auto parts, where this is being mended. People with 0.1.1 have no updater and install this one by hand.
 
 ## On Windows
 
@@ -68,7 +70,7 @@ A made-up library of 40,189 things in about 400 packs, 31 December 2026. **Bold*
 
 What it loses:
 
-- **Memory on Windows.** An empty library already takes 221 MB, probably most of it the drawing library and its device. The first model opens a second device: 235 MB more in the first measurement, 340 MB in the newest. Closing the model gives nothing back. The cause has not been looked for.
+- **Memory on Windows.** The window starts with more than the old one, 170 MB instead of 132 MB. The first model adds about 180 MB, and closing it gives nothing back.
 - **The start, by about 40 ms** on Linux and 10 to 60 ms on Windows.
 - **Scrolling on Windows** takes two to three times the processor time. Both stay smooth.
 - **The first model on Windows** comes later than the ones after it. The window goes on meanwhile.
@@ -90,6 +92,10 @@ On a real library of 210,468 things in 1,615 packs, the window stands after 250 
 - **Windows, on a hidden desktop or by a script without a window:** starting, searching, scrolling, adding and reading a folder, drawing a model, copying, undo and redo.
 - **Someone who had never seen it** was given the program without a word of explanation. They found and copied a barrel and a wood sound, and took the barrel back. What they stumbled over is fixed.
 
-The Windows table is from before parts 0.1.26, the way back and the new counts. The build with all of it was tried on the same computer with a small library of 195 things: the window stands after 227 to 260 ms with 243 MB of its own, the first model takes 0.4 to 0.5 s, and after it the window holds 583 MB. Its counts agree there too.
+The Windows table is from before parts 0.1.26. With parts 0.1.37 and one graphics device for the window and the 3D part, on the same computer with a small library: the window stands after 229 to 236 ms, with 170 MB of its own at the start and 342 to 360 MB with a model open. Left alone it uses no processor time.
 
-Not tried: dragging out of the window on Windows, playing sound aloud, and macOS.
+**Installed on Windows** by the setup of a made-up version: `autoasset` prints, waits and returns its code in PowerShell and cmd, through pipes and into files. Without a command it returns after 21 ms and the window opens. MCP works through `.com` and `.exe`. `autoasset.exe`, typed in full in a terminal, prints nothing there. Removing it leaves no file, no registry key and nothing in the PATH, and the catalog stays.
+
+**On Apple silicon** (M4, macOS 27.3) all tests pass, and searching, a model, playing without sound, copying and taking back work, in a real window too. Commands and MCP work. Not tried there: Finder, sound aloud, the update and a catalog of 0.1.1.
+
+Not tried anywhere: dragging out of the window on Windows, and playing sound aloud.

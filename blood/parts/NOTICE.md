@@ -12,8 +12,6 @@ are copies from Auto parts 0.1.37, archive SHA-256
 Three differences: the pictures of `look/guide` are left out, `tools/test` calls
 `window/build`, and patches for the parts that aren’t here are left out.
 
-Apple silicon files and platform conditionals for audio, desktop, look, stage
-and update, and the staged AppKit build under tools/mac, come from Auto parts
-commit 195368b9d182fad99bb515714924590d690e8692. Other platforms keep the
-0.1.36 files. The arm64 BLAKE3 implementation is from the same crate and
-version as the [other backends](../c/blake3/NOTICE.md).
+The staged AppKit build under `../tools/mac` comes from Auto parts commit
+195368b9d182fad99bb515714924590d690e8692. The arm64 BLAKE3 implementation is from
+the same crate and version as the [other backends](../c/blake3/NOTICE.md).

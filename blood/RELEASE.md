@@ -30,7 +30,7 @@ matching LICENSE.MIT and LICENSE.APACHE and run
 supply the directory containing the compiler's three license and notice
 files. The usual catalog and version checks still apply to releases.
 
-The Apple silicon packager from Auto parts at 195368b takes that stage as
+The Apple silicon packager of Auto parts (0.1.37 or newer) takes that stage as
 input. For a trial use `tools/mac/distribute STAGE OUT --test-feed http://127.0.0.1:39721/asset`.
 It builds an ad hoc signed app in a disk image, the update ZIP and
 latest-mac.yml. Use the same installed executable inside Contents/MacOS/window

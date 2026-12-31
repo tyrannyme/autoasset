@@ -234,10 +234,11 @@ fn about(a: Asset, with_pack: bool) -> str {
     if with_pack && a.of != "" { l.push(a.of.clone()) }
     std.text.join(l,", ")
 }
-/// Whether every word of the search begins a word of this name.
+/// Whether every word of the search begins a word of this name, or is a form of it: "trees" finds a Tree Pack and "wooden"
+/// finds Wood Chests, but "lighthouse" doesn't find Cape Light.
 fn named_so(name: str, words: str) -> bool {
     let l = autoasset.words(name).split(" "); let ws = needles(words)
-    for ways in ws { let w = ways[0].trim(); let found = false; for x in l { if x.starts_with(w) || (w.len() > 3 && w.starts_with(x) && x.len() > 2) { found = true } }; if !found { return false } }
+    for ways in ws { let w = ways[0].trim(); let found = false; for x in l { if x.starts_with(w) || x.len() > 2 && (w == "${x}s" || w == "${x}es" || w == "${x}en") { found = true } }; if !found { return false } }
     !ws.is_empty()
 }
 fn Auto.hang(mut t: Auto) {
