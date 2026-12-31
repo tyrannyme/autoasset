@@ -1,14 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" stroke-linejoin="round">
-  <polygon points="50,6 92,27 50,48 8,27" fill="#d39c58"/>
-  <polygon points="8,27 50,48 50,95 8,74" fill="#94652f"/>
-  <polygon points="50,48 92,27 92,74 50,95" fill="#b27b3d"/>
-  <g fill="none" stroke="#5e3d1b" stroke-width="5">
-    <polygon points="13,34 45,50 45,85 13,69"/>
-    <polygon points="55,50 87,34 87,69 55,85"/>
-    <line x1="13" y1="34" x2="45" y2="85"/><line x1="87" y1="34" x2="55" y2="85"/>
-  </g>
-  <g fill="none" stroke="#2a1b0c" stroke-width="3">
-    <polygon points="50,6 92,27 92,74 50,95 8,74 8,27"/>
-    <polyline points="8,27 50,48 92,27"/><line x1="50" y1="48" x2="50" y2="95"/>
-  </g>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><title>Autoasset</title><style>.p{fill:#101014}@media(prefers-color-scheme:dark){.p{fill:#FFFFFF}}</style><path class="p" fill-rule="evenodd" d="M0 0L0 12L12 0ZM0 48L31.5 48L48 31.5L48 0L18 0L0 18ZM9.75 10.05L32.85 10.05L32.85 33.15L9.75 33.15ZM16.68 13.35L21.3 17.97L25.92 13.35ZM13.05 26.22L17.67 21.6L13.05 16.98ZM21.3 25.23L16.68 29.85L25.92 29.85ZM29.55 16.98L24.93 21.6L29.55 26.22Z"/><path fill="#EBA04A" fill-rule="evenodd" d="M48 31.5L31.5 48V31.5Z"/></svg>

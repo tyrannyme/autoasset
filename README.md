@@ -1,4 +1,4 @@
-<p align="center"><img alt="The Autoasset wordmark beside a grid of asset thumbnails showing a pixel sword, a wooden crate, a sound wave, a font, a pine tree, a slime, bricks, a potion, a coin and a ground tile." src=".github/banner.png"></p>
+<p align="center"><img alt="Autoasset. Find the game assets you already own. A wooden crate from the front, and from the back with a label that lists its pack, formats, license and copies." src=".github/banner.png"></p>
 
 <p align="center">
   <a href="https://github.com/tyrannyme/autoasset/actions/workflows/ci.yml"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/github/ci/tyrannyme/autoasset.svg?workflow=ci.yml&amp;branch=main&amp;variant=outline&amp;size=sm&amp;font=geist&amp;mode=dark"><img alt="CI status" src="https://shieldcn.dev/github/ci/tyrannyme/autoasset.svg?workflow=ci.yml&amp;branch=main&amp;variant=outline&amp;size=sm&amp;font=geist&amp;mode=light"></picture></a>
@@ -31,7 +31,7 @@ Whichever you pick, [scan your folders](#quick-start) from the command line firs
 
 ## Install
 
-For each tagged version, download the Linux or Windows archive from [GitHub Releases](https://github.com/tyrannyme/autoasset/releases). Unpack it and put `autoasset` and `autoasset-app` on your `PATH`. Until the first tag, build from source.
+Download the Linux or Windows archive from [GitHub Releases](https://github.com/tyrannyme/autoasset/releases). Unpack it and put `autoasset` and `autoasset-app` on your `PATH`.
 
 **To build from source**, you need Rust 1.100 or newer, a C compiler and CMake. SQLite is bundled. On Linux, install the [development packages for the desktop app](CONTRIBUTING.md#setup) first.
 
