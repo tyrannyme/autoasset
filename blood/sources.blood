@@ -1,0 +1,77 @@
+namespace autoasset
+
+pub struct AssetFile {
+    source: i64, root: str, path: str, ext: str, size: u64, pack: str
+}
+
+// Prefer the primary member in the pack the catalog displays. Keep the
+// relative path intact, including the !/ separator for archive members.
+pub fn asset_file(mut db: Db,id: str) -> AssetFile needs { Sqlite } fails { Failed } {
+    let q=db.query(r#"SELECT f.source_id,s.path,f.path,f.ext,f.size,f.pack_id
+        FROM assets a JOIN asset_files af ON af.asset_id=a.id JOIN files f ON f.id=af.file_id
+        JOIN sources s ON s.id=f.source_id WHERE a.id=? AND f.error IS NULL
+        ORDER BY f.hash=a.primary_hash DESC,f.pack_id=a.pack_id DESC,f.ext,f.path,f.source_id LIMIT 1"#,[txt(id)])?
+    defer { q.done() }
+    if !q.step()? { fail bad("no readable file for asset $id") }
+    AssetFile { source:q.get_int(0),root:q.get_text(1),path:q.get_text(2),ext:q.get_text(3),
+        size:q.get_int(4).to_u64(),pack:q.get_text(5) }
+}
+
+// Removing a source can change the preferred pack, name, variants and
+// license of a surviving copy. Use the same grouping and tie rules as scan.
+// The catalog supplies the files and hashes, even for a disconnected disk.
+fn refresh_copies(mut db: Db,src: i64,root: str,dirty: Set<str>) needs { Sqlite,std.sys.Fs } fails { Failed } {
+    let q=db.query("SELECT path,size,mtime,id,hash FROM files WHERE source_id=? ORDER BY path",[Val.Int(src)])?
+    let files: Vec<Entry> = []
+    while q.step()? {
+        let e=entry(q.get_text(0),q.get_int(1).to_u64(),q.get_int(2))
+        e.id=q.get_int(3)
+        e.hash=q.get_blob(4)
+        e.cached=e.path.contains("!/")
+        files.push(move e)
+    }
+    let packs=discover(mut files,classify.name_of(root.replace("\\","/")).to_owned())
+    let todo=Map.new<str,Pack>()
+    let now=db.number("SELECT unixepoch()")?
+    for p in packs {
+        if !dirty.contains(p.id) { continue }
+        if todo.remove(p.id) is .Some(group) {
+            for f in p.files { group.files.push(f) }
+            todo.insert(p.id.clone(),group)
+        } else { todo.insert(p.id.clone(),p.clone()) }
+    }
+    for p in todo.values_view() { finalize(mut db,src,root,files,p,now)? }
+}
+
+// Folder access is never needed for the removed source. Keep annotations
+// and content-addressed caches so adding the same content back restores them.
+pub fn remove_source(mut db: Db,source_id: i64) needs { Sqlite,std.sys.Fs } fails { Failed } {
+    db.exec("BEGIN IMMEDIATE")?
+    errdefer { let _=try db.exec("ROLLBACK") }
+    let arg=[Val.Int(source_id)]
+    if db.number("SELECT count(*) FROM sources WHERE id=?",arg)?==0 { fail bad("no source with id $source_id") }
+    let q=db.query(r#"SELECT f.source_id,f.pack_id FROM asset_files b JOIN files f ON f.id=b.file_id
+        WHERE f.source_id!=?1 AND b.asset_id IN (
+            SELECT a.asset_id FROM files old JOIN asset_files a ON a.file_id=old.id WHERE old.source_id=?1)
+        UNION SELECT r.source_id,r.pack_id FROM pack_roots old JOIN pack_roots r USING(pack_id)
+        WHERE old.source_id=?1 AND r.source_id!=?1 ORDER BY 1,2"#,arg)?
+    let affected=Map.new<i64,Set<str>>()
+    while q.step()? {
+        let src=q.get_int(0)
+        let dirty=affected.remove(src) ?? Set.new<str>()
+        dirty.insert(q.get_text(1))
+        affected.insert(src,dirty)
+    }
+    db.run("DELETE FROM asset_files WHERE file_id IN (SELECT id FROM files WHERE source_id=?)",arg)?
+    db.run("DELETE FROM files WHERE source_id=?",arg)?
+    db.run("DELETE FROM pack_roots WHERE source_id=?",arg)?
+    db.run("DELETE FROM sources WHERE id=?",arg)?
+    db.run("DELETE FROM meta WHERE key=?",[txt("grouping_version/$source_id")])?
+    let others=db.query("SELECT id,path FROM sources ORDER BY id",[])?
+    while others.step()? {
+        let src=others.get_int(0)
+        if affected.remove(src) is .Some(dirty) { refresh_copies(mut db,src,others.get_text(1),dirty)? }
+    }
+    tidy(mut db)?
+    db.exec("COMMIT")?
+}

@@ -1,0 +1,21 @@
+namespace autoasset
+
+test "asset_file keeps the source separate from the archive member" {
+    provide { Sqlite } {
+        let db=Db.open(":memory:")?
+        defer { db.close() }
+        db.exec(SCHEMA)?
+        db.exec(r#"INSERT INTO sources(id,path,added_at) VALUES(1,'first',1),(2,'second',1);
+            INSERT INTO files(id,source_id,path,size,mtime,hash,kind,ext,role,pack_id) VALUES
+            (1,1,'a.png',45,0,x'01','image','png','asset','other'),
+            (2,2,'kit.zip!/b.png',45,0,x'01','image','png','asset','chosen'),
+            (3,2,'kit.zip!/a.jpg',23,0,x'02','image','jpg','asset','chosen');
+            INSERT INTO assets(id,name,kind,pack_id,primary_hash,formats,variants,file_count,bytes,rel_path,added_at,sort)
+            VALUES('item','B','image','chosen',x'01','png,jpg',1,2,68,'b.png',1,'b');
+            INSERT INTO asset_files VALUES('item',1),('item',2),('item',3);"#)?
+        let file=asset_file(mut db,"item")?
+        assert file.source==2 && file.root=="second" && file.path=="kit.zip!/b.png"
+        assert file.size==45 && file.ext=="png" && file.pack=="chosen"
+        assert (try asset_file(mut db,"missing")) is .Err(_)
+    }
+}

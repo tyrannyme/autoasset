@@ -231,7 +231,7 @@ needs { Sqlite, std.sys.Fs } fails { Failed } {
             for f in p.files { date = std.num.max(date,files[f].mtime/1000000000) }
         }
         if date<=0 || date>now { date = now }
-        db.run("INSERT OR IGNORE INTO packs(id,name,state,added_at,updated_at) VALUES(?,?,'pending',?,?)",[txt(p.id),txt(p.name),Val.Int(date),Val.Int(now)])?
+        db.run("INSERT OR IGNORE INTO packs(id,name,state,added_at,updated_at,license_note) VALUES(?1,?2,'pending',?3,?4,(SELECT value FROM notes WHERE target='p:'||?1 AND field='license' AND reverted_at IS NULL ORDER BY id DESC LIMIT 1))",[txt(p.id),txt(p.name),Val.Int(date),Val.Int(now)])?
         if old.lookup(p.root) is .Some(before) && before != p.id { move_notes(mut db,"p:$before","p:${p.id}")? }
         if locations.lookup(p.id) is .Some(i) {
             for f in p.files { todo[i].files.push(f) }
@@ -250,6 +250,10 @@ needs { Sqlite, std.sys.Fs } fails { Failed } {
         progress.packs_done.fetch_add(1,.Relaxed)
     }
     progress.set("tidying")
+    tidy(mut db)?
+}
+
+fn tidy(mut db: Db) needs { Sqlite } fails { Failed } {
     db.exec(r#"DELETE FROM assets_fts WHERE rowid IN (SELECT n FROM assets WHERE NOT EXISTS (SELECT 1 FROM asset_files WHERE asset_id=assets.id));
         DELETE FROM assets WHERE NOT EXISTS (SELECT 1 FROM asset_files WHERE asset_id=assets.id);
         DELETE FROM packs_fts WHERE pack_id NOT IN (SELECT pack_id FROM pack_roots);

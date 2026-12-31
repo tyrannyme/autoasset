@@ -7,6 +7,7 @@ Usage: autoasset [OPTIONS] <COMMAND>
 
 Commands:
   add          Add a folder of assets to the library
+  remove       Remove a source from the catalog and leave its files in place
   sources      List library folders
   scan         Index library folders and make missing thumbnails
   thumbs       Make missing thumbnails
@@ -34,7 +35,7 @@ Options:
 fn options(cmd: str) -> str fails { Failed } {
     match cmd {
         "add"=>"exclude",
-        "sources" | "show" | "overview" | "notes" | "thumb" | "mcp"=>"",
+        "remove" | "sources" | "show" | "overview" | "notes" | "thumb" | "mcp"=>"",
         "scan"=>"threads no_thumbs",
         "thumbs"=>"threads kind",
         "search"=>"kind pack license format min_triangles max_triangles min_width max_width min_duration max_duration missing sort limit offset",
@@ -51,7 +52,7 @@ fn options(cmd: str) -> str fails { Failed } {
 fn usage(cmd: str) -> str fails { Failed } {
     if cmd=="" { return HELP.clone() }
     let positional=match cmd {
-        "add"=>" <PATH>","show" | "annotate" | "notes"=>" <ID>","revert"=>" <TARGET>",
+        "add"=>" <PATH>","remove"=>" <SOURCE_ID>","show" | "annotate" | "notes"=>" <ID>","revert"=>" <TARGET>",
         "search" | "packs"=>" [QUERY]...","thumb"=>" <ID> <OUT>","materialize"=>" <ID> <DEST>",_=>""
     }
     let text="Usage: autoasset $cmd [OPTIONS]$positional"
@@ -73,7 +74,7 @@ fn validate(r: Request) fails { Failed } {
     }
     if r.opt.contains("json") && r.opt.contains("text") { fail bad("choose --json or --text") }
     let n=match r.cmd {
-        "add" | "show" | "annotate" | "notes" | "revert"=>1u64,
+        "add" | "remove" | "show" | "annotate" | "notes" | "revert"=>1u64,
         "thumb" | "materialize"=>2u64,
         "search" | "packs"=>r.args.len(),
         _=>0u64

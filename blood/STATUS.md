@@ -21,6 +21,12 @@ Windows was built with `blood build --release --emit ir --target x86_64-pc-windo
 
 [Auto parts 0.1.12](parts/NOTICE.md) supplies the model and audio readers. [BLAKE3 1.8.9](c/blake3/NOTICE.md) hashes file buffers. Both are source copies with notices. SQLite 3.55.0 builds with FTS5. The lockfile pins the Blood packages. The CPU renderer needs no GPU. EXR, Radiance HDR and bitmap-backed ICO thumbnails require FFmpeg on PATH. PNG-backed icons decode directly. Only the optional provider command uses curl, with credentials supplied at runtime.
 
+## Catalog operations for the window
+
+`autoasset remove <SOURCE_ID>` takes the numeric ID from `sources`. It removes the registration, files and memberships in one catalog transaction. The removed folder can be offline. No source files are changed. Surviving copies are regrouped from cached file facts and can supply a different preferred name, license and thumbnail. The core can reread license documents in surviving sources. Annotations and hash-based caches remain available when the content returns. The in-process equivalent is `remove_source(mut db, source_id)?`.
+
+`asset_file(mut db, id)?` returns the primary file, preferring the displayed pack when there are multiple copies. `AssetFile` contains the source ID, root, relative path, extension, size in bytes and pack ID in `source`, `root`, `path`, `ext`, `size` and `pack`. Pass the root and relative path separately to `load` so ZIP paths keep their `!/` separator.
+
 ## Reproduce the comparison
 
 Build the reference from the repository root with `CARGO_PROFILE_RELEASE_DEBUG=0 nice -n 19 cargo build --release -j 6 -p autoasset`. Point `R` at that executable and `B` at the Blood build, using absolute paths. Run these from this directory with Python 3.11 or newer. The pixel checks use Pillow with WebP support. All scripts create disposable sources and catalogs unless source directories are explicitly supplied to the catalog comparison.
@@ -35,6 +41,7 @@ check_autoasset tests/parity.py "$R" "$B"
 check_autoasset tests/models.py "$R" "$B"
 check_autoasset tests/formats.py "$R" "$B"
 check_autoasset tests/engine.py "$B"
+check_autoasset tests/remove.py "$B"
 check_autoasset tests/interrupt.py "$B"
 check_autoasset tests/provider.py "$B"
 check_autoasset ../tests/catalog_paths.py "$B"
