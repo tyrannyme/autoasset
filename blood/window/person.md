@@ -8,24 +8,24 @@ Saved things: **lists** and **opened** live in `app.json` beside the catalog, in
 
 The main job: find the thing I own, see or hear it, get it into my project.
 
-- **Library** is the first place and one wall. At rest it hangs every pack, by kind. Words in the search turn it into what matches: packs first, then things by kind. A click on a pack hangs that pack's things on the same wall. A click on a thing shows it as large as the window.
+- **Library** is the first place and one wall. At rest it hangs every pack, by kind. Words in the search turn it into what matches: packs called so, then things by kind. A kind with something that has all the words comes before the others, and what has no picture stands behind what has one. A click on a pack hangs that pack's things on the same wall. A click on a thing shows it as large as the window.
 - **Lists** is the second place: what was put aside for a game, each list a group on the wall.
 - The keyboard stands in the search at the start, because the first thing a person does is type.
 - **The one big answer is "Copy to project"**, on an open thing and on what is picked. It copies at once to the last folder used, says where, and offers Undo. The second is "Add to list".
 - With no folders yet, the wall is empty and says what to do: "Add a folder" is the only answer.
-- Everything else is one step away: the panel at the right ("Show") filters, sorts and sets picture size; "More tools" on an open thing has facts, the pack, the folder; the rest is in the menu and in Search.
+- Everything else is one step away: the panel at the right ("Kinds", or "About" in a pack) filters, sorts and sets picture size; "More tools" on an open thing has facts, the pack, the folder; the rest is in the menu and in Search.
 
 ## Finding
 
 | Ability in 0.1.1 | Saves | Place |
 | --- | --- | --- |
-| F1. See all packs of a kind, with counts (tabs, Home columns, kind page) | - | Library: groups by kind; Show > Kind |
-| F2. Sort packs by biggest, newest, name | - | Show > Order |
+| F1. See all packs of a kind, with counts (tabs, Home columns, kind page) | - | Library: groups by kind; the panel > Kind |
+| F2. Sort packs by biggest, newest, name | - | the panel > Order |
 | F3. Packs with the same name show once | - | Library, the same |
-| F4. Recently added packs | - | Show > Order > Newest; "New this week" hangs first |
-| F5. Rediscover packs not opened for a year, Shuffle | - | Show > Not opened for a year; Shuffle in the menu |
+| F4. Recently added packs | - | they hang first in their kind; six or more get a group "New this week" |
+| F5. Rediscover packs not opened for a year, Shuffle | - | the panel > Not opened for a year; the panel > Shuffle, or S |
 | F6. Search packs and things, best match first | - | the search over the wall, with each letter instead of Enter |
-| F7. Sort results by best match or size | - | Show > Order |
+| F7. Sort results by best match or size | - | the panel > Order |
 | F8. `/` puts the keyboard in the search | - | the same key |
 | F9. Library totals; "Indexing" or "Up to date" | - | the bar: name and detail |
 
@@ -35,12 +35,12 @@ The main job: find the thing I own, see or hear it, get it into my project.
 | --- | --- | --- |
 | P1. Open a pack | opened | a click on it |
 | P2. Description, license, origin, size, formats, date | - | the panel "About this pack" |
-| P3. Read its readme and its license text | - | About this pack > Readme, License |
+| P3. Read its readme and its license text | - | About this pack > Read the readme, Read the license |
 | P4. Show its folder (the ZIP, when it is one) | - | About this pack > Show in folder; menu |
-| P5. Filter its things by kind, folder or first word | - | groups on the wall; Show > Kind |
+| P5. Filter its things by kind, folder or first word | - | groups on the wall; the panel > Kind |
 | P6. Search in the pack | - | the search, which then says "Find in this pack" |
-| P7. Sort its things by name or size | - | Show > Order |
-| P8. Put the whole pack in a list | lists | menu > Pack, right-click on the pack |
+| P7. Sort its things by name or size | - | the panel > Order |
+| P8. Put the whole pack in a list | lists | About this pack > Add the pack to a list; right-click on the pack |
 | P9. Compare two packs: facts and things side by side | - | pick two packs, then Compare |
 
 ## One thing
@@ -52,7 +52,7 @@ The main job: find the thing I own, see or hear it, get it into my project.
 | T3. Hear a sound, see its wave, play and stop with Space | - | a click on it plays it; Space |
 | T4. See a font's letters | - | a click on it |
 | T5. Hear sounds by resting on them, or by arrow keys | - | arrow keys on the open sound; see "Left out" for hovering |
-| T6. Name, path, formats, triangles, materials, size, length, license | - | More tools > Facts |
+| T6. Name, path, formats, triangles, materials, size, length, license | - | More tools > Facts; its pack stands beside its name, a click leads there |
 | T7. Copy into a project folder | files | the big answer |
 | T8. Drag it out of the window as real files | files | drag it from the wall |
 | T9. Next and previous (arrow keys), back (Alt ←, Backspace, Esc) | - | the arrows by the name; the same keys |
@@ -71,7 +71,16 @@ The main job: find the thing I own, see or hear it, get it into my project.
 - Add a folder, by the button or by dropping it on the window. Take one out again. 0.1.1 needs the command line for both.
 - Look through the folders again, and see how far that is.
 - Pick several things and copy or list them together.
-- Undo a copy and a change of a list. Rename and delete a list.
+- Copy a whole pack with its folders (About this pack). See how far a long copy is, and stop it.
+- A folder in the panel: show it, or take it out of the library.
+- Undo a copy, also a stopped one, and a change of a list. Rename and delete a list.
+
+## When something is wrong
+
+- A folder that isn't there: its packs stay, and a line says which folder is missing. The rest of the library goes on.
+- A file that can't be read, or has no picture: a plain sign and why, in a few words. It can still be copied, unless it can't be read at all.
+- A copy where other files of the same name are: it goes in a folder beside them, and the line says so. Nothing is overwritten.
+- A scan that was stopped: the library is as it was. A folder never read to the end says so, and offers to look through it.
 
 ## Left out, and why
 

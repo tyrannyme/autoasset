@@ -1,0 +1,96 @@
+// The outlines of an OpenType font with PostScript curves (OTF), for the small picture of its letters.
+namespace autoasset.window
+
+fn u8_at(b: [u8], i: u64) -> u64 { if i < b.len() { b[i].to_u64() } else { 0 } }
+/// A list of byte runs: where its offsets begin, how many, how wide each is, and what they count from.
+@derive(Copy) struct Runs { at: u64 = 0, many: u64 = 0, wide: u64 = 1, base: u64 = 0 }
+fn Runs.of(b: [u8], p: u64) -> Runs { let n = u16_at(b,p); if n == 0 { return Runs { at: p+2 } }; let w = u8_at(b,p+2); Runs { at: p+3, many: n, wide: w, base: p+2+(n+1)*w } }
+fn Runs.offset(r: Runs, b: [u8], i: u64) -> u64 { let v: u64 = 0; for k in 0..std.num.min<u64>(4,r.wide) { v = v*256+u8_at(b,r.at+i*r.wide+k) }; r.base+v }
+fn Runs.end(r: Runs, b: [u8]) -> u64 { if r.many == 0 { r.at } else { r.offset(b,r.many) } }
+/// The numbers a dictionary keeps under `op` (1200 and up: the ones with two bytes).
+fn kept_under(b: [u8], from: u64, to: u64, op: u64) -> Vec<f32> {
+    let l: Vec<f32> = []; let p = from; let end = std.num.min<u64>(to,b.len())
+    while p < end {
+        let v = u8_at(b,p); p += 1
+        if v <= 21 { let o = v; if v == 12 { o = 1200+u8_at(b,p); p += 1 }; if o == op { return l }; l.clear() }
+        else if v == 28 { l.push(i16_at(b,p)); p += 2 }
+        else if v == 29 { let n = u32_at(b,p).to_i64(); l.push((if n > 2147483647 { n-4294967296 } else { n }).to_f32()); p += 4 }
+        else if v == 30 { while p < end { let x = u8_at(b,p); p += 1; if x%16 == 15 || x/16 == 15 { break } }; l.push(0.0) }
+        else if v >= 32 && v <= 246 { l.push(v.to_f32()-139.0) }
+        else if v >= 247 && v <= 250 { l.push((v-247).to_f32()*256.0+u8_at(b,p).to_f32()+108.0); p += 1 }
+        else if v >= 251 && v <= 254 { l.push(-(v-251).to_f32()*256.0-u8_at(b,p).to_f32()-108.0); p += 1 }
+    }
+    []
+}
+fn place(l: Vec<f32>, i: u64) -> u64 { if i < l.len() && l[i] > 0.0 { l[i].to_u64() } else { 0 } }
+struct Pen { x: f32, y: f32, from_x: f32 = 0.0, from_y: f32 = 0.0, open: bool = false, l: Vec<f32> = [], hints: u64 = 0, steps: u64 = 0, own: Runs = Runs {}, all: Runs = Runs {}, out: Vec<[f32; 4]> = [] }
+fn Pen.line(mut p: Pen, dx: f32, dy: f32) { p.out.push([p.x,p.y,p.x+dx,p.y+dy]); p.x += dx; p.y += dy }
+fn Pen.shut(mut p: Pen) { if p.open { p.out.push([p.x,p.y,p.from_x,p.from_y]); p.open = false } }
+fn Pen.lift(mut p: Pen, dx: f32, dy: f32) { p.shut(); p.x += dx; p.y += dy; p.from_x = p.x; p.from_y = p.y; p.open = true; p.l.clear() }
+fn Pen.curve(mut p: Pen, a: f32, b: f32, c: f32, d: f32, e: f32, f: f32) {
+    let (ox,oy) = (p.x,p.y); let (ax,ay) = (ox+a,oy+b); let (bx,by) = (ax+c,ay+d); let (ex,ey) = (bx+e,by+f)
+    for k in 1..9u64 { let t = k.to_f32()/8.0; let u = 1.0-t; let nx = u*u*u*ox+3.0*u*u*t*ax+3.0*u*t*t*bx+t*t*t*ex; let ny = u*u*u*oy+3.0*u*u*t*ay+3.0*u*t*t*by+t*t*t*ey; p.out.push([p.x,p.y,nx,ny]); p.x = nx; p.y = ny }
+}
+fn bias(n: u64) -> i64 { if n < 1240 { 107 } else if n < 33900 { 1131 } else { 32768 } }
+/// Follow one shape's strokes. False when the shape is at its end.
+fn Pen.run(mut p: Pen, b: [u8], from: u64, to: u64, deep: u64) -> bool {
+    let i = from; let end = std.num.min<u64>(to,b.len())
+    while i < end {
+        p.steps += 1; if p.steps > 40000 || p.l.len() > 512 { return false }
+        let v = u8_at(b,i); i += 1
+        if v == 28 { p.l.push(i16_at(b,i)); i += 2; continue }
+        if v >= 32 {
+            if v <= 246 { p.l.push(v.to_f32()-139.0) } else if v <= 250 { p.l.push((v-247).to_f32()*256.0+u8_at(b,i).to_f32()+108.0); i += 1 } else if v <= 254 { p.l.push(-(v-251).to_f32()*256.0-u8_at(b,i).to_f32()-108.0); i += 1 } else { p.l.push(i16_at(b,i)+u16_at(b,i+2).to_f32()/65536.0); i += 4 }
+            continue
+        }
+        let n = p.l.len()
+        if v == 10 || v == 29 {
+            let r = if v == 10 { p.own } else { p.all }; if n == 0 || deep > 9 { return false }; let which = p.l.pop() ?? 0.0; let k = which.to_i64()+bias(r.many); if k < 0 || k >= r.many.to_i64() { return false }
+            if !p.run(b,r.offset(b,k.to_u64()),r.offset(b,k.to_u64()+1),deep+1) { return false }; continue
+        }
+        if v == 11 { return true }
+        if v == 14 { p.shut(); return false }
+        if v == 1 || v == 3 || v == 18 || v == 23 { p.hints += n/2; p.l.clear(); continue }
+        if v == 19 || v == 20 { p.hints += n/2; p.l.clear(); i += (p.hints+7)/8; continue }
+        if v == 21 { if n < 2 { return false }; let (x,y) = (p.l[n-2],p.l[n-1]); p.lift(x,y); continue }
+        if v == 22 || v == 4 { if n < 1 { return false }; let d = p.l[n-1]; if v == 22 { p.lift(d,0.0) } else { p.lift(0.0,d) }; continue }
+        let l = std.mem.replace(mut p.l,[]); let k: u64 = 0
+        match v {
+            5 => while k+2 <= n { p.line(l[k],l[k+1]); k += 2 }
+            6 | 7 => { let flat = v == 6; while k < n { if flat { p.line(l[k],0.0) } else { p.line(0.0,l[k]) }; flat = !flat; k += 1 } }
+            8 => while k+6 <= n { p.curve(l[k],l[k+1],l[k+2],l[k+3],l[k+4],l[k+5]); k += 6 }
+            24 => { while k+8 <= n { p.curve(l[k],l[k+1],l[k+2],l[k+3],l[k+4],l[k+5]); k += 6 }; if k+2 <= n { p.line(l[k],l[k+1]) } }
+            25 => { while k+8 <= n { p.line(l[k],l[k+1]); k += 2 }; if k+6 <= n { p.curve(l[k],l[k+1],l[k+2],l[k+3],l[k+4],l[k+5]) } }
+            26 => { let d: f32 = 0.0; if n%4 != 0 { d = l[0]; k = 1 }; while k+4 <= n { p.curve(d,l[k],l[k+1],l[k+2],0.0,l[k+3]); d = 0.0; k += 4 } }
+            27 => { let d: f32 = 0.0; if n%4 != 0 { d = l[0]; k = 1 }; while k+4 <= n { p.curve(l[k],d,l[k+1],l[k+2],l[k+3],0.0); d = 0.0; k += 4 } }
+            30 | 31 => {
+                let flat = v == 31
+                while k+4 <= n { let last = if n-k == 5 { l[k+4] } else { 0.0 }; if flat { p.curve(l[k],0.0,l[k+1],l[k+2],last,l[k+3]) } else { p.curve(0.0,l[k],l[k+1],l[k+2],l[k+3],last) }; flat = !flat; k += 4 }
+            }
+            12 => {
+                let w = u8_at(b,i); i += 1
+                if w == 34 && n >= 7 { p.curve(l[0],0.0,l[1],l[2],l[3],0.0); p.curve(l[4],0.0,l[5],-l[2],l[6],0.0) }
+                else if w == 35 && n >= 12 { p.curve(l[0],l[1],l[2],l[3],l[4],l[5]); p.curve(l[6],l[7],l[8],l[9],l[10],l[11]) }
+                else if w == 36 && n >= 9 { p.curve(l[0],l[1],l[2],l[3],l[4],0.0); p.curve(l[5],0.0,l[6],l[7],l[8],-(l[1]+l[3]+l[7])) }
+                else if w == 37 && n >= 11 { let dx = l[0]+l[2]+l[4]+l[6]+l[8]; let dy = l[1]+l[3]+l[5]+l[7]+l[9]; p.curve(l[0],l[1],l[2],l[3],l[4],l[5]); if std.f32.abs(dx) > std.f32.abs(dy) { p.curve(l[6],l[7],l[8],l[9],l[10],-dy) } else { p.curve(l[6],l[7],l[8],l[9],-dx,l[10]) } }
+            }
+            _ => ()
+        }
+    }
+    true
+}
+/// The straight pieces round shape `g`, as Face.lines makes them for the other kind of font.
+fn curves(b: [u8], cff: u64, g: u64, x: f32, y: f32) -> Vec<[f32; 4]> {
+    let tops = Runs.of(b,Runs.of(b,cff+u8_at(b,cff+2)).end(b)); let from = tops.offset(b,0); let to = tops.offset(b,1); let all = Runs.of(b,Runs.of(b,tops.end(b)).end(b))
+    let shapes = place(kept_under(b,from,to,17),0); if shapes == 0 { return [] }; let marks = Runs.of(b,cff+shapes); if g >= marks.many { return [] }
+    // a font with many letters keeps its parts by group, and says for each shape which group
+    let (a,e) = (from,to); let groups = place(kept_under(b,from,to,1236),0); let choice = place(kept_under(b,from,to,1237),0)
+    if groups != 0 && choice != 0 {
+        let c = cff+choice; let which: u64 = 0
+        if u8_at(b,c) == 0 { which = u8_at(b,c+1+g) } else { for i in 0..u16_at(b,c+1) { if g >= u16_at(b,c+3+i*3) && g < u16_at(b,c+6+i*3) { which = u8_at(b,c+5+i*3); break } } }
+        let l = Runs.of(b,cff+groups); if which < l.many { a = l.offset(b,which); e = l.offset(b,which+1) }
+    }
+    let own = Runs {}; let home = kept_under(b,a,e,18)
+    if home.len() == 2 { let at = cff+place(home,1); let subs = place(kept_under(b,at,at+place(home,0),19),0); if subs != 0 { own = Runs.of(b,at+subs) } }
+    let p = Pen { x, y, own, all }; let _ = p.run(b,marks.offset(b,g),marks.offset(b,g+1),0); p.shut(); p.out
+}

@@ -52,3 +52,10 @@ test "a search shows first the kind that has all the words, and what can be seen
     t.things[1].name = "Chest Wood"; t.words = "the wooden chest"; t.hang(); assert t.wall.groups[0].name == "3D models"
     t.words = "red click"; t.hang(); assert t.wall.groups[0].name == "Sounds"
 }
+test "the strokes of an OTF letter come back to where they began" {
+    // a square of 100: move to 10,20, then sides across and up in turn, and the end
+    let b: Vec<u8> = [149,159,21,239,239,39,6,14]; let p = Pen { x: 0.0, y: 0.0 }; let _ = p.run(b,0,b.len(),0)
+    assert p.out == [[10.0f32,20.0,110.0,20.0],[110.0,20.0,110.0,120.0],[110.0,120.0,10.0,120.0],[10.0,120.0,10.0,20.0]]
+    // numbers that lead nowhere end it, without a picture
+    let bad: Vec<u8> = [139,10,29,14]; let q = Pen { x: 0.0, y: 0.0 }; assert !q.run(bad,0,bad.len(),0) && q.out.is_empty()
+}

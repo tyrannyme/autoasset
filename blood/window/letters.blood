@@ -1,7 +1,7 @@
 // A small picture of a font: a few of its own letters. TrueType outlines only; other kinds say so on the wall.
 namespace autoasset.window
 
-struct Face { b: Vec<u8>, glyf: u64 = 0, loca: u64 = 0, long: bool = false, cmap: u64 = 0, hmtx: u64 = 0, wide: u64 = 1, glyphs: u64 = 0, em: f32 = 1000.0 }
+struct Face { b: Vec<u8>, cff: u64 = 0, glyf: u64 = 0, loca: u64 = 0, long: bool = false, cmap: u64 = 0, hmtx: u64 = 0, wide: u64 = 1, glyphs: u64 = 0, em: f32 = 1000.0 }
 fn u16_at(b: [u8], i: u64) -> u64 { if i+2 > b.len() { 0 } else { b[i].to_u64()*256+b[i+1].to_u64() } }
 fn i16_at(b: [u8], i: u64) -> f32 { let n = u16_at(b,i).to_i64(); (if n > 32767 { n-65536 } else { n }).to_f32() }
 fn signed(n: u8) -> f32 { let v = n.to_i64(); (if v > 127 { v-256 } else { v }).to_f32() }
@@ -10,9 +10,9 @@ fn Face.of(b: [u8]) -> Option<Face> {
     let at = if b.len() > 16 && u32_at(b,0) == 0x74746366 { u32_at(b,12) } else { 0u64 }; let f = Face { b: b.to_vec() }; let head: u64 = 0
     for i in 0..std.num.min<u64>(64,u16_at(b,at+4)) {
         let e = at+12+i*16; let o = u32_at(b,e+8); if o >= b.len() { continue }
-        match u32_at(b,e) { 0x68656164 => { head = o; f.em = std.num.max<f32>(16.0,i16_at(b,o+18)) }, 0x676c7966 => f.glyf = o, 0x6c6f6361 => f.loca = o, 0x686d7478 => f.hmtx = o, 0x68686561 => f.wide = std.num.max<u64>(1,u16_at(b,o+34)), 0x6d617870 => f.glyphs = u16_at(b,o+4), 0x636d6170 => f.cmap = o, _ => () }
+        match u32_at(b,e) { 0x68656164 => { head = o; f.em = std.num.max<f32>(16.0,i16_at(b,o+18)) }, 0x676c7966 => f.glyf = o, 0x43464620 => f.cff = o, 0x6c6f6361 => f.loca = o, 0x686d7478 => f.hmtx = o, 0x68686561 => f.wide = std.num.max<u64>(1,u16_at(b,o+34)), 0x6d617870 => f.glyphs = u16_at(b,o+4), 0x636d6170 => f.cmap = o, _ => () }
     }
-    if head == 0 || f.glyf == 0 || f.loca == 0 || f.hmtx == 0 || f.cmap == 0 || f.glyphs == 0 { return .None }
+    if head == 0 || (f.cff == 0 && (f.glyf == 0 || f.loca == 0)) || f.hmtx == 0 || f.cmap == 0 || f.glyphs == 0 { return .None }
     f.long = u16_at(b,head+50) != 0; .Some(f)
 }
 /// The number of the shape for a letter, 0 for none.
@@ -44,6 +44,7 @@ fn Face.step(f: Face, g: u64) -> f32 { i16_at(f.b,f.hmtx+std.num.min<u64>(g,f.wi
 /// The straight pieces round a shape, curves cut in eight.
 fn Face.lines(f: Face, g: u64, x: f32, y: f32, m: [f32; 4], deep: u64, mut out: Vec<[f32; 4]>) {
     let b = f.b.view_of(); if g >= f.glyphs || deep > 5 { return }
+    if f.cff != 0 { out.append_move(curves(b,f.cff,g,x,y)); return }
     let a = if f.long { u32_at(b,f.loca+g*4) } else { u16_at(b,f.loca+g*2)*2 }; let e = if f.long { u32_at(b,f.loca+g*4+4) } else { u16_at(b,f.loca+g*2+2)*2 }
     if e <= a || f.glyf+e > b.len() { return }
     let p = f.glyf+a; let many = i16_at(b,p); p += 10

@@ -297,6 +297,7 @@ fn Auto.hang_packs(t: Auto) -> Vec<auto.wall.Group> {
     let oldest = std.i64.MAX; for p in ps { if p.added < oldest { oldest = p.added } }
     let new: Vec<auto.wall.Tile> = []; let rest: Vec<u64> = []
     for i in l { if t.order is .Usual && new.len() < 24 && t.now-ps[i].added < WEEK && ps[i].added > oldest+86400 { new.push(t.pack_tile(i)) } else { rest.push(i) } }
+    if new.len() < 6 { new.clear(); rest = l.clone() }      // too few for a row of their own: they are the first of their kind anyway
     let out: Vec<auto.wall.Group> = []; if new.len() > 0 { out.push(auto.wall.Group { name: "New this week", dot: false, tiles: new }) }
     if t.order is .Mixed { let tiles: Vec<auto.wall.Tile> = []; for i in rest { tiles.push(t.pack_tile(i)) }; if tiles.len() > 0 { out.push(auto.wall.Group { name: "Shuffled", dot: false, tiles }) }; return out }
     // a few packs fill one row or two together; each kind of its own row would leave most of it empty
