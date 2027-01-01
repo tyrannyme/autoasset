@@ -18,8 +18,11 @@ static const unsigned char heavy[] = {
 static const unsigned char icons[] = {
 #embed "fonts/icons.ttf"
 };
+static const unsigned char large[] = {
+#embed "fonts/text-large.ttf"
+};
 static const struct { const unsigned char *at; size_t size; } fonts[] = {
-    {body, sizeof body}, {strong, sizeof strong}, {heavy, sizeof heavy}, {icons, sizeof icons}};
+    {body, sizeof body}, {strong, sizeof strong}, {heavy, sizeof heavy}, {icons, sizeof icons}, {large, sizeof large}};
 #if defined(_WIN32) || defined(__APPLE__)
 static int keep(const unsigned char *at, size_t size, int32_t n, char *out, size_t cap) {
   (void)n;
@@ -46,7 +49,7 @@ static int keep(const unsigned char *at, size_t size, int32_t n, char *out, size
 #endif
 // Return the required size. If it fits, write the specification to out.
 int32_t look_font(int32_t n, char *out, uint64_t cap) {
-  if (n < 0 || n > 3) return -1;
+  if (n < 0 || n > 4) return -1;
   return keep(fonts[n].at, fonts[n].size, n, out, cap);
 }
 // The same for a font a tool brings along.
@@ -58,9 +61,10 @@ int32_t look_font_of(const char *at, uint64_t size, int32_t n, char *out, uint64
 #ifndef __wasm__
 // Unlike the host's font specification, the outline reader needs the bytes themselves.
 int32_t look_type_bytes(int32_t n, unsigned char *out, size_t cap) {
-    if (n<16 || n>18) return 0;
-    size_t size=fonts[n-16].size;
-    if (size<=cap) memcpy(out,fonts[n-16].at,size);
+    if ((n<16 || n>18) && n!=22) return 0;
+    int i=n==22?4:n-16;
+    size_t size=fonts[i].size;
+    if (size<=cap) memcpy(out,fonts[i].at,size);
     return (int32_t)size;
 }
 #endif

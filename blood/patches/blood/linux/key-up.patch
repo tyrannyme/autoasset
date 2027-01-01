@@ -39,10 +39,9 @@
  static void kbd_mods(void *d, struct wl_keyboard *k, uint32_t ser, uint32_t dep, uint32_t lat, uint32_t lock, uint32_t grp) {
 --- a/pkg/ui/linux/shell_linux.h
 +++ b/pkg/ui/linux/shell_linux.h
-@@ -256,6 +256,8 @@
+@@ -256,5 +256,7 @@
      uint32_t          studio_activation;
      bool              studio_maximized;
-     bool              studio_pending_max;
 +    uint8_t           studio_let;         // X11: a key let go that may still turn out to repeat
 +    uint64_t          studio_let_until;
      bool              x11_acked_full;     // last WM-observed _NET_WM_STATE_FULLSCREEN while mapped

@@ -1,13 +1,16 @@
 --- a/pkg/ui/linux/wgpu_linux.c
 +++ b/pkg/ui/linux/wgpu_linux.c
-@@ -707,5 +707,5 @@
+@@ -723,7 +723,7 @@
+
      WGPUTextureDescriptor ad = WGPU_TEXTURE_DESCRIPTOR_INIT;
      ad.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
 -    ad.size = (WGPUExtent3D){ UI_ATLAS_DIM, UI_ATLAS_DIM, 1 };
 +    ad.size = (WGPUExtent3D){ UI_ATLAS_DIM, 512u, 1 };
      ad.format = WGPUTextureFormat_R8Unorm;
      g->atlas_tex = wgpuDeviceCreateTexture(g->device, &ad);
-@@ -1471,4 +1471,28 @@
+     g->atlas_view = g->atlas_tex ? wgpuTextureCreateView(g->atlas_tex, NULL) : NULL;
+@@ -1564,6 +1564,30 @@
+     wgpuQueueWriteBuffer(g->queue, g->target_px_buf, 0, target_px, sizeof(target_px));
      uint32_t dy0 = 0, dy1 = 0;
      if (ui_text_take_dirty(g->text, &dy0, &dy1)) {
 +        if (dy1 > wgpuTextureGetHeight(g->atlas_tex)) {
@@ -36,15 +39,19 @@
 +        }
          WGPUTexelCopyTextureInfo dst = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
          dst.texture = g->atlas_tex;
+         dst.origin = (WGPUOrigin3D){ 0, dy0, 0 };
 --- a/pkg/ui/linux/text_linux.c
 +++ b/pkg/ui/linux/text_linux.c
-@@ -117,4 +117,5 @@
+@@ -124,6 +124,7 @@
+     uint64_t     clock;
      GlyphEntry   glyphs[GLYPH_CAP];
      uint8_t     *atlas;
 +    uint32_t     rows;
      uint32_t     shelf_x, shelf_y, shelf_h;
      uint32_t     dirty_y0, dirty_y1;
-@@ -148,7 +149,7 @@
+     // Lazily allocated sRGB-premultiplied BGRA8 UI_COLOR_ATLAS_DIM^2 atlas for color emoji glyphs.
+@@ -160,9 +161,9 @@
+
  static void forget_glyphs(UiText *t) {
      memset(t->glyphs, 0, sizeof(t->glyphs));
 -    memset(t->atlas, 0, (size_t)UI_ATLAS_DIM * UI_ATLAS_DIM);
@@ -52,20 +59,23 @@
      t->shelf_x = 1; t->shelf_y = 1; t->shelf_h = 0;
 -    t->dirty_y0 = 0; t->dirty_y1 = UI_ATLAS_DIM;
 +    t->dirty_y0 = 0; t->dirty_y1 = t->rows;
-     t->atlas_full = false;
- }
-@@ -170,5 +171,6 @@
+     t->color_shelf_x = 1; t->color_shelf_y = 1; t->color_shelf_h = 0;
+     if (t->color_atlas) {
+         memset(t->color_atlas, 0, (size_t)UI_COLOR_ATLAS_DIM * UI_COLOR_ATLAS_DIM * 4u);
+@@ -189,7 +190,8 @@
+ UiText *ui_text_create(float scale) {
      UiText *t = calloc(1, sizeof(UiText));
      if (!t) return NULL;
 -    t->atlas = calloc((size_t)UI_ATLAS_DIM * UI_ATLAS_DIM, 1);
 +    t->rows = 512u;
 +    t->atlas = calloc((size_t)UI_ATLAS_DIM * t->rows, 1);
      t->buf = hb_buffer_create();
-     if (!t->atlas || !hb_buffer_allocation_successful(t->buf) || FT_Init_FreeType(&t->ft) != 0 || !FcInit()) {
-@@ -370,4 +372,16 @@
+     t->emoji_buf = hb_buffer_create();
+     if (!t->atlas || !hb_buffer_allocation_successful(t->buf) ||
+@@ -555,6 +557,18 @@
          t->atlas_full = true;
          return NULL;
-+    }
+     }
 +    if (ay + gh + 1u > t->rows) {
 +        uint32_t rows = t->rows;
 +        while (rows < ay + gh + 1u) rows *= 2u;
@@ -77,28 +87,37 @@
 +        // The replacement texture needs every previous glyph, including earlier runs in this frame.
 +        t->dirty_y0 = 0;
 +        t->dirty_y1 = rows;
-     }
++    }
      for (uint32_t r = 0; r < gh; r++) {
+         // A negative pitch is FreeType's bottom-up flow: the buffer holds the last row first, so
+         // top row r sits (gh - 1 - r) rows of |pitch| bytes past the buffer, never before it.
 --- a/pkg/ui/linux/shaders.wgsl.inc
 +++ b/pkg/ui/linux/shaders.wgsl.inc
-@@ -530,5 +530,8 @@
-         }
-     }
--    var cov = textureSampleLevel(atlas, atlas_samp, in.uv, 0.0).r;
-+    // Instances keep square-atlas coordinates even if the texture grew during this frame.
-+    let dims = vec2<f32>(textureDimensions(atlas));
+@@ -541,19 +541,22 @@
+ }
+
+ fn sample_glyph_tex(tex: texture_2d<f32>, samp: sampler, in: GlyphVOut) -> vec4<f32> {
+-    var c = textureSampleLevel(tex, samp, in.uv, 0.0);
++    // Glyph coordinates stay square while the monochrome atlas grows. The emoji atlas is square throughout.
++    let dims = vec2<f32>(textureDimensions(tex));
 +    let uv = in.uv * vec2<f32>(1.0, dims.x / dims.y);
-+    var cov = textureSampleLevel(atlas, atlas_samp, uv, 0.0).r;
++    var c = textureSampleLevel(tex, samp, uv, 0.0);
      if (in.frac.x > 0.0 || in.frac.y > 0.0) {
          // The glyph is frac of a pixel right of and below this pixel grid, so each pixel takes its
-@@ -540,7 +543,7 @@
+         // own texel and the ones to the left and above, weighted by frac: the bitmap moved by a
+         // fraction of a pixel. A texel outside the glyph's own bitmap counts as empty, whatever
+         // the atlas holds there.
+-        let texel = 1.0 / vec2<f32>(textureDimensions(tex));
++        let texel = 1.0 / dims;
+         let here = step(in.cell, in.size);
          let back = step(vec2<f32>(1.0), in.cell);
-         let c00 = cov * here.x * here.y;
--        let c10 = textureSampleLevel(atlas, atlas_samp, in.uv - vec2<f32>(texel.x, 0.0), 0.0).r * back.x * here.y;
--        let c01 = textureSampleLevel(atlas, atlas_samp, in.uv - vec2<f32>(0.0, texel.y), 0.0).r * here.x * back.y;
--        let c11 = textureSampleLevel(atlas, atlas_samp, in.uv - texel, 0.0).r * back.x * back.y;
-+        let c10 = textureSampleLevel(atlas, atlas_samp, uv - vec2<f32>(texel.x, 0.0), 0.0).r * back.x * here.y;
-+        let c01 = textureSampleLevel(atlas, atlas_samp, uv - vec2<f32>(0.0, texel.y), 0.0).r * here.x * back.y;
-+        let c11 = textureSampleLevel(atlas, atlas_samp, uv - texel, 0.0).r * back.x * back.y;
-         cov = mix(mix(c00, c10, in.frac.x), mix(c01, c11, in.frac.x), in.frac.y);
+         let c00 = c * here.x * here.y;
+-        let c10 = textureSampleLevel(tex, samp, in.uv - vec2<f32>(texel.x, 0.0), 0.0) * back.x * here.y;
+-        let c01 = textureSampleLevel(tex, samp, in.uv - vec2<f32>(0.0, texel.y), 0.0) * here.x * back.y;
+-        let c11 = textureSampleLevel(tex, samp, in.uv - texel, 0.0) * back.x * back.y;
++        let c10 = textureSampleLevel(tex, samp, uv - vec2<f32>(texel.x, 0.0), 0.0) * back.x * here.y;
++        let c01 = textureSampleLevel(tex, samp, uv - vec2<f32>(0.0, texel.y), 0.0) * here.x * back.y;
++        let c11 = textureSampleLevel(tex, samp, uv - texel, 0.0) * back.x * back.y;
+         c = mix(mix(c00, c10, in.frac.x), mix(c01, c11, in.frac.x), in.frac.y);
      }
+     return c;

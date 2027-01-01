@@ -3,7 +3,7 @@
 @@ -70,6 +70,15 @@
      atomic_bool lost;
  } DeviceLost;
- 
+
 +// Stage owns an extra reference to its latch for the life of the process.
 +// Weak linkage keeps UI-only executables and standalone Stage independent.
 +extern void stage_host_error(void) __attribute__((weak));
@@ -22,12 +22,12 @@
      if (dl) atomic_store_explicit(&dl->lost, true, memory_order_release);
 +    if (dl && dl == atomic_load(&stage_latch)) stage_host_error();
  }
- 
+
  struct UiGpu {
-@@ -241,8 +251,16 @@
+@@ -245,8 +255,16 @@
      device_wait_release(w);
  }
- 
+
 +static bool msg_is_device_lost(WGPUStringView msg);
  static void on_error(WGPUDevice const *d, WGPUErrorType type, WGPUStringView msg, void *u1, void *u2) {
      (void)d; (void)u1; (void)u2;
@@ -40,8 +40,8 @@
 +    if (!in_window && dl && dl == atomic_load(&stage_latch)) stage_host_error();
      fprintf(stderr, "ui wgpu error (%d): %.*s\n", (int)type, (int)msg.length, msg.data ? msg.data : "");
  }
- 
-@@ -399,12 +417,24 @@
+
+@@ -403,12 +421,24 @@
  // wgpu returns a handle even when it could not make the object, and submitting one aborts; only the
  // error scopes tell. It may report running out of memory as either kind.
  static void push_scopes(UiGpu *g) {
@@ -55,7 +55,7 @@
      wgpuDevicePushErrorScope(g->device, WGPUErrorFilter_Validation);
      wgpuDevicePushErrorScope(g->device, WGPUErrorFilter_OutOfMemory);
  }
- 
+
  // Sets *failed if anything since push_scopes failed. wgpu-native answers each pop before it returns.
  static void pop_scopes(UiGpu *g, bool *failed) {
 +    if (stage_host_error) {
@@ -66,7 +66,7 @@
      WGPUPopErrorScopeCallbackInfo pop = WGPU_POP_ERROR_SCOPE_CALLBACK_INFO_INIT;
      pop.mode = WGPUCallbackMode_AllowSpontaneous;
      pop.callback = on_scope;
-@@ -736,6 +766,18 @@
+@@ -753,6 +783,18 @@
  static pthread_mutex_t g_instance_mu = PTHREAD_MUTEX_INITIALIZER;
  static WGPUInstance    g_instance;
  static uint32_t        g_instance_refs;
@@ -82,10 +82,10 @@
 +    shared_adapter = NULL;
 +    shared_lost = NULL;
 +}
- 
+
  static WGPUInstance acquire_instance(void) {
      pthread_mutex_lock(&g_instance_mu);
-@@ -752,13 +794,147 @@
+@@ -769,69 +811,20 @@
  static void release_instance(void) {
      pthread_mutex_lock(&g_instance_mu);
      if (--g_instance_refs == 0u) {
@@ -95,82 +95,115 @@
      }
      pthread_mutex_unlock(&g_instance_mu);
  }
- 
+
+-UiGpu *ui_gpu_create(const UiSurface *surf, uint32_t width_pt, uint32_t height_pt, float scale) {
+-    UiGpu *g = calloc(1, sizeof(UiGpu));
+-    if (!g) return NULL;
+-    g->width_pt = width_pt > 0 ? width_pt : 1u;
+-    g->height_pt = height_pt > 0 ? height_pt : 1u;
+-    g->scale = (isfinite(scale) && scale >= 0.25f) ? scale : 1.0f;
+-    g->headless = !surf || surf->kind == UI_SURFACE_HEADLESS;
+-    g->surface_fmt = WGPUTextureFormat_BGRA8UnormSrgb;
+-    g->view_fmt = WGPUTextureFormat_BGRA8UnormSrgb;
+-
+-    g->instance = acquire_instance();
+-    if (!g->instance) { free(g); return NULL; }
+-    if (!g->headless) {
+-        WGPUSurfaceDescriptor sd = WGPU_SURFACE_DESCRIPTOR_INIT;
+-        WGPUSurfaceSourceWaylandSurface wl = WGPU_SURFACE_SOURCE_WAYLAND_SURFACE_INIT;
+-        WGPUSurfaceSourceXCBWindow xcb = WGPU_SURFACE_SOURCE_XCB_WINDOW_INIT;
+-        if (surf->kind == UI_SURFACE_WAYLAND && surf->display && surf->wl_surface) {
+-            wl.display = surf->display;
+-            wl.surface = surf->wl_surface;
+-            sd.nextInChain = &wl.chain;
+-        } else if (surf->kind == UI_SURFACE_XCB && surf->display && surf->xcb_window != 0u) {
+-            xcb.connection = surf->display;
+-            xcb.window = surf->xcb_window;
+-            sd.nextInChain = &xcb.chain;
+-        } else {
+-            fprintf(stderr, "ui wgpu: invalid surface descriptor (kind=%d)\n", (int)surf->kind);
+-            ui_gpu_destroy(g);
+-            return NULL;
+-        }
+-        // wgpu-native v29 panics and aborts in wgpuInstanceCreateSurface instead of returning
+-        // NULL when no backend can create a surface; check for a Vulkan adapter first (the only
+-        // backend requested below). Passing NULL for adapters drops them after counting.
+-        WGPUInstanceEnumerateAdapterOptions enumerate_options = {
+-            .nextInChain = NULL,
+-            .backends = WGPUInstanceBackend_Vulkan,
+-        };
+-        if (wgpuInstanceEnumerateAdapters(g->instance, &enumerate_options, NULL) == 0u) {
+-            extern void studio_no_vulkan(void) __attribute__((weak));
+-            if (studio_no_vulkan) studio_no_vulkan();
+-            fprintf(stderr, "ui wgpu: no Vulkan graphics adapter; install a Vulkan driver and "
+-                            "loader (libvulkan.so.1)\n");
+-            ui_gpu_destroy(g);
+-            return NULL;
+-        }
+-        g->surface = wgpuInstanceCreateSurface(g->instance, &sd);
+-        if (!g->surface) {
+-            fprintf(stderr, "ui wgpu: no surface for the window\n");
+-            ui_gpu_destroy(g);
+-            return NULL;
+-        }
+-    }
+-
 +static bool request_device(UiGpu *g) {
-+    WGPURequestAdapterOptions aopts = WGPU_REQUEST_ADAPTER_OPTIONS_INIT;
+     WGPURequestAdapterOptions aopts = WGPU_REQUEST_ADAPTER_OPTIONS_INIT;
 +    if (stage_host_error) aopts.powerPreference = WGPUPowerPreference_HighPerformance;
-+    aopts.backendType = WGPUBackendType_Vulkan;
-+    aopts.compatibleSurface = g->surface;
-+    AdapterWait *aw = calloc(1, sizeof(*aw));
+     aopts.backendType = WGPUBackendType_Vulkan;
+     aopts.compatibleSurface = g->surface;
+     AdapterWait *aw = calloc(1, sizeof(*aw));
+-    if (!aw) { ui_gpu_destroy(g); return NULL; }
 +    if (!aw) return false;
-+    atomic_init(&aw->refs, 2u);
-+    atomic_init(&aw->done, false);
-+    WGPURequestAdapterCallbackInfo aci = WGPU_REQUEST_ADAPTER_CALLBACK_INFO_INIT;
-+    aci.mode = WGPUCallbackMode_AllowSpontaneous;
-+    aci.callback = on_adapter;
-+    aci.userdata1 = aw;
-+    wgpuInstanceRequestAdapter(g->instance, &aopts, aci);
-+    for (int i = 0; i < 1000 && !atomic_load_explicit(&aw->done, memory_order_acquire); i++) {
-+        wgpuInstanceProcessEvents(g->instance);
-+        if (i >= 16 && !atomic_load_explicit(&aw->done, memory_order_acquire)) {
-+            struct timespec ts = { 0, 1000000L };
-+            nanosleep(&ts, NULL);
-+        }
-+    }
-+    if (atomic_load_explicit(&aw->done, memory_order_acquire)) {
-+        g->adapter = aw->adapter;
-+        aw->adapter = NULL;
-+    }
-+    adapter_wait_release(aw);
+     atomic_init(&aw->refs, 2u);
+     atomic_init(&aw->done, false);
+     WGPURequestAdapterCallbackInfo aci = WGPU_REQUEST_ADAPTER_CALLBACK_INFO_INIT;
+@@ -851,21 +844,26 @@
+         aw->adapter = NULL;
+     }
+     adapter_wait_release(aw);
+-    if (!g->adapter) { ui_gpu_destroy(g); return NULL; }
 +    if (!g->adapter) return false;
-+
-+    // A device allows textures up to 8192 pixels a side unless asked for more.
-+    WGPULimits lim = WGPU_LIMITS_INIT;
-+    if (wgpuAdapterGetLimits(g->adapter, &lim) != WGPUStatus_Success) {
-+        fprintf(stderr, "ui wgpu: could not read the adapter's limits\n");
+
+     // A device allows textures up to 8192 pixels a side unless asked for more.
+     WGPULimits lim = WGPU_LIMITS_INIT;
+     if (wgpuAdapterGetLimits(g->adapter, &lim) != WGPUStatus_Success) {
+         fprintf(stderr, "ui wgpu: could not read the adapter's limits\n");
+-        ui_gpu_destroy(g);
+-        return NULL;
 +        return false;
-+    }
-+    WGPULimits want = WGPU_LIMITS_INIT;
-+    want.maxTextureDimension2D = lim.maxTextureDimension2D < UI_MAX_IMAGE_DIM ? lim.maxTextureDimension2D : UI_MAX_IMAGE_DIM;
+     }
+     WGPULimits want = WGPU_LIMITS_INIT;
+     want.maxTextureDimension2D = lim.maxTextureDimension2D < UI_MAX_IMAGE_DIM ? lim.maxTextureDimension2D : UI_MAX_IMAGE_DIM;
 +    if (stage_host_error && lim.maxStorageBuffersPerShaderStage >= 10 &&
 +        lim.maxComputeInvocationsPerWorkgroup >= 64) {
 +        want.maxStorageBuffersPerShaderStage = 10;
 +        want.maxBufferSize = lim.maxBufferSize;
 +        want.maxStorageBufferBindingSize = lim.maxStorageBufferBindingSize;
 +    }
-+    DeviceWait *dw = calloc(1, sizeof(*dw));
+     DeviceWait *dw = calloc(1, sizeof(*dw));
+-    if (!dw) { ui_gpu_destroy(g); return NULL; }
 +    if (!dw) return false;
-+    g->device_lost = calloc(1, sizeof(*g->device_lost));
+     g->device_lost = calloc(1, sizeof(*g->device_lost));
+-    if (!g->device_lost) { free(dw); ui_gpu_destroy(g); return NULL; }
 +    if (!g->device_lost) { free(dw);  return false; }
-+    atomic_init(&g->device_lost->refs, 1u);
-+    atomic_init(&g->device_lost->lost, false);
-+    atomic_init(&dw->refs, 2u);
-+    atomic_init(&dw->done, false);
-+    dw->lost = device_lost_retain(g->device_lost);
-+    WGPUDeviceDescriptor ddesc = WGPU_DEVICE_DESCRIPTOR_INIT;
-+    ddesc.requiredLimits = &want;
-+    ddesc.deviceLostCallbackInfo.mode = WGPUCallbackMode_AllowSpontaneous;
-+    ddesc.deviceLostCallbackInfo.callback = on_device_lost;
-+    ddesc.deviceLostCallbackInfo.userdata1 = g->device_lost;
-+    ddesc.uncapturedErrorCallbackInfo.callback = on_error;
+     atomic_init(&g->device_lost->refs, 1u);
+     atomic_init(&g->device_lost->lost, false);
+     atomic_init(&dw->refs, 2u);
+@@ -877,6 +875,7 @@
+     ddesc.deviceLostCallbackInfo.callback = on_device_lost;
+     ddesc.deviceLostCallbackInfo.userdata1 = g->device_lost;
+     ddesc.uncapturedErrorCallbackInfo.callback = on_error;
 +    ddesc.uncapturedErrorCallbackInfo.userdata1 = g->device_lost;
-+    WGPURequestDeviceCallbackInfo dci = WGPU_REQUEST_DEVICE_CALLBACK_INFO_INIT;
-+    dci.mode = WGPUCallbackMode_AllowSpontaneous;
-+    dci.callback = on_device;
-+    dci.userdata1 = dw;
-+    wgpuAdapterRequestDevice(g->adapter, &ddesc, dci);
-+    for (int i = 0; i < 1000 && !atomic_load_explicit(&dw->done, memory_order_acquire); i++) {
-+        wgpuInstanceProcessEvents(g->instance);
-+        if (i >= 16 && !atomic_load_explicit(&dw->done, memory_order_acquire)) {
-+            struct timespec ts = { 0, 1000000L };
-+            nanosleep(&ts, NULL);
-+        }
-+    }
-+    if (atomic_load_explicit(&dw->done, memory_order_acquire)) {
-+        g->device = dw->device;
-+        dw->device = NULL;
-+    }
-+    device_wait_release(dw);
+     WGPURequestDeviceCallbackInfo dci = WGPU_REQUEST_DEVICE_CALLBACK_INFO_INIT;
+     dci.mode = WGPUCallbackMode_AllowSpontaneous;
+     dci.callback = on_device;
+@@ -894,7 +893,117 @@
+         dw->device = NULL;
+     }
+     device_wait_release(dw);
+-    if (!g->device) { ui_gpu_destroy(g); return NULL; }
 +    if (!g->device) return false;
 +    return true;
 +}
@@ -228,120 +261,96 @@
 +    return 1;
 +}
 +
- UiGpu *ui_gpu_create(const UiSurface *surf, uint32_t width_pt, uint32_t height_pt, float scale) {
++UiGpu *ui_gpu_create(const UiSurface *surf, uint32_t width_pt, uint32_t height_pt, float scale) {
 +    WINDOW_CALL;
-     UiGpu *g = calloc(1, sizeof(UiGpu));
-     if (!g) return NULL;
-     g->width_pt = width_pt > 0 ? width_pt : 1u;
-@@ -808,74 +984,7 @@
-         }
-     }
- 
--    WGPURequestAdapterOptions aopts = WGPU_REQUEST_ADAPTER_OPTIONS_INIT;
--    aopts.backendType = WGPUBackendType_Vulkan;
--    aopts.compatibleSurface = g->surface;
--    AdapterWait *aw = calloc(1, sizeof(*aw));
--    if (!aw) { ui_gpu_destroy(g); return NULL; }
--    atomic_init(&aw->refs, 2u);
--    atomic_init(&aw->done, false);
--    WGPURequestAdapterCallbackInfo aci = WGPU_REQUEST_ADAPTER_CALLBACK_INFO_INIT;
--    aci.mode = WGPUCallbackMode_AllowSpontaneous;
--    aci.callback = on_adapter;
--    aci.userdata1 = aw;
--    wgpuInstanceRequestAdapter(g->instance, &aopts, aci);
--    for (int i = 0; i < 1000 && !atomic_load_explicit(&aw->done, memory_order_acquire); i++) {
--        wgpuInstanceProcessEvents(g->instance);
--        if (i >= 16 && !atomic_load_explicit(&aw->done, memory_order_acquire)) {
--            struct timespec ts = { 0, 1000000L };
--            nanosleep(&ts, NULL);
--        }
--    }
--    if (atomic_load_explicit(&aw->done, memory_order_acquire)) {
--        g->adapter = aw->adapter;
--        aw->adapter = NULL;
--    }
--    adapter_wait_release(aw);
--    if (!g->adapter) { ui_gpu_destroy(g); return NULL; }
--
--    // A device allows textures up to 8192 pixels a side unless asked for more.
--    WGPULimits lim = WGPU_LIMITS_INIT;
--    if (wgpuAdapterGetLimits(g->adapter, &lim) != WGPUStatus_Success) {
--        fprintf(stderr, "ui wgpu: could not read the adapter's limits\n");
--        ui_gpu_destroy(g);
--        return NULL;
--    }
--    WGPULimits want = WGPU_LIMITS_INIT;
--    want.maxTextureDimension2D = lim.maxTextureDimension2D < UI_MAX_IMAGE_DIM ? lim.maxTextureDimension2D : UI_MAX_IMAGE_DIM;
--    DeviceWait *dw = calloc(1, sizeof(*dw));
--    if (!dw) { ui_gpu_destroy(g); return NULL; }
--    g->device_lost = calloc(1, sizeof(*g->device_lost));
--    if (!g->device_lost) { free(dw); ui_gpu_destroy(g); return NULL; }
--    atomic_init(&g->device_lost->refs, 1u);
--    atomic_init(&g->device_lost->lost, false);
--    atomic_init(&dw->refs, 2u);
--    atomic_init(&dw->done, false);
--    dw->lost = device_lost_retain(g->device_lost);
--    WGPUDeviceDescriptor ddesc = WGPU_DEVICE_DESCRIPTOR_INIT;
--    ddesc.requiredLimits = &want;
--    ddesc.deviceLostCallbackInfo.mode = WGPUCallbackMode_AllowSpontaneous;
--    ddesc.deviceLostCallbackInfo.callback = on_device_lost;
--    ddesc.deviceLostCallbackInfo.userdata1 = g->device_lost;
--    ddesc.uncapturedErrorCallbackInfo.callback = on_error;
--    WGPURequestDeviceCallbackInfo dci = WGPU_REQUEST_DEVICE_CALLBACK_INFO_INIT;
--    dci.mode = WGPUCallbackMode_AllowSpontaneous;
--    dci.callback = on_device;
--    dci.userdata1 = dw;
--    wgpuAdapterRequestDevice(g->adapter, &ddesc, dci);
--    for (int i = 0; i < 1000 && !atomic_load_explicit(&dw->done, memory_order_acquire); i++) {
--        wgpuInstanceProcessEvents(g->instance);
--        if (i >= 16 && !atomic_load_explicit(&dw->done, memory_order_acquire)) {
--            struct timespec ts = { 0, 1000000L };
--            nanosleep(&ts, NULL);
--        }
--    }
--    if (atomic_load_explicit(&dw->done, memory_order_acquire)) {
--        g->device = dw->device;
--        dw->device = NULL;
--    }
--    device_wait_release(dw);
--    if (!g->device) { ui_gpu_destroy(g); return NULL; }
++    UiGpu *g = calloc(1, sizeof(UiGpu));
++    if (!g) return NULL;
++    g->width_pt = width_pt > 0 ? width_pt : 1u;
++    g->height_pt = height_pt > 0 ? height_pt : 1u;
++    g->scale = (isfinite(scale) && scale >= 0.25f) ? scale : 1.0f;
++    g->headless = !surf || surf->kind == UI_SURFACE_HEADLESS;
++    g->surface_fmt = WGPUTextureFormat_BGRA8UnormSrgb;
++    g->view_fmt = WGPUTextureFormat_BGRA8UnormSrgb;
++
++    g->instance = acquire_instance();
++    if (!g->instance) { free(g); return NULL; }
++    if (!g->headless) {
++        WGPUSurfaceDescriptor sd = WGPU_SURFACE_DESCRIPTOR_INIT;
++        WGPUSurfaceSourceWaylandSurface wl = WGPU_SURFACE_SOURCE_WAYLAND_SURFACE_INIT;
++        WGPUSurfaceSourceXCBWindow xcb = WGPU_SURFACE_SOURCE_XCB_WINDOW_INIT;
++        if (surf->kind == UI_SURFACE_WAYLAND && surf->display && surf->wl_surface) {
++            wl.display = surf->display;
++            wl.surface = surf->wl_surface;
++            sd.nextInChain = &wl.chain;
++        } else if (surf->kind == UI_SURFACE_XCB && surf->display && surf->xcb_window != 0u) {
++            xcb.connection = surf->display;
++            xcb.window = surf->xcb_window;
++            sd.nextInChain = &xcb.chain;
++        } else {
++            fprintf(stderr, "ui wgpu: invalid surface descriptor (kind=%d)\n", (int)surf->kind);
++            ui_gpu_destroy(g);
++            return NULL;
++        }
++        // wgpu-native v29 panics and aborts in wgpuInstanceCreateSurface instead of returning
++        // NULL when no backend can create a surface; check for a Vulkan adapter first (the only
++        // backend requested below). Passing NULL for adapters drops them after counting.
++        WGPUInstanceEnumerateAdapterOptions enumerate_options = {
++            .nextInChain = NULL,
++            .backends = WGPUInstanceBackend_Vulkan,
++        };
++        if (wgpuInstanceEnumerateAdapters(g->instance, &enumerate_options, NULL) == 0u) {
++            extern void studio_no_vulkan(void) __attribute__((weak));
++            if (studio_no_vulkan) studio_no_vulkan();
++            fprintf(stderr, "ui wgpu: no Vulkan graphics adapter; install a Vulkan driver and "
++                            "loader (libvulkan.so.1)\n");
++            ui_gpu_destroy(g);
++            return NULL;
++        }
++        g->surface = wgpuInstanceCreateSurface(g->instance, &sd);
++        if (!g->surface) {
++            fprintf(stderr, "ui wgpu: no surface for the window\n");
++            ui_gpu_destroy(g);
++            return NULL;
++        }
++    }
++
 +    if (!get_device(g)) { ui_gpu_destroy(g); return NULL; }
      g->queue = wgpuDeviceGetQueue(g->device);
- 
+
      if (!g->headless) choose_surface_format(g, surf->kind);
-@@ -909,6 +1018,7 @@
- }
- 
- void ui_gpu_resize(UiGpu *g, uint32_t width_pt, uint32_t height_pt, float scale) {
+@@ -930,6 +1039,7 @@
+ void ui_gpu_resize_px(
+     UiGpu *g, uint32_t width_pt, uint32_t height_pt, uint32_t px_w, uint32_t px_h, float scale
+ ) {
 +    WINDOW_CALL;
      if (!g) return;
      uint32_t next_w = width_pt > 0 ? width_pt : g->width_pt;
      uint32_t next_h = height_pt > 0 ? height_pt : g->height_pt;
-@@ -932,6 +1042,7 @@
+@@ -963,6 +1073,7 @@
  }
- 
+
  bool ui_gpu_register_face(UiGpu *g, uint32_t face, const uint8_t *spec, uint64_t spec_len, uint32_t weight) {
 +    WINDOW_CALL;
      if (!g) return false;
      bool ok = ui_text_register_face(g->text, face, spec, spec_len, weight);
  #if UI_LINUX_MEASURE_DIRECT_HB
-@@ -994,6 +1105,7 @@
+@@ -1025,6 +1136,7 @@
  }
- 
+
  uint32_t ui_gpu_upload_image(UiGpu *g, uint32_t image, const uint8_t *rgba, uint64_t len, uint32_t w, uint32_t h) {
 +    WINDOW_CALL;
      if (!g || !g->device || is_device_lost(g) || !rgba || w == 0 || h == 0 || w > g->max_dim || h > g->max_dim) return 0;
      if ((uint64_t)w * (uint64_t)h * 4u > len) return 0;
      uint32_t slot;
-@@ -1031,6 +1143,7 @@
+@@ -1062,6 +1174,7 @@
  }
- 
+
  void ui_gpu_release_image(UiGpu *g, uint32_t image) {
 +    WINDOW_CALL;
      uint32_t slot = image_index(image);
      if (g && slot != UINT32_MAX) drop_image(&g->images[slot]);
  }
-@@ -1281,6 +1394,7 @@
+@@ -1371,6 +1484,7 @@
      const ClipRect *clips, uint32_t clip_count,
      float sidebar_w_pt
  ) {
@@ -349,25 +358,25 @@
      if (!g) return 0;
      uint32_t ic_prefix = g->icon_run_prefix;
      g->icon_run_prefix = 0u;
-@@ -1924,6 +2038,7 @@
+@@ -2064,6 +2178,7 @@
  }
- 
+
  uint64_t ui_gpu_read_pixels(UiGpu *g, uint8_t *dst, uint64_t dst_cap) {
 +    WINDOW_CALL;
      if (!g || !g->device || is_device_lost(g) || !g->headless || !g->target_tex || g->px_w == 0 || g->px_h == 0) return 0uLL;
      if (dst_cap == 0uLL) {
          return ((uint64_t)g->px_w << 32) | (uint64_t)g->px_h;
-@@ -1944,6 +2059,7 @@
+@@ -2084,6 +2199,7 @@
  }
- 
+
  bool ui_gpu_save_png(UiGpu *g, const char *path) {
 +    WINDOW_CALL;
      if (!g || is_device_lost(g) || !g->headless || !g->target_tex || !path || g->px_w == 0 || g->px_h == 0) return false;
      uint64_t tight_bpr = (uint64_t)g->px_w * 4uLL;
      if ((uint64_t)g->px_h > UINT64_MAX / tight_bpr) return false;
-@@ -1986,6 +2102,7 @@
+@@ -2126,6 +2242,7 @@
  }
- 
+
  void ui_gpu_destroy(UiGpu *g) {
 +    WINDOW_CALL;
      if (!g) return;

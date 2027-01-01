@@ -156,17 +156,21 @@ pub fn Wall.tick(mut s: Wall, mut k: auto.look.Look, me: ui.Id, at: Option<ui.Re
     let off = s.off(k,me); let far = s.h > 0.0 && std.f32.abs(off-s.was_at) > s.h; s.was_at = off
     if far { s.rush = s.leapt > 0 && k.now < s.leapt+RUSH*2; s.leapt = k.now } else if s.rush && k.now >= s.leapt+RUSH { s.rush = false; news = true }
     if s.rush { k.again(RUSH/1000000) }
-    if s.turning(mut k,me) { news = true }
+    if s.turning(mut k,me,at is .Some(_)) { news = true }
     news
 }
 fn Wall.stands(mut s: Wall, mut k: auto.look.Look, me: ui.Id, at: Option<ui.Rect>) -> bool {
     let news = false
-    if at is .Some(r) { if r.w != s.w || r.h != s.h { s.w = r.w; s.h = r.h; s.moves = .None; s.lead = 0; news = true } }
+    if at is .Some(r) { s.x = r.x; s.y = r.y; if r.w != s.w || r.h != s.h {
+        let was = s.lay(); s.w = r.w; s.h = r.h; s.moves = .None; s.lead = 0; news = true
+        // a picture was sent to a tile before the wall knew how many stand in a row: it finds the tile where that hangs now
+        if k.flies() { let is = s.lay(); if is.cols != was.cols || was.lead != 0 { for g in 0..s.groups.len() { for i in 0..s.groups[g].tiles.len() { let n = s.groups[g].tiles[i].n; k.renamed(tile_id(me,was,g,i,n),tile_id(me,is,g,i,n)) } } } }
+    } }
     if s.w <= 0.0 { return news }
     if s.shown <= 0.0 { s.shown = s.size }
     if s.goes(mut k,me) { news = true }
     if s.moves is .Some(m) { if m.g >= s.groups.len() { s.moves = .None } }
-    if s.moves is .None && s.keeps(mut k,me) { news = true }
+    if s.moves is .None && s.holds(mut k,me) { news = true }
     if s.asked != 0 {
         let what = std.mem.replace(mut s.asked,0); news = true
         if what == 3 { s.stepped(k,me,.None,s.usual); if s.moves is .None { s.size = s.usual; s.shown = s.size } } else { s.stepped(k,me,.Some(if what == 1 { -1.0 } else { 1.0 }),0.0) }
@@ -222,7 +226,7 @@ pub fn Wall.comes_back(mut s: Wall, text: str) {
 // Where picture number `i` of group `g` hangs, from the top of the wall.
 fn Wall.top_at(s: Wall, l: Lay, g: u64, i: u64) -> f32 { l.top(s,g)+HEAD+((i+l.before(g))/l.cols).to_f32()*l.z }
 // What one looks at stays where it is, whatever comes or goes above it and however wide the window gets. At the very top one looks at what is new.
-fn Wall.keeps(mut s: Wall, mut k: auto.look.Look, me: ui.Id) -> bool {
+fn Wall.holds(mut s: Wall, mut k: auto.look.Look, me: ui.Id) -> bool {
     let list = me.child("list"); let off = k.scroll_of(list); let l = s.lay(); let moved = false
     if s.eye is .Some(q) && off > 0.5 {
         let e = q.clone()

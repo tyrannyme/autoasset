@@ -366,7 +366,7 @@ pub fn Time.commands(s: Time, first: u32, again: str = "Repeat") -> Vec<auto.loo
         auto.look.Command { id: first+ON, name: if beat { "One beat on" } else { "One frame on" }, key: "→", icon: auto.look.icon.RIGHT, group: "Time" }
         auto.look.Command { id: first+BEFORE, name: if part == "part" { "Part before" } else { "Mark before" }, key: "↑", icon: auto.look.icon.UP, group: "Time", off: !named }
         auto.look.Command { id: first+AFTER, name: "Next $part", key: "↓", icon: auto.look.icon.DOWN, group: "Time", off: !named }
-        auto.look.Command { id: first+START, name: "To the start", key: "Home", group: "Time" }
+        auto.look.Command { id: first+START, name: "To the start", key: "Home", icon: auto.look.icon.START, group: "Time" }
         auto.look.Command { id: first+END, name: "To the end", key: "End", group: "Time" }
         auto.look.Command { id: first+CLOSER, name: "Closer", key: "+", also: "=", icon: auto.look.icon.CLOSER, group: "Time" }
         auto.look.Command { id: first+FURTHER, name: "Further away", key: "-", icon: auto.look.icon.FURTHER, group: "Time" }

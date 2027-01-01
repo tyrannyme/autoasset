@@ -192,7 +192,7 @@ static GVariant *property(UiLinuxA11y *a, Node *n, const char *iface, const char
         if (IS(key,"Locale")) return V("s", g_get_language_names()[0]);
     } else if (IS(iface, SPI "Application") && n == a->app) {
         if (IS(key,"ToolkitName")) return V("s","Blood");
-        if (IS(key,"Version")) return V("s","0.0.28");
+        if (IS(key,"Version")) return V("s","0.0.30");
         if (IS(key,"AtspiVersion")) return V("s","2.1");
         if (IS(key,"Id")) return V("i",a->app_id);
     } else if (IS(iface, SPI "Text") && field(n)) {

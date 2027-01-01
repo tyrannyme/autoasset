@@ -1,4 +1,4 @@
-"""Changes to Blood 0.0.28's staged native host only. Fail on upstream drift."""
+"""Changes to Blood 0.0.30's staged native host only. Fail on upstream drift."""
 from pathlib import Path
 import shutil
 

@@ -55,6 +55,14 @@ pub fn line_box(mut v: ui.View<Do>, k: Look, text: str, word: str, told: bool, d
     // what lies under it must not feel the mouse, or a click beside Undo opens it. The wheel still turns it
     v.on_input_masked(ui.InputMask.of(.Down).with(.Move),|move e| { let _ = e; .Take })
 }
+/// While someone holds files over the window: a light frame round the place they go to, and what letting go does. Draw it last there.
+/// `many` is how many files they hold, or 0 while nobody knows. `words` where your tool does something else with them.
+pub fn drop_here(mut v: ui.View<Do>, key: str, many: u64, words: str = "") {
+    let st = v.style(ui.Style { radius: 6.0, border_w: 2.0, border: .Some(auto.look.color.text()) })
+    v.col(key,ui.Box { h: .Fill, pad: ui.Insets.all(4.0) }) { mut v => v.col("frame",ui.Box { h: .Fill, style: st, align: .Center, justify: .Center }) { mut v =>
+        line_box(mut v,Look { w: 0.0, h: 0.0, cuts: true },if words.len() > 0 { words } else if many > 1 { "Drop them to add all $many" } else { "Drop it to add it" },"",false,Does { what: .Base { act: .Nothing } },true)
+    } }
+}
 /// Words with **some of them** strong.
 pub fn rich(mut v: ui.View<Do>, text: str, t: auto.look.type.Type, c: ui.Color) {
     let part = text.split("**")
@@ -116,7 +124,8 @@ fn together(mut v: ui.View<Do>, all: Vec<Answer>, much: u64) -> f32 {
 }
 /// The big answers in their `dock`, as they fit. `beside` are the tools that stand in the same row: the names of those stay before "Next: Boat" is
 /// more than "Next". Only then the answers get their short names, and in the smallest window they are small.
-pub fn answers(mut v: ui.View<Do>, k: Look, hint: str, all: Vec<Answer>, beside: Tools = Tools {}) {
+/// The hint may end with a `word` to press, as in `hinted`.
+pub fn answers(mut v: ui.View<Do>, k: Look, hint: str, all: Vec<Answer>, beside: Tools = Tools {}, word: str = "", d: Does = Does { what: .Base { act: .Nothing } }) {
     let W = k.settled_wide(); let side = sides(mut v,k,beside,.Tight); let bare = sides(mut v,k,beside,.Bare); let much: u64 = 4
     for n in 0..4u64 { if together(mut v,all,n) <= W-2.0*auto.look.gap.AWAY { much = n; break } }
     if much == 0 && all.len() > 2 {
@@ -124,7 +133,7 @@ pub fn answers(mut v: ui.View<Do>, k: Look, hint: str, all: Vec<Answer>, beside:
         let room = W*0.5-auto.look.gap.AWAY-auto.look.gap.EDGE; let a = std.f32.floor(room-together(mut v,all,0)*0.5); let b = std.f32.floor(room-together(mut v,all,1)*0.5)
         if a < side && b >= side || a < bare && b >= bare { much = 1 }
     }
-    dock(mut v,k,hint) { mut v => for i in 0..all.len() {
+    hinted(mut v,k,hint,word,d) { mut v => for i in 0..all.len() {
         if much == 4 && i >= 2 { break }; let a = all[i]; let (name,others) = a.at(i,much)
         if i < 2 { answer(mut v,k,a.key,a.icon,name,a.kind,a.does.clone(),much >= 3,others); continue }
         // the first two step aside for it: it shows once they have, and never lies on one of them
@@ -152,13 +161,32 @@ pub fn few(mut v: ui.View<Do>, k: Look, key: str, all: Vec<Few>) {
 pub fn button(mut v: ui.View<Do>, k: Look, key: str, name: str, first: bool, d: Does, others: Vec<str> = [], sign: auto.look.icon.Icon = auto.look.icon.NONE, tall: f32 = auto.look.size.BUTTON, after: bool = false, done: Option<f32> = .None) {
     wide_button(mut v,k,key,name,first,if tall > 26.0 { 12.0 } else { 10.0 },d,others,sign,tall,after,done)
 }
-fn wide_button(mut v: ui.View<Do>, k: Look, key: str, name: str, first: bool, side: f32, d: Does, others: Vec<str> = [], sign: auto.look.icon.Icon = auto.look.icon.NONE, tall: f32 = auto.look.size.BUTTON, after: bool = false, done: Option<f32> = .None) {
-    let t = if tall > 26.0 { auto.look.type.TOOL } else { auto.look.type.STRONG }; let z: f32 = if tall > 26.0 { auto.look.size.ICON } else { auto.look.size.ICON_ROW }; let signed = sign.ink != 0
-    let w = if others.len() > 0 || done is .Some(_) { widest(mut v,name,others,t)+2.0*side+(if signed { z+7.0 } else { 0.0 }) } else { 0.0 }; let c = if first { auto.look.color.on_answer() } else { auto.look.color.text() }
+fn wide_button(mut v: ui.View<Do>, k: Look, key: str, name: str, first: bool, side: f32, d: Does, others: Vec<str> = [], sign: auto.look.icon.Icon = auto.look.icon.NONE, tall: f32 = auto.look.size.BUTTON, after: bool = false, done: Option<f32> = .None, page: bool = false) {
+    let gap: f32 = if page { 10.0 } else { 7.0 }; let t = if tall > 26.0 { auto.look.type.TOOL } else { auto.look.type.STRONG }; let z: f32 = if tall > 26.0 && !page { auto.look.size.ICON } else { auto.look.size.ICON_ROW }; let signed = sign.ink != 0
+    let w = if others.len() > 0 || done is .Some(_) { widest(mut v,name,others,t)+2.0*side+(if signed { z+gap } else { 0.0 }) } else { 0.0 }; let c = if first { auto.look.color.on_answer() } else { auto.look.color.text() }
     let f = if first { Face { ground: .Some(auto.look.color.answer()), over: .Some(auto.look.color.answer_over()), radii: round(auto.look.corner.TOOL) } } else { Face { ground: .Some(auto.look.color.button()), over: .Some(auto.look.color.button_over()), radii: round(auto.look.corner.TOOL) } }
-    press(mut v,k,key,ui.Box { w: if w > 0.0 { .Fixed(w) } else { .Hug }, h: .Fixed(tall), justify: .Center, gap: 7.0, pad: ui.Insets.xy(side,0.0) },f,d) { mut v =>
+    press(mut v,k,key,ui.Box { w: if w > 0.0 { .Fixed(w) } else { .Hug }, h: .Fixed(tall), justify: .Center, gap, pad: ui.Insets.xy(side,0.0) },f,d) { mut v =>
         if done is .Some(q) { let part = std.f32.clamp(q,0.0,1.0)*w; if part >= 1.0 { let g = if first { auto.look.color.answer() } else { auto.look.color.button() }; let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,0.0,part,tall), fill: auto.look.color.part(g,c,0.2), radius: std.num.min<f32>(auto.look.corner.TOOL,part*0.5) }) } }
         if signed && !after { icon(mut v,"i",sign,z,c) }; words(mut v,"t",name,t,c); if signed && after { icon(mut v,"i",sign,z,c) }
+    }
+}
+/// How a `block` looks. Without an `ink` it is dark on a light ground and light on a dark one.
+@derive(Copy) pub struct Block {
+    pub ground: ui.Color = auto.look.color.block()
+    pub over: Option<ui.Color> = .None       // under the pointer. Without one a light ground gets white, and a dark one lighter
+    pub ink: Option<ui.Color> = .None
+    pub sign: auto.look.icon.Icon = auto.look.icon.NONE
+    pub size: f32 = auto.look.size.ICON      // the sign's
+    pub words: auto.look.type.Type = auto.look.type.BLOCK
+}
+/// A button as wide and as high as you say, on a ground of its own: on the work, in a player's row, one of two takes. With no `name` it is only its
+/// sign, and then its command gives it the name a reader says. `ui.Color.clear()` leaves the ground away.
+pub fn block(mut v: ui.View<Do>, k: Look, key: str, name: str, w: f32, h: f32, d: Does, b: Block = Block {}) {
+    let light = b.ground.a > 0.5 && b.ground.g > 0.5; let off = d.off
+    let over = b.over ?? if light { auto.look.color.answer_over() } else { auto.look.color.block_over() }; let ink = b.ink ?? if light { auto.look.color.on_answer() } else { auto.look.color.text() }
+    let c = if off { ink.with_alpha(0.4) } else { ink }
+    press(mut v,k,key,ui.Box { w: .Fixed(w), h: .Fixed(h), justify: .Center, gap: 6.0 },Face { ground: if b.ground.a > 0.0 { .Some(b.ground) } else { .None }, over: .Some(over), radii: round(auto.look.corner.TOOL) },d) { mut v =>
+        if b.sign.ink != 0 { icon(mut v,"i",b.sign,b.size,c) }; if name.len() > 0 { words(mut v,"t",name,b.words,c) }
     }
 }
 /// The way back, at the top left of the work: "‹ Library". It names where it leads. `id` is the command,
@@ -191,6 +219,17 @@ pub fn instrument(mut v: ui.View<Do>, k: Look, key: str, i: auto.look.icon.Icon,
             let w = v.measure_text(name,font(t)); paint_words(mut v,name,t,c,std.f32.round((z-w)*0.5),z-(if z > 100.0 { 28.0 } else { 18.0 })-t.line*0.5,w+2.0)
             if much > 0.0 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(16.0,z-12.0,(z-32.0)*std.num.min<f32>(1.0,much*1.1),3.0), fill: auto.look.color.answer() }) }
         }
+    }
+}
+/// One instrument of a song as a row on the work, in its colour: its drawing, its name, and four bars that move with how loud it is now, 0 to 1.
+/// One that doesn't play just now is dim. From 200 wide it is the large one.
+pub fn instrument_row(mut v: ui.View<Do>, k: Look, key: str, i: auto.look.icon.Icon, name: str, w: f32, h: f32, c: ui.Color, plays: bool, loud: f32, d: Does) {
+    let big = w >= 200.0; let x = w-(if big { 21.0 } else { 22.0 })
+    press(mut v,k,key,ui.Box { w: .Fixed(w), h: .Fixed(h), gap: 12.0 },Face { over: .Some(auto.look.color.block_row()), radii: round(auto.look.corner.TOOL) },d) { mut v =>
+        for j in 0..4u64 { let long = 3.0+std.num.max<f32>(0.0,loud)*[9.0f32,18.0,13.0,7.0][j]; let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x+j.to_f32()*4.0,(h-long)*0.5,2.0,long), fill: if plays { c } else { auto.look.color.block_off() } }) }
+        icon(mut v,"i",i,std.num.min<f32>(h,if big { 38.0 } else { 29.0 }),c.with_alpha(if plays { 1.0 } else { 0.68 }))
+        let t = auto.look.type.Type { face: 17, size: if big { 15.0 } else { 13.0 }, line: 19.0 }
+        let s = cut(mut v,name,t,if big { x-59.0 } else { x-48.0 }); words(mut v,"t",s,t,if plays { auto.look.color.text() } else { auto.look.color.block_rest() })
     }
 }
 /// The same tool standing in a strip, at its right end.
@@ -312,15 +351,15 @@ pub fn section(mut v: ui.View<Do>, key: str, name: str, last: bool, body: |mut u
 pub fn lane(on: bool) -> Face { let g = auto.look.color.ground(); if on { Face { ground: .Some(auto.look.color.picked()), over: .Some(auto.look.color.picked()), slides: true } } else { Face { over: .Some(auto.look.color.over(g)), slides: true } } }
 /// One line of a list: an icon, a name, and a number or a word at the right. `state` puts a dot
 /// in the icon's place. `deep` is for what belongs to the row over it. `tall` is for a list on a page: from 28 on the letters are larger too.
-/// A small `cover` stands in the icon's place.
-pub fn row(mut v: ui.View<Do>, k: Look, key: str, i: auto.look.icon.Icon, name: str, detail: str, on: bool, w: f32, d: Does, state: Option<State> = .None, deep: bool = false, tall: f32 = auto.look.size.ROW, cover: ui.ImageId = ui.ImageId.none()) {
+/// A small `cover` stands in the icon's place. On a page, under a `heading`, `side` is 0, so that both begin on one line.
+pub fn row(mut v: ui.View<Do>, k: Look, key: str, i: auto.look.icon.Icon, name: str, detail: str, on: bool, w: f32, d: Does, state: Option<State> = .None, deep: bool = false, tall: f32 = auto.look.size.ROW, cover: ui.ImageId = ui.ImageId.none(), side: f32 = 10.0) {
     let onto = k.onto == v.scope_id().child(key); let f = if onto { Face { ground: .Some(auto.look.color.answer()) } } else { lane(on) }
-    press(mut v,k,key,ui.Box { h: .Fixed(tall), gap: 8.0, pad: ui.Insets { left: if deep { 32.0 } else { 10.0 }, right: 10.0 } },f,d) { mut v =>
+    press(mut v,k,key,ui.Box { h: .Fixed(tall), gap: 8.0, pad: ui.Insets { left: if deep { side+22.0 } else { side }, right: side } },f,d) { mut v =>
         let ink = if onto { auto.look.color.on_answer() } else { auto.look.color.text() }
-        let faint = if on || onto { ink } else { auto.look.color.soft() }; let body = if tall >= 28.0 { auto.look.type.NOTE } else { auto.look.type.BODY }; let left: f32 = if deep { 42.0 } else { 20.0 }
+        let faint = if on || onto { ink } else { auto.look.color.soft() }; let body = if tall >= 28.0 { auto.look.type.NOTE } else { auto.look.type.BODY }; let left: f32 = side*2.0+(if deep { 22.0 } else { 0.0 })
         if state is .Some(s) { v.row("s",ui.Box { w: .Fixed(14.0), h: .Fixed(8.0), justify: .Center }) { mut v => dot(mut v,"d",s) }; left += 22.0 } else if !cover.is_none() { let z = tall-6.0; picture(mut v,"c",cover,z,z,auto.look.corner.KEY); left += z+8.0 } else if i.ink != 0 && !deep { icon(mut v,"i",i,auto.look.size.ICON_ROW,faint); left += 22.0 }
         let room = w-left-(if detail.len() > 0 { v.measure_text(detail,font(body))+8.0 } else { 0.0 })
-        let s = cut(mut v,name,body,room); words(mut v,"t",s,body,ink); v.space()
+        let s = cut(mut v,name,body,room); v.row("n",ui.Box { w: .Fill, h: .Hug }) { mut v => words(mut v,"t",s,body,ink) }
         if detail.len() > 0 { words(mut v,"d",detail,body,faint) }
     }
     if k.reader { v.describe_label(if detail.len() > 0 { "$name, $detail" } else { name.clone() }) }
@@ -368,6 +407,10 @@ pub fn fact(mut v: ui.View<Do>, key: str, name: str, body: |mut ui.View<Do>| -> 
 }
 /// A name and a value that is only read. With `w`, the width of the list, a long value is cut.
 pub fn told(mut v: ui.View<Do>, key: str, name: str, value: str, w: f32 = 0.0) { let s = if w > 0.0 { cut(mut v,value,auto.look.type.BODY,w-102.0) } else { value.clone() }; fact(mut v,key,name) { mut v => words(mut v,"v",s,auto.look.type.BODY,auto.look.color.text()) } }
+/// Words to read in a `section`, over its whole width `w`, in as many lines as they need.
+pub fn paragraph(mut v: ui.View<Do>, key: str, text: str, w: f32, c: ui.Color = auto.look.color.text()) {
+    v.col(key,ui.Box { h: .Hug, pad: ui.Insets { left: 10.0, right: 10.0, top: 2.0, bottom: 6.0 } }) { mut v => let _ = lines(mut v,"t",text,auto.look.type.PLAIN,c,w-20.0,0) }
+}
 
 // ---- fields
 fn field_box(k: Look, me: ui.Id, r: f32) -> ui.Style { ui.Style { bg: .Some(auto.look.color.field()), radius: r, border_w: 1.0, border: .Some(if k.focus == me { auto.look.color.soft() } else { auto.look.color.line() }) } }
@@ -448,13 +491,31 @@ fn way(mut v: ui.View<Do>, k: Look, id: u32, at: f32, long: f32, name: str) {
         if (k.ring && k.focus == me) || k.pose == .Focus { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(1.0,1.0,long-2.0,14.0), fill: ui.Color.clear(), border_w: 1.0, border_color: auto.look.color.text() }) }
         v.spacer("slides",.Fixed(0.0),.Fixed(0.0))       // the base sees by this that the arrow keys belong here
     }
+    pulls(mut v,k,id,name,x,4.0)
+}
+// The hand and the keyboard on a way that begins `in_` from both ends. What it sends always counts from 4, as `share` does.
+fn pulls(mut v: ui.View<Do>, k: Look, id: u32, name: str, x: f32, in_: f32) {
     v.describe_label(name)
     v.on_input_masked(ui.InputMask.pointer().with(.Key),|move e| {
-        let .Key { key, repeat: _ } = e.kind else { return .Send(Do.Base { act: .Into { id, words: ui.NO_KEY, touch: touch_of(k,e), original: 4.0+(e.rect.w-8.0)*x } }) }
+        let .Key { key, repeat: _ } = e.kind else { let t = touch_of(k,e); t.x = 4.0+(t.x-in_)*(t.w-8.0)/(t.w-2.0*in_); return .Send(Do.Base { act: .Into { id, words: ui.NO_KEY, touch: t, original: 4.0+(t.w-8.0)*x } }) }
         let to: f32 = match key { .Left | .Down => x-0.02, .Right | .Up => x+0.02, .Home => 0.0, .End => 1.0, _ => return .Pass }
         let t = touch_of(k,e); t.x = 4.0+(t.w-8.0)*std.num.max<f32>(0.0,std.num.min<f32>(1.0,to)); t.y = 8.0
         .Send(Do.Base { act: .Nudge { id, touch: t } })
     })
+}
+/// A slider in the colour of what it is for, with its value under it: how loud one instrument of a mix is, and where it stands.
+/// It is 32 high, sends what `slider` sends, and `name` is for readers: "Level of Drums".
+pub fn fader(mut v: ui.View<Do>, k: Look, key: str, id: u32, name: str, at: f32, value: str, w: f32, ink: ui.Color) {
+    let x = std.f32.clamp(at,0.0,1.0); let long = w-14.0; let me = v.scope_id().child(key); let q = if k.cuts { x } else { glide(mut v,k,"$key goes",x) }
+    v.stack(key,ui.Box.fixed(w,32.0)) { mut v =>
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(7.0,4.0,long,6.0), fill: auto.look.color.block_way(), radius: 3.0 })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(7.0,4.0,long*q,6.0), fill: ink, radius: 3.0 })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(long*q,0.0,14.0,14.0), fill: ink, radius: 7.0 })
+        paint_words(mut v,value,auto.look.type.UNDER,auto.look.color.block_told(),w*0.5-22.0,17.0,w)
+        if (k.ring && k.focus == me) || k.pose == .Focus { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(-3.0,-4.0,w+6.0,38.0), fill: ui.Color.clear(), radius: auto.look.corner.TOOL, border_w: 1.5, border_color: auto.look.color.text() }) }
+        v.spacer("slides",.Fixed(0.0),.Fixed(0.0))
+    }
+    pulls(mut v,k,id,name,x,7.0)
 }
 /// A value at the foot of a panel, over all of its width: how big the pictures are.
 pub fn foot(mut v: ui.View<Do>, k: Look, key: str, id: u32, name: str, at: f32, w: f32) {
@@ -496,7 +557,7 @@ pub fn ways(mut v: ui.View<Do>, k: Look, key: str, ids: Vec<u32>, w: f32) {
             let c = k.command(id); let on = c.on; let lit = on && !goes
             press(mut v,k,"w$id",ui.Box { w: .Fixed(each), h: .Fixed(26.0), gap: 6.0, justify: .Center },Face { ground: if lit { .Some(auto.look.color.picked()) } else { .None }, over: if lit { .Some(auto.look.color.picked()) } else { .None }, radii: round(auto.look.corner.TOOL) },does(k,id)) { mut v =>
                 let warm = lit_ink(mut v,k,auto.look.color.soft(),auto.look.color.text()); let ink = if on { auto.look.color.text() } else { warm }
-                icon(mut v,"i",c.icon,auto.look.size.ICON_WAY,ink); words(mut v,"t",c.name,auto.look.type.STRONG,ink)
+                if c.icon.ink != 0 { icon(mut v,"i",c.icon,auto.look.size.ICON_WAY,ink) }; words(mut v,"t",c.name,auto.look.type.STRONG,ink)
             }
         }
     }
@@ -608,26 +669,48 @@ pub fn opened(mut v: ui.View<Do>, k: Look, key: str, n: u64, text: str, under: V
         }
     }
 }
+/// How large a dialog is and where it stands. Without a place it's in the middle.
+@derive(Copy) pub struct Sheet {
+    pub w: f32 = auto.look.size.DIALOG
+    pub h: f32 = 0.0                 // 0: as high as what is in it
+    pub x: Option<f32> = .None       // from the window's left, and kept inside the window
+    pub y: Option<f32> = .None
+    pub dims: bool = true            // without it the rest of the window stays as it is, and the mouse can still use it
+    pub pad: ui.Insets = ui.Insets { left: 16.0, right: 16.0, top: 14.0, bottom: 16.0 }
+    pub page: bool = false           // over a page: the page steps further back, and the box is a little lighter
+}
 /// A question or a word that has to come first. It dims the window; `close` runs on Escape too.
-pub fn dialog(mut v: ui.View<Do>, k: Look, title: str, close: u32, body: |mut ui.View<Do>| -> ()) {
+/// For another size or place, give a `Sheet` after the body.
+pub fn dialog(mut v: ui.View<Do>, k: Look, title: str, close: u32, body: |mut ui.View<Do>| -> (), s: Sheet = Sheet {}) {
+    dialog_box(mut v,k,s,{ mut v, w =>
+        let ground = auto.look.color.head(); let st = v.style(ui.Style { bg: .Some(ground) })
+        v.row("head",ui.Box { w: .Fixed(w), h: .Fixed(auto.look.size.HEAD), align: .Center, style: st, pad: ui.Insets { left: 10.0, right: 2.0 } }) { mut v =>
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,29.0,w,1.0), fill: auto.look.color.line() })
+            words(mut v,"t",title,auto.look.type.STRONG,auto.look.color.text()); v.space()
+            icon_button(mut v,k,"x",auto.look.icon.CLOSE,Does { what: .Run { id: close }, tip: "Close||Esc" },26.0,26.0,auto.look.size.ICON_ROW,ground)
+        }
+    },{ mut v, _w => body(mut v) })
+}
+/// The same with a head of your own. `head` gets the width of the box, and `body` the width inside it.
+pub fn dialog_box(mut v: ui.View<Do>, k: Look, s: Sheet, head: |mut ui.View<Do>, f32| -> (), body: |mut ui.View<Do>, f32| -> ()) {
     // it comes a little way from the spot that was pressed for it
     let m = if k.cuts || k.asking == 0 { 1.0f32 } else { k.moves.asks.is }; let dx: f32 = 0.0; let dy: f32 = 10.0
     if k.moves.from_x >= 0.0 { dx = (k.moves.from_x-k.w*0.5)*0.06; dy = (k.moves.from_y-k.h*0.5)*0.06 }
     let far = if k.still { 0.0 } else { 1.0-m }; dx = std.f32.round(dx*far)*2.0; dy = std.f32.round(dy*far)*2.0
-    let veil = v.style(ui.Style { bg: .Some(ui.Color.clear().with_alpha(dark(0.4)*m)), overlay: true, fade_exit: true }); let pale = v.style(ui.Style { opacity: within(m) })
-    v.col("dialog",ui.Box { h: .Fill, align: .Center, justify: .Center, style: veil, pad: ui.Insets { left: std.num.max<f32>(0.0,dx), right: std.num.max<f32>(0.0,-dx), top: std.num.max<f32>(0.0,dy), bottom: std.num.max<f32>(0.0,-dy) } }) { mut v =>
-        let w = std.f32.min(auto.look.size.DIALOG,k.w-16.0)
-        floats_on(mut v,"box",.Fixed(w),.Hug,auto.look.corner.FLOAT,auto.look.color.rim(),auto.look.color.ground(),auto.look.shade.FLOAT,ui.NO_KEY,false,false,1.0-far) { mut v =>
-            let ground = auto.look.color.head(); let st = v.style(ui.Style { bg: .Some(ground) })
-            v.row("head",ui.Box { w: .Fixed(w), h: .Fixed(auto.look.size.HEAD), align: .Center, style: st, pad: ui.Insets { left: 10.0, right: 2.0 } }) { mut v =>
-                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,29.0,w,1.0), fill: auto.look.color.line() })
-                words(mut v,"t",title,auto.look.type.STRONG,auto.look.color.text()); v.space()
-                icon_button(mut v,k,"x",auto.look.icon.CLOSE,Does { what: .Run { id: close }, tip: "Close||Esc" },26.0,26.0,auto.look.size.ICON_ROW,ground)
-            }
-            v.col("all",ui.Box { w: .Fixed(w), h: .Hug, style: pale, gap: 8.0, pad: ui.Insets { left: 16.0, right: 16.0, top: 14.0, bottom: 16.0 } }) { mut v => body(mut v) }
+    let veil = v.style(if s.dims { ui.Style { bg: .Some(if s.page { auto.look.color.hex(0x08080a).with_alpha(dark(0.53)*m) } else { ui.Color.clear().with_alpha(dark(0.4)*m) }), overlay: true, fade_exit: true } } else { ui.Style { fade_exit: true } }); let pale = v.style(ui.Style { opacity: within(m) })
+    let w = std.f32.min(s.w,k.w-16.0); let h = std.f32.min(s.h,k.h-16.0); let tall: ui.Sizing = if h > 0.0 { .Fixed(h) } else { .Hug }
+    let pad = ui.Insets { left: std.num.max<f32>(0.0,dx), right: std.num.max<f32>(0.0,-dx), top: std.num.max<f32>(0.0,dy), bottom: std.num.max<f32>(0.0,-dy) }
+    if s.x is .Some(x) { pad.left = std.num.max<f32>(0.0,kept(x,w,k.w)+dx); pad.right = 0.0 }; if s.y is .Some(y) { pad.top = std.num.max<f32>(0.0,kept(y,h,k.h)+dy); pad.bottom = 0.0 }
+    v.col("dialog",ui.Box { h: .Fill, align: if s.x is .Some(_) { .Start } else { .Center }, justify: if s.y is .Some(_) { .Start } else { .Center }, style: veil, pad }) { mut v =>
+        let (r,rim,ground) = if s.page { (9.0f32,auto.look.color.sheet_rim(),auto.look.color.sheet()) } else { (auto.look.corner.FLOAT,auto.look.color.rim(),auto.look.color.ground()) }
+        floats_on(mut v,"box",.Fixed(w),tall,r,rim,ground,auto.look.shade.FLOAT,ui.NO_KEY,false,false,1.0-far) { mut v =>
+            head(mut v,w)
+            v.col("all",ui.Box { w: .Fixed(w), h: if h > 0.0 { .Fill } else { .Hug }, style: pale, gap: 8.0, pad: s.pad }) { mut v => body(mut v,w-s.pad.left-s.pad.right) }
         }
     }
 }
+// At least 8 from both edges.
+fn kept(at: f32, long: f32, whole: f32) -> f32 { std.f32.round(std.num.max<f32>(8.0,std.num.min<f32>(at,whole-long-8.0))) }
 /// The buttons at the foot of a dialog, at its right edge. The last one is the one that is meant: it has the keyboard
 /// when the dialog opens, so Enter takes it. Of two answers, put the one that loses nothing there.
 pub fn dialog_foot(mut v: ui.View<Do>, k: Look, all: Vec<(str,Does)>) {

@@ -62,6 +62,8 @@ struct Moves {
     tip: Goes = Goes {}
     page: Goes = Goes {}, place: u32 = 0
     answers: bool = false                                   // there were big answers when the window was last drawn
+    stood: Vec<ui.Id> = []                                  // lists a part has just put in their place: the way back leaves them alone
+    carried: f32 = 0.0                                      // how wide what stands on the right box of the tools was
     docked: f32 = 0.0                                       // how wide what stands in the middle under the work was then
     foot: f32 = 0.0                                         // how far what floats at the bottom reached up then
     laid: f32 = 0.0                                         // how much of the panel stood there when the window was last drawn
@@ -127,6 +129,10 @@ pub fn Look.fly_into(mut k: Look, picture: ui.ImageId, w: f32, h: f32) {
     else { f.into = .Some(Into { picture, shape }) }
     k.moves.flights = [f]; k.again(0)
 }
+/// Whether a picture that `fly` sent is on its way, or about to be.
+pub fn Look.flies(k: Look) -> bool { k.moves.flights.len() > 0 }
+/// What was called `was` in the window is called `now` from here on, for a part whose places get their names from how it is laid out.
+pub fn Look.renamed(mut k: Look, was: ui.Id, now: ui.Id) { for i in 0..k.moves.flights.len() { if k.moves.flights[i].end == was { k.moves.flights[i].end = now }; if k.moves.flights[i].start == was { k.moves.flights[i].start = now } } }
 /// How much of what is called `id` shows, 0 to 1: nothing while a picture still travels to it. Then it comes, under the picture, and once it is whole the picture fades from it.
 pub fn Look.lands(k: Look, id: ui.Id) -> f32 { for f in k.moves.flights { if f.end == id { return f.gives().1 } }; 1.0 }
 /// A picture is on its way to or from what is called `id`: how near it is, 0 to 1, and how wide it is just now. 0 wide: not known yet.
@@ -209,7 +215,7 @@ pub fn Both.glides<T: Tool>(mut a: Both<T>, mut scene: ui.Scene<Do>, mut fresh: 
     // the menus, with what stood in them for those that go
     let now = a.look.menus.clone(); let was = std.mem.replace(mut a.look.moves.menus,[]); let all: Vec<Left> = []
     // a submenu in the place of another one goes on from there, so that crossing the rows starts nothing over
-    for i in 0..now.len() { let g = if i < was.len() && (i > 0 || stays(was[i].l,now[i])) { was[i].g } else { Goes {} }; on = g.go(k,cuts,1.0,if i > 0 { quick } else { come }) || on; all.push(Left { l: now[i].clone(), items: a.tool.menu(a.look,a.look.menus[i].menu), g }) }
+    for i in 0..now.len() { let g = if i < was.len() && (i > 0 || stays(was[i].l,now[i])) { was[i].g } else { Goes {} }; on = g.go(k,cuts,1.0,if i > 0 { quick } else { come }) || on; all.push(Left { l: now[i].clone(), items: items_of(a,a.look.menus[i].menu), g }) }
     let left = std.mem.replace(mut a.look.moves.left,[]); let go: Vec<Left> = []
     if !cuts {
         for i in 0..was.len() { if i >= now.len() || (i == 0 && !stays(was[i].l,now[i])) { left.push(was[i].clone()) } }
@@ -234,7 +240,7 @@ pub fn Both.glides<T: Tool>(mut a: Both<T>, mut scene: ui.Scene<Do>, mut fresh: 
         }
     }
     for (id,by) in std.mem.replace(mut a.look.moves.along,[]) { let off = scene.scroll_of(id); let most = if scene.scroll_range_of(id) is .Some(r) { r.most } else if off > 0.0 { 0.0 } else { continue }; let _ = scene.eph.scroll_by(id,std.num.max<f32>(by,-off),std.num.max<f32>(most,off+by),k); fresh = true }
-    for (id,y) in std.mem.replace(mut a.look.moves.stands,[]) { let _ = scene.eph.scroll_by(id,y-scene.eph.scroll_at(id,k).x,y,k); fresh = true }
+    for (id,y) in std.mem.replace(mut a.look.moves.stands,[]) { let _ = scene.eph.scroll_by(id,y-scene.eph.scroll_at(id,k).x,y,k); a.look.moves.stood.push(id); fresh = true }
     if a.look.moves.sinks.len() > 0 {
         let all = std.mem.replace(mut a.look.moves.sinks,[]); let stay: Vec<Sink> = []
         for s in all {
@@ -286,6 +292,8 @@ fn Opened.learns<T: Tool>(mut o: Opened<T>) {
     let docked = if o.scene.rect_of(work().child("dock").child("answers")) is .Some(r) { r.w } else { 0.0 }
     if docked != o.app.look.moves.docked { o.app.look.moves.docked = docked; o.fresh = true; o.app.look.again(0) }
     o.app.look.moves.answers = docked > 1.0
+    let carried = if o.scene.rect_of(work().child("tools").child("right").child("over")) is .Some(r) { r.w } else { 0.0 }
+    if carried != o.app.look.moves.carried { o.app.look.moves.carried = carried; o.fresh = true; o.app.look.again(0) }
     let floats = ui.NO_KEY; if o.app.look.moves.flights.len() > 0 { floats = o.floats_first() }
     if floats != o.app.look.moves.floats { o.app.look.moves.floats = floats; o.fresh = true; o.app.look.again(0) }
     // a box of tools that has grown counts as its last row, so that the work doesn't move when it opens

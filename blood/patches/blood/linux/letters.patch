@@ -1,50 +1,60 @@
 --- a/pkg/ui/linux/text_linux.c
 +++ b/pkg/ui/linux/text_linux.c
-@@ -25,4 +25,5 @@
+@@ -24,6 +24,7 @@
+ #include <hb.h>
  #include <hb-ft.h>
  #include "hb_linux.h"
 +#include "letters.h"
 
  #define FONT_CACHE   96u
-@@ -79,4 +80,5 @@
+ // The glyph map is open-addressed; GLYPH_BITS sizes it, a power of two.
+@@ -83,6 +84,7 @@
+     uint32_t gid;
      uint32_t cluster;
      float    adv, dx, dy;
-+    uint8_t extra;
++    uint8_t  extra;
      bool     fb;
+     bool     emoji;
      bool     blank;
-@@ -106,4 +108,5 @@
+@@ -111,6 +113,7 @@
+ }
 
  struct UiText {
 +    Letters letters;
      FT_Library   ft;
      float        scale;
-@@ -197,4 +200,5 @@
+     FaceFile     faces[UI_FACE_SLOTS];
+@@ -223,6 +226,7 @@
      }
+     if (t->emoji_buf) hb_buffer_destroy(t->emoji_buf);
      if (t->buf) hb_buffer_destroy(t->buf);
 +    letters_destroy(&t->letters);
      if (t->ft) FT_Done_FreeType(t->ft);
      free(t->shaped);
-@@ -453,5 +457,5 @@
+     free(t->color_atlas);
+@@ -637,7 +641,7 @@
+             }
          }
      }
 -    ui_hb_shape_utf8(f->hb, f->ft, t->buf, s, len);
 +    letters_shape(&t->letters, t->ft, f->key & 65535u, f->hb, f->ft, t->buf, s, len);
      unsigned int count = 0;
      const hb_glyph_info_t *info = hb_buffer_get_glyph_infos(t->buf, &count);
-@@ -461,5 +465,5 @@
-     for (uint32_t i = 0; i < n; i++) {
+     const hb_glyph_position_t *pos = hb_buffer_get_glyph_positions(t->buf, &count);
+@@ -650,7 +654,7 @@
+     float w = 0.0f;
+     for (uint32_t i = 0; i < (uint32_t)count; ) {
          Shaped g = {
 -            .gid = info[i].codepoint, .cluster = info[i].cluster,
 +            .gid = info[i].codepoint & 0xffffffu, .extra = info[i].codepoint >> 24, .cluster = info[i].cluster,
-             .adv = (float)pos[i].x_advance / 64.0f,
-             .dx = (float)pos[i].x_offset / 64.0f, .dy = (float)pos[i].y_offset / 64.0f,
-@@ -557,5 +561,19 @@
-     for (uint32_t i = i0; i < i1; i++) {
+             .adv = ((float)pos[i].x_advance / 64.0f) * f->bitmap_scale,
+             .dx = ((float)pos[i].x_offset / 64.0f) * f->bitmap_scale,
+             .dy = ((float)pos[i].y_offset / 64.0f) * f->bitmap_scale,
+@@ -824,6 +828,17 @@
          const Shaped *g = &shaped[i];
--        if (!g->blank) emit_glyph(t, em, g->fb ? fb : f, g->gid, pen + g->dx, base_px, g->dy);
-+        if (!g->blank) {
+         if (!g->blank) {
+             SizedFont *gf = g->emoji ? get_emoji_font(t, f, fb) : (g->fb ? fb : f);
 +            SizedFont extra;
-+            SizedFont *draw = g->fb ? fb : f;
 +            if (g->extra) {
 +                ExtraFace *e = &t->letters.faces[g->extra - 1];
 +                unsigned size = f->key & 65535u;
@@ -52,31 +62,36 @@
 +                    hb_ft_font_changed(e->hb);
 +                    e->size = size;
 +                }
-+                extra = (SizedFont){ .ft = e->ft, .key = ((FALLBACK_SLOT + g->extra) << 16) | size };
-+                draw = &extra;
++                extra = (SizedFont){ .ft = e->ft, .key = ((EMOJI_SLOT + g->extra) << 16) | size, .bitmap_scale = 1.0f };
++                gf = &extra;
 +            }
-+            emit_glyph(t, em, draw, g->gid, pen + g->dx, base_px, g->dy);
-+        }
+             if (gf) emit_glyph(t, em, gf, g->gid, pen + g->dx, base_px, g->dy);
+         }
          pen += g->adv;
-     }
 --- a/pkg/ui/linux/wgpu_linux.c
 +++ b/pkg/ui/linux/wgpu_linux.c
-@@ -2364,4 +2364,5 @@
+@@ -2367,6 +2367,7 @@
+ #include <hb.h>
  #include <hb-ft.h>
  #include "hb_linux.h"
 +#include "letters.h"
 
  #define MEASURE_PATH_CAP  1024u
-@@ -2398,4 +2399,5 @@
+ #define MEASURE_FONT_CAP  64u
+@@ -2402,6 +2403,7 @@
+ typedef struct {
      bool              inited;
      bool              failed;
 +    Letters           letters;
      FT_Library        ft;
      hb_buffer_t      *buf;
-@@ -2694,5 +2696,5 @@
+     hb_buffer_t      *emoji_buf;
+@@ -2700,7 +2702,7 @@
+     }
      if (fb == f) fb = NULL;
 
 -    ui_hb_shape_utf8(f->hb, f->ft, g_measure.buf, text, (uint32_t)text_len);
 +    letters_shape(&g_measure.letters, g_measure.ft, px_q4, f->hb, f->ft, g_measure.buf, text, (uint32_t)text_len);
      unsigned int count = 0;
      const hb_glyph_info_t *info = hb_buffer_get_glyph_infos(g_measure.buf, &count);
+     const hb_glyph_position_t *pos = hb_buffer_get_glyph_positions(g_measure.buf, &count);

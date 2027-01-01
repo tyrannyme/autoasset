@@ -114,7 +114,7 @@ pub fn overlays<T: Tool>(a: Both<T>, mut v: ui.View<Do>, w: f32 = 0.0) {
     if !k.passes_under() { for f in k.moves.flights { flying(mut v,f) } }
     let m = k.moves; if k.finding || m.find.is > 0.0 { find(mut v,k,a.tool,k.w) }
     for i in 0..m.left.len() { menu(mut v,k,"left$i",m.left[i].l,m.left[i].items,m.left[i].g.is,true) }
-    for i in 0..k.menus.len() { let l = k.menus[i]; menu(mut v,k,"at$i",l,a.tool.menu(k,l.menu),if i < m.menus.len() { m.menus[i].g.is } else { 0.0 },false) }
+    for i in 0..k.menus.len() { let l = k.menus[i]; menu(mut v,k,"at$i",l,items_of(a,l.menu),if i < m.menus.len() { m.menus[i].g.is } else { 0.0 },false) }
     if (k.shown && k.menus.len() == 0) || m.tip.is > 0.0 { tip(mut v,k) }
     if k.load is .Some(l) { ghost(mut v,k,l) }
 }
@@ -200,7 +200,7 @@ fn based<T: Tool>(mut a: Both<T>, move act: Act) {
         .Take { hit } => { a.look.finds.lit = .Some(hit); take(mut a) }
         .Word => { let id = a.look.heard(); if id != 0 { run(mut a,id) } }
         .Hush => a.look.hush()
-        .Writing { id, on } => { if on { a.look.writing = id; a.look.wrote = id; a.look.blink = a.look.now } else if a.look.writing == id { a.look.writing = ui.NO_KEY } }
+        .Writing { id, on, tells } => { if !on && tells != 0 { a.tool.on(mut a.look,.Edit { id: tells, edit: .Left }) }; if on { a.look.writing = id; a.look.wrote = id; a.look.blink = a.look.now } else if a.look.writing == id { a.look.writing = ui.NO_KEY } }
         .Nothing | .Off { .. } => ()
         .Cursor { id, to } => { a.look.cursor_of = id; a.look.cursor = to }
         .Grip { hand, x, fold } => {
@@ -250,7 +250,8 @@ fn pick<T: Tool>(mut a: Both<T>, items: Vec<Item>, n: u64) {
         if i.line || i.finds { continue }
         if r == n {
             if i.off { return }
-            a.look.menus.clear()
+            let recalls = a.look.recalls(); a.look.menus.clear()
+            if recalls { a.tool.on(mut a.look,.Write { id: i.id, text: i.name.clone() }); let to = a.tool.bar(a.look).types; a.look.focus_on(to,true); return }
             if i.n is .Some(x) { a.look.told = .None; a.tool.on(mut a.look,.Nth { id: i.id, n: x }) } else { run(mut a,i.id) }
             return
         }
@@ -292,7 +293,24 @@ fn Opened.means<T: Tool>(mut o: Opened<T>, l: u64, n: u64) {
     if o.meant is .Some((a,b,_,_)) && a == l && b == n { return }
     o.meant = if row_of(o.items(l),n) is .Some(i) { .Some((l,n,i.id,i.name.clone())) } else { .None }
 }
-fn Opened.items<T: Tool>(o: Opened<T>, level: u64) -> Vec<Item> { o.app.tool.menu(o.app.look,o.app.look.menus[level].menu) }
+fn Opened.items<T: Tool>(o: Opened<T>, level: u64) -> Vec<Item> { items_of(o.app,o.app.look.menus[level].menu) }
+fn items_of<T: Tool>(a: Both<T>, which: u32) -> Vec<Item> {
+    if which != RECENT { return a.tool.menu(a.look,which) }
+    let b = a.tool.bar(a.look); let l: Vec<Item> = []; for i in 0..std.num.min<u64>(RECENTLY,b.recent.len()) { l.push(Item { id: b.types_in, name: b.recent[i].clone() }) }; l
+}
+const BELOW: f32 = 3.0          // it leaves the field its own edge
+// Under an empty search stands what was searched for last, for as long as the field has the keyboard.
+fn Opened.recalls<T: Tool>(mut o: Opened<T>) {
+    let open = o.app.look.recalls(); if !open && o.app.look.menus.len() > 0 { return }
+    let b = o.app.tool.bar(o.app.look); let here = !b.types.is_none() && o.scene.focused() == b.types && o.scene.field_route(b.types) is .Some(_)
+    if !here || b.recent.len() == 0 || b.asks != 0 || o.app.look.finding { o.app.look.hushed = false; if open { o.app.look.menus.clear(); o.fresh = true }; return }
+    if o.app.look.hushed { return }
+    let .Some(r) = o.box_of(b.types) else { return }
+    if open { if o.app.look.menus[0].x != r.x || o.app.look.menus[0].y != r.y+r.h+BELOW || o.app.look.menus[0].least != r.w { o.app.look.menus[0].x = r.x; o.app.look.menus[0].y = r.y+r.h+BELOW; o.app.look.menus[0].least = r.w; o.fresh = true }; return }
+    o.app.look.menus = [Level { menu: RECENT, at: .None, x: r.x, y: r.y+r.h+BELOW, least: r.w }]; o.reset_menu(0); o.app.look.from = ui.NO_KEY; untip(mut o.app.look); o.fresh = true
+}
+// The box a field stands in.
+fn Opened.box_of<T: Tool>(o: Opened<T>, words: ui.Id) -> Option<ui.Rect> { let d = o.scene.slab.v.decl; let n = d.find(words)?; o.scene.rect_of(d.id[d.parent[n.to_u64()].to_u64()]) }
 fn menu_box(level: u64) -> ui.Id { ui.key("window").child("at$level").child("menu") }
 fn menu_list(level: u64, field: bool = false) -> ui.Id { let b = menu_box(level).child("in"); (if field { b.child("under") } else { b }).child("rows").child("list") }
 fn menu_field(level: u64) -> ui.Id { menu_box(level).child("in").child("field").child("look at").child("box").child("look") }
@@ -395,6 +413,7 @@ fn Opened.before<T: Tool>(mut o: Opened<T>, ev: ui.engine.HostEvent) -> bool nee
         let rim = o.rim(o.x,o.y); if left && rim != 0 { o.window(rim); return true }
         if left { o.app.look.held = true } else { o.app.look.held_other = true }
         untip(mut o.app.look)
+        if o.app.look.recalls() || o.app.look.hushed { let to = o.app.tool.bar(o.app.look).types; o.app.look.hushed = !(o.box_of(to) is .Some(r) && r.contains(o.x,o.y)) }
         if o.app.look.menus.len() > 0 {
             if o.under(o.x,o.y) is .Some((l,at)) {
                 if left && at is .Some(n) { o.meant = .None; o.means(l,n); o.app.look.sink(row_id(o.app.look.menus[l].menu,n)); o.fresh = true }
@@ -417,7 +436,7 @@ fn Opened.before<T: Tool>(mut o: Opened<T>, ev: ui.engine.HostEvent) -> bool nee
         o.app.look.fingers = ui.engine.wheel_phase(ev.mods); o.app.look.rolling = ui.engine.wheel_momentum_phase(ev.mods)
         untip(mut o.app.look); o.fresh = true
         let mods = ui.engine.mac_mods(ev.mods)
-        if o.app.look.menus.len() > 0 {
+        if o.app.look.menus.len() > 0 && !(o.app.look.recalls() && o.under(o.x,o.y) is .None) {
             let .Some((l,_)) = o.under(o.x,o.y) else { return true }
             let id = o.rows_in(l)
             if o.scene.rect_of(id) is .None { return true }
@@ -433,6 +452,7 @@ fn Opened.before<T: Tool>(mut o: Opened<T>, ev: ui.engine.HostEvent) -> bool nee
         let still = auto.desktop.Desktop.still() != 0
         if still != o.app.look.still { o.app.look.still = still; o.scene.prefer(prefers(o.app.look)); o.fresh = true }
     }
+    if kind == ui.engine.EV_BLUR && o.app.look.recalls() { o.app.look.hushed = true }
     if kind == ui.engine.EV_BLUR || kind == ui.engine.EV_RESIZE { o.app.look.menus.clear(); untip(mut o.app.look); o.fresh = true }
     if kind == ui.engine.EV_BLUR { o.app.look.held = false; o.app.look.held_other = false; o.app.look.space = false; let_key(mut o.app) }
     if kind == ui.engine.EV_MODS {
@@ -489,6 +509,12 @@ fn Opened.key<T: Tool>(mut o: Opened<T>, key: ui.KeyIn, mods: ui.Mods) -> bool n
         o.app.look.commands = commands(o.app.tool); return true
     }
     if key is .Escape && o.app.look.load is .Some(_) { let _ = o.app.look.drop(); o.fresh = true; return true }     // what is carried stays where it was
+    if o.app.look.recalls() {
+        // the field under which it stands goes on as if there were no list, but for these
+        let mine = match key { .Down | .Up => !mods.cmd && !mods.ctrl && !mods.opt && !mods.shift, .Enter => o.app.look.menus[0].at is .Some(_), .Escape => true, _ => false }
+        if key is .Escape { o.app.look.hushed = true }
+        if !mine { o.app.look.menus.clear(); o.fresh = true; return o.key(key,mods) }
+    }
     if o.app.look.menus.len() > 0 {
         let l = o.app.look.menus.len()-1; let items = o.items(l); let n = rows_of(items); let now = o.app.look.menus[l].at
         o.fresh = true; let types = has_field(items)
@@ -732,7 +758,7 @@ fn Opened.settle<T: Tool>(mut o: Opened<T>) needs { ui.WindowHost, auto.desktop.
     // a field that is given the keyboard starts with all its words picked: what you type takes their place
     // it may stand there only in the next picture. Someone who goes elsewhere meanwhile has it their way
     let given = o.app.look.given; if f != given && f != o.app.look.focus && !f.is_none() { o.app.look.given = ui.NO_KEY }
-    o.picks_words()
+    o.picks_words(); o.recalls()
     if f != o.app.look.focus || r != o.app.look.ring { o.app.look.focus = f; o.app.look.ring = r; o.fresh = true }
     let left = o.app.look.draft.clone(); if left is .Some(d) { if f != d.me { o.app.look.draft = .None; o.fresh = true; if !d.ok { no_number(mut o.app.look,d) } } }
     if o.app.look.capture {
@@ -962,7 +988,7 @@ fn Opened.look_at_scrolls<T: Tool>(mut o: Opened<T>) needs { ui.WindowHost, auto
     // the hand of the mouse: over words you write it is a bar
     let to = o.app.look.cursor; let at = o.scene.hovered()
     if o.app.look.cursor_of.is_none() && o.scene.field_route(at) is .Some(_) { to = .Text }
-    if o.app.look.menus.len() > 0 { to = .Default }
+    if o.app.look.menus.len() > 0 && !(o.app.look.recalls() && o.under(o.x,o.y) is .None) { to = .Default }
     if rim != 0 { to = if rim == 12 || rim == 13 { .ResizeNS } else { .ResizeEW } }
     let _ = o.sh.set_cursor(to)
     if all != o.app.look.scrolls {

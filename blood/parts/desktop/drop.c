@@ -5,6 +5,17 @@
 #define COBJMACROS
 #include <shlobj.h>
 #include <windows.h>
+// The shell takes a path only as Windows itself writes it: with \ and without the \\?\ that lets a program open a long one.
+static WCHAR *shell_path(WCHAR *path) {
+  for (WCHAR *p = path; *p; p++)
+    if (*p == L'/')
+      *p = L'\\';
+  if (!wcsncmp(path, L"\\\\?\\UNC\\", 8)) {
+    path[6] = L'\\';
+    return path + 6;
+  }
+  return wcsncmp(path, L"\\\\?\\", 4) ? path : path + 4;
+}
 // Shell items retain their absolute identities, including across directories.
 static IDataObject *file_object(const char *files, size_t len, UINT count) {
   PIDLIST_ABSOLUTE *ids = calloc(count, sizeof(*ids));
@@ -17,7 +28,7 @@ static IDataObject *file_object(const char *files, size_t len, UINT count) {
     int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, files,
                                 (int)bytes, path, 32767);
     path[n] = 0;
-    if (!n || FAILED(SHParseDisplayName(path, NULL, &ids[i], 0, NULL)))
+    if (!n || FAILED(SHParseDisplayName(shell_path(path), NULL, &ids[i], 0, NULL)))
       break;
     ++i;
     files += bytes + 1;

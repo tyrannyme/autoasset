@@ -227,8 +227,9 @@ test "a thing that is a wall itself: its picture leads in, waits for the picture
     assert rounds(mut s,mut k,200) < 60
     // and back: nothing is left lying on the wall
     s.comes_out(mut k,me,3); s.groups = outer.clone(); let _ = rounds(mut s,mut k,3); let .Some(q) = s.turn else { assert false; return }; assert q.tile is .Some(_) && q.evenly && q.g.is < 1.0
+    assert s.returning(3) && !s.returning(2)
     // someone turns round on the way: it goes on from where it is, as clear as it was
-    let _ = rounds(mut s,mut k,6); let .Some(q) = s.turn else { assert false; return }; let (far,clear) = (q.g.is,q.shows()); s.goes_in(mut k,me,3); let .Some(q) = s.turn else { assert false; return }; assert q.g.is == far && q.shows() >= clear
+    let _ = rounds(mut s,mut k,6); let .Some(q) = s.turn else { assert false; return }; let (far,clear) = (q.g.is,q.shows()); s.goes_in(mut k,me,3); let .Some(q) = s.turn else { assert false; return }; assert q.g.is == far && q.shows() >= clear && !s.returning(3)
     assert rounds(mut s,mut k,200) < 60
 }
 test "no picture that never comes holds up a wall, and with a key or without its tile in sight nothing flies" {
@@ -237,6 +238,7 @@ test "no picture that never comes holds up a wall, and with a key or without its
     s.waits = false; s.goes_in(mut k,me,4); if s.turn is .Some(q) { assert q.wall } else { assert false }        // it has no picture
     s.goes_in(mut k,me,2015); if s.turn is .Some(q) { assert q.wall } else { assert false }                      // far below
     let still = seen(0.0); still.still = true; s.goes_in(mut still,me,3); if s.turn is .Some(q) { assert q.wall } else { assert false }
+    s.comes_out(mut still,me,3); assert !s.returning(3)
     let cut = seen(0.0); cut.cuts = true; s.goes_in(mut cut,me,3); assert s.turn is .None
 }
 test "the right button picks for its menu only" {
@@ -258,4 +260,36 @@ test "rows beyond what is in sight come after it, the nearest first, and none wh
 test "a picture that isn't square hangs whole, in the middle of its place" {
     let q = pictured(Tile { n: 0, name: "" },101.0,101.0,0.0,0.0); let wide = pictured(Tile { n: 0, name: "", shape: 2.0 },101.0,101.0,0.0,0.0); let tall = pictured(Tile { n: 0, name: "", shape: 0.5 },101.0,101.0,0.0,0.0)
     assert q.w == 84.0 && q.h == 84.0 && wide.w == 84.0 && wide.h == 42.0 && std.f32.abs(wide.y+21.0-tall.y-tall.h*0.5) < 0.01 && tall.h == 92.0 && std.f32.abs(tall.w-46.0) < 0.01
+}
+test "from one wall into another in another place: the picture begins where its tile hung, and turns round on the way" {
+    let a = long(20); let b = Wall { size: 200.0 }; let k = seen(0.0); let one = ui.key("wall"); let two = ui.key("inside"); a.groups[0].tiles[3].picture = pic(7); a.x = 0.0
+    let _ = a.tick(mut k,one,.Some(ui.Rect.new(200.0,84.0,1210.0,800.0))); b.groups = [Group { name: "Inside", tiles: [Tile { n: 90, name: "a", words: "Empty" }] }]; let .Some((_,cell)) = a.cell_of(3,0.0) else { assert false; return }
+    b.comes_from(mut k,a,one,3); let .Some(q) = b.turn else { assert false; return }; assert q.from == .Some((200.0,84.0)) && q.cell == cell && !q.wall
+    let there: Option<ui.Rect> = .Some(ui.Rect.new(0.0,44.0,1410.0,840.0)); k.now += 16666667; let _ = b.tick(mut k,two,there)
+    let .Some(q) = b.turn else { assert false; return }; assert q.from is .None && q.cell.x == cell.x+200.0 && q.cell.y == cell.y+40.0
+    for _ in 0..8u64 { k.now += 16666667; let _ = b.tick(mut k,two,there) }; let .Some(q) = b.turn else { assert false; return }; let far = q.g.is; assert far > 0.0 && far < 1.0
+    a.comes_out_of(mut k,b,3); let .Some(q) = a.turn else { assert false; return }; assert q.g.is == far && !q.into && a.returning(3)
+    let _ = rounds(mut a,mut k,200); assert a.turn is .None && !a.returning(3)
+    // what was left on the way isn't gone on with an hour later
+    k.now += 3600000000000; assert b.tick(mut k,two,there) && b.turn is .None
+}
+test "a picture sent to a wall that was never drawn, or had another width, finds its tile" {
+    let s = long(20); s.w = 0.0; s.h = 0.0; let k = seen(0.0); let me = ui.key("wall"); let stage = ui.key("stage"); let sent = s.spot(me,7)
+    assert k.fly(ui.ImageId { raw: 1 },stage,sent); let _ = s.tick(mut k,me,.Some(at(1210.0))); let one = s.spot(me,7)
+    assert one != sent && k.lands(sent) == 1.0 && k.lands(one) == 0.0
+    let _ = s.tick(mut k,me,.Some(at(610.0))); let two = s.spot(me,7); assert two != one && k.lands(one) == 1.0 && k.lands(two) == 0.0
+}
+test "picks that a search hides stay picked, and go along" {
+    let s = long(10); s.keeps = true; let all = s.groups.clone(); let k = seen(0.0); let me = ui.key("wall"); let there: Option<ui.Rect> = .Some(at(1210.0)); let _ = s.tick(mut k,me,there)
+    s.choose(1,false,true); s.choose(2,false,true); s.groups = [Group { name: "Found", tiles: all[0].tiles.slice(5,8) }]; s.tidy(); assert s.chosen == [1u64,2]
+    s.choose(6,false,true); assert s.all_chosen() == [6u64,1,2]
+    // the right button on another one is for that one only, and then all three are back
+    let t = auto.look.Touch { hand: .Down, right: true, x: 5.0, y: HEAD+50.0 }; let _ = s.touch(mut k,me,t); assert s.all_chosen() == [5u64]; let _ = s.tick(mut k,me,there); assert s.all_chosen() == [6u64,1,2]
+    // the keyboard only goes along the results, and Space ticks
+    s.focus_first(mut k,me); s.step(mut k,me,2,0); assert s.all_chosen() == [6u64,1,2]; let _ = s.touch(mut k,me,auto.look.Touch { hand: .Up, keyed: .Tick }); assert s.all_chosen() == [6u64,7,1,2]
+    s.chosen = [1,2,6]; s.picking = true
+    // carrying one carries them all, and none is lost on the way
+    let _ = s.touch(mut k,me,auto.look.Touch { hand: .Down, x: 150.0, y: HEAD+50.0 }); let h = s.touch(mut k,me,auto.look.Touch { hand: .Drag, x: 250.0, y: HEAD+90.0 }); if h is .Carry { all } { assert all == [6u64,1,2] } else { assert false }
+    let h = s.touch(mut k,me,auto.look.Touch { hand: .Up, x: 250.0, y: HEAD+90.0 }); if h is .Drop { all } { assert all == [6u64,1,2] } else { assert false }
+    s.groups = all.clone(); s.tidy(); assert s.all_chosen() == [1u64,2,6]; s.choose_none(); assert s.all_chosen().len() == 0
 }

@@ -1,17 +1,22 @@
-"""Make text-500, text-600 and text-700.ttf out of Instrument Sans.
+"""Make text-500, text-600, text-700 and text-large.ttf out of Instrument Sans.
 
     python pkg/look/fonts/fonts.py FOLDER_WITH_THE_SOURCES
 
-The sources are fonts/ttf/InstrumentSans-{Medium,SemiBold,Bold}.ttf of
+The sources are fonts/ttf/InstrumentSans-{Medium,SemiBold,Bold}.ttf and
+fonts/variable/InstrumentSans[wdth,wght].ttf of
 github.com/Instrument/instrument-sans at commit 7fa22308a3d0c94ee2b3cd537a1196b65db34a3e.
 Three things change: only the letters of Latin alphabets and a few signs stay, and every digit is
 the font's own equally wide one, so numbers don't jump. Windows can't ask a font for those. And
 the key Enter gets its sign, the font's left arrow with a stem.
+
+text-large is for one large sentence on a page. Large letters look too far apart, and a window can't
+set them closer, so the font does: by 33 thousandths of its size. Its digits keep their own widths.
 """
 import hashlib, os, sys
 from fontTools import subset
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.ttLib import TTFont
+from fontTools.varLib import instancer
 
 def enter(font):
     glyf, cmap = font["glyf"], font.getBestCmap(); left = cmap[0x2190]; g = glyf[left]
@@ -43,3 +48,18 @@ for weight, (name, sha) in FROM.items():
     s = subset.Subsetter(o); s.populate(unicodes=KEEP); s.subset(font)
     enter(font)
     font.save(os.path.join(os.path.dirname(os.path.abspath(__file__)), f"text-{weight}.ttf"))
+
+CLOSER = 33
+path = os.path.join(sys.argv[1], "InstrumentSans[wdth,wght].ttf")
+assert hashlib.sha256(open(path, "rb").read()).hexdigest() == "b24f1812584816958afcf22e22d08e44318c5e51651e25d2438efdde389b33b1", path
+font = instancer.instantiateVariableFont(TTFont(path), {"wdth": 100, "wght": 575}, inplace=True)
+# without liga: a joined fi would stand closer than the letters round it
+o = subset.Options(layout_features=["kern", "locl", "mark", "ccmp"], hinting=False, name_IDs=["*"])
+s = subset.Subsetter(o); s.populate(unicodes=KEEP); s.subset(font)
+for g, (wide, left) in list(font["hmtx"].metrics.items()):
+    if wide: font["hmtx"][g] = (wide - CLOSER, left)
+for n in font["name"].names:
+    if n.nameID in (1, 4, 16): n.string = "Instrument Sans Large"
+    if n.nameID == 6: n.string = "InstrumentSans-Large"
+font["head"].modified = font["head"].created; font.recalcTimestamp = False
+font.save(os.path.join(os.path.dirname(os.path.abspath(__file__)), "text-large.ttf"))

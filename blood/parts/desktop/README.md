@@ -34,6 +34,8 @@ A tool made with [`auto.look`](../look) already has the window buttons, the clip
 
 ## Files
 
+In a window made with `auto.look`, `w.files()` does all of this for you: see [Your files](../../docs/autobody/files.md#in-a-tool). Without it:
+
 - **Dropped on the window:** ask `receive` each time round. You get one path, the first when there were several.
   In the same loop, `file_over(sh)` tells you when to show a drop hint. It clears on leave or release and never takes the path.
   To take the whole group, call `receive_many(sh)` instead. It returns an empty list or one complete list of local paths in source order.

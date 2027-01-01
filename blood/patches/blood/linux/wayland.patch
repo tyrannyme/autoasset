@@ -1,6 +1,6 @@
 --- a/pkg/ui/linux/shell_linux.c
 +++ b/pkg/ui/linux/shell_linux.c
-@@ -3088,3 +3088,118 @@
+@@ -3198,3 +3198,119 @@
      (void)host; (void)text; (void)len; (void)size; (void)face; (void)bytes; (void)count; (void)out; (void)cap;
      return 0uLL;
  }
@@ -74,11 +74,11 @@
 +    WlClipState *cs = wl_clip_find(s);
 +    if (action) {
 +        if (!s->xdg_top) return 0;
-+        if (action == 20) return s->studio_maximized;
++        if (action == 20) return s->acked_exact;
 +        if (action == 6) return (int)toggle_fullscreen(s);
 +        if (action == 3) xdg_toplevel_set_minimized(s->xdg_top);
 +        else if (action == 4) {
-+            if (s->studio_maximized) xdg_toplevel_unset_maximized(s->xdg_top);
++            if (s->acked_exact) xdg_toplevel_unset_maximized(s->xdg_top);
 +            else xdg_toplevel_set_maximized(s->xdg_top);
 +        } else {
 +            static const uint32_t edges[] = {
@@ -87,14 +87,15 @@
 +                XDG_TOPLEVEL_RESIZE_EDGE_TOP_LEFT, XDG_TOPLEVEL_RESIZE_EDGE_TOP_RIGHT,
 +                XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM_LEFT, XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM_RIGHT
 +            };
-+            if (!cs || !cs->has_serial || !s->wl_seat || !(s->ptr_buttons & 1)) return 0;
-+            if (action == 1) xdg_toplevel_move(s->xdg_top, s->wl_seat, cs->last_serial);
++            if (!cs || !s->wl_seat || !(s->ptr_buttons & 1)) return 0;
++            if (action == 1) xdg_toplevel_move(s->xdg_top, s->wl_seat, cs->studio_press);
 +            else if (action >= 10 && action <= 17)
-+                xdg_toplevel_resize(s->xdg_top, s->wl_seat, cs->last_serial, edges[action-10]);
++                xdg_toplevel_resize(s->xdg_top, s->wl_seat, cs->studio_press, edges[action-10]);
 +            else return 0;
 +        }
 +    } else {
-+        if (!cs || !cs->has_serial) return 0;
++        // Only the serial of the button that is down starts a drag. A key pressed since then has a newer one.
++        if (!cs || !(s->ptr_buttons & 1)) return 0;
 +        if (!uri || !cs->mgr || !cs->dev || cs->mgr_ver<3) return 0;
 +        struct wl_data_source *src=wl_data_device_manager_create_data_source(cs->mgr);
 +        if (!src) return 0;
@@ -103,7 +104,7 @@
 +        wl_data_source_add_listener(src,&uri_listener,copy);
 +        wl_data_source_offer(src,"text/uri-list");
 +        wl_data_source_set_actions(src,WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
-+        wl_data_device_start_drag(cs->dev,src,s->wl_surf,NULL,cs->last_serial);
++        wl_data_device_start_drag(cs->dev,src,s->wl_surf,NULL,cs->studio_press);
 +    }
 +    wl_display_flush(s->wl_dpy);
 +    return 1;
@@ -134,16 +135,17 @@
      int                   rank;
      uint64_t              self_token;
  } WlClipOffer;
-@@ -89,6 +92,8 @@
+@@ -89,6 +92,9 @@
      char                           sel_mime[WL_CLIP_MIME_CAP];
      int                            sel_rank;
      struct wl_data_offer          *dnd_offer;
 +    void                          *studio_drops;
 +    bool                           file_offered;
++    uint32_t                       studio_press;
      WlClipOffer                    pending_offers[WL_CLIP_PENDING_CAP];
      uint32_t                       last_serial;
      bool                           has_serial;
-@@ -152,6 +157,7 @@
+@@ -152,6 +158,7 @@
          cs->dev = NULL;
      }
      if (cs->mgr) { wl_data_device_manager_destroy(cs->mgr); cs->mgr = NULL; }
@@ -151,7 +153,7 @@
      free(cs->buf);
      free(cs->pend);
      memset(cs, 0, sizeof(*cs));
-@@ -354,6 +360,7 @@
+@@ -354,6 +361,7 @@
      uint64_t tok = wl_clip_parse_self_mime(mime);
      for (uint32_t i = 0u; i < WL_CLIP_PENDING_CAP; i++) {
          if (cs->pending_offers[i].offer == offer) {
@@ -159,7 +161,7 @@
              if (tok != 0uLL) cs->pending_offers[i].self_token = tok;
              else wl_clip_record_mime(
                  cs->pending_offers[i].mime, WL_CLIP_MIME_CAP, &cs->pending_offers[i].rank, mime
-@@ -413,16 +420,37 @@
+@@ -413,16 +421,37 @@
      WlClipState *cs = (WlClipState *)d;
      if (!cs) { if (id) wl_data_offer_destroy(id); return; }
      if (cs->dnd_offer && cs->dnd_offer != id) wl_data_offer_destroy(cs->dnd_offer);
@@ -198,7 +200,7 @@
      if (cs && cs->dnd_offer) {
          wl_data_offer_destroy(cs->dnd_offer);
          cs->dnd_offer = NULL;
-@@ -431,7 +459,15 @@
+@@ -431,7 +460,15 @@
  static void wl_clip_dd_motion(void *d, struct wl_data_device *dev, uint32_t tm, wl_fixed_t x, wl_fixed_t y) {
      (void)d; (void)dev; (void)tm; (void)x; (void)y;
  }
@@ -215,8 +217,11 @@
 
  static void wl_clip_dd_selection(void *d, struct wl_data_device *dev, struct wl_data_offer *id) {
      (void)dev;
-@@ -894,31 +930,64 @@
+@@ -892,33 +929,67 @@
+         uint8_t bit = (uint8_t)(1u << btn);
+         if (pressed) s->ptr_buttons |= bit; else s->ptr_buttons &= (uint8_t)~bit;
          push_point(s, pressed ? EV_DOWN : EV_UP, xkb_mods(s->xkb_st) | (btn << UI_BUTTON_SHIFT), s->ptr_x, s->ptr_y);
++        if (pressed) { WlClipState *cs=wl_clip_find(s); if (cs) cs->studio_press=ser; }
      }
  }
 -// Wayland scrolls down by positive points; EV_SCROLL uses content-motion sign, 120 pt/notch on Linux.
@@ -264,8 +269,6 @@
  static void ptr_source(void *d, struct wl_pointer *p, uint32_t source) {
      (void)p;
 -    ((LinuxShell *)d)->axis_fine = source == WL_POINTER_AXIS_SOURCE_FINGER || source == WL_POINTER_AXIS_SOURCE_CONTINUOUS;
--}
--static void ptr_stop(void *d, struct wl_pointer *p, uint32_t t, uint32_t axis) { (void)d; (void)p; (void)t; (void)axis; }
 +    LinuxShell *s=d;
 +    s->axis_fine=source==WL_POINTER_AXIS_SOURCE_FINGER || source==WL_POINTER_AXIS_SOURCE_CONTINUOUS;
 +    if (!s->axis_fine) s->studio_axes=0;
@@ -276,7 +279,8 @@
 +    if (axis>1) return;
 +    s->studio_axes &= ~(1u<<axis);
 +    s->studio_stopping=true;
-+}
+ }
+-static void ptr_stop(void *d, struct wl_pointer *p, uint32_t t, uint32_t axis) { (void)d; (void)p; (void)t; (void)axis; }
  static void ptr_discrete(void *d, struct wl_pointer *p, uint32_t axis, int32_t v) {
      (void)p;
 -    if (axis == WL_POINTER_AXIS_VERTICAL_SCROLL) ((LinuxShell *)d)->axis_discrete_y += v;
@@ -298,7 +302,7 @@
  }
  static const struct wl_pointer_listener ptr_l = {
      .enter = ptr_enter, .leave = ptr_leave, .motion = ptr_motion, .button = ptr_button, .axis = ptr_axis,
-@@ -938,6 +1007,12 @@
+@@ -938,6 +1009,12 @@
      if (s->ptr_inside) pointer_left(s);
      if (s->cur_dev) { wp_cursor_shape_device_v1_destroy(s->cur_dev); s->cur_dev = NULL; }
      if (!s->wl_ptr) return;
@@ -311,7 +315,7 @@
      if (s->wl_seat_ver >= 3u) wl_pointer_release(s->wl_ptr);
      else wl_pointer_destroy(s->wl_ptr);
      s->wl_ptr = NULL;
-@@ -957,6 +1032,7 @@
+@@ -957,6 +1034,7 @@
          if (!s->wl_ptr) {
              s->wl_ptr = wl_seat_get_pointer(seat);
              if (s->wl_ptr) wl_pointer_add_listener(s->wl_ptr, &ptr_l, s);
@@ -319,27 +323,7 @@
          }
      } else if (s->wl_ptr) {
          release_wl_pointer(s);
-@@ -1050,9 +1126,11 @@
-     s->pending_w = w;
-     s->pending_h = h;
-     s->pending_full = false;
-+    s->studio_pending_max = false;
-     const uint32_t *st;
-     wl_array_for_each(st, states) {
-         if (*st == XDG_TOPLEVEL_STATE_FULLSCREEN) s->pending_full = true;
-+        if (*st == XDG_TOPLEVEL_STATE_MAXIMIZED) s->studio_pending_max = true;
-     }
- }
- static void top_close(void *d, struct xdg_toplevel *t) {
-@@ -1069,6 +1147,7 @@
- static void surf_configure(void *d, struct xdg_surface *xs, uint32_t ser) {
-     LinuxShell *s = d;
-     xdg_surface_ack_configure(xs, ser);
-+    s->studio_maximized = s->studio_pending_max;
-     // Only a change is news: a configure sent before a fullscreen request repeats the old state.
-     if (s->acked_full != s->pending_full) s->fullscreen = s->acked_full = s->pending_full;
-     s->configured = true;
-@@ -1325,10 +1404,15 @@
+@@ -1513,10 +1591,15 @@
      } else if (strcmp(iface, zwp_text_input_manager_v3_interface.name) == 0 && !s->ti_mgr) {
          s->ti_mgr = wl_registry_bind(reg, name, &zwp_text_input_manager_v3_interface, 1);
  #endif
@@ -356,11 +340,3 @@
              cs->mgr = wl_registry_bind(reg, name, &wl_data_device_manager_interface, bind_ver);
              if (cs->mgr) {
                  cs->mgr_ver = bind_ver;
-@@ -1404,6 +1488,7 @@
-     s->pending_w = 0;
-     s->pending_h = 0;
-     s->pending_full = false;
-+    s->studio_pending_max = false;
-     s->acked_full = false;
- }
-

@@ -4,6 +4,8 @@ Package {
     deps: [Dep { name: "flac", source: .Blood }, Dep { name: "audio", source: .Blood }]
     ffi: .Some { value: Ffi {
         symbols: ["studio_*"]
-        common: Link { c_sources: ["decode.c","scene.c","vendor/ufbx.c"] }
+        links: [
+            Link { c_sources: ["decode.c", "scene.c", "vendor/ufbx.c"] }
+        ]
     } }
 }

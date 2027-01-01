@@ -1,0 +1,215 @@
+// What stands on a page: large words, words that are written where they stand, and pictures.
+namespace auto.look
+
+/// Words of a page that one presses to write them, `w` wide and up to `most` lines. While `now` is `.None` they are words to
+/// read, and a press does `d`: put `Text.of(text,true)` in `now` and the keyboard at `written_words`. While it is `.Some` a field
+/// stands in the same place, with the same letters. What is written comes as Do.Edit with `id`: Edit.Enter and Edit.Left end it.
+/// `hint` stands there when there are no words yet. With `high` a long text is set smaller, twice, so that it fits in there.
+/// The words begin 4 further in than the part, which gives back how high it is.
+pub fn written(mut v: ui.View<Do>, k: Look, key: str, id: u32, text: str, now: Option<Text>, hint: str, t: auto.look.type.Type, c: ui.Color, w: f32, d: Does, most: u64 = 5, high: f32 = 0.0) -> f32 {
+    let words = if now is .Some(q) { q.text.clone() } else { text.clone() }; let empty = words.trim().len() == 0; if empty { words = hint.clone() }
+    let (t,rows) = sized(mut v,words,t,w,most,high)
+    if now is .Some(q) {
+        let st = v.style(ui.Style { bg: .Some(auto.look.color.over(auto.look.color.work())), radius: auto.look.corner.TOOL, border_w: 1.0, border: .Some(auto.look.color.write_edge()) })
+        // a hint in several lines stands under the field, which paints only one
+        let at = if empty && hint.len() > 0 { let q = fair(mut v,hint,t,w); breaks(mut v,hint,t,q) } else { [] }; let least = std.num.max<u64>(1,at.len()); let most = std.num.max<u64>(rows,2)
+        let n = if empty { least } else { std.num.min<u64>(most,broken(mut v,q.text,t,w,most).len()) }
+        v.col(key,ui.Box { w: .Fixed(w+8.0), h: .Hug, style: st, pad: ui.Insets.all(4.0) }) { mut v =>
+            if q.text.len() == 0 { for i in 0..at.len() { let (a,b) = at[i]; paint_words(mut v,hint[a..b],t,auto.look.color.soft(),4.0,4.0+i.to_f32()*t.line,w) } }
+            area(mut v,k,"words",id,q,if at.len() > 1 { "" } else { hint },t,w,least,std.num.max<u64>(most,least),true,false,0,0,true)
+        }
+        return n.to_f32()*t.line+8.0
+    }
+    let s = fitting(mut v,words,t,w,rows); let q = fair(mut v,s,t,w); let h = breaks(mut v,s,t,q).len().to_f32()*t.line+8.0
+    let lit = auto.look.color.over(auto.look.color.work())
+    press(mut v,k,key,ui.Box { w: .Fixed(w+8.0), h: .Fixed(h), pad: ui.Insets.all(4.0) },Face { over: .Some(lit), radii: round(auto.look.corner.TOOL) },d) { mut v => let _ = lines(mut v,"t",s,t,if empty { auto.look.color.write_hint() } else { c },q,0) }
+    h
+}
+/// Where the keyboard goes to write in a `written` with the key `key`, drawn in `at`.
+pub fn written_words(at: ui.Id, key: str) -> ui.Id { at.child(key).child("words") }
+// The letters and the lines for a text in a room `high`: as they are, or smaller, twice. Then it is cut.
+fn sized(mut v: ui.View<Do>, text: str, t: auto.look.type.Type, w: f32, most: u64, high: f32) -> (auto.look.type.Type,u64) {
+    if high <= 0.0 { return (t,most) }
+    let q = t; let n = most
+    for f in [1.0f32,0.84,0.72] {
+        q = auto.look.type.Type { face: t.face, size: t.size*f, line: t.line*f }
+        n = std.num.max<u64>(1,std.num.min<u64>(most,std.f32.floor(std.num.max<f32>(0.0,high-8.0)/q.line).to_u64()))
+        if breaks(mut v,text,q,w).len() <= n { break }
+    }
+    (q,n)
+}
+
+// ---- pictures
+/// Where pictures of these shapes, their width by their height, hang in a room `w` by `h`: the first one leads and takes the upper
+/// part over the whole width, and the others share the row under it. Three others are enough. Draw each as a `photo`.
+pub fn hung(shapes: Vec<f32>, w: f32, h: f32, gap: f32 = 6.0) -> Vec<ui.Rect> {
+    let n = shapes.len(); if n == 0 { return [] }; if n == 1 { return [ui.Rect.new(0.0,0.0,w,h)] }
+    let first = std.f32.round((h-gap)*1.23/2.23); let out: Vec<ui.Rect> = [ui.Rect.new(0.0,0.0,w,first)]
+    let sum: f32 = 0.0; for i in 1..n { sum += shape_in(shapes[i]) }
+    let free = w-gap*(n-2).to_f32(); let x: f32 = 0.0; let done: f32 = 0.0
+    for i in 1..n {
+        done += shape_in(shapes[i]); let to = if i+1 == n { w } else { std.f32.round(free*done/sum)+gap*(i-1).to_f32() }
+        out.push(ui.Rect.new(x,first+gap,to-x,h-gap-first)); x = to+gap
+    }
+    out
+}
+// A strip or a tower takes no more than its share. A picture without a size is a square.
+fn shape_in(a: f32) -> f32 { if a > 0.0 { std.f32.clamp(a,0.2,5.0) } else { 1.0 } }
+// How large a picture is drawn in a place: as large as the place, with what stands over cut away, when that is little. Else it is whole in there.
+fn fills(w: f32, h: f32, shape: f32, leads: bool) -> (f32,f32,bool) {
+    let a = w/std.num.max<f32>(1.0,h); let s = if shape > 0.0 { shape } else { a }; let kept = std.num.min<f32>(a/s,s/a)
+    if kept >= 0.88 || leads && kept > 0.45 { return if a > s { (w,std.f32.round(w/s),true) } else { (std.f32.round(h*s),h,true) } }
+    if a > s { (std.f32.round(h*s),h,false) } else { (w,std.f32.round(w/s),false) }
+}
+/// A picture on a page, in a place `w` by `h`. `shape` is its width by its height. It fills its place when little of it is cut away by
+/// that, and stands whole in it otherwise. One that `leads` fills it with up to half of it cut away. A light line shows that it can be
+/// pressed. A picture that `k.fly` sends to `at.child(key)` lands in it.
+pub fn photo(mut v: ui.View<Do>, k: Look, key: str, p: ui.ImageId, shape: f32, w: f32, h: f32, d: Does, leads: bool = false) {
+    let r = auto.look.corner.TOOL; let shows = k.lands(v.scope_id().child(key)); let (pw,ph,full) = fills(w,h,shape,leads)
+    let ground: Option<ui.Color> = if shows < 1.0 { .None } else { .Some(auto.look.color.photo()) }      // the place shows with its picture, not before it
+    press(mut v,k,key,ui.Box.fixed(w,h),Face { ground, radii: round(r), ring: 1.5 },d) { mut v => let over = is_over(mut v,k); let q = light(mut v,k,"light",over && shows >= 1.0); v.stack("in",ui.Box.fixed(w,h)) { mut v =>
+        if !p.is_none() {
+            let cuts = v.style(ui.Style { clip_children: true, radius: if full { r } else { 0.0 }, opacity: shows })
+            v.stack("p",ui.Box { w: .Fixed(w), h: .Fixed(h), style: cuts }) { mut v => at(mut v,"at",std.f32.round((w-pw)*0.5),std.f32.round((h-ph)*0.5),{ mut v => v.image("i",ui.Size { w: pw, h: ph },p) },pw,ph) }
+        }
+        if q > 0.0 { on_top(mut v,w,h) { mut v => let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,0.0,w,h), fill: ui.Color.clear(), radius: r, border_w: 2.0, border_color: auto.look.color.answer_over().with_alpha(q) }) } }
+    } }
+}
+/// What you paint in here lies above all that stands in a stack so far. What is painted straight in a stack lies under it.
+/// Draw it last, once in a stack, `w` by `h` large.
+pub fn on_top(mut v: ui.View<Do>, w: f32, h: f32, body: |mut ui.View<Do>| -> ()) { at(mut v,"on top",0.0,0.0) { mut v => v.stack("in",ui.Box.fixed(w,h)) { mut v => body(mut v) } } }
+/// How large a picture of `pw` by `ph` dots stands in a room `w` by `h`: as large as fits. A small one grows by whole steps and to
+/// 768 dots at most, so that each of its dots stays sharp.
+pub fn Look.fits_in(k: Look, w: f32, h: f32, pw: f32, ph: f32) -> (f32,f32) {
+    if pw <= 0.0 || ph <= 0.0 { return (0.0,0.0) }; let s = std.num.max<f32>(0.5,k.scale)
+    let q = std.num.min<f32>(std.num.max<f32>(1.0,w*s)/pw,std.num.max<f32>(1.0,h*s)/ph)
+    if q > 1.0 { q = std.num.max<f32>(1.0,std.f32.floor(std.num.min<f32>(q,std.num.max<f32>(1.0,768.0*s/std.num.max<f32>(pw,ph))))) }
+    (std.num.max<f32>(1.0,std.f32.round(pw*q))/s,std.num.max<f32>(1.0,std.f32.round(ph*q))/s)
+}
+/// One picture as the work, in the middle of a room `w` by `h`, `size` large, which `k.fits_in` gives. A picture that `k.fly` sends to
+/// `at.child(key).child("p")` lands on it.
+pub fn alone(mut v: ui.View<Do>, k: Look, key: str, p: ui.ImageId, w: f32, h: f32, size: (f32,f32)) {
+    let (a,b) = size; let s = std.num.max<f32>(0.5,k.scale); let x = std.f32.round((w-a)*0.5*s)/s; let y = std.f32.round((h-b)*0.5*s)/s
+    let there = v.style(ui.Style { opacity: k.lands(v.scope_id().child(key).child("p")) })
+    v.col(key,ui.Box { w: .Fixed(w), h: .Fixed(h), pad: ui.Insets { left: std.num.max<f32>(0.0,x), top: std.num.max<f32>(0.0,y) } }) { mut v =>
+        if p.is_none() { v.spacer("p",.Fixed(a),.Fixed(b)) } else { v.image_styled("p",ui.Size { w: a, h: b },p,there) }
+    }
+}
+/// A place where nothing stands yet, with a dashed line round it. A press does `d`, and `body` says what goes there, in the middle.
+pub fn hollow(mut v: ui.View<Do>, k: Look, key: str, w: f32, h: f32, d: Does, body: |mut ui.View<Do>| -> ()) {
+    press(mut v,k,key,ui.Box.fixed(w,h),Face { ground: .Some(auto.look.color.hollow()), over: .Some(auto.look.color.over(auto.look.color.work())), radii: round(auto.look.corner.TOOL) },d) { mut v =>
+        dashes(mut v,w,h,auto.look.color.dashes()); v.col("in",ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center, justify: .Center }) { mut v => body(mut v) }
+    }
+}
+fn dashes(mut v: ui.View<Do>, w: f32, h: f32, c: ui.Color) {
+    let long: f32 = 3.0; let step: f32 = 5.0; let r = auto.look.corner.TOOL
+    let x = r; while x < w-r { let z = std.num.min<f32>(long,w-r-x); for y in [0.0f32,h-1.0] { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x,y,z,1.0), fill: c }) }; x += step }
+    let y = r; while y < h-r { let z = std.num.min<f32>(long,h-r-y); for x in [0.0f32,w-1.0] { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x,y,1.0,z), fill: c }) }; y += step }
+    // two dots go round each corner
+    for (x,y) in [(1.0f32,2.0f32),(2.0,1.0)] { for (i,j) in [(x,y),(w-1.0-x,y),(x,h-1.0-y),(w-1.0-x,h-1.0-y)] { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(i,j,1.0,1.0), fill: c }) } }
+}
+/// A page that only says one thing, on the ground of the work, `w` wide: that nothing is there yet, or can't be shown. With a `line`
+/// under it the first one is larger. `soft` is for what passes by itself, like "Looking…".
+pub fn says_only(mut v: ui.View<Do>, k: Look, key: str, title: str, w: f32, line: str = "", soft: bool = false) {
+    let st = v.style(ui.Style { bg: .Some(auto.look.color.work()) }); let wide = std.num.max<f32>(40.0,std.num.min<f32>(560.0,w-32.0))
+    v.col(key,ui.Box { w: .Fixed(w), h: .Fill, align: .Center, gap: 8.0, style: st, pad: ui.Insets { top: std.f32.round(k.h*0.32) } }) { mut v =>
+        let t = if line.len() > 0 { auto.look.type.SAYS } else { auto.look.type.HINT }; let q = fair(mut v,title,t,wide)
+        let _ = middle(mut v,"one",title,t,if soft { auto.look.color.soft() } else { auto.look.color.text() },q,3)
+        if line.len() > 0 { let q = fair(mut v,line,auto.look.type.HINT,wide); let _ = middle(mut v,"two",line,auto.look.type.HINT,auto.look.color.soft(),q,4) }
+    }
+}
+
+// ---- the parts of a page
+/// Whether the window is so small that a page takes its small sizes. The parts of a page ask this themselves.
+pub fn Look.small_page(k: Look) -> bool { k.w <= 1200.0 || k.h <= 750.0 }
+/// The name of a part of a page, over it: "Notes 24 ›". With `opens` a press on it opens all of that part. `more` says how many
+/// there are, or which one is chosen. `body` holds what can be done beside it, like a `plus`: at the right end of a part `w` wide, or
+/// straight after the name where `w` is 0. The `sign` is an arrow where there is more to open. Give another for something else.
+pub fn heading(mut v: ui.View<Do>, k: Look, key: str, name: str, more: str, w: f32, opens: Option<Does>, body: |mut ui.View<Do>| -> (), sign: Option<auto.look.icon.Icon> = .None) {
+    let small = k.small_page(); let high: f32 = if small { 25.0 } else { 32.0 }; let t = if small { auto.look.type.PART_SMALL } else { auto.look.type.PART }; let n = if small { auto.look.type.COUNT_SMALL } else { auto.look.type.COUNT }
+    let i = sign ?? if more.len() > 0 && opens is .Some(_) { auto.look.icon.RIGHT } else { auto.look.icon.NONE }
+    v.row(key,ui.Box { w: if w > 0.0 { .Fixed(w) } else { .Hug }, h: .Fixed(high), align: .Center, gap: if w > 0.0 { 0.0 } else { 14.0 } }) { mut v =>
+        let b = ui.Box { w: .Hug, h: .Fixed(high-2.0), align: .Center, pad: ui.Insets { bottom: if small { 0.0 } else { 2.0 } } }
+        if opens is .Some(d) {
+            press(mut v,k,"name",b,Face { radii: round(auto.look.corner.TOOL) },d.clone()) { mut v => let c = lit_ink(mut v,k,auto.look.color.aside(),auto.look.color.answer_over()); part_words(mut v,name,more,t,n,i,c) }
+            if k.reader { v.describe_label(if more.len() > 0 { "$name, $more" } else { name.clone() }) }
+        } else { v.row("name",b) { mut v => part_words(mut v,name,more,t,n,i,auto.look.color.aside()) } }
+        if w > 0.0 { v.space() }; body(mut v)
+    }
+}
+/// The small plus in a `heading`, which adds one.
+pub fn plus(mut v: ui.View<Do>, k: Look, key: str, d: Does) {
+    let (w,h) = page_square(k); block(mut v,k,key,"",w,h,d,Block { ground: auto.look.color.part(auto.look.color.work(),auto.look.color.hex(0xffffff),0.067), over: .Some(auto.look.color.button_over()), sign: auto.look.icon.PLUS, size: auto.look.size.ICON_WAY })
+}
+/// A button of a page, in a `heading`, in the head of a `sheet` or under its words: as high as the page wants it, with its `sign` after the word.
+/// `first` is the light one, that is meant.
+pub fn page_button(mut v: ui.View<Do>, k: Look, key: str, name: str, first: bool, d: Does, sign: auto.look.icon.Icon = auto.look.icon.NONE) {
+    let small = k.small_page(); wide_button(mut v,k,key,name,first,if small { 8.0 } else { 11.0 },d,[],sign,if small { 24.0 } else { 29.0 },true,.None,true)
+}
+fn page_square(k: Look) -> (f32,f32) { if k.small_page() { (23.0,23.0) } else { (27.0,26.0) } }
+fn part_words(mut v: ui.View<Do>, name: str, more: str, t: auto.look.type.Type, n: auto.look.type.Type, i: auto.look.icon.Icon, c: ui.Color) {
+    words(mut v,"t",name,t,auto.look.color.text())
+    // a number belongs to the name, and a word is a name of its own
+    if more.len() > 0 { let b = more.byte(0); v.spacer("g",.Fixed(if b >= 48 && b <= 57 { 7.0 } else { 16.0 }),.Fixed(1.0)); words(mut v,"n",more,n,c) }
+    if i.ink != 0 { v.spacer("h",.Fixed(if more.len() == 0 { 9.0 } else { 3.0 }),.Fixed(1.0)); icon(mut v,"i",i,if more.len() == 0 { 16.0 } else { 15.0 },c) }
+}
+/// How much of something is done, from 0 to 1, as a bar `w` wide. The words beside it say it too: a bar alone can't be read out.
+pub fn track(mut v: ui.View<Do>, k: Look, key: str, w: f32, share: f32) {
+    v.stack(key,ui.Box.fixed(w,5.0)) { mut v =>
+        let to = if share > 0.0 { std.num.min<f32>(1.0,share) } else { 0.0 }; let q = if k.cuts { to } else { glide(mut v,k,"done",to,auto.look.time.GO) }
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,0.0,w,5.0), fill: auto.look.color.way(), radius: 2.0 })
+        if to > 0.0 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,0.0,std.num.max<f32>(4.0,w*q),5.0), fill: auto.look.color.done(), radius: 2.0 }) }
+    }
+}
+/// Letters one can read on a colour, 0xRRGGBB: dark on a light one, white on a dark.
+pub fn ink_on(c: u32) -> ui.Color { if (c >> 16u32 & 255u32).to_f32()*0.27+(c >> 8u32 & 255u32).to_f32()*0.6+(c & 255u32).to_f32()*0.13 > 142.0 { auto.look.color.part(auto.look.color.hex(c),auto.look.color.hex(0x151417),0.89) } else { auto.look.color.hex(0xffffff) } }
+/// One colour of a page, 0xRRGGBB, with its name on it. `foot` are two that belong to it, like its shade and its light, and stand at its foot.
+/// `on` puts a line round it: that is the one being changed. `left` and `top` are where its name begins.
+pub fn swatch(mut v: ui.View<Do>, k: Look, key: str, name: str, c: u32, w: f32, h: f32, d: Does, foot: Option<(u32,u32)> = .None, on: bool = false, t: auto.look.type.Type = auto.look.type.STRONG, left: f32 = 8.0, top: f32 = 10.0) {
+    let ground = auto.look.color.hex(c); let r = auto.look.corner.TOOL; let x = left; let y = top
+    press(mut v,k,key,ui.Box.fixed(w,h),Face { ground: .Some(ground), over: .Some(ground), radii: round(r), ring: 1.5 },d) { mut v => let lit = is_over(mut v,k); v.stack("in",ui.Box.fixed(w,h)) { mut v =>
+        let low: f32 = 0.0
+        if foot is .Some((a,b)) {
+            low = std.f32.round(h*0.23); let half = std.f32.round(w*0.5)
+            let a = v.style(ui.Style { bg: .Some(auto.look.color.hex(a)), radii: .Some(ui.CornerRadii.new(0.0,0.0,0.0,r)) }); let b = v.style(ui.Style { bg: .Some(auto.look.color.hex(b)), radii: .Some(ui.CornerRadii.new(0.0,0.0,r,0.0)) })
+            at(mut v,"a",0.0,h-low) { mut v => v.rect("s",ui.Box { w: .Fixed(half), h: .Fixed(low), style: a }) }; at(mut v,"b",half,h-low) { mut v => v.rect("s",ui.Box { w: .Fixed(w-half), h: .Fixed(low), style: b }) }
+        }
+        on_top(mut v,w,h) { mut v =>
+            let ink = ink_on(c); let most = std.num.max<f32>(1.0,std.f32.floor((h-low-y-2.0)/t.line)).to_u64(); let l = breaks(mut v,name,t,w-x*2.0+1.0)
+            for i in 0..std.num.min<u64>(most,l.len()) { let (p,q) = l[i]; let s = cut(mut v,if i+1 == most { name[p..name.len()].clone() } else { name[p..q].clone() },t,w-x+1.5); paint_words(mut v,s,t,ink,x,y+i.to_f32()*t.line,w) }
+            if lit { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,0.0,w,h), fill: ui.Color.clear(), radius: r, border_w: 2.0, border_color: auto.look.color.part(ground,auto.look.color.hex(0xffffff),0.87) }) }
+            if on { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(-3.0,-3.0,w+6.0,h+6.0), fill: ui.Color.clear(), radius: r+3.0, border_w: 1.5, border_color: auto.look.color.answer_over() }) }
+        }
+    } }
+    if k.reader { v.describe_label(name) }
+}
+
+// ---- a sheet over the page
+/// All of one part of a page, over it, up to `w` by `h` large. It is a dialog: draw it in `ask`, and `close` runs on Escape too.
+/// `acts` stand in its head, before the cross. `body` gets how wide and how high the room under the head is.
+pub fn sheet(mut v: ui.View<Do>, k: Look, title: str, close: u32, w: f32, h: f32, acts: |mut ui.View<Do>| -> (), body: |mut ui.View<Do>, f32, f32| -> ()) {
+    let small = k.small_page(); let high: f32 = if small { 50.0 } else { 55.0 }; let (a,b) = page_square(k); let tall = std.f32.min(h,k.h-16.0)
+    dialog_box(mut v,k,Sheet { w, h, page: true, pad: ui.Insets.all(0.0) },{ mut v, w =>
+        let ground = auto.look.color.sheet_head(); let st = v.style(ui.Style { bg: .Some(ground) })
+        v.row("head",ui.Box { w: .Fixed(w), h: .Fixed(high), align: .Center, gap: 12.0, style: st, pad: ui.Insets { left: 21.0, right: 16.0 } }) { mut v =>
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,high-1.0,w,1.0), fill: auto.look.color.sheet_line() })
+            words(mut v,"t",title,if small { auto.look.type.PART_SMALL } else { auto.look.type.PART },auto.look.color.text()); v.space(); acts(mut v)
+            icon_button(mut v,k,"x",auto.look.icon.CLOSE,Does { what: .Run { id: close }, tip: "Close||Esc" },a,b,auto.look.size.ICON_WAY,ground)
+        }
+    },{ mut v, w => body(mut v,w,tall-high) })
+}
+/// A large sheet to read and write on, `w` by `h`, for a text of many lines. What is written comes as Do.Edit with `id`. The words stand
+/// `side` from its left and right. The keyboard goes to `leaf_words`.
+pub fn leaf(mut v: ui.View<Do>, k: Look, key: str, id: u32, s: Text, hint: str, w: f32, h: f32, t: auto.look.type.Type = auto.look.type.read(16.0), side: f32 = 28.0) {
+    let ground = auto.look.color.leaf(); let st = v.style(ui.Style { bg: .Some(ground), clip_children: true }); let room = w-side*2.0; let most = leaf_most(h,t); let me = leaf_words(v.scope_id(),key)
+    v.stack(key,ui.Box { w: .Fixed(w), h: .Fixed(h), style: st }) { mut v =>
+        v.row("in",ui.Box { pad: ui.Insets { left: side, top: LEAF_TOP } }) { mut v => area(mut v,k,"words",id,s,hint,t,room,1,most,false,true) }
+        area_bar(mut v,k,me,id,s,t,room,most,h-12.0,ground)
+    }
+}
+/// The words of a `leaf` with the key `key`, drawn in `at`, for the keyboard.
+pub fn leaf_words(at: ui.Id, key: str) -> ui.Id { at.child(key).child("in").child("words") }
+/// Where each line of a `leaf` of this size begins and ends in its text, to put a line at the top: `Text.top` is its number.
+pub fn leaf_lines(mut v: ui.View<Do>, text: str, w: f32, h: f32, t: auto.look.type.Type = auto.look.type.read(16.0), side: f32 = 28.0) -> Vec<(u64,u64)> { broken(mut v,text,t,w-side*2.0,leaf_most(h,t)) }
+fn leaf_most(h: f32, t: auto.look.type.Type) -> u64 { std.num.max<f32>(1.0,std.f32.floor((h-LEAF_TOP)/t.line)).to_u64() }
+const LEAF_TOP: f32 = 22.0

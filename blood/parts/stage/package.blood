@@ -8,9 +8,15 @@ Package {
             Archive { target: "linux-x64", url: "https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip", sha256: "95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a" }
             Archive { target: "windows-x64", url: "https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-windows-x86_64-msvc-release.zip", sha256: "7e67d7445c42aeb85e30f88930fd8d7d83ee769e3390aeb1ada75ebf3cf78132" }
         ]
-        common: Link { c_sources: ["stage.c"], c_flags: ["-std=gnu23"] }
-        macos: Link { libs: ["wgpu_native"], ld_flags: ["-Wl,-rpath,@loader_path/lib"] }
-        linux: Link { libs: ["wgpu_native","m"] }
-        windows: Link { libs: ["wgpu_native.dll"] }
+        links: [
+            Link { c_sources: ["stage.c"], c_flags: ["-std=gnu23"] }
+            Link {
+                target: "macos"
+                libs: ["wgpu_native"]
+                ld_flags: ["-Wl,-rpath,@loader_path/lib"]
+            }
+            Link { target: "linux", libs: ["wgpu_native", "m"] }
+            Link { target: "windows", libs: ["wgpu_native.dll"] }
+        ]
     } }
 }

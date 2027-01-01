@@ -23,5 +23,5 @@ pub fn Opened.heard<T: Tool>(mut o: Opened<T>) -> Option<u64> needs { ui.WindowH
     let wait = o.clock(); o.app.glides(mut o.scene,mut o.fresh); o.arrive()
     if o.fresh || o.app.look.want.len() > 0 { o.fresh = false; o.scene.invalidate(); return .Some(0) }
     let k = o.app.look
-    if o.aim is .Some(_) || (!k.over.is_none() && !k.shown) || k.told is .Some(_) || k.is_writing() || k.wake != 0 { .Some(wait) } else { .None }
+    if o.aim is .Some(_) || (!k.over.is_none() && !k.shown && k.tip.len() > 0) || k.told is .Some(_) || k.is_writing() || k.wake != 0 { .Some(wait) } else { .None }
 }

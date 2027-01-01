@@ -100,7 +100,7 @@ pub enum Act {
     Take { hit: Hit }
     Word
     Hush
-    Writing { id: ui.Id, on: bool }
+    Writing { id: ui.Id, on: bool, tells: u32 }      // `tells`: the text that hears it when the keyboard leaves
     Nothing
     Slide { id: ui.Id, y: f32 }
     Roll { box: ui.Id, y: f32, fine: bool }
@@ -164,6 +164,7 @@ pub struct Bar {
     pub wider: u32 = 0               // a command such as "Search remarks", the last row of the search. It gets the words as Do.Write, and `find` has more from then on
     pub types: ui.Id = ui.NO_KEY     // words typed while no field is open go in here. It may open only when they come
     pub types_in: u32 = 0            // its number. While it isn't there yet its letters come as Do.Edit, a field of one line too
+    pub recent: Vec<str> = []        // give what was searched for last while `types` is empty: a list under it, for as long as it has the keyboard. What is taken comes as Do.Write
     pub asks: u32 = 0                // a dialog is open, and this command closes it
     pub done: f32 = 0.0              // a line under the bar while something loads, 0 to 1
 }
@@ -185,6 +186,8 @@ pub trait Tool {
     fn find(t: Self, words: str) -> Vec<Found>
 }
 pub const MENU: u32 = 1
+const RECENT: u32 = 4294967295
+const RECENTLY: u64 = 8          // so many of them at most
 
 /// What the window remembers for every tool.
 pub struct Look {
@@ -252,6 +255,7 @@ pub struct Look {
     typed_x: f32 = -1.0              // where the mouse lay when the search last changed
     typed_y: f32 = -1.0
     asked: Option<ui.Id> = .None     // where the keyboard should go
+    hushed: bool = false             // the last searches were put away, until the keyboard comes to the field again
     asking: u32 = 0                  // the dialog that is open, as `Bar.asks` says it
     was_at: ui.Id = ui.NO_KEY        // where the keyboard was before it
     here: Page = Page {}
@@ -266,7 +270,13 @@ pub struct Look {
     pull: Pull = .None               // what the left button does to one of many
     load: Option<Load> = .None       // what the mouse carries
     onto: ui.Id = ui.NO_KEY          // the place under it that takes it
+    pub files_over: Option<u64> = .None  // files are held over the window: how many, or 0 while nobody knows. `w.files()` keeps it
+    pub choosing: u32 = 0            // the computer's own window asks for a file: the number `choose` was called with
+    to_choose: Option<(u32,Choose)> = .None
+    out: Vec<str> = []               // files the hand drags, until it leaves the window
+    sent: Vec<str> = []              // and those it left with
     painting: Option<Painting> = .None   // the colour whose picker is open
+    mixes: Option<Painting> = .None      // and what was mixed last in one that stands in a page
     typing: Option<(ui.Id,str)> = .None  // what is typed in a colour's field, also while it isn't a colour yet
     value: Option<ValueDrag> = .None
     x: f32 = -1.0
@@ -322,9 +332,16 @@ pub fn Look.open_at(mut k: Look, menu: u32, x: f32, y: f32) { k.want.push(.At { 
 pub fn Look.focus_on(mut k: Look, id: ui.Id, at_end: bool = false) { k.asked = .Some(id); k.at_end = if at_end { id } else { ui.NO_KEY } }
 pub fn Look.let_go(mut k: Look) { k.asked = .Some(ui.NO_KEY) }
 pub fn Look.has_focus(k: Look, id: ui.Id) -> bool { k.focus == id }
+/// The last searches for `Bar.recent`, with these words in front. Call it when someone found something with them: not for each letter.
+pub fn recalled(all: Vec<str>, words: str) -> Vec<str> {
+    let new = words.trim().clone(); if new.len() == 0 { return all.clone() }
+    let l = [new.clone()]; for w in all { if w != new && l.len() < RECENTLY { l.push(w.clone()) } }; l
+}
 /// Someone is writing in a field or a box.
 pub fn Look.is_writing(k: Look) -> bool { !k.writing.is_none() && k.writing == k.focus }
-pub fn Look.menu_open(k: Look) -> bool { k.menus.len() > 0 }
+pub fn Look.menu_open(k: Look) -> bool { k.menus.len() > 0 && !k.recalls() }
+// The menu that is open is the list of last searches. The hand goes on past it, and the field keeps its keys.
+fn Look.recalls(k: Look) -> bool { k.menus.len() > 0 && k.menus[0].menu == RECENT }
 /// A dialog of the tool is open.
 pub fn Look.asks(k: Look) -> bool { k.asking != 0 }
 /// What is typed in the menu's own field, also while the command runs that was taken from it.
@@ -381,9 +398,13 @@ pub fn in_panel(list: str, section: str, row: str) -> ui.Id { id("beside").child
 /// The words of a `field` with the key `key` in that row, for `focus_on` and `has_focus`.
 pub fn words_in(list: str, section: str, row: str, key: str) -> ui.Id { in_panel(list,section,row).child(key).child("words") }
 /// The button that is meant in a `dialog_foot`, drawn straight in a `dialog`. The keyboard goes there by itself.
-pub fn dialog_meant() -> ui.Id { ui.key("window").child("dialog").child("box").child("in").child("all").child("foot").child("meant") }
+pub fn dialog_meant() -> ui.Id { dialog_in().child("foot").child("meant") }
 /// The words of a `field` with the key `key`, drawn straight in a `dialog`.
-pub fn dialog_words(key: str) -> ui.Id { ui.key("window").child("dialog").child("box").child("in").child("all").child(key).child("words") }
+pub fn dialog_words(key: str) -> ui.Id { dialog_in().child(key).child("words") }
+/// The words of a `paper` with the key `key`, drawn straight in a `dialog`.
+pub fn dialog_paper(key: str) -> ui.Id { dialog_in().child(key).child("box").child("in").child("words") }
+/// What stands in a `dialog`, for anything else in it: `dialog_in().child("list").child("list")`.
+pub fn dialog_in() -> ui.Id { ui.key("window").child("dialog").child("box").child("in").child("all") }
 /// The words of a `search` whose key is `key`, drawn in `at`.
 pub fn search_words(at: ui.Id, key: str) -> ui.Id { at.child("$key at").child("box").child(key) }
 /// The `list` itself, for `scroll_to` and `many`.

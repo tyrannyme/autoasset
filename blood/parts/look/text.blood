@@ -5,15 +5,16 @@ const CARET_NS: u64 = 530000000
 
 /// Where a text breaks when it is `w` wide: from and to, in bytes, a pair for each line. The
 /// first line begins `indent` further in.
-pub fn breaks<M>(mut v: ui.View<M>, text: str, t: auto.look.type.Type, w: f32, indent: f32 = 0.0) -> Vec<(u64,u64)> {
-    let out: Vec<(u64,u64)> = []; let f = font(t); let n = text.len()
+pub fn breaks<M>(mut v: ui.View<M>, text: str, t: auto.look.type.Type, w: f32, indent: f32 = 0.0) -> Vec<(u64,u64)> { let f = font(t); breaks_of(text,w,indent) { s => v.measure_text(s,f) } }
+fn breaks_of(text: str, w: f32, indent: f32, wide: |str| -> f32) -> Vec<(u64,u64)> {
+    let out: Vec<(u64,u64)> = []; let n = text.len()
     let from: u64 = 0; let fit: u64 = 0; let i: u64 = 0
     loop {
         // the next word, with the spaces before it
         let j = i
         while j < n && text.byte(j) == 32 { j += 1 }
-        while j < n && text.byte(j) != 32 && text.byte(j) != 10 { j += 1; if j < n && j > 1 && text.byte(j-1) == 45 && of_word(text.byte(j-2)) && of_word(text.byte(j)) { break } }
-        if j > i && fit > from && v.measure_text(text[from..j],f) > (if out.len() == 0 { w-indent } else { w })+0.01 {
+        while j < n && text.byte(j) != 32 && text.byte(j) != 10 { j += 1; if j < n && j > 1 && may_end(text.byte(j-2),text.byte(j-1),text.byte(j)) { break } }
+        if j > i && fit > from && wide(text[from..j].clone()) > (if out.len() == 0 { w-indent } else { w })+0.01 {
             out.push((from,fit)); from = fit
             while from < n && text.byte(from) == 32 { from += 1 }
             i = from; fit = from; continue
@@ -24,7 +25,12 @@ pub fn breaks<M>(mut v: ui.View<M>, text: str, t: auto.look.type.Type, w: f32, i
         i = j
     }
 }
-// A line may end after the - of knee-bump and of P2-2026, but not in front of a -5.
+// A line may end after the - of knee-bump and of P2-2026, but not in front of a -5. After the strokes of a path and a _ too, for those have no spaces: not in 24/7.
+fn may_end(a: u8, b: u8, c: u8) -> bool {
+    if b == 45 { return of_word(a) && of_word(c) }
+    if b != 47 && b != 92 && b != 95 { return false }
+    c != 47 && c != 92 && c != 95 && c != 32 && c != 10 && !(a >= 48 && a <= 57 && c >= 48 && c <= 57)
+}
 fn of_word(b: u8) -> bool { b >= 48 && b <= 57 || b >= 65 && b <= 90 || b >= 97 && b <= 122 }
 /// The start of a text that fits in `w`, with three dots if some is missing.
 pub fn cut<M>(mut v: ui.View<M>, text: str, t: auto.look.type.Type, w: f32) -> str {
@@ -91,7 +97,31 @@ pub fn lines<M>(mut v: ui.View<M>, key: str, text: str, t: auto.look.type.Type, 
     h
 }
 
-/// The same, with every line in the middle.
+/// The width, `w` or a little less, at which the last line of a text isn't one short word by itself. It never needs a line more.
+pub fn fair<M>(mut v: ui.View<M>, text: str, t: auto.look.type.Type, w: f32) -> f32 {
+    let f = font(t); let n = breaks(mut v,text,t,w).len(); if n < 2 { return w }
+    let q = w
+    for _ in 0..6u64 {
+        let at = breaks(mut v,text,t,q); if at.len() > n { return w }
+        let (a,b) = at[at.len()-1]; if v.measure_text(text[a..b],f) >= q*0.3 { return q }
+        q -= w*0.04
+    }
+    w
+}
+/// The start of a text that fits in `most` lines. What is too long ends after a word, with three dots.
+pub fn fitting<M>(mut v: ui.View<M>, text: str, t: auto.look.type.Type, w: f32, most: u64) -> str {
+    let at = breaks(mut v,text,t,w); if at.len() <= most { return text.clone() }
+    let s = bare(text[0..at[most-1].1])
+    loop {
+        let q = "$s…"; if breaks(mut v,q,t,w).len() <= most { return q }
+        let n = s.len(); while n > 0 && s.byte(n-1) != 32 { n -= 1 }
+        if n == 0 { return q }
+        s = bare(s[0..n])
+    }
+}
+// Without the sign at its end, which would stand before the dots.
+fn bare(text: str) -> str { let s = text.trim_end().clone(); while s.ends_with(",") || s.ends_with(";") || s.ends_with(":") || s.ends_with(".") || s.ends_with("—") || s.ends_with("–") { s = s[0..s.prev_grapheme(s.len())].trim_end().clone() }; s }
+/// The same as `lines`, with every line in the middle.
 pub fn middle<M>(mut v: ui.View<M>, key: str, text: str, t: auto.look.type.Type, c: ui.Color, w: f32, most: u64) -> f32 {
     let at = breaks(mut v,text,t,w); let n = std.num.min<u64>(most,at.len()); let h = n.to_f32()*t.line
     v.stack(key,ui.Box.fixed(w,h)) { mut v => for i in 0..n {
@@ -116,8 +146,9 @@ pub struct Text {
 }
 // The line that `at` is in, from break to break.
 fn line_at(s: str, at: u64) -> (u64,u64) { let a = at; let b = at; while a > 0 && s.byte(a-1) != 10 { a -= 1 }; while b < s.len() && s.byte(b) != 10 { b += 1 }; (a,b) }
-pub enum Edit { Put { text: str }, Cut { from: u64, to: u64 }, Go { at: u64, keep: bool }, Pick { from: u64, to: u64 }, Undo, Redo, Copy, Taken, Paste, Enter, Top { line: u64, loose: bool, write: ui.Id }, Tall { h: f32 } }
-pub fn Text.of(s: str) -> Text { Text { text: s.clone(), at: 0, other: 0 } }
+pub enum Edit { Put { text: str }, Cut { from: u64, to: u64 }, Go { at: u64, keep: bool }, Pick { from: u64, to: u64 }, Undo, Redo, Copy, Taken, Paste, Enter, Left, Top { line: u64, loose: bool, write: ui.Id }, Tall { h: f32 } }
+/// With `at_end` one goes on after the words.
+pub fn Text.of(s: str, at_end: bool = false) -> Text { let at = if at_end { s.len() } else { 0 }; Text { text: s.clone(), at, other: at } }
 pub fn Text.is_empty(t: Text) -> bool { t.text.trim().len() == 0 }
 fn Text.low(t: Text) -> u64 { if t.at < t.other { t.at } else { t.other } }
 fn Text.high(t: Text) -> u64 { if t.at < t.other { t.other } else { t.at } }
@@ -169,8 +200,9 @@ fn area_bar(mut v: ui.View<Do>, k: Look, me: ui.Id, id: u32, t: Text, f: auto.lo
 }
 /// The box itself. It grows with its words between `least` and `most` lines. Enter sends
 /// Edit.Enter when `send` is set, and Shift Enter makes a new line; without it Enter does. `before` and `after` as in `paper`.
-pub fn area(mut v: ui.View<Do>, k: Look, key: str, id: u32, t: Text, hint: str, f: auto.look.type.Type, w: f32, least: u64, most: u64, send: bool, fixed: bool = false, before: u32 = 0, after: u32 = 0) {
-    let me = v.scope_id().child(key); let on = k.focus == me
+/// With `leaves` it sends Edit.Left when the keyboard goes elsewhere.
+pub fn area(mut v: ui.View<Do>, k: Look, key: str, id: u32, t: Text, hint: str, f: auto.look.type.Type, w: f32, least: u64, most: u64, send: bool, fixed: bool = false, before: u32 = 0, after: u32 = 0, leaves: bool = false) {
+    let me = v.scope_id().child(key); let on = k.focus == me; let tells: u32 = if leaves { id } else { 0 }
     let at = broken(mut v,t.text,f,w,most); let n = at.len()
     let show = if fixed { most } else if n < least { least } else if n > most { most } else { n }
     let (here,last,skip) = t.seen(at,show)
@@ -199,7 +231,7 @@ pub fn area(mut v: ui.View<Do>, k: Look, key: str, id: u32, t: Text, hint: str, 
     if k.reader || k.cuts {
         v.describe_label(if hint.len() > 0 { hint.clone() } else { "Text" })
         // A painted editor has no native insertion point. Bit 6 is free in
-        // Blood 0.0.28. The Linux bridge reads two byte offsets before the text.
+        // Blood 0.0.30. The Linux bridge reads two byte offsets before the text.
         if k.reader && std.os.linux() { v.describe(64u8,"${t.at} ${t.other}\n${t.text}") }
         else { v.describe(0u8,if t.text.len()==0 { " " } else { t.text }) }
     }
@@ -217,8 +249,8 @@ pub fn area(mut v: ui.View<Do>, k: Look, key: str, id: u32, t: Text, hint: str, 
     v.on_input(|move e| {
         let shift = e.mods.shift; let ctrl = e.mods.cmd || e.mods.ctrl
         match move e.kind {
-            .Focus => .Send(Do.Base { act: .Writing { id: me, on: true } })
-            .Blur => .Send(Do.Base { act: .Writing { id: me, on: false } })
+            .Focus => .Send(Do.Base { act: .Writing { id: me, on: true, tells: 0 } })
+            .Blur => .Send(Do.Base { act: .Writing { id: me, on: false, tells } })
             .Down { button: _, clicks } => {
                 let p = spot(stops,e.x,e.y/f.line)
                 if clicks >= 2 { let (from,to) = if clicks == 2 { ui.edit_run(t.text,0,t.text.len(),p) } else { line_at(t.text,p) }; .Send(Do.Edit { id, edit: .Pick { from, to } }) }

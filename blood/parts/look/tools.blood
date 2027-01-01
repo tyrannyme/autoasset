@@ -98,8 +98,8 @@ pub fn tools(mut v: ui.View<Do>, k: Look, key: str, t: Tools, over: |mut ui.View
         let room = if middle > 0.0 { room } else { W-2.0*away-gap-(if all > 0.0 { all } else { 0.0 }) }
         let widest: f32 = 0.0; let many: u64 = 1; for g in t.rest { for q in g { many += 1; widest = std.num.max<f32>(widest,tile_wide(mut v,k,q,.Roomy)) } }
         if t.more == 0 || !some {
-            let bare = own > room && tiles_wide(mut v,k,last,true) <= room; let up = lifted(mut v,k,"right up",if own > room && !bare { OVER } else { 0.0 })
-            v.col("right",ui.Box { h: .Fill, align: .End, justify: .End, gap: auto.look.gap.NOTE, pad: ui.Insets { right: away, bottom: auto.look.gap.DOCK+up } }) { mut v => over(mut v); if own > 0.0 { tiles(mut v,k,"box",last,bare) } }
+            let bare = own > room && tiles_wide(mut v,k,last,true) <= room; let up = lifted(mut v,k,"right up",if own > room && !bare || own == 0.0 && k.moves.carried > room { OVER } else { 0.0 })
+            v.col("right",ui.Box { h: .Fill, align: .End, justify: .End, gap: auto.look.gap.NOTE, pad: ui.Insets { right: away, bottom: auto.look.gap.DOCK+up } }) { mut v => v.col("over",ui.Box { w: .Hug, h: .Hug, align: .End }) { mut v => over(mut v) }; if own > 0.0 { tiles(mut v,k,"box",last,bare) } }
             return
         }
         // the box that grows: `m` of the way open

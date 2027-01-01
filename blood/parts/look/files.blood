@@ -1,0 +1,97 @@
+// Files in and out of the window, and how a tool speaks of them.
+namespace auto.look
+
+/// What the computer's own window should ask for.
+pub enum Choose { File, Folder, Save { name: str } }
+/// What came from outside, one at a time. `id` is the one `k.choose` was asked with.
+pub enum Came {
+    Chosen { id: u32, path: str }
+    /// Let go over the window, all of them together.
+    Dropped { paths: Vec<str> }
+    /// This computer has no window that asks for files. The person was told to drop it here. With a field of your own for the path, call `k.hush()` and open that.
+    Unasked { id: u32 }
+}
+/// Ask for a file or a folder with the computer's own window. `w.files()` brings the answer, and nothing when the person changes their mind.
+/// One question at a time: while it is open, `k.choosing` is its number and another one isn't asked.
+pub fn Look.choose(mut k: Look, id: u32, what: Choose = .File) { if k.choosing == 0 { k.to_choose = .Some((id,what.clone())) } }
+/// The person drags these files, by their whole paths. Once the mouse leaves the window, the system carries them on, as copies.
+/// Call it when the dragging begins; letting go inside the window forgets them.
+pub fn Look.carry_out(mut k: Look, paths: Vec<str>) { k.out = paths.clone() }
+
+/// Once in each round, after `next`: opens the window that `k.choose` asked for, keeps `k.files_over`, hands on what `k.carry_out` was given,
+/// and says what came in. What this window carried out itself is no news when it comes back.
+pub fn Opened.files<T: Tool>(mut o: Opened<T>) -> Option<Came> needs { ui.WindowHost, auto.desktop.Desktop } {
+    let outside = o.app.look.x < 0.0 || o.app.look.y < 0.0 || o.app.look.x >= o.app.look.w || o.app.look.y >= o.app.look.h
+    if o.app.look.out.len() > 0 {
+        if !o.app.look.held { o.app.look.out.clear() }
+        else if outside {
+            let paths = std.mem.replace(mut o.app.look.out,[]); let _ = o.app.look.drop()
+            if !o.off { if auto.desktop.send_many(o.sh,paths) { o.app.look.sent = paths.clone(); o.app.look.held = false } else { o.app.look.tell("They can’t be carried out of the window here.","",0) } }
+            o.changed()
+        }
+    }
+    let all = auto.desktop.receive_many(o.sh); let over: Option<u64> = .None
+    if auto.desktop.file_over(o.sh) { let n = std.num.max<i32>(0,auto.desktop.files_over(o.sh)).to_u64(); if o.app.look.sent.len() == 0 || n > 0 && n != o.app.look.sent.len() { over = .Some(n) } }
+    else if all.len() == 0 && !outside { o.app.look.sent.clear() }
+    if over != o.app.look.files_over { o.app.look.files_over = over; o.changed() }
+    if all.len() > 0 { let own = same(all,o.app.look.sent); o.app.look.sent.clear(); if !own { o.changed(); return .Some(.Dropped { paths: all }) } }
+    if o.app.look.to_choose is .Some((id,what)) {
+        let id = id; let opened = match what.clone() { .File => auto.desktop.choose(false,""), .Folder => auto.desktop.choose_folder(), .Save { name } => auto.desktop.choose(true,name) }
+        o.app.look.to_choose = .None; o.changed(); if !opened { return o.unasked(id) }; o.app.look.choosing = id
+    }
+    if o.app.look.choosing == 0 { return .None }
+    let id = o.app.look.choosing; let room = Vec.filled(131072,0u8); let answer = auto.desktop.poll(mut room)
+    if answer is .Waiting { o.app.look.again(60); return .None }
+    o.app.look.choosing = 0; o.changed()
+    match answer { .Path(path) => .Some(.Chosen { id, path: path.clone() }), .Failed => o.unasked(id), _ => .None }
+}
+fn Opened.unasked<T: Tool>(mut o: Opened<T>, id: u32) -> Option<Came> { o.app.look.tell("This computer has no window to choose a file. Drop it here instead.","",0); .Some(.Unasked { id }) }
+fn same(a: Vec<str>, b: Vec<str>) -> bool { if a.len() != b.len() { return false }; let l: Vec<str> = []; for x in b { l.push(plain_path(x)) }; for x in a { if !l.contains(plain_path(x)) { return false } }; true }
+// Windows writes the path it was given with / in its own way, and without the \\?\ of a long one.
+fn plain_path(s: str) -> str { let q = s.replace("\\","/"); if q.starts_with("//?/UNC/") { "//${q[8..]}" } else if q.starts_with("//?/") { q[4..].clone() } else { q } }
+
+/// "1 file", "1,250 files".
+pub fn counted(n: u64, one: str, more: str) -> str { "${thousands(n)} ${if n == 1 { one } else { more }}" }
+/// How big a file is: "940 bytes", "1.5 MB", "12 MB".
+pub fn file_size(bytes: u64) -> str {
+    if bytes < 1000 { return counted(bytes,"byte","bytes") }
+    let x = bytes.to_f64()/1000.0; let unit = "KB"
+    for u in ["MB","GB","TB"] { if x < 999.5 { break }; x = x/1000.0; unit = u.clone() }
+    let tenth = (x*10.0+0.5).to_u64(); if tenth < 100 && tenth%10 != 0 { "${tenth/10}.${tenth%10} $unit" } else { "${thousands((x+0.5).to_u64())} $unit" }
+}
+/// How long ago something was: "just now", "3 hours ago". Both in milliseconds since 1970.
+pub fn ago(now: u64, then: u64) -> str {
+    if now < then+60000 { return "just now" }
+    let m = (now-then)/60000
+    let (n,one,more): (u64,str,str) = if m < 60 { (m,"minute","minutes") } else if m < 1440 { (m/60,"hour","hours") } else if m < 43200 { (m/1440,"day","days") } else if m < 525600 { (m/43200,"month","months") } else { (m/525600,"year","years") }
+    "${counted(n,one,more)} ago"
+}
+/// A date: "5 January 2026". `auto.desktop.day_of(ms)` gives the day where the person is. With `today` as well, this year goes without its number.
+pub fn day(days: i64, today: Option<i64> = .None) -> str {
+    let (y,m,d) = date(days); let names = ["January","February","March","April","May","June","July","August","September","October","November","December"]
+    if today is .Some(t) { let (now,_,_) = date(t); if now == y { return "$d ${names[m-1]}" } }
+    "$d ${names[m-1]} $y"
+}
+// The calendar counted from March, so that the day that comes every four years is the last of its year.
+fn date(days: i64) -> (i64,u64,i64) {
+    let z = days+719468; let era = (if z >= 0 { z } else { z-146096 })/146097; let d = z-era*146097; let y = (d-d/1460+d/36524-d/146096)/365; let of = d-(365*y+y/4-y/100); let m = (5*of+2)/153
+    let month = if m < 10 { m+3 } else { m-9 }; (y+era*400+(if month <= 2 { 1i64 } else { 0i64 }),month.to_u64(),of-(153*m+2)/5+1)
+}
+/// The last part of a path, as people call a file or a folder: "Trees" for "/home/me/Trees/".
+pub fn file_name(path: str) -> str { let l = path.replace("\\","/").split("/"); let i = l.len(); while i > 0 { i -= 1; if l[i].len() > 0 { return l[i].clone() } }; path.clone() }
+/// A path in a line `w` wide. Where it's too long its middle goes, for how it begins and what it's called say most.
+/// `most` is how many lines it may take, when `lines` shows it with the same width.
+pub fn path_in<M>(mut v: ui.View<M>, path: str, t: auto.look.type.Type, w: f32, most: u64 = 1) -> str { let f = font(t); path_of(path,w,most) { s => v.measure_text(s,f) } }
+fn path_of(path: str, w: f32, most: u64, wide: |str| -> f32) -> str {
+    if goes_in(path,w,most,wide) { return path.clone() }
+    let sep = if path.contains("\\") { "\\" } else { "/" }; let l: Vec<str> = []; for p in path.split(sep) { l.push(p.clone()) }
+    let n = l.len(); if n < 3 { return ends_of(path,w,wide) }
+    // the first folder that has a name: a path begins with an empty one, or with a drive
+    let a = if l[0].len() == 0 && n > 3 { 2u64 } else { 1u64 }; let head = std.text.join(l.slice(0,a),sep); let i = a+1
+    while i < n { let s = "$head$sep…$sep${std.text.join(l.slice(i,n),sep)}"; if goes_in(s,w,most,wide) { return s }; i += 1 }
+    if goes_in(l[n-1],w,most,wide) { l[n-1].clone() } else { ends_of(l[n-1],w,wide) }
+}
+fn goes_in(s: str, w: f32, most: u64, wide: |str| -> f32) -> bool {
+    if most < 2 { return wide(s) <= w }
+    let l = breaks_of(s,w,0.0,wide); if l.len() > most { return false }; for (a,b) in l { if wide(s[a..b].clone()) > w+0.01 { return false } }; true
+}

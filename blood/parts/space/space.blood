@@ -31,6 +31,7 @@ pub struct Space {
     pub light: auto.stage.Light = auto.stage.Light { middle: auto.stage.V3 {}, radius: 1.0, floor: 0.0, to_sun: auto.stage.V3 {} }
     pub look: auto.stage.Look = auto.stage.Look {}
     pub pads: auto.stage.Pads = auto.stage.Pads {}
+    stood: auto.stage.Pads = auto.stage.Pads {}      // those it was last fitted between, on an embedded surface
     pub cam: auto.stage.Camera = auto.stage.Camera { eye: auto.stage.V3 {}, at: auto.stage.V3 {} }
     pub bounds: auto.stage.Bounds = auto.stage.Bounds { lo: auto.stage.V3 {}, hi: auto.stage.V3 {} }
     pub hold: Option<Shape> = .None      // what the left button draws. None: it turns the view
@@ -501,7 +502,8 @@ pub fn Space.embedded(mut s: Space, k: auto.look.Look, r: ui.Rect) -> bool {
     let was = s.here; s.here = if s.me.is_none() { 1.0 } else { k.lands(spot(s.me)) }; s.empty = .No
     let (w,h) = (s.w,s.h); s.stands(k,r)
     // a page gives its parts their size late, and turns with the phone
-    if (s.w != w || s.h != h) && s.fits && !s.follows { s.cam = s.fitted(s.cam.eye.minus(s.cam.at).unit()) }
+    let p = s.pads; if (s.w != w || s.h != h || p != s.stood) && s.fits && !s.follows { s.cam = s.fitted(s.cam.eye.minus(s.cam.at).unit()); s.stale = true }
+    s.stood = p
     if s.here >= 1.0 && was < 1.0 && s.points_at && k.x >= 0.0 && r.contains(k.x,k.y) { s.aim((k.x-r.x,k.y-r.y)) }
     let on = s.advance(k); on || was != s.here
 }

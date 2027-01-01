@@ -3,6 +3,7 @@
 namespace auto.wall
 
 const LATE: u64 = 300000000      // so long the ground waits for the first pictures
+const LONG: u64 = 3000000000     // one that was left on the way isn't gone on with later
 const COVER: f32 = 0.9           // how much of the wall's shorter side the picture takes
 
 struct Turn {
@@ -11,6 +12,7 @@ struct Turn {
     wall: bool                   // only the walls change: no picture is on its way
     tile: Option<Tile> = .None   // what it goes out of. The way back finds its own, once that hangs again
     cell: ui.Rect = ui.Rect.new(0.0,0.0,0.0,0.0)
+    from: Option<(f32,f32)> = .None      // the tile hung on another wall, whose corner was at this spot of the window
     until: u64
     came: bool = false           // the new wall has its pictures
     page: auto.look.Goes = auto.look.goes(0.0)
@@ -20,21 +22,31 @@ struct Turn {
 }
 
 /// The next wall belongs to thing number `n` here: its picture leads into it. Call it before `groups` changes, with the wall's own id. `Wall.waits` says when that takes a while.
-pub fn Wall.goes_in(mut s: Wall, mut k: auto.look.Look, me: ui.Id, n: u64) { s.turns(mut k,me,n,true,false) }
+pub fn Wall.goes_in(mut s: Wall, mut k: auto.look.Look, me: ui.Id, n: u64) { let cell = s.cell_of(n,s.off(k,me)); s.turns(mut k,n,true,false,cell,.None) }
 /// The way back to the wall where thing number `n` hangs.
-pub fn Wall.comes_out(mut s: Wall, mut k: auto.look.Look, me: ui.Id, n: u64) { s.turns(mut k,me,n,false,false) }
+pub fn Wall.comes_out(mut s: Wall, mut k: auto.look.Look, me: ui.Id, n: u64) { let _ = me; s.turns(mut k,n,false,false,.None,.None) }
 /// To a wall that belongs to nothing here: it comes out of the ground.
-pub fn Wall.changes(mut s: Wall, mut k: auto.look.Look, me: ui.Id) { s.turns(mut k,me,0,true,true) }
+pub fn Wall.changes(mut s: Wall, mut k: auto.look.Look, me: ui.Id) { let _ = me; s.turns(mut k,0,true,true,.None,.None) }
+/// The same where two walls stand in two places of the tool, such as all packs and the models of one: `s` takes the place of `other`, where thing number `n` hangs.
+/// `its` is the other wall's own id. Call it as you go there, before anything is drawn.
+pub fn Wall.comes_from(mut s: Wall, mut k: auto.look.Look, other: Wall, its: ui.Id, n: u64) { s.turn = other.turn.clone(); s.turns(mut k,n,true,false,other.cell_of(n,other.off(k,its)),.Some((other.x,other.y))) }
+/// And the way back: `s`, where thing number `n` hangs, takes the place of `other`.
+pub fn Wall.comes_out_of(mut s: Wall, mut k: auto.look.Look, other: Wall, n: u64) { s.turn = other.turn.clone(); s.turns(mut k,n,false,false,.None,.Some((other.x,other.y))) }
 
-fn Wall.turns(mut s: Wall, mut k: auto.look.Look, me: ui.Id, n: u64, into: bool, wall: bool) {
+fn Wall.turns(mut s: Wall, mut k: auto.look.Look, n: u64, into: bool, wall: bool, cell: Option<(Tile,ui.Rect)>, from: Option<(f32,f32)>) {
     let was = s.turn.clone(); s.turn = .None; if k.cuts || k.by_keys() { return }
-    let q = Turn { n, into, wall: wall || k.still, until: k.now+LATE, g: auto.look.goes(if into { 0.0 } else { 1.0 }), evenly: !into }
-    if was is .Some(w) { if !q.wall && !w.wall && w.n == n && w.into != into && (w.tile is .Some(_)) { q.g = w.g; q.tile = w.tile.clone(); q.cell = w.cell; q.least = w.shows(); q.evenly = w.evenly } }
+    let q = Turn { n, into, wall: wall || k.still, from, until: k.now+LATE, g: auto.look.goes(if into { 0.0 } else { 1.0 }), evenly: !into }
+    if was is .Some(w) { if !q.wall && !w.wall && w.n == n && w.into != into && (w.tile is .Some(_)) { q.g = w.g; q.tile = w.tile.clone(); q.cell = w.cell; if w.from is .Some(_) { q.from = w.from }; q.least = w.shows(); q.evenly = w.evenly } }
     if into && !q.wall && q.tile is .None {
         // what isn't in sight, as when a key or a menu named it, sends no picture
-        if s.cell_of(n,s.off(k,me)) is .Some((t,r)) { q.tile = .Some(t); q.cell = r } else { q.wall = true }
+        if cell is .Some((t,r)) { q.tile = .Some(t.clone()); q.cell = r } else { q.wall = true }
     }
     s.turn = .Some(move q); k.again(0)
+}
+// Only the moving cover draws this picture until it lands. The inner wall can reuse its number.
+fn Wall.returning(s: Wall, n: u64) -> bool {
+    let .Some(q) = s.turn else { return false }
+    !q.into && !q.wall && q.n == n && (q.tile is .Some(_))
 }
 // How clear the picture is.
 fn Turn.shows(q: Turn) -> f32 { std.num.max<f32>(q.least,std.num.min<f32>(1.0,if q.into { 1.0-q.page.is } else { (1.0-q.g.is)*3.0 })) }
@@ -53,13 +65,14 @@ fn Wall.came(s: Wall, k: auto.look.Look, me: ui.Id) -> bool {
     }
     true
 }
-fn Wall.turning(mut s: Wall, mut k: auto.look.Look, me: ui.Id) -> bool {
-    let .Some(w) = s.turn else { return false }; if k.cuts { s.turn = .None; return true }; let q = w.clone()
+fn Wall.turning(mut s: Wall, mut k: auto.look.Look, me: ui.Id, seen: bool) -> bool {
+    let .Some(w) = s.turn else { return false }; if k.cuts || k.now > w.until+LONG { s.turn = .None; return true }; let q = w.clone()
+    if seen && q.from is .Some((x,y)) { q.cell.x += x-s.x; q.cell.y += y-s.y; q.from = .None }
     if !q.came { if s.came(k,me) || k.now >= q.until { q.came = true } else { k.again(16) } }
     let on = !q.came || q.page.to(mut k,1.0,auto.look.time.COME,true)
     if !q.wall {
         // the way back begins where its tile hangs again
-        if !q.into { if s.cell_of(q.n,s.off(k,me)) is .Some((t,r)) { q.tile = .Some(t); q.cell = r } else if q.came { q.wall = true } }
+        if !q.into { if s.cell_of(q.n,s.off(k,me)) is .Some((t,r)) { q.tile = .Some(t); q.cell = r; q.from = .None } else if q.came { q.wall = true } }
         if q.tile is .Some(_) { if q.g.to(mut k,if q.into { 1.0 } else { 0.0 },auto.look.time.GO) { on = true } }
     }
     s.turn = if on { .Some(move q) } else { .None }; true
@@ -70,6 +83,8 @@ fn turns_over(mut v: ui.View<auto.look.Do>, s: Wall, w: f32, h: f32) {
     if q.page.is < 1.0 { let st = v.style(ui.Style { bg: .Some(auto.look.color.work()), opacity: 1.0-q.page.is }); v.rect("veil",ui.Box { h: .Fill, style: st }) }
     if q.wall { return }; let .Some(t) = q.tile else { return }; let shows = q.shows(); if shows <= 0.0 { return }
     let a = hangs_at(mut v,t,q.cell.w,q.cell.h); a.x += q.cell.x; a.y += q.cell.y
+    // a wall that was never drawn doesn't know yet where it stands. That takes one picture
+    if q.from is .Some((x,y)) { if s.w <= 0.0 { return }; a.x += x-s.x; a.y += y-s.y }
     let z = std.num.min<f32>(w,h)*COVER; let b = fits(t.shape,(w-z)*0.5,(h-z)*0.5,z,z)
     let r = if q.evenly { auto.look.on_way(b,a,1.0-q.g.is,true) } else { auto.look.on_way(a,b,q.g.is) }
     let st = v.style(ui.Style { opacity: shows }); auto.look.at(mut v,"cover",r.x,r.y,{ mut v => v.image_styled("i",ui.Size { w: r.w, h: r.h },t.picture,st) },r.w,r.h)

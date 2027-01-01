@@ -10,4 +10,8 @@ trap 'rm -rf -- "$dir"' EXIT
 file=$dir/${dest##*/}
 "$@" "$file"
 test -f "$file" && test ! -L "$file" || exit 1
-mv -fT -- "$file" "$dest"
+if [[ $(uname) == Darwin ]]; then
+    python3 -c 'import os, sys; os.replace(*sys.argv[1:])' "$file" "$dest"
+else
+    mv -fT -- "$file" "$dest"
+fi

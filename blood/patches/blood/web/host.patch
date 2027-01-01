@@ -99,7 +99,17 @@
      const onPointerUp = e => {
        if (pointer === null || pointer !== e.pointerId) return
        releasePointer()
-@@ -1407,6 +1427,3 @@
+@@ -1244,7 +1264,8 @@
+       accessOverlay.classList.add('pointer-focus')
+       if (pointer !== null || e.button !== 0 || !e.isPrimary) return
+       if (isInputElement(e.target)) {
+-        if (point(ev.down, e)) send(ev.cancel)
++        // the browser's own field has the pointer from here on: to the window that was a click, not a window that lost the keyboard
++        if (point(ev.down, e) && !point(ev.up, e)) send(ev.cancel)
+         return
+       }
+       e.preventDefault()
+@@ -1407,6 +1428,3 @@
    }
  }
  
@@ -118,7 +128,7 @@
  
  const FACES = {
 +  16: '500 {s}px Instrument', 17: '600 {s}px Instrument',
-+  18: '700 {s}px Instrument', 19: '400 {s}px Icons', 21: '400 {s}px Instruments',
++  18: '700 {s}px Instrument', 19: '400 {s}px Icons', 21: '400 {s}px Instruments', 22: '575 {s}px Large',
    [FACE.regular]: '400 {s}px system-ui,sans-serif',
    [FACE.medium]: '500 {s}px system-ui,sans-serif',
    [FACE.semibold]: '600 {s}px system-ui,sans-serif',
@@ -208,7 +218,7 @@
 +    let cy = Math.round((y + h / 2) * scale) / scale
 +    // Native ui_single_line_baseline uses the run's explicit line pitch and
 +    // FreeType's whole-pixel ascender and descender. Canvas "middle" uses the em box.
-+    if (face >= 16 && face <= 18) {
++    if (face >= 16 && face <= 18 || face === 22) {
 +      ink.textBaseline = 'alphabetic'
 +      const ascent = Math.ceil(size * .97 * scale)
 +      const descent = Math.ceil(size * .25 * scale)
@@ -222,7 +232,7 @@
 +    // intersecting it with the parent. A compact pitch can be shorter than
 +    // the glyphs, particularly in the playing clock.
 +    let top = y, bottom = y + h
-+    if (face >= 16 && face <= 18) {
++    if (face >= 16 && face <= 18 || face === 22) {
 +      const metrics = ink.measureText(text)
 +      top = Math.min(top,cy-Math.ceil(metrics.actualBoundingBoxAscent*scaleY))
 +      bottom = Math.max(bottom,cy+Math.ceil(metrics.actualBoundingBoxDescent*scaleY))

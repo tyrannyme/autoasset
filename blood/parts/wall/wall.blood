@@ -45,6 +45,8 @@ pub struct Wall {
     pub usual: f32 = auto.look.size.TILE     // where Ctrl 0 goes
     pub chosen: Vec<u64> = []
     pub last: Option<u64> = .None            // the one that was open: it has a thin line
+    /// Picks stay when a search hides them. `tidy` leaves them alone then: take out of `chosen` what is gone for good.
+    pub keeps: bool = false
     pub picking: bool = false                // every picture shows its box to tick
     /// What hangs here now, in a word of your own: "all", "project 7". Each such place comes back as it was left, also after a visit to something else.
     pub place: str = ""
@@ -53,6 +55,8 @@ pub struct Wall {
     /// What will hang here is still being read: `goes_in` and `comes_out` wait for it.
     pub waits: bool = false
     from: Option<u64> = .None                // where choosing with Shift begins
+    x: f32 = 0.0                             // where it stands in the window, and how large it is
+    y: f32 = 0.0
     w: f32 = 0.0
     h: f32 = 0.0
     press: Option<u64> = .None
@@ -108,19 +112,20 @@ pub fn Wall.order(s: Wall) -> Vec<u64> { let l: Vec<u64> = []; for g in s.groups
 // The menu is gone, and what was picked for it isn't any more. If a command picked something else meanwhile, that stays.
 fn Wall.gives_back(mut s: Wall) -> bool {
     let .Some(q) = std.mem.replace(mut s.lent,.None) else { return false }; if s.chosen.len() != 1 || s.chosen[0] != q.n { return false }
-    s.chosen = q.chosen.clone(); s.picking = q.picking; if q.chosen.len() > 0 { s.from = q.from }; let all = s.order(); s.chosen = s.chosen.filter { n => all.contains(n) }; if s.chosen.len() == 0 { s.picking = false }; true
+    s.chosen = q.chosen.clone(); s.picking = q.picking; if q.chosen.len() > 0 { s.from = q.from }; if s.keeps { return true }; let all = s.order(); s.chosen = s.chosen.filter { n => all.contains(n) }; if s.chosen.len() == 0 { s.picking = false }; true
 }
-/// What is chosen, in the order it hangs.
-pub fn Wall.all_chosen(s: Wall) -> Vec<u64> { let l: Vec<u64> = []; for n in s.order() { if s.chosen.contains(n) { l.push(n) } }; l }
+/// What is chosen, in the order it hangs. With `keeps`, what doesn't hang here now comes after it.
+pub fn Wall.all_chosen(s: Wall) -> Vec<u64> { let l: Vec<u64> = []; for n in s.order() { if s.chosen.contains(n) { l.push(n) } }; if s.keeps { l.append_move(s.hidden()) }; l }
+fn Wall.hidden(s: Wall) -> Vec<u64> { let all = s.order(); s.chosen.filter { n => !all.contains(n) } }
 /// Take from `chosen` what no longer hangs here. Call it after `groups` changed.
 pub fn Wall.tidy(mut s: Wall) { s.chosen = s.all_chosen(); if s.chosen.len() == 0 { s.picking = false }; s.led = false; for g in s.groups { for t in g.tiles { if t.above.len() > 0 { s.led = true } } } }
-pub fn Wall.choose_all(mut s: Wall) { s.chosen = s.order(); s.picking = s.chosen.len() > 0 }
+pub fn Wall.choose_all(mut s: Wall) { let more: Vec<u64> = if s.keeps { s.hidden() } else { [] }; s.chosen = s.order(); s.chosen.append_move(more); s.picking = s.chosen.len() > 0 }
 pub fn Wall.choose_none(mut s: Wall) { s.chosen.clear(); s.picking = false }
 /// A click with Shift takes all up to here, one with Ctrl adds or takes away, a plain one takes only this.
 pub fn Wall.choose(mut s: Wall, n: u64, shift: bool, ctrl: bool) {
     let all = s.order(); let a: Option<u64> = if s.from is .Some(f) { find(all,f) } else { .None }
     if shift && a is .Some(i) && find(all,n) is .Some(j) {
-        if !ctrl { s.chosen.clear() }
+        if !ctrl { s.chosen = if s.keeps { s.hidden() } else { [] } }
         for x in std.num.min<u64>(i,j)..std.num.max<u64>(i,j)+1 { if !s.chosen.contains(all[x]) { s.chosen.push(all[x]) } }
     } else if ctrl {
         if s.chosen.contains(n) { let l: Vec<u64> = []; for x in s.chosen { if x != n { l.push(x) } }; s.chosen = move l } else { s.chosen.push(n) }
@@ -201,9 +206,10 @@ fn Sight.hear(s: Sight, k: auto.look.Look, me: ui.Id, id: u32, e: ui.InputEvent)
 /// Where a picture hangs, for `k.fly`. `me` is the wall's own id.
 pub fn Wall.spot(s: Wall, me: ui.Id, n: u64) -> ui.Id {
     let l = s.lay()
-    for g in 0..s.groups.len() { for i in 0..s.groups[g].tiles.len() { if s.groups[g].tiles[i].n == n { return me.child("list").child("r${g}_${(i+l.before(g))/l.cols}").child("t$n").child("p").child("i") } } }
+    for g in 0..s.groups.len() { for i in 0..s.groups[g].tiles.len() { if s.groups[g].tiles[i].n == n { return tile_id(me,l,g,i,n) } } }
     ui.NO_KEY
 }
+fn tile_id(me: ui.Id, l: Lay, g: u64, i: u64, n: u64) -> ui.Id { me.child("list").child("r${g}_${(i+l.before(g))/l.cols}").child("t$n").child("p").child("i") }
 // The top of a picture, from the top of the wall.
 fn Wall.top_of(s: Wall, n: u64) -> Option<f32> {
     let .Some((g,i)) = s.place_of(n) else { return .None }; .Some(s.top_at(s.lay(),g,i))
@@ -252,10 +258,11 @@ pub fn Wall.focus_first(mut s: Wall, mut k: auto.look.Look, me: ui.Id) {
     for g in s.groups {
         if g.tiles.len() == 0 { continue }
         let n = g.tiles[0].n
-        s.picking = false; s.chosen = [n]; s.from = .Some(n)
-        s.show(mut k,me,n); k.focus_on(me); return
+        s.walks_to(n); s.show(mut k,me,n); k.focus_on(me); return
     }
 }
+// The keyboard picks what it comes to. Where a search hides some of what is picked it only goes there, and Space ticks: nobody would see what was lost.
+fn Wall.walks_to(mut s: Wall, n: u64) { if !s.keeps || s.hidden().len() == 0 { s.picking = false; s.chosen = [n] }; s.from = .Some(n) }
 // Where the keyboard is on it: on what was picked last, else on what was open last.
 fn Wall.stood(s: Wall) -> Option<u64> { let all = s.order(); for q in [s.from,s.last] { if q is .Some(n) { if all.contains(n) { return .Some(n) } } }; if all.len() > 0 { .Some(all[0]) } else { .None } }
 /// The arrow keys: one picture along, or one row up or down.
@@ -276,7 +283,7 @@ pub fn Wall.step(mut s: Wall, mut k: auto.look.Look, me: ui.Id, dx: i64, dy: i64
             }
         }
     }
-    if to is .Some(j) { s.picking = false; s.chosen = [all[j]]; s.from = .Some(all[j]); s.show(mut k,me,all[j]) }
+    if to is .Some(j) { s.walks_to(all[j]); s.show(mut k,me,all[j]) }
 }
 /// The mouse and the keyboard on the wall. Hand every Do.Touch of it to this. Tab comes to the wall once: the arrows walk over it, Enter opens
 /// and Space ticks.
@@ -318,7 +325,7 @@ pub fn Wall.touch(mut s: Wall, mut k: auto.look.Look, me: ui.Id, t: auto.look.To
             let .Some(n) = s.press else { return .Nothing }
             s.press = .None; let all = s.order()
             // what went away under the finger, or made room for another, was not meant: nothing opens, and nothing is moved
-            if s.carries { for q in s.bundle { if !all.contains(q) { s.bundle.clear(); let _ = k.drop(); break } } }
+            if s.carries { for q in s.bundle { if !all.contains(q) && (!s.keeps || q == n) { s.bundle.clear(); let _ = k.drop(); break } } }
             else if !all.contains(n) || (if spot is .Some((q,_,_)) { q != n } else { false }) { return .Nothing }
             if s.carries { s.carries = false; return .Drop { all: std.mem.replace(mut s.bundle,[]) } }
             if s.picking { s.choose(n,false,true); .Chosen } else if s.pressed != 0 { if t.part != s.pressed { .Nothing } else if t.part == 1 { .Above { n } } else { .Beside { n } } } else { .Open { n } }
@@ -404,7 +411,10 @@ fn head(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, g: Group, w: 
     let st = v.style(ui.Style { bg: .Some(auto.look.color.head()) })
     v.row(key,ui.Box { w: .Fixed(w), h: .Fixed(HEAD), align: .Center, gap: 8.0, style: st, pad: ui.Insets { left: 10.0, right: 10.0, bottom: 1.0 } }) { mut v =>
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,HEAD-1.0,w,1.0), fill: auto.look.color.line() })
-        if g.dot { auto.look.dot(mut v,"d",g.state) }; auto.look.words(mut v,"n",g.name,auto.look.type.STRONG,auto.look.color.text()); auto.look.words(mut v,"c",auto.look.thousands(g.tiles.len()),auto.look.type.BODY,auto.look.color.soft())
+        // a long name leaves room for all that stands behind it
+        let many = auto.look.thousands(g.tiles.len()); let rest = 28.0+std.f32.ceil(v.measure_text(many,auto.look.font(auto.look.type.BODY)))+(if g.dot { 24.0 } else { 0.0 })+(if g.sorts != 0 { 44.0+std.f32.ceil(v.measure_text(g.sort,auto.look.font(auto.look.type.STRONG))) } else { 0.0 })+(if g.more != 0 { 36.0 } else { 0.0 })
+        let name = auto.look.cut(mut v,g.name,auto.look.type.STRONG,std.num.max<f32>(40.0,w-rest))
+        if g.dot { auto.look.dot(mut v,"d",g.state) }; auto.look.words(mut v,"n",name,auto.look.type.STRONG,auto.look.color.text()); auto.look.words(mut v,"c",many,auto.look.type.BODY,auto.look.color.soft())
         if g.sorts != 0 || g.more != 0 { v.space() }
         if g.sorts != 0 { opener(mut v,k,"sort",g.sort,auto.look.opens(g.sorts,.Below,"Sort them")) }
         if g.more != 0 { let f = auto.look.Face { over: .Some(auto.look.color.over(auto.look.color.head())), radii: auto.look.round(auto.look.corner.TOOL) }; auto.look.press(mut v,k,"more",ui.Box { w: .Fixed(28.0), h: .Fixed(24.0), justify: .Center },f,auto.look.opens(g.more,.Below,"More")) { mut v => auto.look.icon(mut v,"i",auto.look.icon.MORE,auto.look.size.ICON,auto.look.color.text()) } }
@@ -458,7 +468,7 @@ fn tile_as(mut v: ui.View<auto.look.Do>, k: auto.look.Look, s: Wall, key: str, m
             if t.above.len() > 0 { up += auto.look.type.CAPTION.line }
         }
         let tall = tall_as(H,says,up)
-        if !t.picture.is_none() { let r = pictured(t,w,h,says,up); auto.look.at(mut v,"p",r.x,r.y) { mut v => let there = v.style(ui.Style { opacity: if k.landed(v.scope_id().child("i")) { 1.0 } else { 0.0 } }); v.image_styled("i",ui.Size { w: r.w, h: r.h },t.picture,there) } }
+        if !t.picture.is_none() { let r = pictured(t,w,h,says,up); auto.look.at(mut v,"p",r.x,r.y) { mut v => let there = v.style(ui.Style { opacity: if !s.returning(t.n) && k.landed(v.scope_id().child("i")) { 1.0 } else { 0.0 } }); v.image_styled("i",ui.Size { w: r.w, h: r.h },t.picture,there) } }
         if t.picture.is_none() && t.words.len() > 0 {
             let small = auto.look.type.SMALL; let z: f32 = if W < 120.0 { 20.0 } else { 26.0 }; let room = W-20.0; let signed = t.sign.ink != 0; let top = if signed { z+6.0 } else { 0.0 }
             let most = std.num.max<u64>(1,((tall-top)/small.line).to_u64()); let long = auto.look.breaks(mut v,t.words,small,room).len()
@@ -513,11 +523,11 @@ pub fn line(mut v: ui.View<auto.look.Do>, key: str, text: str) {
     v.row(key,ui.Box { h: .Fixed(HEAD), align: .Center, style: st, pad: ui.Insets.xy(10.0,0.0) }) { mut v => auto.look.words(mut v,"t",text,auto.look.type.BODY,auto.look.color.soft()) }
 }
 /// The dock of a wall while something is picked: how many, what can be done with them, and a cross. `all` are commands, `none` is the one that picks
-/// none. Draw it always: with nothing picked only the news stands there.
-pub fn picked(mut v: ui.View<auto.look.Do>, k: auto.look.Look, s: Wall, all: Vec<u32>, none: u32) {
+/// none. Draw it always: with nothing picked only the news stands there. `hint` is a line over it, and may end with a `word` to press: "Copies into Harbor." and "Change".
+pub fn picked(mut v: ui.View<auto.look.Do>, k: auto.look.Look, s: Wall, all: Vec<u32>, none: u32, hint: str = "", word: str = "", d: auto.look.Does = auto.look.Does { what: .Base { act: .Nothing } }) {
     // what is picked for its menu only doesn't count
     let n = if s.lent is .Some(q) { q.chosen.len() } else { s.chosen.len() }
-    dock(mut v,k,"") { mut v => if n > 0 {
+    auto.look.hinted(mut v,k,if n > 0 { hint } else { "" },word,d,{ mut v => if n > 0 {
         auto.look.floats(mut v,"picked",.Hug,.Fixed(42.0),auto.look.corner.FLOAT,auto.look.color.line(),auto.look.color.ground(),auto.look.shade.PICKED) { mut v =>
             v.row("all",ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 12.0, pad: ui.Insets.xy(10.0,0.0) }) { mut v =>
                 let f = auto.look.Face { ground: .Some(auto.look.color.small()), over: .Some(auto.look.color.small_over()), radii: auto.look.round(auto.look.corner.TOOL) }; let c = auto.look.color.text(); let high = auto.look.size.SMALL
@@ -526,7 +536,7 @@ pub fn picked(mut v: ui.View<auto.look.Do>, k: auto.look.Look, s: Wall, all: Vec
                 auto.look.press(mut v,k,"none",ui.Box { w: .Fixed(36.0), h: .Fixed(high), justify: .Center },f,auto.look.does(k,none)) { mut v => auto.look.icon(mut v,"i",auto.look.icon.CLOSE,19.0,c) }
             }
         }
-    } }
+    } },true,true)
 }
 /// The `dock` of a wall: "2 picked" and what can be done with them. The line has a ground, because pictures pass under it.
 pub fn dock(mut v: ui.View<auto.look.Do>, k: auto.look.Look, hint: str, body: |mut ui.View<auto.look.Do>| -> ()) { auto.look.hinted(mut v,k,hint,"",auto.look.Does { what: .Base { act: .Nothing } },body,true,true) }

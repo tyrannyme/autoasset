@@ -154,6 +154,25 @@ pub fn player(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, first: 
             auto.look.icon(mut v,"i",if t.playing && !pulled { auto.look.icon.PAUSE } else { auto.look.icon.PLAY },auto.look.size.ICON_ANSWER,auto.look.color.on_answer()) }
     }
 }
+/// How wide `player_row` is. Its play button stands in the middle of that.
+pub const ROW: f32 = 256.0
+fn up(k: auto.look.Look, id: u32) -> auto.look.Does { let d = auto.look.does(k,id); d.side = .Above; d }
+/// The player as a row for the middle of a bar: back to the start, how far it is, play, how long it is, and round again.
+/// `first` is the number of time's first command. Without one for going round, that button isn't there.
+pub fn player_row(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, first: u32, t: Time, pulled: bool = false) {
+    let again = k.command(first+REPEAT); let bare = ui.Color.clear(); let now = clock(t.now,1); let tall = auto.look.type.Type { face: 17, size: 17.0, line: 21.0 }
+    v.stack(key,ui.Box.fixed(ROW,42.0)) { mut v =>
+        v.stack("time",ui.Box.fixed(ROW,42.0)) { mut v =>
+            // a long time makes room for itself to the left, and never runs under the button
+            auto.look.paint_words(mut v,now,tall,auto.look.color.text(),50.0-std.num.max<f32>(0.0,wide_of(mut v,now,tall)-52.0),10.0,80.0)
+            auto.look.paint_words(mut v,clock(t.long),auto.look.type.Type { face: 16, size: 14.0, line: 18.0 },auto.look.color.block_soft(),162.0,12.0,64.0)
+        }
+        v.describe_label("Time"); v.describe(ui.READ_ONLY,"$now of ${clock(t.long)}")
+        auto.look.at(mut v,"home",2.0,5.0) { mut v => auto.look.block(mut v,k,"b","",32.0,32.0,up(k,first+START),auto.look.Block { ground: bare, sign: auto.look.icon.START }) }
+        auto.look.at(mut v,"play",106.0,0.0) { mut v => auto.look.block(mut v,k,"b","",44.0,42.0,up(k,first+PLAY),auto.look.Block { ground: auto.look.color.answer(), sign: if t.playing && !pulled { auto.look.icon.PAUSE } else { auto.look.icon.PLAY }, size: auto.look.size.ICON_TOOL }) }
+        if again.name.len() > 0 { auto.look.at(mut v,"again",224.0,5.0) { mut v => auto.look.block(mut v,k,"b","",32.0,32.0,up(k,first+REPEAT),auto.look.Block { ground: if again.on { auto.look.color.block_on() } else { bare }, sign: auto.look.icon.LOOP }) } }
+    }
+}
 /// The player in one line, for a bar that floats on the work: the button, a needle to pull, and how far it is.
 /// What the hand does arrives as Do.Touch with `id`: hand it to `Time.pull_line`.
 pub fn player_line(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, id: u32, first: u32, t: Time, w: f32) {

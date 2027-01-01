@@ -13,14 +13,13 @@
 
      // Keyboard: xkbcommon state, and key repeat on Wayland (X11 repeats on its own).
      struct xkb_context   *xkb_ctx;
-@@ -247,6 +253,10 @@
+@@ -247,6 +253,9 @@
      uint8_t           x11_above_mode;     // 0 = default (panel/override-redirect), 1 = off, 2 = on
      uint8_t           x11_withdraw_state; // 0 = idle, 1 = pending, 2 = show pending
      bool              x11_mapped;         // non-synthetic MapNotify seen since open or last hide
 +    xcb_atom_t        studio_max_h, studio_max_v;
 +    uint32_t          studio_activation;
 +    bool              studio_maximized;
-+    bool              studio_pending_max;
      bool              x11_acked_full;     // last WM-observed _NET_WM_STATE_FULLSCREEN while mapped
 
      pthread_mutex_t mu;

@@ -34,12 +34,34 @@ pub fn button() -> ui.Color { hex(0x464648) }
 pub fn button_over() -> ui.Color { hex(0x545456) }
 pub fn small() -> ui.Color { hex(0x414144) }        // a small one in a box that floats
 pub fn small_over() -> ui.Color { hex(0x545457) }
+pub fn block() -> ui.Color { hex(0x38383c) }       // one of a size of its own, on the work or in a player
+pub fn block_over() -> ui.Color { hex(0x505055) }
+pub fn block_on() -> ui.Color { hex(0x505053) }
+pub fn block_row() -> ui.Color { hex(0x323236) }   // a row on the work, under the pointer
+pub fn block_off() -> ui.Color { hex(0x58585f) }   // the bars of an instrument that rests
+pub fn block_rest() -> ui.Color { hex(0xa4a4a9) }  // and its name
+pub fn block_way() -> ui.Color { hex(0x555559) }   // what a fader runs in
+pub fn block_told() -> ui.Color { hex(0xccccd0) }  // its value
+pub fn block_soft() -> ui.Color { hex(0xaeafb3) }  // second to the text there
 pub fn answer() -> ui.Color { hex(0xececee) }      // the big answers, a menu's chosen row, a tick
 pub fn answer_over() -> ui.Color { hex(0xffffff) }
 pub fn on_answer() -> ui.Color { hex(0x101014) }   // text on it
 pub fn picked() -> ui.Color { hex(0x55555a) }      // the place you are in, a tool that is on
 pub fn chosen() -> ui.Color { hex(0x3b5f8f) }       // words picked in a field
 pub fn close_over() -> ui.Color { hex(0xc93a34) }
+pub fn photo() -> ui.Color { hex(0x1b1b1d) }       // behind a picture on a page that doesn't fill its place
+pub fn hollow() -> ui.Color { part(work(),hex(0xffffff),0.012) }   // a place of a page where nothing stands yet
+pub fn dashes() -> ui.Color { part(work(),hex(0xffffff),0.25) }    // and the line round it
+pub fn aside() -> ui.Color { hex(0xb2b2b5) }       // second to the words of a page: how many, how old
+pub fn way() -> ui.Color { hex(0x49494c) }         // what is still to do, in a `track`
+pub fn done() -> ui.Color { hex(0xc7d7a4) }        // and what is done
+pub fn leaf() -> ui.Color { hex(0x1c1c1e) }        // a large sheet to read and write on
+pub fn sheet() -> ui.Color { hex(0x28282b) }       // a sheet over the page
+pub fn sheet_head() -> ui.Color { hex(0x323234) }  // its head, which is light as the bar is
+pub fn sheet_rim() -> ui.Color { hex(0x4a4a4c) }
+pub fn sheet_line() -> ui.Color { hex(0x181819) }  // under that head
+pub fn write_hint() -> ui.Color { hex(0xc6c6cb) }  // what stands on a page where words could be
+pub fn write_edge() -> ui.Color { hex(0xaaaaaa) }  // round words of a page while they are written
 // The one colour that calls: remarks
 pub fn mark() -> ui.Color { hex(0xffd91a) }
 pub fn mark_edge() -> ui.Color { hex(0x101014) }
@@ -148,7 +170,7 @@ pub const MENU: f32 = 4.0          // round a menu's rows
 pub const TIP: f32 = 8.0
 pub const NOTE: f32 = 12.0
 
-/// Type: Instrument Sans in three weights. A size always comes with its line.
+/// Type: Instrument Sans in three weights, and one more for large words. A size always comes with its line.
 namespace auto.look.type
 @derive(Copy) pub struct Type { face: u8, size: f32, line: f32 }
 pub const BODY: Type = Type { face: 16, size: 12.0, line: 16.0 }
@@ -160,6 +182,8 @@ pub const PLAIN: Type = Type { face: 16, size: 11.5, line: 15.0 }     // running
 pub const NOTE: Type = Type { face: 16, size: 13.0, line: 18.0 }      // words you read or write
 pub const SAID: Type = Type { face: 16, size: 13.0, line: 17.0 }
 pub const TOLD: Type = Type { face: 16, size: 13.0, line: 20.0 }      // what just happened
+pub const BLOCK: Type = Type { face: 17, size: 13.0, line: 17.0 }
+pub const UNDER: Type = Type { face: 16, size: 11.0, line: 15.0 }     // a value under its fader
 pub const HINT: Type = Type { face: 16, size: 14.0, line: 20.0 }      // what to do here
 pub const PAPER: Type = Type { face: 16, size: 12.0, line: 17.0 }     // several lines you write in a panel
 pub const STRONG: Type = Type { face: 17, size: 12.0, line: 16.0 }
@@ -171,6 +195,15 @@ pub const TOOL: Type = Type { face: 17, size: 13.0, line: 14.0 }
 pub const ANSWER: Type = Type { face: 17, size: 15.0, line: 16.0 }
 pub const MARK: Type = Type { face: 18, size: 11.0, line: 18.0 }      // a remark's number
 pub const MARK_BIG: Type = Type { face: 18, size: 12.0, line: 18.0 }  // the same on a remark's box
+pub const SAYS: Type = Type { face: 17, size: 18.0, line: 24.0 }      // a page that only says one thing
+pub const PART: Type = Type { face: 17, size: 16.0, line: 22.0 }      // the name of a part of a page
+pub const PART_SMALL: Type = Type { face: 17, size: 14.0, line: 18.0 }
+pub const COUNT: Type = Type { face: 16, size: 14.0, line: 22.0 }     // how many are in it
+pub const COUNT_SMALL: Type = Type { face: 16, size: 12.0, line: 18.0 }
+/// One large sentence that leads a page, `size` high.
+pub fn large(size: f32) -> Type { Type { face: 22, size, line: size*1.13 } }
+/// Words one reads on a page, `size` high.
+pub fn read(size: f32) -> Type { Type { face: 16, size, line: size*1.44 } }
 pub const CUBE: Type = Type { face: 17, size: 9.5, line: 12.0 }
 pub const AXIS: Type = Type { face: 17, size: 8.0, line: 10.0 }
 

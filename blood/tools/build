@@ -35,7 +35,10 @@ fi
 if (( AUTO_EMIT || AUTO_GUI )) || [[ -n ${AUTO_DEVICE_DIR:-} ]]; then echo "Use --windows for --emit-only, --gui or --shared-dx12" >&2; exit 2; fi
 if [[ $(uname) == Darwin ]]; then
     (( !AUTO_ASAN )) || exit 2
-    "$tools/needs"; exec "$tools/mac/build" "$name" "$entry" "${args[@]}"
+    "$tools/needs"
+    # Apple's Bash 3.2 treats an empty array as unset under nounset.
+    if (( ${#args[@]} )); then set -- "${args[@]}"; fi
+    exec "$tools/mac/build" "$name" "$entry" "$@"
 fi
 set -- "${args[@]}"
 if [[ " $* " == *" --release "* || -n ${AUTO_SYSROOT:-} ]]; then

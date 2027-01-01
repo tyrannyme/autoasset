@@ -71,6 +71,44 @@ pub fn color(mut v: ui.View<Do>, k: Look, key: str, id: u32, name: str, c: u32, 
         if k.painting is .Some(p) { if p.me == me { picker(mut v,k,id,me,hue(c,p.at),std.f32.floor(w-20.0),if m > 0.995 { 1.0 } else { m }) } }
     }
 }
+/// The same picker standing in a page, where there is room for it: `high` is the field, and `strip` the hue under it. It says what `color` says,
+/// Do.Write with a whole colour and Do.Touch around each pull. It keeps the hue while the colour is grey.
+pub fn mixer(mut v: ui.View<Do>, k: Look, key: str, id: u32, c: u32, w: f32, high: f32 = 160.0, strip: f32 = 16.0, gap: f32 = 10.0) {
+    let me = v.scope_id().child(key); let q = hue(c,if k.mixes is .Some(p) { if p.me == me { p.at } else { Hue {} } } else { Hue {} }); let r = auto.look.corner.TOOL; let dark = ui.Color.clear().with_alpha(dark(0.47)); let light = auto.look.color.hex(0xffffff)
+    v.col(key,ui.Box { w: .Fixed(w), h: .Hug, gap }) { mut v =>
+        field_of(mut v,k,id,me,"full",q,w,high) { mut v =>
+            shades(mut v,q.h,w,high,r); let x = std.f32.round(q.s*w); let y = std.f32.round((1.0-q.v)*high)
+            at(mut v,"grip",0.0,0.0) { mut v => v.stack("in",ui.Box.fixed(w,high)) { mut v =>
+                for (o,ink) in [(8.0f32,dark),(7.0,light),(5.0,dark)] { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x-o,y-o,o*2.0,o*2.0), fill: ink, radius: o }) }
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x-4.0,y-4.0,8.0,8.0), fill: auto.look.color.hex(q.rgb()), radius: 4.0 })
+            } }
+        }
+        field_of(mut v,k,id,me,"hue",q,w,strip) { mut v =>
+            hues(mut v,w,strip,r); let x = std.f32.round(4.0+q.h*(w-8.0))
+            at(mut v,"grip",0.0,0.0) { mut v => v.stack("in",ui.Box.fixed(w,strip)) { mut v =>
+                for (a,o,ink) in [(6.0f32,3.5f32,dark),(5.0,2.5,light),(3.0,0.5,dark)] { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x-a,-o,a*2.0,strip+o*2.0), fill: ink, radius: a*0.6 }) }
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x-2.0,0.5,4.0,strip-1.0), fill: auto.look.color.hex(Hue { h: q.h, s: 1.0, v: 1.0 }.rgb()), radius: 1.0 })
+            } }
+        }
+    }
+}
+// Every shade of one hue, in rows of two pixels. The card runs evenly from one colour to the next in light, and an eye doesn't, so a row goes in
+// short stretches. Nothing here lets the colour under it through: that comes out darker in a browser than in a window.
+fn shades(mut v: ui.View<Do>, h: f32, w: f32, high: f32, r: f32) {
+    let st = v.style(ui.Style { radius: r, clip_children: true }); let rows = std.f32.round(high*0.5).to_u64()
+    v.col("shades",ui.Box { w: .Fixed(w), h: .Fixed(high), style: st }) { mut v => for y in 0..rows {
+        let (t,l) = stretch(y,rows,high); let bright = 1.0-y.to_f32()/(rows-1).to_f32()
+        v.row("y$y",ui.Box.fixed(w,l-t)) { mut v => for i in 0..SHADES { let (a,b) = stretch(i,SHADES,w); let s = v.style(ui.Style { gradient: .Some(ui.Gradient { from: tone(h,a/w,bright), to: tone(h,b/w,bright) }) }); v.rect("s$i",ui.Box { w: .Fixed(b-a), h: .Fixed(l-t), style: s }) } }
+    } }
+}
+fn hues(mut v: ui.View<Do>, w: f32, high: f32, r: f32) {
+    let st = v.style(ui.Style { radius: r, clip_children: true })
+    v.row("hues",ui.Box { w: .Fixed(w), h: .Fixed(high), style: st }) { mut v => for i in 0..HUES { let (a,b) = stretch(i,HUES,w); let s = v.style(ui.Style { gradient: .Some(ui.Gradient { from: tone(a/w,1.0,1.0), to: tone(b/w,1.0,1.0) }) }); v.rect("h$i",ui.Box { w: .Fixed(b-a), h: .Fixed(high), style: s }) } }
+}
+const SHADES: u64 = 8
+const HUES: u64 = 48
+fn stretch(i: u64, of: u64, long: f32) -> (f32,f32) { (std.f32.round(long*i.to_f32()/of.to_f32()),std.f32.round(long*(i+1).to_f32()/of.to_f32())) }
+fn tone(h: f32, s: f32, v: f32) -> ui.Color { auto.look.color.hex(Hue { h: std.num.min<f32>(0.9999,h), s, v }.rgb()) }
 // How full from left to right, how bright from top to bottom, and the hue in a strip under it.
 fn picker(mut v: ui.View<Do>, k: Look, id: u32, me: ui.Id, q: Hue, w: f32, m: f32) {
     let high: f32 = 104.0; let line = auto.look.color.line()
@@ -118,7 +156,7 @@ fn field_of(mut v: ui.View<Do>, k: Look, id: u32, me: ui.Id, key: str, q: Hue, w
 }
 // What the base does with all this.
 fn mixing<T: Tool>(mut a: Both<T>, id: u32, me: ui.Id, to: Hue, touch: Touch, key: bool) {
-    let t = touch; a.look.painting = .Some(Painting { me, at: to })
+    let t = touch; let opened = if a.look.painting is .Some(p) { p.me == me } else { false }; if opened { a.look.painting = .Some(Painting { me, at: to }) } else { a.look.mixes = .Some(Painting { me, at: to }) }
     if key || t.hand is .Down { t.hand = .Down; a.tool.on(mut a.look,.Touch { id, touch: t }) }
     if key || t.hand is .Down || t.hand is .Drag { a.tool.on(mut a.look,.Write { id, text: hexed(to.rgb()) }) }
     if key || t.hand is .Up { t.hand = .Up; a.tool.on(mut a.look,.Touch { id, touch: t }) }

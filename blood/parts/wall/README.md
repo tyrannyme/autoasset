@@ -49,7 +49,7 @@ In your package: `Dep { name: "auto.wall", allow_ffi: true }`, and the three of 
   give `wide` with each picture. Keep `size` in your settings.
 - `touch` says what the person did: `.Open`, `.Chosen`, `.Menu`, `.Carry` and `.Drop`. For carrying, call `k.carry` with the places that take pictures, and
   `k.drop()` says which one it was. If something that was carried went away meanwhile, it is none.
-- After you changed `groups`, call `tidy`, so that nothing stays picked that is gone.
+- After you changed `groups`, call `tidy`, so that nothing stays picked that is gone. With `keeps`, what a search hides stays picked.
 - `strip` is the row above with the search field and the button for the folders.
 - Only what is in sight is drawn, so a wall of thousands scrolls like a small one. Making the pictures is up to you: do it a few at a time.
 - **Projects:** `Projects` and `projects` are the list at the left, with its menus, its questions and its search. [The design guide](../../docs/autobody/wall.md#projects-beside-it)

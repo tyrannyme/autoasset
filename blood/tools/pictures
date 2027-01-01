@@ -74,6 +74,7 @@ shot $t/scene.png
 S
 play start <<S
 size 960 600
+tap Add icons
 key Ctrl Enter
 move 5 595
 wait 100

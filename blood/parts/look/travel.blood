@@ -46,12 +46,15 @@ fn Trail.visit(mut t: Trail, page: Page, direction: i32, lists: Vec<Scrolled>) -
 // Restore before the first layout. A virtual list needs the offset to choose which rows to draw.
 fn Opened.arrive<T: Tool>(mut o: Opened<T>) {
     let direction = o.app.look.direction; o.app.look.direction = 0
-    if o.trail.visit(o.app.look.here,direction,o.app.look.scrolls) is .Some(lists) {
+    let stood = std.mem.replace(mut o.app.look.moves.stood,[])
+    if o.trail.visit(o.app.look.here,direction,o.app.look.scrolls.filter { s => !stood.contains(s.id) }) is .Some(lists) {
         for s in lists {
+            if stood.contains(s.id) { continue }
             let now = o.app.look.now; let at = o.scene.eph.scroll_at(s.id,now).x
             let _ = o.scene.eph.scroll_by(s.id,s.off-at,s.most,now)
+            if o.app.look.scrolls.find_index({ q => q.id == s.id }) is .Some(i) { o.app.look.scrolls[i] = s.clone() } else { o.app.look.scrolls.push(s.clone()) }
         }
-        o.app.look.scrolls = lists.clone(); o.fresh = true
+        o.fresh = true
     }
 }
 fn Opened.travel<T: Tool>(mut o: Opened<T>, direction: i32) needs { ui.WindowHost, auto.desktop.Desktop } {
