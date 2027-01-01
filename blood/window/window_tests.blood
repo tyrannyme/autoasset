@@ -116,11 +116,6 @@ test "every row of every menu has a picture before it, and the smallest window h
     for m in [1u32,M_ZOOM,M_FILE,M_EDIT,M_MOVE,M_VIEW,M_THING,M_ORDER,M_MINE,M_LISTS,M_ONES,M_WALL,M_STAGE,M_FOLDERS,M_TO,M_CHANGE,M_FOLDER] { let l = menus(t,k,m); let tall: f32 = 8.0; for i in l { tall += if i.line { 9.0 } else { 31.0 } }; if tall > 472.0 { bare.push("$m is $tall tall") }; for i in l { if !i.line { seen += 1; if i.icon.ink == 0 { bare.push("$m ${i.name}") } } } }
     let none: Vec<str> = []; assert bare == none && seen > 60
 }
-test "a long path keeps the file's own name" {
-    assert narrow("/home/me/assets/barrel.png",84) == "/home/me/assets/barrel.png"
-    let long = narrow("/mnt/disk/game-assets/20_Library/Visuals/2D/Downloaded Packs/Humble Pixel/Pixel Buttons [1176196]/files/9854015/Pixel Buttons v1.0/5 SpriteSheet/7.png",84); assert long.starts_with("/mnt/disk/game-assets/…/") && long.ends_with("/Pixel Buttons v1.0/5 SpriteSheet/7.png") && long.char_count() <= 84
-    let win = narrow("D:\\Assets\\A folder with a rather long name\\Another one that is long as well\\And one more\\barrel.png",60); assert win.starts_with("D:\\Assets\\…\\") && win.ends_with("\\barrel.png")
-}
 test "what is dragged out has a path that its computer takes" {
     let win = std.os.target() is .Windows; let home = if win { "\\\\?\\C:\\Me\\autoasset" } else { "/me/autoasset" }; let own = if win { "C:\\Me\\autoasset\\drag\\3\\0\\" } else { "/me/autoasset/drag/3/0/" }
     assert on_top("$home/drag/3/0/oak.glb","$home/drag/3",0) is .Some(p) && p == "${own}oak.glb"
@@ -302,7 +297,6 @@ test "single files ask for the folder they are in, behind the box someone has op
     let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; two_hang(mut t); t.run(mut k,NEW_LIST); t.take(mut k,.Loose { folders: ["/new"], around: ["/loose"], files: 2 }); t.take(mut k,.Loose { folders: [], around: ["/more"], files: 1 })
     t.run(mut k,CANCEL); assert t.naming is .None && t.loose.len() == 2; t.run(mut k,ADD_AROUND); if t.chores[0] is .Give { paths } { assert paths == ["/new","/loose"] } else { assert false }
     assert t.boxed(); t.run(mut k,CANCEL); assert !t.boxed() && t.chores.len() == 1
-    assert t.hint(0) == "Let go to add it to your library." && t.hint(3) == "Let go to add all 3 to your library."
 }
 /// One press of a side button, as the kit sends it: the command of the bar, or the page that was left.
 fn stepped(mut t: Auto, mut k: auto.look.Look, on: bool, page: auto.look.Bar) {

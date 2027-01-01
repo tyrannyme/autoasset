@@ -105,14 +105,11 @@ struct Live {
     big: ui.ImageId = ui.ImageId.none()
     wall_painted: bool = false
     heard: auto.audio.Player
-    over: i32 = -1                   // how many files are held over the window
-    sent: bool = false               // they are its own, on their way out
     copy_from: u64 = 0
     busy: u64 = 0                    // someone does something, until this time
     step: u64 = 0
     step_done: u64 = 0
     step_at: u64 = 0                 // the opening of the catalog, and since when it is there
-    choosing: u32 = 0                // the computer asks for a folder, and what for
 }
 fn Live.send(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channel<Ask>, jobs: std.sync.Channel<Job>, chores: std.sync.Channel<Chore>) needs { auto.stage.Card } {
     let q = std.mem.replace(mut w.app.tool.asks,[]); for x in q { l.asked += if x is .Find { seq: _, query: _ } { 2 } else { 1 } }; Vec.drain_with(move q) { move x => let _ = asks.send(move x) }
@@ -163,7 +160,7 @@ fn Live.hear(mut l: Live, mut w: auto.look.Opened<Auto>, move g: Got) needs { au
             }
             w.changed()
         }
-        .Staged { to, paths } => if to == w.app.tool.out_to { let none = paths.len() == 0; w.app.tool.out = paths; if none { w.app.look.keep("These files can’t be read. Is a drive missing?") }; w.changed() }
+        .Staged { to, paths } => if to == w.app.tool.out_to { let none = paths.len() == 0; w.app.look.carry_out(paths); if none { w.app.look.keep("These files can’t be read. Is a drive missing?") }; w.changed() }
         x => { w.app.tool.take(mut w.app.look,x); if !w.app.tool.scanning || l.scans == 0 { w.app.tool.scanning = l.scans > 0 }; w.changed() }
     }
 }
@@ -247,38 +244,9 @@ fn Live.round(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channel
     else if w.app.tool.stage.meshes.len() > 0 && !w.app.tool.is_open() { l.clear(mut w.app.tool) }
     if w.app.tool.open is .Some(o) { if o.shown is .Waits { if o.thing.kind == .Model { let top = auto.look.size.BAR; w.app.tool.stage.stands(k,ui.Rect.new(0.0,top,k.work_wide(w.app.tool.facts),k.h-top)) }; w.app.look.again(100); if k.now > o.since+300000000 { w.changed() } } }
     if w.app.tool.trouble != "" { let s = std.mem.replace(mut w.app.tool.trouble,""); w.app.look.keep(s,"OK",0,if w.app.tool.scan_failed { "scan" } else { "" }); w.changed() }
-    l.folder(mut w)
-    // what this window drags out itself can come back over it, and is no news
-    let paths: Vec<str> = []; let all = auto.desktop.receive_many(w.sh); for p in all { if !autoasset.inside(p,"${w.app.tool.home}/drag") { paths.push(p.clone()) } }
-    if all.len() > 0 && l.over >= 0 { w.app.look.hush() }; if paths.len() > 0 { w.app.tool.given(mut w.app.look,paths) }; if all.len() > 0 { w.changed() }
-    if !l.off {
-        let over = if auto.desktop.file_over(w.sh) { if l.sent { 0-1 } else { auto.desktop.files_over(w.sh) } } else { if w.app.look.x >= 0.0 { l.sent = false }; 0-1 }
-        if over >= 0 { if over != l.over || w.app.look.told is .None { let s = w.app.tool.hint(over.to_u64()); w.app.look.tell(s,"",0); w.changed() } } else if l.over >= 0 && all.len() == 0 { w.app.look.hush(); w.changed() }
-        l.over = over
-        let q = w.app.look.clone()
-        if w.app.tool.out.len() > 0 && !q.held { w.app.tool.out.clear() }
-        if w.app.tool.out.len() > 0 && (q.x < 0.0 || q.y < 0.0 || q.x >= q.w || q.y >= q.h) { let paths = std.mem.replace(mut w.app.tool.out,[]); let _ = w.app.look.drop(); if auto.desktop.send_many(w.sh,paths) { l.sent = true; w.app.look.held = false }; w.changed() }
-    }
+    let came = w.files(); w.app.tool.receives(mut w.app.look,came)
     l.save(mut w.app.tool,k.now); if w.app.tool.dirty { w.app.look.again(320) }
     l.send(mut w,asks,jobs,chores)
-}
-/// A folder is asked for with the computer's own window, or with a box of ours where there is none.
-fn Live.folder(mut l: Live, mut w: auto.look.Opened<Auto>) needs { auto.desktop.Desktop } {
-    let what = w.app.tool.choose; defer { w.app.tool.choosing = l.choosing != 0 && l.choosing != BROWSE }
-    if what != 0 {
-        w.app.tool.choose = 0; w.changed(); if l.choosing != 0 { return }
-        if auto.desktop.choose_folder() { l.choosing = what } else if what == BROWSE { w.app.tool.no_window = true } else { w.app.tool.asking = .Some(Where { what }); w.app.look.focus_on(path_id()) }
-    }
-    if l.choosing == 0 { return }
-    w.app.look.again(60); let bytes = Vec.filled(131072,0u8)
-    match auto.desktop.poll(mut bytes) {
-        .Waiting => return
-        // for the box that asks: it says what was chosen, and the person says yes there
-        .Path(p) => if l.choosing == BROWSE { if w.app.tool.asking is .Some(q) { w.app.tool.asking = .Some(Where { what: q.what, text: p.clone() }); w.app.look.focus_on(path_id()) } } else { w.app.tool.asking = .Some(Where { what: l.choosing, text: p.clone() }); w.app.tool.finish_path(mut w.app.look) }
-        .Failed => if l.choosing == BROWSE { w.app.tool.no_window = true } else { w.app.tool.asking = .Some(Where { what: l.choosing }); w.app.look.focus_on(path_id()) }
-        .Cancelled => ()
-    }
-    l.choosing = 0; w.changed()
 }
 /// A script goes on when all that was asked for has come.
 fn Live.settle(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channel<Ask>, jobs: std.sync.Channel<Job>, chores: std.sync.Channel<Chore>, got: std.sync.Channel<Got>) needs { auto.audio.Device, auto.stage.Card, auto.look.Fonts, ui.WindowHost, std.sys.Clock } {

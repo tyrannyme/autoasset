@@ -73,5 +73,5 @@ fn Auto.pointed(mut t: Auto, mut k: auto.look.Look, item: Item, now: Vec<(str,It
     if why != "" { k.tell(if pack { "There is no pack there." } else { "There is no **${item.name}** there. Point to its file." },"",0); return }
     for (id,_) in now { let _ = t.astray.remove(id) }
     t.change_lists("pointing to ${item.name}",swapped(t.lists(),now))
-    k.tell("**${item.name}** is found${if now.len() > 1 { ", and ${many(now.len()-1,"thing","things")} with it" } else { "" }}.","Undo",UNDO)
+    k.tell("**${item.name}** is found${if now.len() > 1 { ", and ${auto.look.counted(now.len()-1,"thing","things")} with it" } else { "" }}.","Undo",UNDO)
 }

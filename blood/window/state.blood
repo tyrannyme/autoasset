@@ -34,25 +34,10 @@ fn name_of(k: Kind) -> str { match k { .Model => "3D models", .Picture => "Pictu
 /// The catalog's name for it.
 fn one_of(k: Kind) -> str { match k { .Model => "Model", .Picture => "Picture", .Sound => "Sound", .Music => "Music", .Font => "Font", .Other => "Other" } }
 fn plain(k: Kind) -> str { match k { .Model => "model", .Picture => "image", .Sound | .Music => "audio", .Font => "font", .Other => "video" } }
-fn many(n: u64, one: str, more: str) -> str { "${auto.look.thousands(n)} ${if n == 1 { one } else { more }}" }
-fn weight(b: u64) -> str {
-    if b < 1000 { return "$b bytes" }; let v = b.to_f64()/1000.0; let unit = "KB"
-    for u in ["MB","GB","TB"] { if v < 1000.0 { break }; v = v/1000.0; unit = u.clone() }
-    let tenth = (v*10.0+0.5).to_u64(); if tenth < 100 && tenth%10 != 0 { "${tenth/10}.${tenth%10} $unit" } else { "${(v+0.5).to_u64()} $unit" }
-}
 fn length(s: f64) -> str { if s < 10.0 { let t = (s*10.0+0.5).to_u64(); return "${t/10}.${t%10} s" }; let n = (s+0.5).to_u64(); let r = n%60; "${n/60}:${if r < 10 { "0" } else { "" }}$r" }
 /// The last part of a path, the way people name a folder.
 /// A path as its computer writes it: on Windows without the core's prefix, and with its own strokes.
 fn shown(path: str) -> str { if std.os.target() is .Windows { autoasset.native(path).replace("/","\\") } else { path.clone() } }
-/// A path with its middle left out where it is long: where it begins, and above all what the file is called.
-fn narrow(path: str, most: u64) -> str {
-    if path.char_count() <= most { return path.clone() }
-    let sep = if path.contains("\\") { "\\" } else { "/" }; let l: Vec<str> = []; for p in path.split(sep) { l.push(p.clone()) }; let n = l.len(); if n < 4 { return path.clone() }
-    let head = l[0].clone(); let a: u64 = 1; while a < n-1 && head.char_count()+l[a].char_count() < most/4 { head = "$head$sep${l[a]}"; a += 1 }
-    let tail = l[n-1].clone(); let b = n-1; while b > a+1 && head.char_count()+tail.char_count()+l[b-1].char_count()+4 <= most { b -= 1; tail = "${l[b]}$sep$tail" }
-    if b <= a { path.clone() } else { "$head$sep…$sep$tail" }
-}
-fn leaf(path: str) -> str { let l = path.replace("\\","/").split("/"); let i = l.len(); while i > 0 { i -= 1; if l[i] != "" { return l[i].clone() } }; path.clone() }
 /// The last two parts: enough to know one project's "assets" from another's.
 /// At most so many letters.
 /// At most so many letters. A letter with its marks, a flag or a family of emoji is one, and is never cut apart.

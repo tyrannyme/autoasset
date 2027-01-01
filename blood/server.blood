@@ -21,7 +21,7 @@ fn listen(address: std.sys.SocketAddr) needs { http.ConnHandler,std.sys.Net,std.
     defer std.sys.Net.close_quiet(move listener)
     std.sys.Net.set_nonblocking(listener,true)?
     let raw=listener.borrow().raw_fd()
-    let sockets=http.SocketTransport { listener:raw }
+    let sockets=http.SocketTransport { listener:listener.borrow() }
     let reactor=http.Reactor.open(http.Config { max_body:2097152 },raw,128)?
     defer reactor.close_sockets(sockets)
     let date=http.DateCache.new()

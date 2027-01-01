@@ -9,10 +9,10 @@ names = sys.argv[2:]; ready = None
 if names[:1] == ["--library"]: ready = Path(names[1]).resolve(); names = names[2:]
 START = "size 1280 800\nwait 600\n"
 WALKS = {
-    # what a pack is called, what is in it, and the way back
+    # what a pack is called, what is in it, and the way back. Its things say its name too, so a click goes to its tile
     "packs": """see Harbor Props
 see Meadow Nature
-tap Harbor Props
+click 100 200
 wait 900
 see Barrel 01
 gone Meadow Nature
@@ -30,13 +30,13 @@ see Barrel 01
 key Escape
 wait 900
 see Barrel 02
-see Pick none
+see 1 picked
 key Escape
 wait 200
-gone Pick none
+gone 1 picked
 key Ctrl A
 wait 200
-see Pick none""",
+see 6 picked""",
     # a pack opened from far down in a search, and back to the same place there. Another search begins at the top
     # What is out of sight can still be found by its words, so a click on one spot says what stands there
     "places": """size 480 480
