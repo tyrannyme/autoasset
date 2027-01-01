@@ -19,7 +19,7 @@ It's free and runs on your computer without an account or an internet connection
 
 ## Pick how to use it
 
-<p align="center"><img alt="Three ways to find the same wooden crate in Dungeon Kit. The desktop app shows it beside the pack grid, autoasset search crate lists its formats, and an agent uses MCP search and get to show the crate and its license." src=".github/readme/interfaces.png" width="900"></p>
+<p align="center"><img alt="Three ways to find the same wooden crate in Dungeon Kit. In the desktop app it is picked among the pack's models, pictures and sounds, with Copy to project below. In a terminal, autoasset search crate lists its formats and autoasset materialize copies it. An agent does the same through MCP with search, show and materialize." src=".github/readme/interfaces.png" width="900"></p>
 
 | To | Use | Run |
 |---|---|---|
@@ -225,7 +225,7 @@ Run `bench/run.sh <folder>` on Linux to measure 0.1.1 with your own library. It 
 
 ## Contributing and security
 
-Bug reports and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers what fits, and setup and checks for the Rust code of 0.1. [The window's notes](blood/window/STATUS.md#build-and-try-it) cover them for this version. Please report suspected vulnerabilities privately through the process in [SECURITY.md](SECURITY.md).
+Bug reports and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers setup and checks. Please report suspected vulnerabilities privately through the process in [SECURITY.md](SECURITY.md).
 
 ## License
 

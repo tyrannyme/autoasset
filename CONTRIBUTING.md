@@ -13,42 +13,48 @@ For a bigger change, open an issue first so we can agree on the shape before you
 
 ## Setup
 
-You need Rust 1.100 or newer. SQLite is bundled. The `ai` command's TLS library builds `aws-lc-sys`, which needs a C compiler and CMake.
-
-On Linux the desktop app also needs these development packages (names from Debian and Ubuntu; Fedora's end in `-devel`): `libasound2-dev libfontconfig-dev libfreetype-dev libvulkan-dev libwayland-dev libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-dev`. Build with `--no-default-features` for a silent app without ALSA.
+Autoasset is written in [Blood](https://blood-lang.org), in `blood/`. Build it on Linux (x86-64) or on a Mac with Apple silicon. The Windows program is built from Linux too, as [the window's notes](blood/window/STATUS.md#build-and-try-it) say.
 
 ```sh
 git clone https://github.com/tyrannyme/autoasset.git
 cd autoasset
-cargo build --release
+.github/install-blood.sh              # the version of Blood it is built with
+cd blood
+tools/needs; tools/needs --release    # name what is missing, and how to install it
+window/build                          # makes build/autoasset
 ```
 
-Point Autoasset at a test catalog with `AUTOASSET_HOME`, so your own catalog stays untouched:
+Give it a test catalog with `--home`, so your own stays untouched. A library of made-up packs is enough to try most things. Making one needs Python 3 with Pillow.
 
 ```sh
-AUTOASSET_HOME=bench/out/home target/release/autoasset add ~/SomeAssets
-AUTOASSET_HOME=bench/out/home target/release/autoasset scan
-AUTOASSET_HOME=bench/out/home target/release/autoasset-app
+python3 tests/window_library.py /tmp/library
+build/autoasset --home /tmp/catalog add /tmp/library
+build/autoasset --home /tmp/catalog scan
+build/autoasset --home /tmp/catalog   # opens the window
 ```
 
-`bench/out/` is ignored by git. `bench/run.sh` clears it before each run.
+| Folder | What is in it |
+|---|---|
+| `blood/` | the catalog, the commands, the MCP server and the HTTP API |
+| `blood/window/` | the desktop app. [person.md](blood/window/person.md) lists what a person can do in it, and where |
+| `blood/parts/`, `blood/tools/`, `blood/patches/` | copies from Auto parts. Don't change them here: `tools/whole` finds any difference. If a part needs a change, open an issue |
+| `crates/` | the Rust program, 0.1.1. New work goes into `blood/`, and the Rust code stays to compare with |
 
 ## Checks
 
-CI runs these, and a pull request needs them to pass:
+Run these in `blood/` before you open a pull request. CI doesn't run them on pull requests yet.
 
 ```sh
-cargo fmt --all --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked
+tools/test autoasset autoasset.window
+window/build
+python3 ../tests/catalog_paths.py build/autoasset
+python3 tests/project_copy.py build/autoasset
+python3 tests/walk.py build/autoasset
 ```
 
-Tests never touch a real library: anything that scans or copies builds a throwaway library in a temp folder.
+Tests never touch a real library: anything that scans or copies builds a throwaway library in a temp folder. More checks, by topic, are in [blood/STATUS.md](blood/STATUS.md).
 
-Two slower checks are optional:
-
-- `bench/run.sh <folder>` measures a first scan, thumbnails, rescans and query times on a real library, at the lowest CPU priority inside an 8 GiB memory cap. Run it when a change could affect speed, and put the before and after numbers in the pull request.
-- `cargo test -p autoasset-app -- --ignored preview_png` renders models from a catalog to PNGs with the GPU preview, without opening a window. It needs `AUTOASSET_HOME`, `PREVIEW_ASSETS` (comma-separated asset IDs) and `PREVIEW_OUT` (a folder).
+CI still checks the Rust code. If you change something in `crates/`, run `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings` and `cargo test --workspace --locked`. That needs Rust 1.100 or newer, and on Linux the packages that [ci.yml](.github/workflows/ci.yml) installs.
 
 ## Pull requests
 
