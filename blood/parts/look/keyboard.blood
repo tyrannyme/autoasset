@@ -1,0 +1,118 @@
+namespace auto.look
+// The keyboard alone. A list is one stop for Tab, and the arrows go through it. What this needs to know stands in the style of each row,
+// as the thing its ring is for: that way a row costs nothing more to draw.
+
+/// What a `press` is to the keyboard. The rows of a list are one Tab stop together, and the arrows go from one to the next:
+/// `Row`, or `Chosen` for the one that is lit. `Beside` is a small button that belongs to a row, as its eye does.
+@derive(Copy, Eq) pub enum Listed { No, Row, Chosen, Beside }
+fn Listed.mark(l: Listed) -> ui.Id { ui.key(match l { .No => "no ring", .Row => "row", .Chosen => "row chosen", .Beside => "row beside" }) }
+fn listed(mark: ui.Id) -> Listed { for l in [Listed.Row,Listed.Chosen,Listed.Beside] { if l.mark() == mark { return l } }; .No }
+fn part_mark() -> ui.Id { ui.key("part") }
+fn row_of_list(on: bool) -> Listed { if on { .Chosen } else { .Row } }
+
+// A place Tab can go to. `home`: the scroll or the part of a panel it stands in, if it is in a list.
+struct Stop { id: ui.Id, at: Listed, home: u64 }
+fn menu_button() -> ui.Id { ui.key("window").child("top").child("bar").child("m").child("menu") }
+
+fn Opened.stops<T: Tool>(o: Opened<T>) -> Vec<Stop> {
+    let d = o.scene.slab.v.decl; let l: Vec<Stop> = []
+    for t in o.scene.routing.displayed.tabs {
+        let id = ui.Id { bits: t.owner.key }; let .Some(n) = d.find(id) else { continue }
+        let at = listed(d.styles[d.style[n.to_u64()].to_u64()].focus_for); let j = n.to_u64()
+        if at != .No { while j > 0 { j = d.parent[j].to_u64(); if d.kind[j] is .Scroll || d.styles[d.style[j].to_u64()].focus_for == part_mark() { break } } }
+        l.push(Stop { id, at, home: if at == .No { 0 } else { j } })
+    }
+    l
+}
+// From where to where the list goes that stop i is in.
+fn run_of(l: Vec<Stop>, i: u64) -> (u64,u64) {
+    if l[i].at == .No { return (i,i+1) }
+    let home = l[i].home
+    let a = i; while a > 0 && l[a-1].at != .No && l[a-1].home == home { a -= 1 }
+    let b = i+1; while b < l.len() && l[b].at != .No && l[b].home == home { b += 1 }
+    (a,b)
+}
+// Where one comes into a list: to the row one was at last, or to the lit one, or to the first.
+fn way_in(l: Vec<Stop>, i: u64, used: Vec<ui.Id>) -> u64 {
+    if l[i].at == .No { return i }
+    let (a,b) = run_of(l,i); let first: Option<u64> = .None; let lit: Option<u64> = .None
+    let n = used.len(); while n > 0 { n -= 1; for j in a..b { if l[j].id == used[n] && l[j].at != .Beside { return j } } }
+    for j in a..b { if lit is .None && l[j].at == .Chosen { lit = .Some(j) }; if first is .None && l[j].at != .Beside { first = .Some(j) } }
+    lit ?? (first ?? i)
+}
+// The one the arrow points to. Of what stands beside the rows only what is asked for.
+fn beyond(l: Vec<(ui.Rect,Listed)>, i: u64, key: ui.KeyIn) -> Option<u64> {
+    let (r,own) = l[i]; let best: Option<(f32,f32,u64)> = .None
+    for j in 0..l.len() {
+        let (q,at) = l[j]; if j == i { continue }
+        let (far,off) = match key {
+            .Left | .Right => { if q.y >= r.y+r.h-1.0 || q.y+q.h <= r.y+1.0 { continue }; (if key is .Right { q.x-r.x } else { r.x-q.x },0.0f32) }
+            _ => { if at == .Beside && own != .Beside { continue }; (if key is .Down { q.y-r.y } else { r.y-q.y },std.f32.abs(q.x+q.w*0.5-r.x-r.w*0.5)) }
+        }
+        if far < 1.0 { continue }; let far = std.f32.round(far)
+        if best is .Some((f,o,_)) { if far > f || far == f && off >= o { continue } }
+        best = .Some((far,off,j))
+    }
+    if best is .Some((_,_,j)) { .Some(j) } else { .None }
+}
+
+fn Opened.in_row<T: Tool>(o: Opened<T>, id: ui.Id) -> bool { let d = o.scene.slab.v.decl; let .Some(n) = d.find(id) else { return false }; let at = listed(d.styles[d.style[n.to_u64()].to_u64()].focus_for); at == .Row || at == .Chosen }
+fn Opened.was_at<T: Tool>(mut o: Opened<T>, id: ui.Id) { let l: Vec<ui.Id> = []; for q in o.used { if q != id { l.push(q) } }; l.push(id); o.used = if l.len() > 8 { l.slice(l.len()-8,l.len()) } else { l } }
+// The keyboard goes to this row, and the list goes along.
+fn Opened.to_stop<T: Tool>(mut o: Opened<T>, s: Stop) needs { ui.WindowHost, auto.desktop.Desktop } {
+    if s.at != .No {
+        o.was_at(s.id); let d = o.scene.slab.v.decl; let list = ui.NO_KEY
+        if d.find(s.id) is .Some(n) { let j = n.to_u64(); while j > 0 && !(d.kind[j] is .Scroll) { j = d.parent[j].to_u64() }; if j > 0 { list = d.id[j] } }
+        if o.scene.rect_of(list) is .Some(q) { if o.scene.rect_of(s.id) is .Some(r) { o.app.look.want.push(.See { id: list, y: r.y-q.y+o.scene.scroll_of(list)-4.0, h: r.h+8.0 }) } }
+    }
+    if o.scene.focused() != s.id { o.app.look.asked = .Some(s.id) }; o.fresh = true; o.settle()
+}
+// Tab went on from `from`. In a list that was only to its next row: it goes past the rest, and comes in where one left it.
+fn Opened.tabbed<T: Tool>(mut o: Opened<T>, from: ui.Id, back: bool) needs { ui.WindowHost, auto.desktop.Desktop } {
+    let now = o.scene.focused(); let l = o.stops(); let n = l.len(); let panel = o.into_panel; o.into_panel = .None
+    if panel is .Some(at) { if !back && at == from {
+        // a key opened the panel: that's where one wants to go
+        let d = o.scene.slab.v.decl; let box = id("beside").child("row").child("panel")
+        if d.find(box) is .Some(p) { for i in 0..n { let .Some(q) = d.find(l[i].id) else { continue }; if q > p && q.to_u64() < d.end[p.to_u64()].to_u64() && d.id[d.parent[q.to_u64()].to_u64()].child("fold") != l[i].id { o.to_stop(l[way_in(l,i,o.used)]); return } } }
+    } }
+    if now == from || now.is_none() { return }
+    let .Some(i) = l.find_index({ s => s.id == now }) else { return }; let (a,b) = run_of(l,i); let to = i
+    if l[i].at != .No && from != now { for j in a..b { if l[j].id == from {
+        to = if back { (a+n-1)%n } else { b%n }
+        for _ in 0..n { if o.takes(l[to].id) { break }; to = if back { (to+n-1)%n } else { (to+1)%n } }
+        if to >= a && to < b { to = j }        // nothing else takes the keyboard: it stays on its row
+        break
+    } } }
+    let at = if to >= a && to < b && l[to].id == from { to } else { way_in(l,to,o.used) }
+    if l[at].id != now || l[at].at != .No { o.to_stop(l[at]) }
+}
+// On a slider the arrows are its own.
+fn Opened.on_slider<T: Tool>(o: Opened<T>, key: ui.KeyIn) -> bool {
+    match key { .Up | .Down | .Left | .Right | .Home | .End => (), _ => return false }
+    !o.app.look.focus.is_none() && o.scene.rect_of(o.app.look.focus.child("slides")) is .Some(_)
+}
+// The arrows in a list, while the ring is on one of its rows. What they have nothing to do with stays the tool's.
+fn Opened.in_list<T: Tool>(mut o: Opened<T>, key: ui.KeyIn, mods: ui.Mods) -> bool needs { ui.WindowHost, auto.desktop.Desktop } {
+    if !o.app.look.ring || o.app.look.focus.is_none() || mods.cmd || mods.ctrl || mods.opt || mods.shift { return false }
+    match key { .Up | .Down | .Left | .Right | .Home | .End => (), _ => return false }
+    let l = o.stops(); let .Some(i) = l.find_index({ s => s.id == o.app.look.focus }) else { return false }
+    let (a,b) = run_of(l,i); if b-a < 2 { return false }
+    if key is .Home || key is .End {
+        let d = o.scene.slab.v.decl; let list = d.id[l[i].home]
+        // only the rows near the ones in sight are there: it turns first, and takes the row once that is drawn
+        if d.kind[l[i].home] is .Scroll { o.app.look.want.push(.Top { id: list, y: if key is .Home { 0.0 } else { 1.0e9 } }); o.edge = .Some((list,key is .End,3)); o.fresh = true; o.settle(); return true }
+        let j = if key is .Home { a } else { b-1 }; while l[j].at == .Beside && (if key is .Home { j+1 < b } else { j > a }) { j = if key is .Home { j+1 } else { j-1 } }
+        o.to_stop(l[j]); return true
+    }
+    let places: Vec<(ui.Rect,Listed)> = []; for j in a..b { places.push((o.scene.rect_of(l[j].id) ?? ui.Rect.new(-1.0e6,-1.0e6,0.0,0.0),l[j].at)) }
+    if beyond(places,i-a,key) is .Some(j) { o.to_stop(l[a+j]); return true }
+    key is .Up || key is .Down
+}
+// The list has turned to its end, and its rows are drawn.
+fn Opened.at_edge<T: Tool>(mut o: Opened<T>) needs { ui.WindowHost, auto.desktop.Desktop } {
+    let .Some((list,end,left)) = o.edge else { return }; o.fresh = true
+    if left > 0 { o.edge = .Some((list,end,left-1)); return }
+    o.edge = .None; let l = o.stops(); let d = o.scene.slab.v.decl; let to: Option<u64> = .None
+    for j in 0..l.len() { if l[j].at == .Row || l[j].at == .Chosen { if d.id[l[j].home] == list && (end || to is .None) { to = .Some(j) } } }
+    if to is .Some(j) { o.to_stop(l[j]) }
+}

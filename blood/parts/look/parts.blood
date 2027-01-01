@@ -340,7 +340,7 @@ fn rail(mut v: ui.View<Do>, k: Look, h: f32, off: f32, most: f32, ground: ui.Col
 }
 /// A part of a panel, with a line under it unless it is the last. `name` may be empty.
 pub fn section(mut v: ui.View<Do>, key: str, name: str, last: bool, body: |mut ui.View<Do>| -> (), slides: bool = true) {
-    let st = v.style(ui.Style { animate: slides })
+    let st = v.style(ui.Style { animate: slides, focus_for: part_mark() })
     v.col(key,ui.Box { style: st, pad: ui.Insets { top: 6.0, bottom: if last { 6.0 } else { 0.0 } } }) { mut v =>
         if name.len() > 0 { v.row("name",ui.Box { h: .Fixed(26.0), pad: ui.Insets { left: 10.0, top: 4.0 } }) { mut v => words(mut v,"t",name,auto.look.type.HEAD,auto.look.color.soft()) } }
         body(mut v)
@@ -353,7 +353,7 @@ pub fn lane(on: bool) -> Face { let g = auto.look.color.ground(); if on { Face {
 /// in the icon's place. `deep` is for what belongs to the row over it. `tall` is for a list on a page: from 28 on the letters are larger too.
 /// A small `cover` stands in the icon's place. On a page, under a `heading`, `side` is 0, so that both begin on one line.
 pub fn row(mut v: ui.View<Do>, k: Look, key: str, i: auto.look.icon.Icon, name: str, detail: str, on: bool, w: f32, d: Does, state: Option<State> = .None, deep: bool = false, tall: f32 = auto.look.size.ROW, cover: ui.ImageId = ui.ImageId.none(), side: f32 = 10.0) {
-    let onto = k.onto == v.scope_id().child(key); let f = if onto { Face { ground: .Some(auto.look.color.answer()) } } else { lane(on) }
+    let onto = k.onto == v.scope_id().child(key); let f = if onto { Face { ground: .Some(auto.look.color.answer()) } } else { lane(on) }; f.list = row_of_list(on)
     press(mut v,k,key,ui.Box { h: .Fixed(tall), gap: 8.0, pad: ui.Insets { left: if deep { side+22.0 } else { side }, right: side } },f,d) { mut v =>
         let ink = if onto { auto.look.color.on_answer() } else { auto.look.color.text() }
         let faint = if on || onto { ink } else { auto.look.color.soft() }; let body = if tall >= 28.0 { auto.look.type.NOTE } else { auto.look.type.BODY }; let left: f32 = side*2.0+(if deep { 22.0 } else { 0.0 })
@@ -370,7 +370,7 @@ pub fn row(mut v: ui.View<Do>, k: Look, key: str, i: auto.look.icon.Icon, name: 
 pub fn shot(mut v: ui.View<Do>, k: Look, key: str, p: ui.ImageId, name: str, small: str, note: str, state: Option<State>, on: bool, w: f32, d: Does) {
     let faint = if on { auto.look.color.text() } else { auto.look.color.soft() }; let plain = auto.look.type.PLAIN; let left = w-86.0-(if state is .Some(_) { 24.0 } else { 0.0 })
     let rows = std.num.min<u64>(3,breaks(mut v,note,plain,left).len()).to_f32(); let h = 13.0+std.num.max<f32>(60.0,16.0+rows*15.0)
-    press(mut v,k,key,ui.Box { h: .Fixed(h) },lane(on),d) { mut v =>
+    press(mut v,k,key,ui.Box { h: .Fixed(h) },Face { list: row_of_list(on), ..lane(on) },d) { mut v =>
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,h-1.0,w,1.0), fill: auto.look.color.line() })
         v.row("in",ui.Box { h: .Fixed(h), gap: 10.0, pad: ui.Insets { left: 6.0, right: 10.0, top: 6.0 } }) { mut v =>
             picture(mut v,"p",p,60.0,60.0,auto.look.corner.TOOL)
@@ -387,7 +387,7 @@ pub fn shot(mut v: ui.View<Do>, k: Look, key: str, p: ui.ImageId, name: str, sma
 pub fn remark(mut v: ui.View<Do>, k: Look, key: str, n: u64, text: str, under: Vec<str>, on: bool, w: f32, d: Does) {
     let faint = if on { auto.look.color.text() } else { auto.look.color.soft() }; let left = w-20.0-18.0-9.0; let body = auto.look.type.BODY
     let rows = breaks(mut v,text,body,left).len().to_f32(); let h = 12.0+rows*16.0+under.len().to_f32()*15.0
-    press(mut v,k,key,ui.Box { h: .Fixed(h) },Face { fades: true, ..lane(on) },d) { mut v =>
+    press(mut v,k,key,ui.Box { h: .Fixed(h) },Face { fades: true, list: row_of_list(on), ..lane(on) },d) { mut v =>
         v.row("in",ui.Box { h: .Fixed(h), gap: 9.0, pad: ui.Insets.xy(10.0,6.0) }) { mut v =>
             chip(mut v,"n",n)
             v.col("w",ui.Box { w: .Fixed(left), h: .Hug, gap: 1.0 }) { mut v =>

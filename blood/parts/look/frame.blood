@@ -16,9 +16,10 @@ fn dark(d: f32) -> f32 { 1.0-std.f32.pow(1.0-d,2.2) }
     pub line: Option<ui.Color> = .None       // a line just inside the edge
     pub fades: bool = false                  // it fades in and out when it comes and goes by itself
     pub slides: bool = false                 // it goes to its place when what is beside it comes or goes
+    pub list: Listed = .No                   // a row of a list: one Tab stop with the others
 }
 fn style_of(f: Face, off: bool) -> ui.Style {
-    let s = ui.Style { bg: f.ground, radii: .Some(f.radii), focus_for: ui.key("no ring") }
+    let s = ui.Style { bg: f.ground, radii: .Some(f.radii), focus_for: f.list.mark() }
     if !off { s.hover_bg = f.over }
     if f.line is .Some(c) { s.border = .Some(c); s.border_w = 1.0 }
     if f.shade is .Some(d) { s.shadow_blur = d.blur; s.shadow_dy = d.down; s.shadow_alpha = dark(d.dark) }

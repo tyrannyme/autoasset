@@ -27,6 +27,8 @@ report = args.report.open('x') if args.report else None
 if report:
     args.report.chmod(0o600)
 home = re.compile(rb'(?:/(?:home|users)/|[a-z]:[\\/]+users[\\/]+)[^\x00/\\\r\n]')
+# A Metal selector can end in a colon just before the Mac path, looking like a drive letter.
+runner = re.compile(rb'(?:/home/runner/|(?:(?<=[A-Za-z])[A-Za-z]:)?/Users/runner/|(?i:c:[\\/]+users[\\/]+runneradmin[\\/]))')
 email = re.compile(rb'[\w.+-]@[\w.-]{1,253}\.[a-z]{2,63}(?![a-z])')
 private = [(word, re.compile(rb'(?<![a-z0-9])' + re.escape(word) + rb'(?![a-z0-9])')) for word in names]
 
@@ -48,6 +50,8 @@ def scan(stream, label, hits):
                 for match in pattern.finditer(lower):
                     start, end = match.span()
                     if chunk and end > len(text) - 32:
+                        continue
+                    if kind == 'home path' and runner.match(text, start):
                         continue
                     context = text[max(0, start-32):end+32]
                     key = sha256(kind.encode() + context).hexdigest()

@@ -249,7 +249,7 @@ test "a search gives the one with that very name first, then what was opened lat
     // the same one twice is there once, and a second name can be the exact one
     let twice = found("Boat",2); twice.exact = true; assert names(ranked([found("Boat",2),found("Boat house",1),twice],"b-7")) == "21"
 }
-fn things(which: Vec<u64>) -> Vec<Line> { let out: Vec<Line> = [.Head { name: "Models" }]; for n in which { out.push(.Thing { f: found("Boat $n",n) }) }; out }
+fn things(which: Vec<u64>) -> Vec<Line> { let out: Vec<Line> = [.Head { name: "Models" }]; for n in which { out.push(.Thing { f: found("Boat $n",n), framed: false }) }; out }
 test "what is lit in the search is one thing, wherever it stands" {
     let s = Finds {}; let _ = s.keeps(things([1,2])); assert s.at == 0; s.step(true); assert s.at == 1
     let _ = s.keeps(things([1,2,3])); let .Some(l) = s.lit else { assert false; return }; assert l.n == 2
@@ -333,4 +333,26 @@ test "a path keeps its beginning and its name" {
 test "a second question waits for nobody, and files that come back are known" {
     let k = Look { w: 960.0, h: 600.0 }; k.choose(5); k.choosing = 5; k.to_choose = .None; k.choose(6,.Folder); assert k.to_choose is .None
     assert same(["a","b"],["b","a"]) && !same(["a"],["a","b"]) && !same(["a"],[])
+}
+
+fn stop(n: u64, at: Listed, home: u64) -> Stop { Stop { id: ui.key("s$n"), at, home } }
+test "a list is one stop for Tab, and one comes back to the row one was at" {
+    // a button, a list of three with an eye beside the second, a list right after it in another part, a button
+    let l: Vec<Stop> = [stop(0,.No,0),stop(1,.Row,7),stop(2,.Chosen,7),stop(3,.Beside,7),stop(4,.Row,7),stop(5,.Row,9),stop(6,.Row,9),stop(7,.No,0)]
+    assert run_of(l,0) == (0,1) && run_of(l,3) == (1,5) && run_of(l,6) == (5,7)
+    assert way_in(l,1,[]) == 2 && way_in(l,4,[]) == 2 && way_in(l,6,[]) == 5 && way_in(l,7,[]) == 7         // the lit one, or the first
+    assert way_in(l,1,[ui.key("s4")]) == 4 && way_in(l,1,[ui.key("s4"),ui.key("s1"),ui.key("s6")]) == 1     // the last one used, and never what stands beside a row
+    assert way_in(l,1,[ui.key("s3")]) == 2
+}
+test "the arrows go to what stands there" {
+    let l: Vec<(ui.Rect,Listed)> = []; for y in [0.0f32,24.0] { l.push((ui.Rect.new(0.0,y,200.0,24.0),Listed.Row)); l.push((ui.Rect.new(200.0,y,24.0,24.0),Listed.Beside)) }
+    assert beyond(l,0,.Down) == .Some(2) && beyond(l,2,.Up) == .Some(0) && beyond(l,2,.Down) is .None
+    assert beyond(l,0,.Right) == .Some(1) && beyond(l,1,.Left) == .Some(0) && beyond(l,1,.Down) == .Some(3) && beyond(l,0,.Left) is .None
+    // small pictures, three in a row: down keeps the column, and a short last row takes what is nearest
+    let m: Vec<(ui.Rect,Listed)> = []; for i in 0..5u64 { m.push((ui.Rect.new((i%3).to_f32()*60.0,(i/3).to_f32()*70.0,59.0,69.0),Listed.Row)) }
+    assert beyond(m,0,.Right) == .Some(1) && beyond(m,1,.Down) == .Some(4) && beyond(m,2,.Down) == .Some(4) && beyond(m,4,.Up) == .Some(1) && beyond(m,2,.Right) is .None
+}
+test "where one found thing has a picture, all names of its group begin at one place" {
+    let l: Vec<Line> = [.Thing { f: found("Boat",1), framed: true },.Thing { f: found("Boat 2",2), framed: true },.Thing { f: found("Red",3), framed: false }]
+    assert l[0].tall() == auto.look.size.PICTURE_ROW && l[1].tall() == l[0].tall() && l[2].tall() == auto.look.size.ROW
 }

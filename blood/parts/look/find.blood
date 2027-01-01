@@ -4,7 +4,7 @@ namespace auto.look
 // What someone reads there holds still. While the words stay the same, every row keeps its place: what is new comes after what stood there,
 // and the lit row is one thing, not a place in the list. So Enter opens what was lit, whatever arrived meanwhile, and nothing if that went away.
 
-enum Line { Head { name: str }, Row { c: Command }, Thing { f: Found }, More { c: Command }, None { words: str } }
+enum Line { Head { name: str }, Row { c: Command }, Thing { f: Found, framed: bool }, More { c: Command }, None { words: str } }
 // What a row stands for. The name is in it, so that a tool whose numbers move with its list opens nothing rather than another thing.
 struct Hit { id: u32, n: u64 = 0, name: str = "", own: bool = false }
 fn Hit.is(a: Hit, b: Hit) -> bool { a.id == b.id && a.n == b.n && a.own == b.own && a.name == b.name }
@@ -14,13 +14,12 @@ const THINGS: u64 = 14
 // `more`: they asked for more than names.
 struct Finds { order: Vec<Hit> = [], lit: Option<Hit> = .None, gone: bool = false, more: bool = false, at: u64 = 0, y: f32 = 0.0 }
 
-fn Found.tall(f: Found) -> f32 { if f.picture.is_none() { auto.look.size.ROW } else { auto.look.size.PICTURE_ROW } }
-fn Line.tall(l: Line) -> f32 { match l { .Head { name: _ } => 27.0, .Row { c: _ } | .More { c: _ } => 24.0, .Thing { f } => f.tall(), .None { words: _ } => 40.0 } }
+fn Line.tall(l: Line) -> f32 { match l { .Head { name: _ } => 27.0, .Row { c: _ } | .More { c: _ } => 24.0, .Thing { f: _, framed } => if framed { auto.look.size.PICTURE_ROW } else { auto.look.size.ROW }, .None { words: _ } => 40.0 } }
 fn Line.hit(l: Line) -> Option<Hit> {
     match l {
         .Row { c } => .Some(Hit { id: c.id })
         .More { c } => .Some(Hit { id: c.id, n: 1 })
-        .Thing { f } => .Some(Hit { id: f.id, n: f.n, name: f.name.clone(), own: true })
+        .Thing { f, framed: _ } => .Some(Hit { id: f.id, n: f.n, name: f.name.clone(), own: true })
         _ => .None
     }
 }
@@ -72,7 +71,12 @@ fn hits<T: Tool>(t: T, k: Look) -> Vec<Line> {
         if (part == 0) == first {
             // the groups in the order they stood in, too
             let l = settled_in(things,own,THINGS) { f => Hit { id: f.id, n: f.n, name: f.name.clone(), own: true } }; let groups: Vec<str> = []; for i in l { if !groups.contains(things[i].group) { groups.push(things[i].group.clone()) } }
-            for g in groups { out.push(.Head { name: if g.len() > 0 { g.clone() } else { bar.things.clone() } }); for i in l { if things[i].group == g { out.push(.Thing { f: things[i].clone() }) } } }
+            for g in groups {
+                out.push(.Head { name: if g.len() > 0 { g.clone() } else { bar.things.clone() } })
+                // where one has a picture, the others keep the room for it: all names of a group begin at one place
+                let framed = false; for i in l { if things[i].group == g && !things[i].picture.is_none() { framed = true } }
+                for i in l { if things[i].group == g { out.push(.Thing { f: things[i].clone(), framed }) } }
+            }
         } else {
             let l = settled_in(does,mine,COMMANDS) { c => Hit { id: c.id } }; if l.len() > 0 { out.push(.Head { name: "Commands" }) }; for i in l { out.push(.Row { c: does[i].clone() }) }
         }
@@ -116,7 +120,7 @@ fn take<T: Tool>(mut a: Both<T>) {
         let .Some(q) = l.hit() else { continue }; if !q.is(h) { continue }
         match l {
             .Row { c } => { a.look.finding = false; a.look.by_key = true; run(mut a,c.id); a.look.by_key = false }
-            .Thing { f } => { a.look.finding = false; a.look.told = .None; a.tool.on(mut a.look,.Nth { id: f.id, n: f.n }) }
+            .Thing { f, framed: _ } => { a.look.finding = false; a.look.told = .None; a.tool.on(mut a.look,.Nth { id: f.id, n: f.n }) }
             // the search stays open: what is found now comes after what is there
             .More { c } => { a.look.finds.more = true; a.look.finds.lit = .None; if a.look.focus != find_field() { a.look.asked = .Some(find_field()) }; a.tool.on(mut a.look,.Write { id: c.id, text: a.look.text.trim().clone() }); a.finds_on() }
             _ => ()
@@ -170,10 +174,10 @@ fn find<T: Tool>(mut v: ui.View<Do>, k: Look, t: T, room: f32) {
                                 found_row(mut v,k,row,Hit { id: c.id, n: 1 },24.0,false) { mut v, ink, _faint => icon(mut v,"i",auto.look.icon.SEARCH,auto.look.size.ICON_TINY,ink); words(mut v,"t",c.name,auto.look.type.BODY,ink) }
                                 row += 1
                             }
-                            .Thing { f } => {
-                                found_row(mut v,k,row,Hit { id: f.id, n: f.n, name: f.name.clone(), own: true },f.tall(),false) { mut v, ink, faint =>
-                                    let pic = !f.picture.is_none(); if pic { picture(mut v,"p",f.picture,32.0,32.0,auto.look.corner.KEY) }
-                                    let room = W-46.0-way-(if pic { 40.0 } else { 0.0 })
+                            .Thing { f, framed } => {
+                                found_row(mut v,k,row,Hit { id: f.id, n: f.n, name: f.name.clone(), own: true },all[j].tall(),false) { mut v, ink, faint =>
+                                    if !f.picture.is_none() { picture(mut v,"p",f.picture,32.0,32.0,auto.look.corner.KEY) } else if framed { v.spacer("p",.Fixed(32.0),.Fixed(1.0)) }
+                                    let room = W-46.0-way-(if framed { 40.0 } else { 0.0 })
                                     let note = cut(mut v,f.detail,auto.look.type.SMALL,std.num.max<f32>(room*0.5,room-v.measure_text(f.name,font(auto.look.type.BODY)))); let left = room-v.measure_text(note,font(auto.look.type.SMALL))
                                     let s = cut(mut v,f.name,auto.look.type.BODY,left); words(mut v,"t",s,auto.look.type.BODY,ink); v.space()
                                     words(mut v,"w",note,auto.look.type.SMALL,faint)

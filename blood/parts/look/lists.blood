@@ -29,10 +29,11 @@ pub fn thing(mut v: ui.View<Do>, k: Look, key: str, ids: Things, n: u64, t: Thin
     v.row(key,ui.Box { h: .Fixed(auto.look.size.ROW), style: st }) { mut v =>
         let over = is_over(mut v,k)
         if t.open is .Some(open) {
-            press(mut v,k,"open",ui.Box { w: .Fixed(26.0), h: .Fixed(auto.look.size.ROW), justify: .Center },Face {},Does { what: .Nth { id: ids.open, n } }) { mut v => icon(mut v,"i",if open { auto.look.icon.DOWN } else { auto.look.icon.RIGHT },auto.look.size.ICON_TINY,auto.look.color.text()) }
+            press(mut v,k,"open",ui.Box { w: .Fixed(26.0), h: .Fixed(auto.look.size.ROW), justify: .Center },Face { list: .Beside },Does { what: .Nth { id: ids.open, n } }) { mut v => icon(mut v,"i",if open { auto.look.icon.DOWN } else { auto.look.icon.RIGHT },auto.look.size.ICON_TINY,auto.look.color.text()) }
         }
         let first: f32 = if group { 26.0 } else { 0.0 }; let pad: f32 = if group { 0.0 } else if t.inside { 40.0 } else { 10.0 }; let room = w-first-48.0
-        v.row("name",ui.Box { w: .Fixed(room), h: .Fixed(auto.look.size.ROW), align: .Center, gap: 6.0, pad: ui.Insets { left: pad } }) { mut v =>
+        let stop = v.style(ui.Style { focus_for: row_of_list(t.on).mark() })
+        v.row("name",ui.Box { w: .Fixed(room), h: .Fixed(auto.look.size.ROW), align: .Center, gap: 6.0, style: stop, pad: ui.Insets { left: pad } }) { mut v =>
             if (k.ring && k.focus == me.child("name")) || k.pose == .Focus { rings(mut v,k,Face {}) }
             let face = if group { auto.look.type.STRONG } else { auto.look.type.BODY }; let small = auto.look.type.KEY
             let s = cut(mut v,t.name,face,room-pad); words(mut v,"t",s,face,if t.hidden { if t.on { auto.look.color.soft() } else { auto.look.color.dim() } } else { auto.look.color.text() })
@@ -42,7 +43,7 @@ pub fn thing(mut v: ui.View<Do>, k: Look, key: str, ids: Things, n: u64, t: Thin
         hears(mut v,k,ids.pick,n,false,me.child("name"))
         for (name,id,set,yes,no,tip) in [("lock",ids.lock,t.locked,auto.look.icon.LOCK,auto.look.icon.UNLOCK,if t.locked { "Unlock" } else { "Lock" }),("hide",ids.hide,t.hidden,auto.look.icon.EYEOFF,auto.look.icon.EYE,if t.hidden { "Show" } else { "Hide" })] {
             let mine = k.ring && k.focus == me.child(name); let what = Does { what: .Nth { id, n }, tip: tip.clone() }
-            press(mut v,k,name,ui.Box { w: .Fixed(24.0), h: .Fixed(auto.look.size.ROW), justify: .Center },Face {},what) { mut v =>
+            press(mut v,k,name,ui.Box { w: .Fixed(24.0), h: .Fixed(auto.look.size.ROW), justify: .Center },Face { list: .Beside },what) { mut v =>
                 if over || set || mine { icon(mut v,"i",if set { yes } else { no },auto.look.size.ICON_ROW,lit_ink(mut v,k,auto.look.color.soft(),auto.look.color.text())) }
             }
         }
@@ -111,7 +112,7 @@ pub fn minis(mut v: ui.View<Do>, k: Look, key: str, at: ui.Id, above: f32, id: u
 }
 fn mini(mut v: ui.View<Do>, k: Look, key: str, id: u32, n: u64, m: Mini, w: f32, h: f32) {
     let me = v.scope_id().child(key); let q = if k.pose == .Live { let on = v.hover_within(me); light(mut v,k,"$key light",on) } else { 0.0f32 }
-    let st = v.style(k.sinks_in(ui.Style { bg: .Some(ui.Color.mix_srgb(auto.look.color.tile(),auto.look.color.tile_on(),q)), hover_bg: if k.pose == .Live { .Some(auto.look.color.tile_on()) } else { .None }, clip_children: true, focus_for: ui.key("no ring") },me,Face { ground: .Some(auto.look.color.tile()) }))
+    let st = v.style(k.sinks_in(ui.Style { bg: .Some(ui.Color.mix_srgb(auto.look.color.tile(),auto.look.color.tile_on(),q)), hover_bg: if k.pose == .Live { .Some(auto.look.color.tile_on()) } else { .None }, clip_children: true, focus_for: Listed.Row.mark() },me,Face { ground: .Some(auto.look.color.tile()) }))
     v.stack(key,ui.Box { w: .Fixed(w), h: .Fixed(h), style: st }) { mut v =>
         let over = is_over(mut v,k)
         if over && k.pose != .Live { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,0.0,w,h), fill: auto.look.color.tile_on() }) }

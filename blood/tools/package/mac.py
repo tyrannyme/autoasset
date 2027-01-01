@@ -38,6 +38,18 @@ def icon(source, target, temp):
     run('iconutil', '-c', 'icns', icons, '-o', target)
 
 
+def copy_resources(src, resources):
+    extra = src / 'resources'
+    if extra.exists():
+        if not extra.is_dir():
+            raise SystemExit('Supply a directory for resources')
+        for item in extra.iterdir():
+            if item.name.casefold() in {'licenses', 'channel.json', 'app.icns'}:
+                raise SystemExit(f'Package reserves resources/{item.name}')
+        shutil.copytree(extra, resources)
+    shutil.copytree(src / 'licenses', resources / 'licenses')
+
+
 def build(src, out, feed):
     spec = json.loads((src / 'product.json').read_text())
     ident = checked(spec['id'], r'[A-Za-z][A-Za-z0-9.-]*')
@@ -66,7 +78,7 @@ def build(src, out, feed):
         binaries = contents / 'MacOS'
         resources = contents / 'Resources'
         shutil.copytree(src / 'macos', binaries)
-        shutil.copytree(src / 'licenses', resources / 'licenses')
+        copy_resources(src, resources)
         main = binaries / 'window'
         if not main.is_file() or not os.access(main, os.X_OK):
             raise SystemExit('Supply an executable macos/window')

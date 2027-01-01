@@ -324,7 +324,7 @@ fn Projects.side(p: Projects, mut v: ui.View<auto.look.Do>, k: auto.look.Look, f
 fn Projects.lane(p: Projects, mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, to: At, name: str, n: u64, i: auto.look.icon.Icon, cover: ui.ImageId, w: f32, h: f32, tight: bool, d: auto.look.Does) {
     let on = p.at == to && p.words.trim() == ""; let onto = k.onto(v.scope_id().child(key)); let ground = auto.look.color.ground(); let text = auto.look.color.text(); let edge: f32 = if tight { 6.0 } else { 8.0 }; let gap: f32 = if tight { 5.0 } else { 8.0 }
     let lit = auto.look.color.part(ground,ui.Color.from_rgb(0xffffff,1.0),0.125)
-    let f = auto.look.Face { ground: if onto { .Some(auto.look.color.picked()) } else if on { .Some(lit) } else { .None }, over: if on { .Some(lit) } else { .Some(auto.look.color.over(ground)) }, radii: auto.look.round(auto.look.corner.TOOL), line: if onto { .Some(auto.look.color.answer()) } else { .None }, slides: true }
+    let f = auto.look.Face { ground: if onto { .Some(auto.look.color.picked()) } else if on { .Some(lit) } else { .None }, over: if on { .Some(lit) } else { .Some(auto.look.color.over(ground)) }, radii: auto.look.round(auto.look.corner.TOOL), line: if onto { .Some(auto.look.color.answer()) } else { .None }, slides: true, list: if on { .Chosen } else { .Row } }
     auto.look.press(mut v,k,key,ui.Box { w: .Fixed(w), h: .Fixed(h), gap, pad: ui.Insets.xy(edge,0.0) },f,d) { mut v =>
         v.row("m",ui.Box { w: .Fixed(22.0), h: .Fixed(22.0), align: .Center, justify: .Center }) { mut v =>
             if cover.is_none() { auto.look.icon(mut v,"i",i,auto.look.size.ICON,text) } else { let round = v.style(ui.Style { radius: auto.look.corner.KEY }); v.image_styled("p",ui.Size { w: 22.0, h: 22.0 },cover,round) }
