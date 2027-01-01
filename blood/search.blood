@@ -91,11 +91,14 @@ fn notes_for(mut db: Db, target: str, mut row: str, detail: bool, compact: bool)
     if detail || tags!="null" { append_field(mut row,"tags",tags) }
 }
 
-fn filters(r: Request, packs: bool, mut clauses: Vec<str>, mut args: Vec<Val>) fails { Failed } {
+fn filters(r: Request, packs: bool, ranked: bool, mut clauses: Vec<str>, mut args: Vec<Val>) fails { Failed } {
     let scope=pack_scope(r,mut args)
     if scope!="" {
         if packs { clauses.push(scope) }
-        else { clauses.push("a.n IN (SELECT m.asset_n FROM pack_assets m JOIN packs p ON p.id=m.pack_id WHERE $scope)") }
+        // Words leave few things, so ask about each. Without words, list what the matching packs hold, from the packs
+        // on: left to itself, SQLite goes through every membership there is.
+        else if ranked { clauses.push("EXISTS (SELECT 1 FROM pack_assets m JOIN packs p ON p.id=m.pack_id WHERE m.asset_n=a.n AND $scope)") }
+        else { clauses.push("a.n IN (SELECT m.asset_n FROM packs p CROSS JOIN pack_assets m ON m.pack_id=p.id WHERE $scope)") }
     }
     if !packs {
         if r.opt.contains("format") {
@@ -153,7 +156,7 @@ fn search(mut db: Db, r: Request, compact: bool) -> str needs { Sqlite } fails {
         args.push(txt(std.text.join(tokens," OR ")))
     }
     holding(r.get("q"),packs,mut clauses,mut args)
-    filters(r,packs,mut clauses,mut args)?
+    filters(r,packs,ranked,mut clauses,mut args)?
     // Choose once per question, before kind tabs, pagination or sorting.
     // With fewer than 50 full matches, keep them ahead of looser matches.
     let counts=r.cmd=="counts"
