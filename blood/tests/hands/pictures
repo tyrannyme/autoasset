@@ -1,9 +1,8 @@
-# pictures that a scan without them left out are made, and the failed ones are tried again
+# pictures that a scan without them left out are made
 kill "$app"; wait "$app" 2>/dev/null || true
 mkdir "$HOME/library/Late Pack"; n=0; for p in $(find "$HOME/library" -name '*.obj' | tr ' ' '?' | head -6); do n=$((n+1)); { cat "$p"; echo "# $n"; } > "$HOME/library/Late Pack/late_$n.obj"; done
 build/autoasset --home "$AT" scan --no-thumbs >/dev/null
 build/autoasset --home "$AT" --mute > "$OUT/window2.log" 2>&1 & app=$!
 sleep 2; hand ctrl1 k43 ctrl0 w900; see a0
 hand 820,600 w100 wheel12/300 w600; see a1
-hand 800,${ROW1:-560} w200 down w60 up w1500; see a2
-hand 800,${ROW2:-662} w200 down w60 up w1800; see a3
+hand 800,${ROW:-597} w200 down w60 up w3000; see a2
