@@ -1,0 +1,5 @@
+# a right click leaves nothing picked behind, and a copy made afterwards is of nothing
+list() { (cd "$TO" && find . -type f | sort); echo --; }
+hand k53 w100; say boat; hand w700; see a4
+hand 120,260 w200 rdown w60 rup w600; see a5; hand k1 w500; see a6
+hand k30 w100; list
