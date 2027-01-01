@@ -1,10 +1,8 @@
 name: Release
 
-# A tag vVERSION builds Autoasset for the three systems, packs it, looks at what came out and puts it up as a draft.
-# Run by hand it does the same with a made-up name and publishes nothing. The steps before a tag are in blood/RELEASE.md.
+# Starts only by hand. On a branch it builds Autoasset for the three systems and packs it under a made-up name, and publishes
+# nothing. On a tag vVERSION it packs the release and puts it up as a draft. Releases are packed by hand: see blood/RELEASE.md.
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
 
 concurrency:

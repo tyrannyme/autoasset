@@ -94,7 +94,7 @@ Settled while building v0. Newest at the bottom of each section.
 ## Releases and the site
 
 - **The catalog lives in `%LOCALAPPDATA%\autoasset` on Windows**, `$XDG_DATA_HOME/autoasset` or `~/.local/share/autoasset` elsewhere; `$AUTOASSET_HOME` overrides both. File times come from `Metadata::modified()`, which gives the same nanoseconds as the Unix fields, so catalogs from before the change don't rescan.
-- **Tags publish builds.** A `v*` tag runs `release.yml`: Linux (tar.gz) and Windows (zip) builds of `autoasset` and `autoasset-app`, published as a GitHub release with generated notes. Running it by hand builds without publishing, which checks the Windows build before tagging.
+- **Releases are packed by hand, and a tag starts nothing on GitHub.** Its computers were too old to build 0.2.0, so every tag ended in a failed run. `release.yml` still builds and packs all three systems when it is started by hand. [blood/RELEASE.md](../blood/RELEASE.md) has the steps.
 - **The site is static files on a Cloudflare Worker** at autoasset.tyranny.me (`site/`), with self-hosted fonts and no build step. All its text is in `index.html` and works without scripts. `room.js` and `stage.js` draw the crate live in WebGL 2, and where that is missing or too slow, `steps.js` shows pictures drawn ahead by `site/stills.cjs`. Files in `site/public/art/v1/` are cached for a year, so when one changes, start a `v2` folder. The site shows crates from CC0 packs, so no one's library appears. `site.yml` deploys it when `site/` changes on main, and does nothing without the Cloudflare secrets (in forks).
 - **README pictures are drawn and rendered headlessly** from the same pixel and low-poly tile art as the banner, for the same reason.
 
