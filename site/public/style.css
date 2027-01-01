@@ -713,12 +713,16 @@ nav a:hover {
     display: inline;
   }
   nav {
-    gap: 10px;
-    font-size: 15px;
+    gap: 8px;
+    font-size: 13px;
     padding-inline: 8px;
   }
   nav a {
     gap: 6px;
+  }
+  nav img {
+    width: 18px;
+    height: 18px;
   }
   .hold,
   .hero .still {
