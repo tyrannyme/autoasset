@@ -1,0 +1,118 @@
+namespace autoasset
+
+fn put(mut out: Vec<u8>,b: [u8]) { for x in b { out.push(x) } }
+fn ends(n: u64,len: u64,small: bool) -> Vec<u8> { let out: Vec<u8> = []; for i in 0..len { out.push(((n>>(8*(if small { i } else { len-1-i })))&255).to_u8()) }; out }
+fn page(body: [u8]) -> Vec<u8> {
+    // one Ogg page for each 200 whole pieces, as an encoder writes a long packet
+    let out: Vec<u8> = []
+    let at=0u64
+    let over=false
+    while !over {
+        let sizes: Vec<u8> = []
+        let start=at
+        while sizes.len()<200 && !over { let n=std.num.min(255u64,body.len()-at); sizes.push(n.to_u8()); at+=n; over=n<255 }
+        put(mut out,b"OggS"); put(mut out,Vec.filled(22,0u8)); out.push(sizes.len().to_u8()); put(mut out,sizes); put(mut out,body[start..at])
+    }
+    out
+}
+fn framed3(name: [u8],body: [u8]) -> Vec<u8> { let out=name.to_vec(); put(mut out,ends(body.len(),4,false)); put(mut out,[0,0]); put(mut out,body); out }
+fn tag3(frames: [u8]) -> Vec<u8> {
+    let n=frames.len()
+    let out=b"ID3\x03\x00\x00".to_vec()
+    for s in [21u64,14,7,0] { out.push((n>>s&127).to_u8()) }
+    put(mut out,frames)
+    out
+}
+fn carried(b: Vec<u8>) -> Vec<u8> needs { std.sys.Fs } { let s=Source { size:b.len(),data:b.clone() }; let c=cover(s); s.done(); c }
+
+test "a cover is found in every kind of file that can carry one" {
+    provide { std.sys.MemFs() } {
+        // bytes with 255 and 0 in a row, which ID3 may pull apart
+        let picture: Vec<u8> = [(i*7%256).to_u8() for i in 0..70000u64]; picture[10]=255; picture[11]=0
+        let back=b"\x00image/png\x00\x04\x00back".to_vec()
+        let front=b"\x01image/png\x00\x03\xff\xfea\x00\x00\x00".to_vec(); put(mut front,picture)
+        let frames=framed3(b"TIT2",b"\x00Dawn"); put(mut frames,framed3(b"APIC",back)); put(mut frames,framed3(b"APIC",front)); put(mut frames,Vec.filled(50,0u8))
+        let tag=tag3(frames)
+        assert carried(tag)==picture
+        let wav=b"RIFF\x00\x00\x00\x00WAVEdata\x03\x00\x00\x00abc\x00id3 ".to_vec(); put(mut wav,ends(tag.len(),4,true)); put(mut wav,tag)
+        assert carried(wav)==picture
+        let old=b"\x00PNG\x03\x00".to_vec(); put(mut old,picture)
+        let v2=b"PIC".to_vec(); put(mut v2,ends(old.len(),3,false)); put(mut v2,old); let t2=tag3(v2); t2[3]=2
+        assert carried(t2)==picture
+        let raw=ends(3,4,false); put(mut raw,ends(9,4,false)); put(mut raw,b"image/png"); put(mut raw,ends(0,4,false)); put(mut raw,Vec.filled(16,0u8)); put(mut raw,ends(picture.len(),4,false)); put(mut raw,picture)
+        let flac=b"fLaC\x00\x00\x00\x22".to_vec(); put(mut flac,Vec.filled(34,0u8)); flac.push(134); put(mut flac,ends(raw.len(),3,false)); put(mut flac,raw)
+        assert carried(flac)==picture
+        let text=b"METADATA_BLOCK_PICTURE=".to_vec(); let coded=std.enc.base64_str(raw,.Standard); put(mut text,std.bytes.of_str(coded).view_of())
+        let words=b"\x03vorbis\x02\x00\x00\x00me\x02\x00\x00\x00\x07\x00\x00\x00TITLE=x".to_vec(); put(mut words,ends(text.len(),4,true)); put(mut words,text); words.push(1)
+        let ogg=page(b"\x01vorbis"); put(mut ogg,page(words))
+        assert carried(ogg)==picture
+        let box: Vec<u8> = ends(1,4,false); put(mut box,ends(0,4,false)); put(mut box,picture)
+        for name in ["data","covr","ilst"] { let b=ends(box.len()+8,4,false); put(mut b,std.bytes.of_str(name).view_of()); put(mut b,box); box=move b }
+        let meta=ends(0,4,false); put(mut meta,box); box=move meta
+        for name in ["meta","udta","moov"] { let b=ends(box.len()+8,4,false); put(mut b,std.bytes.of_str(name).view_of()); put(mut b,box); box=move b }
+        let m4a=b"\x00\x00\x00\x10ftypM4A \x00\x00\x00\x00".to_vec(); put(mut m4a,box)
+        assert carried(m4a)==picture
+        // cut off anywhere, a file gives no cover, and nothing breaks
+        for whole in [tag,wav,t2,flac,ogg,m4a] { for n in [0u64,3,11,13,20,30,44,60,90,300,5000] { assert carried(whole[..n].to_vec())!=picture } }
+    }
+}
+
+fn tone(rate: u64,every: u64) -> Vec<u8> {
+    // a quiet half and a loud one, in 16 bits and two channels
+    let frames=rate*3
+    let out=b"RIFF\x00\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x02\x00".to_vec()
+    put(mut out,ends(rate,4,true)); put(mut out,ends(rate*4,4,true)); put(mut out,[4,0,16,0]); put(mut out,b"data"); put(mut out,ends(frames*4,4,true))
+    for i in 0..frames { let v=std.f64.round(std.f64.sin(i.to_f64()*6.2831853/rate.to_f64()*every.to_f64())*(if i*2<frames { 3000.0 } else { 15000.0 })).to_i64(); for _ in 0..2u64 { put(mut out,ends((v+65536).to_u64()%65536,2,true)) } }
+    out
+}
+fn ink_at(i: image.Image,bar: u64) -> [u8; 3] { let p=(TUNE_H/2*i.w.to_u64()+bar*STEP)*4; [i.pixels[p],i.pixels[p+1],i.pixels[p+2]] }
+
+test "music is drawn in the same colour at any rate, warm when it is low and blue when it is high" {
+    provide { std.sys.MemFs(),auto.formats.Reader } {
+        let seen: Vec<[u8; 3]> = []
+        for (rate,every) in [(22050u64,300u64),(48000,300),(22050,3600),(48000,3600)] {
+            let data=tone(rate,every); let s=Source { size:data.len(),data }; let made: Option<image.Image> = try tune(s,"wav"); s.done(); let .Some(i)=made else { assert false; return }
+            assert i.w==192 && i.h==96 && i.pixels[3]==0
+            // the loud half reaches the edge, and the quiet one doesn't come near it
+            assert i.pixels[(2*192+40*4)*4+3]==224 && i.pixels[(20*192+5*4)*4+3]==0
+            seen.push(ink_at(i,30))
+        }
+        for k in [0u64,2] { for c in 0..3u64 { assert std.i64.abs(seen[k][c].to_i64()-seen[k+1][c].to_i64())<16 } }
+        assert seen[0][0]>230 && seen[0][2]<90 && seen[2][2]>230 && seen[2][0]<130
+    }
+}
+
+test "a pack of music is called as its tracks spell it, only where that is certain" {
+    let tracks=["1 - Some Studio - Quiet Harbour - Dawn","2 - Some Studio - Quiet Harbour - Dusk"]
+    assert titled("Quietharbour Rpgmusiccollection Wav",tracks)=="Quiet Harbour RPG Music Collection Wav"
+    assert titled("Quietharbour Sci Fimusiccollection",tracks)=="Quiet Harbour Sci Fi Music Collection"
+    // one track says something else, there is only one, the name is right already, or it is another name
+    assert titled("Quietharbour",["A - Quiet Harbour - Dawn","A - Quiet Harbor - Dusk"])=="Quietharbour"
+    assert titled("Quietharbour",["A - Quiet Harbour - Dawn"])=="Quietharbour"
+    for name in ["Quiet Harbour Vol 2","Loud Harbour","Harbour",""] { assert titled(name,tracks)==name }
+    // a track's own name is no title
+    assert titled("Quietharbour",["A - Quiet Harbour","B - Quiet Harbour"])=="Quietharbour"
+    assert titled("Ambientvideogamemusic Forest2",[])=="Ambient Videogame Music Forest2" && titled("Musicality",[])=="Musicality" && titled("Musicgrondbundle",[])=="Musicgrondbundle"
+    let once=titled("Quietharbour Rpgmusiccollection",tracks)
+    assert titled(once,tracks)==once
+}
+
+test "an old catalog gets the titles once, and the old name still finds the things" {
+    provide { Sqlite } {
+        let db=Db.open(":memory:")?
+        defer { db.close() }
+        db.exec(SCHEMA)?
+        db.exec(r#"INSERT INTO packs(id,name,state,audio,added_at,updated_at) VALUES('p','Quietharbour Rpgmusiccollection','ready',2,1,1);
+            INSERT INTO pack_roots VALUES('p',1,'quietharbour-rpgmusiccollection.zip!',0);
+            INSERT INTO files(id,source_id,path,size,mtime,hash,kind,ext,role,pack_id) VALUES
+            (1,1,'q.zip!/1 - Some Studio - Quiet Harbour - Dawn.wav',1,0,x'01','audio','wav','asset','p'),(2,1,'q.zip!/2 - Some Studio - Quiet Harbour - Dusk.wav',1,0,x'02','audio','wav','asset','p');
+            INSERT INTO assets(n,id,name,kind,pack_id,primary_hash,formats,variants,file_count,bytes,rel_path,added_at,sort)
+            VALUES(1,'a','Dawn','audio','p',x'01','wav',1,1,1,'dawn.wav',1,'quietharbour rpgmusiccollection'||char(1)||'dawn');"#)?
+        upgrade_titles(mut db)?
+        assert db.first("SELECT name FROM packs",[])?=="Quiet Harbour RPG Music Collection"
+        assert db.first("SELECT sort=('quiet harbour rpg music collection'||char(1)||'dawn') FROM assets",[])?=="1"
+        for q in ["quietharbour","harbour"] { assert db.number("SELECT count(*) FROM assets_fts WHERE assets_fts MATCH '$q'")?==1 && db.number("SELECT count(*) FROM packs_fts WHERE packs_fts MATCH '$q'")?==1 }
+        db.exec("UPDATE packs SET name='Mine'")?; upgrade_titles(mut db)?
+        assert db.first("SELECT name FROM packs",[])?=="Mine"
+    }
+}

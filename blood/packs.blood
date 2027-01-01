@@ -144,6 +144,7 @@ fn discover(mut files: Vec<Entry>, root: str) -> Vec<Pack> {
             }
         }
         indices.sort()
+        name = titled(name,[track_of(files[f].path) for f in indices if files[f].kind is .Audio])
         let hash = ids.pack(inner)
         let skip = if base == 0 { 0u64 } else { dirs[base].path.len()+1 }
         for f in indices {

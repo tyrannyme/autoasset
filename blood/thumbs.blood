@@ -22,8 +22,10 @@ fn waveform(samples: [f32]) -> image.Image fails { Failed } {
     image.Image { w:256,h:128,pixels }
 }
 
-struct Job { hash: Vec<u8>, path: str, root: str, kind: str, ext: str, pack: u64, size: u64, triangles: u64=0, zip: Member = Member {}, heavy: bool=false }
-struct Thumbnail { w: u32=0,h: u32=0, data: Vec<u8> =[], seconds: f64=0.0 }
+struct Job { hash: Vec<u8>, path: str, root: str, kind: str, ext: str, pack: u64, size: u64, triangles: u64=0, zip: Member = Member {}, heavy: bool=false, length: f64=0.0 }
+/// `cover` is the key of the cover a sound carries. Music shows it itself, so there it is the sound's own. A short sound
+/// keeps its wave, and `front` holds the cover for its pack.
+struct Thumbnail { w: u32=0,h: u32=0, data: Vec<u8> =[], seconds: f64=0.0, cover: Vec<u8> =[], front: Vec<u8> =[], front_w: u32=0, front_h: u32=0 }
 
 fn job_data(job: Job) -> Vec<u8> needs { std.sys.Fs } fails { Failed } {
     let input=entry(job.path,job.size,0)
@@ -46,18 +48,37 @@ needs { std.sys.Fs,auto.formats.Reader } fails { Failed,auto.formats.Error } {
 }
 
 fn picture(job: Job) -> image.Image
-needs { std.sys.Process,std.sys.Fs,auto.formats.Reader } fails { Failed,image.Error,auto.formats.Error } {
-    let data=job_data(job)?
-    if job.kind=="audio" {
-        if job.ext=="wav" && pcm_peaks(data) is .Some(peaks) { return waveform(peaks)? }
-        return waveform(auto.formats.waveform(audio_codec(job.ext),data,16000000)?)?
-    }
-    let img=decode_image(data,job.ext,image.Caps { max_pixels:67108864 })?
+needs { std.sys.Process,std.sys.Fs } fails { Failed,image.Error } {
+    smaller(decode_image(job_data(job)?,job.ext,image.Caps { max_pixels:67108864 })?)
+}
+fn smaller(move img: image.Image) -> image.Image {
     let size=std.num.max(img.w,img.h)
     if size<=256 { return img }
     let w=std.num.max(1u32,(img.w*256+size/2)/size)
     let h=std.num.max(1u32,(img.h*256+size/2)/size)
     shrink(img,w,h)
+}
+
+/// From this many seconds on a sound is music.
+const MUSIC: f64 = 30.0
+fn sound_thumb(job: Job) -> Thumbnail
+needs { std.sys.Process,std.sys.Fs,auto.formats.Reader } fails { Failed,image.Error,auto.formats.Error } {
+    let s=source_of(job)?
+    defer { s.done() }
+    let bytes=cover(s)
+    let found=cover_picture(bytes)
+    if found is .Some(img) {
+        if job.length>=MUSIC || job.ext=="m4a" { return Thumbnail { w:img.w,h:img.h,data:image.webp_encode(img)?,cover:job.hash.clone() } }
+    }
+    if job.ext=="m4a" { fail bad("no cover") }
+    let wave=if job.length>=MUSIC { tune(s,job.ext)? } else {
+        let data=s.part(0,s.size)
+        let peaks: Option<Vec<f32>> = if job.ext=="wav" { pcm_peaks(data) } else { .None }
+        if peaks is .Some(p) { waveform(p)? } else { waveform(auto.formats.waveform(audio_codec(job.ext),data,16000000)?)? }
+    }
+    let t=Thumbnail { w:wave.w,h:wave.h,data:image.webp_encode(wave)? }
+    if found is .Some(img) { t.cover=std.hash.blake3(bytes).to_vec(); t.front=image.webp_encode(img)?; t.front_w=img.w; t.front_h=img.h }
+    t
 }
 
 struct Prepared { mesh: Option<auto.formats.Scene>, elapsed: u64 }
@@ -68,7 +89,9 @@ needs { std.sys.Clock,std.sys.Process,std.sys.Fs,auto.formats.Reader } {
         let img=if model.mesh is .Some(scene) {
             let mats=surfaces(scene,job,paths,images,mesh(job.ext) is .Gltf)
             render(scene,mats,images)?
-        } else if job.kind=="model" { return Thumbnail {} } else { picture(job)? }
+        } else if job.kind=="model" { return Thumbnail {} }
+        else if job.kind=="audio" { let t=sound_thumb(job)?; t.seconds=(std.sys.Clock.now()-start).to_f64()/1e9; return t }
+        else { picture(job)? }
         let data=image.webp_encode(img)?
         Thumbnail { w:img.w,h:img.h,data,seconds:(std.sys.Clock.now()-start+model.elapsed).to_f64()/1e9 }
     } catch { _ => Thumbnail {} }
@@ -168,7 +191,7 @@ needs { std.sys.Process,Sqlite,std.tasks.Tasks,std.sys.Fs,std.sys.Clock,auto.for
     let q=db.prepare(r#"WITH wanted(hash,pri) AS (
         SELECT preview_hash,0 FROM packs WHERE preview_hash IS NOT NULL UNION ALL
         SELECT thumb_hash,CASE kind WHEN 'image' THEN 1 WHEN 'model' THEN 2 ELSE 3 END FROM assets WHERE thumb_hash IS NOT NULL)
-        SELECT b.hash,b.kind,b.ext,f.path,s.path,s.id,f.pack_id,f.size,b.width*b.height,b.triangles FROM wanted w CROSS JOIN blobs b ON b.hash=w.hash
+        SELECT b.hash,b.kind,b.ext,f.path,s.path,s.id,f.pack_id,f.size,b.width*b.height,b.triangles,b.duration FROM wanted w CROSS JOIN blobs b ON b.hash=w.hash
         JOIN files f ON f.id=(SELECT id FROM files WHERE hash=b.hash AND error IS NULL
             AND source_id NOT IN (SELECT value FROM json_each(?)) LIMIT 1)
         JOIN sources s ON s.id=f.source_id WHERE b.thumb=0 GROUP BY b.hash ORDER BY min(w.pri),f.pack_id,f.path"#)?
@@ -215,7 +238,7 @@ needs { std.sys.Process,Sqlite,std.tasks.Tasks,std.sys.Fs,std.sys.Clock,auto.for
             if archives.get_view(disk) is .Some(table) { zip=table.get(path) ?? Member {} }
         }
         let large=q.get_int(8)>2000000 || q.get_int(9)>50000 || q.get_int(7)>16777216
-        let job=Job { triangles:q.get_int(9).to_u64(),hash:q.get_blob(0),kind,ext:q.get_text(2),path,root,pack,size:q.get_int(7).to_u64(),zip,heavy:large }
+        let job=Job { triangles:q.get_int(9).to_u64(),length:if q.is_null(10) { 0.0 } else { q.get_real(10) },hash:q.get_blob(0),kind,ext:q.get_text(2),path,root,pack,size:q.get_int(7).to_u64(),zip,heavy:large }
         if large { heavy.push(move job) } else { jobs.push(move job) }
     }
     jobs.append_move(move heavy)
@@ -284,6 +307,7 @@ needs { Sqlite } fails { Failed } {
             put.blob(4,batch[i].data)
             put.run()?
             if kind=="model" { mark_frame(mut store,jobs[base+i].hash)? }
+            if kind=="audio" { mark_sound(mut store,jobs[base+i].hash,batch[i])? }
         }
         report.by_kind.insert(kind,pair)
     }

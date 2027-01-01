@@ -241,7 +241,7 @@ fn open_catalog(home: str, thumbs: bool, seen: Progress, mut s: Steps) -> Db nee
     if thumbs { db.exec(THUMB_SCHEMA)? }
     else {
         db.exec(SCHEMA)?
-        s.on(seen,10,""); upgrade_members(mut db)?
+        s.on(seen,10,""); upgrade_members(mut db)?; upgrade_titles(mut db)?
         db.exec("INSERT OR IGNORE INTO meta(key,value) VALUES('schema_version','1')")?
     }
     db

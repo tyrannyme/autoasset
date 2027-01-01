@@ -96,7 +96,7 @@ needs { Sqlite } fails { Failed } {
         if formats.is_empty() || formats[formats.len()-1] != files[f].ext { formats.push(files[f].ext.clone()) }
         size += files[f].size
         if files[f].ext == files[primary].ext { variants += 1 }
-        if !thumb && can_thumb(files[f].ext) { q.blob(6,files[f].hash); thumb = true }
+        if !thumb && (can_thumb(files[f].ext) || (files[f].ext=="m4a" && db.first("SELECT thumb FROM blobs WHERE hash=?",[Val.Blob(files[f].hash.clone())])? is "0" | "1")) { q.blob(6,files[f].hash); thumb = true }
         if !facts {
             blob.blob(1,files[f].hash)
             if blob.step()? {

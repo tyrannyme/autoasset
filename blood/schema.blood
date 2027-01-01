@@ -151,6 +151,13 @@ CREATE TABLE IF NOT EXISTS model_frames(
   version INTEGER NOT NULL
 ) WITHOUT ROWID;
 
+-- Which sounds were looked at for a cover, and the thumbnail that shows it.
+CREATE TABLE IF NOT EXISTS sound_covers(
+  hash BLOB PRIMARY KEY,
+  version INTEGER NOT NULL,
+  cover BLOB
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS thumbs(
   hash BLOB PRIMARY KEY,
   width INTEGER NOT NULL,

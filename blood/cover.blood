@@ -1,0 +1,224 @@
+// The picture a sound file carries: ID3 in MP3 and WAV, the picture blocks of FLAC and Ogg, and the cover of an M4A.
+namespace autoasset
+
+/// A file that is read here and there, or one that is in memory already, as those in a ZIP are.
+struct Source { data: Vec<u8> = [], fd: Option<std.os.Fd> = .None, size: u64 = 0 }
+
+fn source_of(job: Job) -> Source needs { std.sys.Fs } fails { Failed } {
+    if job.path.contains("!/") { let data=job_data(job)?; let size=data.len(); return Source { data,size } }
+    try {
+        let fd=std.sys.Fs.open(disk_path(job.root,job.path),.ReadNonBlockNoFollow)?
+        errdefer { let _=try std.sys.Fs.close(fd) }
+        let size=std.sys.Fs.stat_fd(fd)?.len
+        Source { fd:.Some(fd),size }
+    } catch { _ => fail bad("cannot read ${job.path}") }
+}
+fn Source.done(move s: Source) needs { std.sys.Fs } { if (move s.fd) is .Some(fd) { let _=try std.sys.Fs.close(fd) } }
+/// Up to `n` bytes from there, and fewer at the end.
+fn Source.part(s: Source,at: u64,n: u64) -> Vec<u8> needs { std.sys.Fs } {
+    if at>=s.size { return [] }
+    let most=std.num.min(n,s.size-at)
+    if s.fd is .Some(fd) { return std.sys.Fs.read_exact_at(fd,at,most) ?? [] }
+    s.data[at..at+most].to_vec()
+}
+
+const MOST_COVER: u64 = 16777216
+
+fn big(b: [u8],at: u64,n: u64) -> u64 { let x=0u64; for i in 0..n { x=x<<8|b[at+i].to_u64() }; x }
+fn sevens(b: [u8],at: u64) -> u64 { let x=0u64; for i in 0..4u64 { x=x<<7|(b[at+i]&127).to_u64() }; x }
+
+/// The bytes of the picture, as they are in the file. The front of the cover goes before any other.
+fn cover(s: Source) -> Vec<u8> needs { std.sys.Fs } {
+    let head=s.part(0,12)
+    if head.len()<12 { return [] }
+    let at=0u64
+    if std.bytes.starts_with(head,b"ID3") {
+        let found=id3(s,0)
+        if !found.is_empty() { return found }
+        at=sevens(head,6)+10
+        head=s.part(at,12)
+        if head.len()<12 { return [] }
+    }
+    if std.bytes.starts_with(head,b"fLaC") { return flac_cover(s,at+4) }
+    if std.bytes.starts_with(head,b"OggS") { return ogg_cover(s) }
+    if std.bytes.starts_with(head,b"RIFF") && std.bytes.starts_with(head[8..],b"WAVE") {
+        let pos=at+12
+        for _ in 0..4096u64 {
+            let chunk=s.part(pos,8)
+            if chunk.len()<8 { break }
+            if std.bytes.starts_with(chunk,b"id3 ") || std.bytes.starts_with(chunk,b"ID3 ") { return id3(s,pos+8) }
+            let size=le(chunk,4,4)
+            pos+=8+size+size%2
+        }
+        return []
+    }
+    if std.bytes.starts_with(head[4..],b"ftyp") { return m4a_cover(s,0,s.size,0) }
+    []
+}
+
+fn id3(s: Source,from: u64) -> Vec<u8> needs { std.sys.Fs } {
+    let head=s.part(from,10)
+    if head.len()<10 || !std.bytes.starts_with(head,b"ID3") { return [] }
+    let version=head[3]
+    let size=sevens(head,6)
+    if version<2 || version>4 || size>MOST_COVER { return [] }
+    let b=s.part(from+10,size)
+    if (head[5]&128)!=0 && version<4 { b=synced(b) }
+    let pos=0u64
+    if (head[5]&64)!=0 && version>2 && b.len()>=4 { pos=if version==3 { big(b,0,4)+4 } else { sevens(b,0) } }
+    let first=if version==2 { 6u64 } else { 10u64 }
+    let other: Vec<u8> = []
+    while pos+first<=b.len() && b[pos]!=0 {
+        let plain=version==3 || (version==4 && (b[pos+4]|b[pos+5]|b[pos+6]|b[pos+7])>=128)
+        let len=if version==2 { big(b,pos+3,3) } else if plain { big(b,pos+4,4) } else { sevens(b,pos+4) }
+        let start=pos+first
+        if len>b.len()-start { break }
+        if (if version==2 { std.bytes.starts_with(b[pos..],b"PIC") } else { std.bytes.starts_with(b[pos..],b"APIC") }) {
+            let body=b[start..start+len].to_vec()
+            let marks=if version==2 { 0u8 } else { b[pos+9] }
+            // what is packed or locked stays so
+            let shut=if version==4 { (marks&12)!=0 } else { (marks&192)!=0 }
+            if version==4 && (marks&1)!=0 && body.len()>=4 { body=body[4..].to_vec() }
+            if version==4 && (marks&2)!=0 { body=synced(body) }
+            if !shut {
+                let (kind,picture)=attached(body,version==2)
+                if kind==3 && !picture.is_empty() { return picture }
+                if other.is_empty() { other=move picture }
+            }
+        }
+        pos=start+len
+    }
+    other
+}
+/// ID3 puts a zero after every 255, so that no player takes it for sound.
+fn synced(b: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..b.len() { if b[i]==0 && i>0 && b[i-1]==255 { continue }; out.push(b[i]) }
+    out
+}
+fn attached(b: [u8],old: bool) -> (u8,Vec<u8>) {
+    if b.len()<6 { return (0,[]) }
+    let wide=b[0]==1 || b[0]==2
+    let pos=1u64
+    if old { pos=4 } else { while pos<b.len() && b[pos]!=0 { pos+=1 }; pos+=1 }
+    if pos>=b.len() { return (0,[]) }
+    let kind=b[pos]
+    pos+=1
+    if wide { while pos+1<b.len() && (b[pos]!=0 || b[pos+1]!=0) { pos+=2 }; pos+=2 }
+    else { while pos<b.len() && b[pos]!=0 { pos+=1 }; pos+=1 }
+    if pos>=b.len() { return (0,[]) }
+    (kind,b[pos..].to_vec())
+}
+
+/// What FLAC and Ogg both use: the kind, two texts, four numbers, and the picture.
+fn block(b: [u8]) -> (u64,Vec<u8>) {
+    if b.len()<32 { return (0,[]) }
+    let pos=4u64
+    for _ in 0..2u64 {
+        if pos+4>b.len() { return (0,[]) }
+        let n=big(b,pos,4)
+        if n>b.len()-pos-4 { return (0,[]) }
+        pos+=4+n
+    }
+    if pos+20>b.len() { return (0,[]) }
+    let n=big(b,pos+16,4)
+    pos+=20
+    if n>b.len()-pos { return (0,[]) }
+    (big(b,0,4),b[pos..pos+n].to_vec())
+}
+fn flac_cover(s: Source,from: u64) -> Vec<u8> needs { std.sys.Fs } {
+    let pos=from
+    let other: Vec<u8> = []
+    for _ in 0..1024u64 {
+        let head=s.part(pos,4)
+        if head.len()<4 { break }
+        let n=big(head,1,3)
+        if (head[0]&127)==6 {
+            let (kind,picture)=block(s.part(pos+4,n))
+            if kind==3 && !picture.is_empty() { return picture }
+            if other.is_empty() { other=move picture }
+        }
+        if head[0]>=128 { break }
+        pos+=4+n
+    }
+    other
+}
+/// The second packet of an Ogg file holds its texts. A picture there is long, so it goes over many pages.
+fn ogg_cover(s: Source) -> Vec<u8> needs { std.sys.Fs } {
+    let pos=0u64
+    let packet: Vec<u8> = []
+    let done=0u64
+    while done<2 && packet.len()<MOST_COVER*2 {
+        let head=s.part(pos,27)
+        if head.len()<27 || !std.bytes.starts_with(head,b"OggS") { return [] }
+        let count=head[26].to_u64()
+        let sizes=s.part(pos+27,count)
+        if sizes.len()<count { return [] }
+        let all=0u64
+        for n in sizes { all+=n.to_u64() }
+        let body=s.part(pos+27+count,all)
+        if body.len()<all { return [] }
+        let at=0u64
+        for n in sizes {
+            let end=at+n.to_u64()
+            if done==1 { for i in at..end { packet.push(body[i]) } }
+            at=end
+            if n<255 { done+=1; if done==2 { break } }
+        }
+        pos+=27+count+all
+    }
+    let b=packet.view_of()
+    let at=if std.bytes.starts_with(b,b"\x03vorbis") { 7u64 } else if std.bytes.starts_with(b,b"OpusTags") { 8u64 } else { return [] }
+    if at+4>b.len() { return [] }
+    at+=4+le(b,at,4)
+    if at+4>b.len() { return [] }
+    let count=le(b,at,4)
+    at+=4
+    let other: Vec<u8> = []
+    for _ in 0..count {
+        if at+4>b.len() { break }
+        let n=le(b,at,4)
+        at+=4
+        if n>b.len()-at { break }
+        let line=b[at..at+n]
+        at+=n
+        let eq=0u64
+        while eq<line.len() && eq<32 && line[eq]!='=' { eq+=1 }
+        if eq>=line.len() || eq==32 { continue }
+        let name=std.text.ascii_lower_str(std.text.from_utf8_lossy(line[..eq]))
+        if !(name is "metadata_block_picture" | "coverart") { continue }
+        let raw=std.enc.base64_decode_vec(line[eq+1..],.Standard) ?? []
+        let (kind,picture)=if name=="coverart" { (0u64,raw) } else { block(raw) }
+        if kind==3 && !picture.is_empty() { return picture }
+        if other.is_empty() { other=move picture }
+    }
+    other
+}
+const WAY: [str; 6] = ["moov","udta","meta","ilst","covr","data"]
+/// An M4A is boxes in boxes: the picture is moov, udta, meta, ilst, covr, data.
+fn m4a_cover(s: Source,from: u64,to: u64,depth: u64) -> Vec<u8> needs { std.sys.Fs } {
+    let pos=from
+    for _ in 0..4096u64 {
+        let head=s.part(pos,16)
+        if pos+8>to || head.len()<8 { break }
+        let size=big(head,0,4)
+        let skip=8u64
+        if size==1 { if head.len()<16 { break }; size=big(head,8,8); skip=16 } else if size==0 { size=to-pos }
+        if size<skip || size>to-pos { break }
+        if std.bytes.starts_with(head[4..],std.bytes.of_str(WAY[depth])) {
+            if depth==5 { return if size<=24 || size>MOST_COVER { [] } else { s.part(pos+skip+8,size-skip-8) } }
+            return m4a_cover(s,pos+skip+(if depth==2 { 4u64 } else { 0u64 }),pos+size,depth+1)
+        }
+        pos+=size
+    }
+    []
+}
+
+/// A cover as a small picture, when it can be read and there is something to see.
+fn cover_picture(bytes: [u8]) -> Option<image.Image> needs { std.sys.Process } {
+    if bytes.len()<16 { return .None }
+    let ext=if std.bytes.starts_with(bytes,b"\xff\xd8") { "jpg" } else if std.bytes.starts_with(bytes,b"\x89PNG") { "png" } else if std.bytes.starts_with(bytes,b"GIF8") { "gif" } else if std.bytes.starts_with(bytes,b"RIFF") { "webp" } else if std.bytes.starts_with(bytes,b"BM") { "bmp" } else { return .None }
+    let img=(try decode_image(bytes,ext,image.Caps { max_pixels:67108864 })).ok()?
+    if img.w<32 || img.h<32 { return .None }
+    .Some(smaller(move img))
+}

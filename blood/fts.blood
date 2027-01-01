@@ -29,6 +29,9 @@ fn asset_fts(mut db: Db, id: str, only: str) needs { Sqlite } fails { Failed } {
     if !q.step()? || (only!="" && q.get_text(4)!=only) { return }
     let n = q.get_int(0)
     let text = std.text.join([indexed(q.get_text(5)),indexed(q.get_text(3)),q.get_text(2).replace(","," "),q.get_text(1),license_words(q.get_text(6))]," ")
+    // whoever knows the pack by its folder's name finds its things too
+    let old = readable(display(db.first("SELECT root FROM pack_roots WHERE pack_id=? LIMIT 1",[txt(q.get_text(4))])?,""))
+    if old != q.get_text(5) && squashed(old) == squashed(q.get_text(5)) { text.push(" ${indexed(old)}") }
     let notes = note_words(mut db,"a:$id")?
     db.run("DELETE FROM assets_fts WHERE rowid=?",[Val.Int(n)])?
     db.run("INSERT INTO assets_fts(rowid,name,words,tags,description) SELECT n,name,?2,?3,?4 FROM assets WHERE n=?1",[Val.Int(n),txt(text),txt(notes.0),txt(notes.1)])?

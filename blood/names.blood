@@ -108,3 +108,89 @@ fn display(path: str, root: str) -> str {
     }
     if name.is_empty() { "Library root" } else { name.clone() }
 }
+
+fn squashed(s: str) -> str {
+    let out=""
+    for c in ids.lower(s).chars() { if std.text.is_alphanumeric(c) { std.text.push_char(mut out,c) } }
+    out
+}
+/// What names of packs glue together.
+const GLUED: [str; 57] = ["a","action","adventure","album","ambient","and","audio","battle","bundle","casual","collection","cozy","dark","edm","epic","fantasy","fi","for",
+    "free","game","games","horror","lofi","loops","medieval","mega","mmorpg","music","of","orchestral","ost","pack","piano","puzzle","racing","relaxing","retro","rpg","sandbox",
+    "sci","scifi","sounds","soundtrack","sports","strategy","survival","synthwave","the","themes","town","towns","tracks","ultimate","video","videogame","vol","western"]
+/// "Rpgmusiccollection" in words. Only when it is made of nothing but those above, music or sounds are among them, and
+/// it is too long for a word.
+fn unglued(word: str) -> str {
+    let l=ids.lower(word)
+    if l.len()<12 || !(l.contains("music") || l.contains("sounds")) { return word.clone() }
+    // the fewest words that lead to each letter, and the last of them
+    let steps=Vec.filled(l.len()+1,std.u64.MAX)
+    let last=Vec.filled(l.len()+1,0u64)
+    steps[0]=0
+    for i in 0..l.len() {
+        if steps[i]==std.u64.MAX { continue }
+        for w in GLUED { if i+w.len()<=l.len() && std.bytes.starts_with(std.bytes.of_str(l).view_of()[i..],std.bytes.of_str(w).view_of()) && steps[i]+1<steps[i+w.len()] { steps[i+w.len()]=steps[i]+1; last[i+w.len()]=w.len() } }
+    }
+    if steps[l.len()]==std.u64.MAX { return word.clone() }
+    let out: Vec<str> = []
+    let end=l.len()
+    while end>0 { let w=l[end-last[end]..end].clone(); out.push(if w is "rpg" | "mmorpg" | "ost" | "edm" { std.text.upper(w) } else { title(w) }); end-=last[end] }
+    out.reverse()
+    std.text.join(out," ")
+}
+/// The name of a pack of music, in the words its own files use. Some shops glue a title together ("Waywardrealm") that
+/// every track spells out ("Studio - Wayward Realm - Dawn"). It is taken from there only when all of them
+/// have it, letter for letter, and it is how the name begins.
+fn titled(name: str,tracks: [str]) -> str {
+    let best=""
+    if tracks.len()>1 {
+        let whole=squashed(name)
+        let first=tracks[0].split(" - ")
+        for i in 0..first.len()-1 {
+            let t=first[i].trim().clone()
+            if !t.contains(" ") || t.len()<=best.len() || squashed(t).len()<5 || !whole.starts_with(squashed(t)) || name.starts_with(t) { continue }
+            let all=true
+            for other in tracks {
+                let l=other.split(" - ")
+                let has=false
+                for k in 0..l.len()-1 { if l[k].trim()==t { has=true } }
+                if !has { all=false; break }
+            }
+            if all { best=t }
+        }
+    }
+    let rest=name.clone()
+    if best!="" {
+        let left=squashed(best).len()
+        let at=0u64
+        while left>0 && at<name.len() { let c=std.text.decode_char(name,at); let n=squashed(name[at..at+c.len].clone()).len(); left-=std.num.min(left,n); at+=c.len }
+        rest=name[at..].clone()
+    }
+    let out: Vec<str> = if best=="" { [] } else { [best] }
+    for w in std.text.split_whitespace(rest) { out.push(unglued(w.clone())) }
+    let now=std.text.join(out," ")
+    if squashed(now)==squashed(name) { now } else { name.clone() }
+}
+/// What `titled` reads of a file's name.
+fn track_of(path: str) -> str { classify.stem_of(classify.name_of(path).to_owned()).to_owned() }
+
+/// Once for a catalog from before `titled`.
+fn upgrade_titles(mut db: Db) needs { Sqlite } fails { Failed } {
+    let ready="SELECT 1 FROM meta WHERE key='pack_titles' AND value='1'"
+    if db.number(ready)?==1 { return }
+    db.exec("BEGIN IMMEDIATE")?
+    errdefer { let _=try db.exec("ROLLBACK") }
+    if db.number(ready)?==0 {
+        for id in db.list("SELECT id FROM packs WHERE audio>0 AND state='ready'",[])? {
+            let was=db.first("SELECT name FROM packs WHERE id=?",[txt(id)])?
+            let now=titled(was,[track_of(f) for f in db.list("SELECT path FROM files WHERE pack_id=? AND kind='audio'",[txt(id)])?])
+            if now==was { continue }
+            db.run("UPDATE packs SET name=? WHERE id=?",[txt(now),txt(id)])?
+            db.run("UPDATE assets SET sort=?||substr(sort,instr(sort,char(1))) WHERE pack_id=?",[txt(ids.lower(now)),txt(id)])?
+            for a in db.list("SELECT id FROM assets WHERE pack_id=?",[txt(id)])? { asset_fts(mut db,a,id)? }
+            pack_fts(mut db,id)?
+        }
+        db.exec("INSERT OR REPLACE INTO meta VALUES('pack_titles','1')")?
+    }
+    db.exec("COMMIT")?
+}

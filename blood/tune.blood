@@ -1,0 +1,137 @@
+// The picture of a piece of music: its shape in few bars, coloured by how high it sounds. Low is warm and high is blue, on
+// one scale for every piece, so that on a wall a dark one and a bright one differ at a glance. It only looks at samples
+// here and there, so a long WAV costs no more than a short one.
+namespace autoasset
+
+const BARS: u64 = 48
+const STEP: u64 = 4
+const TUNE_H: u64 = 96
+const LOOKS: u64 = 4          // how often it listens in each bar
+const LOOK: u64 = 1024        // and to how many frames
+/// Octaves of a bar's height that sound in the middle of the scale, at 22,050 a second, and from there to either end.
+const MIDDLE: f64 = -2.5
+const REACH: f64 = 1.6
+const LOW_HIGH: [[f64; 3]; 5] = [[240.0,98.0,72.0],[243.0,158.0,76.0],[236.0,128.0,150.0],[168.0,128.0,240.0],[96.0,162.0,255.0]]
+
+/// Where the samples of a WAV are.
+@derive(Copy) struct Pcm { at: u64=0, frame: u64=0, bytes: u64=0, real: bool=false, channels: u64=0, frames: u64=0, rate: u64=0 }
+
+fn pcm_of(s: Source) -> Option<Pcm> needs { std.sys.Fs } {
+    let head=s.part(0,12)
+    if head.len()<12 || !std.bytes.starts_with(head,b"RIFF") || !std.bytes.starts_with(head[8..],b"WAVE") { return .None }
+    let p=Pcm {}
+    let pos=12u64
+    for _ in 0..4096u64 {
+        let chunk=s.part(pos,8)
+        if chunk.len()<8 { break }
+        let n=le(chunk,4,4)
+        if std.bytes.starts_with(chunk,b"fmt ") {
+            let f=s.part(pos+8,std.num.min(n,40u64))
+            if f.len()<16 { return .None }
+            let code=le(f,0,2)
+            if code==65534 && f.len()>=26 { code=le(f,24,2) }
+            p.channels=le(f,2,2); p.rate=le(f,4,4); p.frame=le(f,12,2); p.bytes=le(f,14,2)/8; p.real=code==3
+            if !(code is 1 | 3) || p.channels==0 || p.rate==0 || p.bytes==0 || p.bytes>4 || p.frame!=p.bytes*p.channels || (p.real && p.bytes!=4) { return .None }
+        } else if std.bytes.starts_with(chunk,b"data") {
+            if p.frame==0 { return .None }
+            p.at=pos+8
+            p.frames=std.num.min(n,s.size-p.at)/p.frame
+            return if p.frames==0 { .None } else { .Some(p) }
+        }
+        pos+=8+n+n%2
+    }
+    .None
+}
+fn Pcm.sample(p: Pcm,b: [u8],at: u64) -> f32 {
+    if p.bytes==1 { return (b[at].to_f32()-128.0)/128.0 }
+    let raw=le(b,at,p.bytes)
+    if p.real { return std.f32.from_bits(raw.to_u32()) }
+    let half=1u64<<(p.bytes*8-1)
+    (if raw>=half { raw.to_f32()-half.to_f32()*2.0 } else { raw.to_f32() })/half.to_f32()
+}
+/// Frames from there, its channels together.
+fn Pcm.frames_at(p: Pcm,s: Source,from: u64,n: u64) -> Vec<f32> needs { std.sys.Fs } {
+    let b=s.part(p.at+from*p.frame,n*p.frame)
+    let out: Vec<f32> = []
+    for i in 0..b.len()/p.frame {
+        let sum=0.0f32
+        for c in 0..p.channels { let v=p.sample(b,i*p.frame+c*p.bytes); if std.f32.is_finite(v) { sum+=v } }
+        out.push(sum/p.channels.to_f32())
+    }
+    out
+}
+
+/// What is heard in one bar.
+@derive(Copy) struct Heard { peak: f64=0.0, loud: f64=0.0, quick: f64=0.0, n: f64=0.0 }
+fn Heard.hear(mut h: Heard,x: [f32],group: u64) {
+    let was=0.0f64
+    for g in 0..x.len()/group {
+        let v=0.0f64
+        for i in g*group..(g+1)*group { let y=x[i].to_f64(); h.peak=std.f64.max(h.peak,std.f64.abs(y)); v+=y }
+        v/=group.to_f64()
+        if g>0 { h.quick+=(v-was)*(v-was); h.loud+=v*v; h.n+=1.0 }
+        was=v
+    }
+}
+
+fn tune(s: Source,ext: str) -> image.Image needs { std.sys.Fs,auto.formats.Reader } fails { Failed,auto.formats.Error } {
+    let p=Pcm {}
+    let all: Vec<f32> = []
+    if ext=="wav" && pcm_of(s) is .Some(found) { p=found }
+    else {
+        let data=s.part(0,s.size)
+        let codec=audio_codec(ext)
+        let info=auto.formats.probe(codec,data)?
+        all=auto.formats.waveform(codec,data,16000000)?
+        p=Pcm { rate:info.sample_rate.to_u64(),frames:all.len() }
+    }
+    if p.frames<BARS || p.rate==0 { fail bad("no samples") }
+    // every piece is heard at about 22,050 a second, whatever it was saved at
+    let group=std.num.max(1u64,(p.rate+11025)/22050)
+    let shift=std.f64.log2(p.rate.to_f64()/group.to_f64()/22050.0)
+    let heard=Vec.filled(BARS,Heard {})
+    for i in 0..BARS {
+        let a=i*p.frames/BARS
+        let b=std.num.max(a+1,(i+1)*p.frames/BARS)
+        for k in 0..LOOKS {
+            let from=a+k*(b-a)/LOOKS
+            let n=std.num.min(LOOK*group,p.frames-from)
+            if p.at>0 { heard[i].hear(p.frames_at(s,from,n),group) } else { heard[i].hear(all[from..from+n],group) }
+        }
+    }
+    drawn(heard,shift)
+}
+
+fn drawn(heard: [Heard],shift: f64) -> image.Image {
+    let tall: Vec<f64> = []
+    let top=0.0001f64
+    for h in heard { let t=h.peak*0.45+std.f64.sqrt(h.loud/std.f64.max(1.0,h.n))*2.1; tall.push(t); top=std.f64.max(top,t) }
+    let w=BARS*STEP
+    let pixels=Vec.filled(w*TUNE_H*4,0u8)
+    for i in 0..BARS {
+        // its neighbours count too, so the colour goes over and doesn't flicker
+        let loud=0.0f64
+        let quick=0.0f64
+        for j in (if i>4 { i-4 } else { 0u64 })..std.num.min(BARS,i+5) {
+            let o=j.to_f64()-i.to_f64()
+            let near=std.f64.exp(-o*o/6.0)
+            loud+=heard[j].loud*near
+            quick+=heard[j].quick*near
+        }
+        let high=if loud>1.0e-12 && quick>0.0 { std.f64.log2(quick/loud)*0.5+shift } else { MIDDLE-REACH }
+        let at=std.f64.min(3.9999,std.f64.max(0.0,(high-MIDDLE+REACH)/(REACH*2.0)*4.0))
+        let k=at.to_u64()
+        let half=std.f64.max(1.0,std.f64.pow(tall[i]/top,0.8)*(TUNE_H/2-1).to_f64())
+        for y in 0..TUNE_H {
+            let off=std.f64.abs(y.to_f64()+0.5-(TUNE_H/2).to_f64())
+            let cover=std.f64.min(1.0,std.f64.max(0.0,half-off+0.5))
+            if cover<=0.0 { continue }
+            for x in i*STEP..i*STEP+STEP-1 {
+                let d=(y*w+x)*4
+                for c in 0..3u64 { pixels[d+c]=std.f64.round(LOW_HIGH[k][c]+(LOW_HIGH[k+1][c]-LOW_HIGH[k][c])*(at-k.to_f64())).to_u8() }
+                pixels[d+3]=std.f64.round(cover*224.0).to_u8()
+            }
+        }
+    }
+    image.Image { w:w.to_u32(),h:TUNE_H.to_u32(),pixels }
+}

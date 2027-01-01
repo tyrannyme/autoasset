@@ -10,7 +10,7 @@ shareable extern service Digest {
 }
 struct Facts {
     hash: Vec<u8> = [], values: Vec<Val> = Vec.filled(12,Val.Null),
-    read_ns: u64 = 0, hash_ns: u64 = 0, inspect_ns: u64 = 0
+    cover: bool = false, read_ns: u64 = 0, hash_ns: u64 = 0, inspect_ns: u64 = 0
 }
 
 fn metadata(mut db: Db, e: Entry, facts: Facts) needs { Sqlite } fails { Failed } {
@@ -19,7 +19,7 @@ fn metadata(mut db: Db, e: Entry, facts: Facts) needs { Sqlite } fails { Failed 
     q.int(2,e.size.to_i64())
     q.text(3,e.kind.name())
     q.text(4,e.ext)
-    q.int(5,if can_thumb(e.ext) { 0 } else { 3 })
+    q.int(5,if can_thumb(e.ext) || facts.cover { 0 } else { 3 })
     for i in 0..facts.values.len() { q.val(6+i.to_i32(),facts.values[i]) }
     q.run()?
 }
@@ -61,6 +61,8 @@ fn read_file(root: str,e: Entry,paths: PackPaths,progress: Progress) -> Facts ne
         }
     } else {
         let _ = try inspect(mut facts.values,bytes,root,e,paths)
+        // these can't be drawn, but some carry a cover
+        if e.ext=="m4a" { let size=bytes.len(); let s=Source { data:bytes.clone(),size }; facts.cover=!cover(s).is_empty(); s.done() }
     }
     facts.inspect_ns = std.sys.Clock.now()-parsed
     facts

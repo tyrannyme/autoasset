@@ -13,6 +13,28 @@ fn mark_frame(mut cache: Db,hash: [u8]) needs { Sqlite } fails { Failed } {
     mark.run()?
 }
 
+/// 1: covers, and music in its own colours.
+const SOUND_VERSION: i64 = 1
+fn mark_sound(mut cache: Db,hash: [u8],t: Thumbnail) needs { Sqlite } fails { Failed } {
+    if !t.front.is_empty() {
+        let put=cache.prepare("INSERT OR REPLACE INTO thumbs VALUES(?,?,?,?)")?
+        put.blob(1,t.cover)
+        put.int(2,t.front_w.to_i64())
+        put.int(3,t.front_h.to_i64())
+        put.blob(4,t.front)
+        put.run()?
+    }
+    let mark=cache.prepare("INSERT OR REPLACE INTO sound_covers VALUES(?,?,?)")?
+    mark.blob(1,hash)
+    mark.int(2,SOUND_VERSION)
+    if t.cover.is_empty() { mark.null(3) } else { mark.blob(3,t.cover) }
+    mark.run()?
+}
+/// The thumbnail with the cover that a sound carries, or "".
+pub fn cover_of(mut cache: Db,hash: str) -> str needs { Sqlite } {
+    cache.first("SELECT lower(hex(cover)) FROM sound_covers WHERE hash=? AND cover NOT NULL",[Val.Blob(std.enc.hex_decode_vec(hash) ?? [])]) ?? ""
+}
+
 struct Review { job: Job, source: i64, pack: str, modified: i64 }
 @derive(std.Json) struct FrameReport { checked: u64=0, made: u64=0, failed: u64=0 }
 
@@ -45,6 +67,36 @@ needs { Sqlite,std.sys.Fs } fails { Failed } {
         pending.done()
         let job=Job { hash,kind:"model",ext:files.get_text(1),path:files.get_text(2),
             root:files.get_text(3),size:files.get_int(6).to_u64(),pack:0 }
+        items.push(Review { job,source:files.get_int(4),pack:files.get_text(5),modified:files.get_int(7) })
+    }
+    items
+}
+
+/// Sounds whose picture is from before covers were read. `faces`: those a pack is shown by, its first one first. Else all the
+/// music: short sounds keep their wave.
+fn old_sounds(mut db: Db,mut cache: Db,faces: bool,progress: Progress) -> Vec<Review>
+needs { Sqlite,std.sys.Fs } fails { Failed } {
+    let offline=offline_sources(mut db,[])?
+    let which=if faces { r#"(SELECT a.thumb_hash h,min(sample.key) o FROM packs p,json_each(p.sample_assets) sample
+            JOIN assets a ON a.id=sample.value WHERE p.preview_hash IS NULL AND a.kind='audio' AND a.thumb_hash NOT NULL GROUP BY 1)"# }
+        else { "(SELECT DISTINCT thumb_hash h,0 o FROM assets WHERE kind='audio' AND duration>=$MUSIC)" }
+    let files=db.query("SELECT b.hash,b.ext,f.path,s.path,s.id,f.pack_id,f.size,f.mtime,b.duration
+        FROM $which w JOIN blobs b ON b.hash=w.h JOIN files f ON f.id=(SELECT id FROM files WHERE hash=b.hash AND error IS NULL
+            AND source_id NOT IN (SELECT value FROM json_each(?)) LIMIT 1)
+        JOIN sources s ON s.id=f.source_id WHERE b.kind='audio' AND b.thumb=1 ORDER BY w.o,s.id,f.pack_id,f.path",[txt(std.json.encode(offline))])?
+    defer { files.done() }
+    let done=cache.prepare("SELECT 1 FROM sound_covers WHERE hash=? AND version>=?")?
+    let items: Vec<Review> = []
+    while files.step()? {
+        progress.check()?
+        let hash=files.get_blob(0)
+        done.blob(1,hash)
+        done.int(2,SOUND_VERSION)
+        let known=done.step()?
+        done.done()
+        if known { continue }
+        let job=Job { hash,kind:"audio",ext:files.get_text(1),path:files.get_text(2),root:files.get_text(3),size:files.get_int(6).to_u64(),
+            pack:0,length:if files.is_null(8) { 0.0 } else { files.get_real(8) } }
         items.push(Review { job,source:files.get_int(4),pack:files.get_text(5),modified:files.get_int(7) })
     }
     items
@@ -89,7 +141,7 @@ fn review_paths(mut db: Db,mut inputs: FrameInputs,item: Review,progress: Progre
     }
 }
 
-fn save_frame(mut cache: Db,hash: [u8],picture: Thumbnail) needs { Sqlite } fails { Failed } {
+fn save_frame(mut cache: Db,hash: [u8],picture: Thumbnail,sound: bool=false) needs { Sqlite } fails { Failed } {
     cache.exec("BEGIN IMMEDIATE")?
     errdefer { let _=try cache.exec("ROLLBACK") }
     let put=cache.prepare("UPDATE thumbs SET width=?,height=?,data=? WHERE hash=?")?
@@ -98,7 +150,7 @@ fn save_frame(mut cache: Db,hash: [u8],picture: Thumbnail) needs { Sqlite } fail
     put.blob(3,picture.data)
     put.blob(4,hash)
     put.run()?
-    mark_frame(mut cache,hash)?
+    if sound { mark_sound(mut cache,hash,picture)? } else { mark_frame(mut cache,hash)? }
     cache.exec("COMMIT")?
 }
 
@@ -107,6 +159,13 @@ enum ReviewResult { Unchanged, Replaced, Unavailable }
 fn review_one(mut db: Db,mut cache: Db,mut inputs: FrameInputs,mut item: Review,progress: Progress)
     -> ReviewResult needs { Sqlite,std.sys.Fs,std.sys.Clock,std.sys.Process,auto.formats.Reader } fails { Failed } {
     if !review_input(mut inputs,mut item) { return .Unavailable }
+    if item.job.kind=="audio" {
+        let picture=make(item.job,PackPaths {},Images {},Prepared { mesh:.None,elapsed:0 })
+        progress.check()?
+        if picture.data.is_empty() { return .Unavailable }
+        save_frame(mut cache,item.job.hash,picture,true)?
+        return .Replaced
+    }
     // FBX geometry does not depend on external textures.
     if item.job.ext!="fbx" { review_paths(mut db,mut inputs,item,progress)? }
     progress.check()?
@@ -125,19 +184,28 @@ fn review_one(mut db: Db,mut cache: Db,mut inputs: FrameInputs,mut item: Review,
     .Replaced
 }
 
-fn reframe(mut db: Db,home: str,progress: Progress) -> str
+/// Makes old pictures anew. `most` ends it after so many new ones, for a window that wants to show them meanwhile.
+fn reframe(mut db: Db,home: str,progress: Progress,most: u64=std.u64.MAX) -> str
 needs { Sqlite,std.sys.Fs,std.sys.Clock,std.sys.Process,auto.formats.Reader } fails { Failed } {
     progress.check()?
-    progress.set("checking models")
+    progress.set("checking pictures")
     let cache=catalog(home,true)?
     defer { cache.close() }
-    let jobs=old_frames(mut db,mut cache,progress)?
+    // what the wall of packs shows goes first
+    let jobs=old_sounds(mut db,mut cache,true,progress)?
+    jobs.append_move(old_frames(mut db,mut cache,progress)?)
+    let first=Set.new<str>()
+    for j in jobs { if j.job.kind=="audio" { first.insert(ids.hex(j.job.hash)) } }
+    let rest=old_sounds(mut db,mut cache,false,progress)?
+    rest.retain { j => !first.contains(ids.hex(j.job.hash)) }
+    jobs.append_move(move rest)
     progress.files_total.store(jobs.len(),.Relaxed)
     progress.files_done.store(0,.Relaxed)
     let inputs=FrameInputs {}
     let report=FrameReport {}
     for item in mut jobs {
         progress.check()?
+        if report.made>=most { break }
         match review_one(mut db,mut cache,mut inputs,mut item,progress)? {
             .Unavailable => { report.failed+=1; progress.errors.fetch_add(1,.Relaxed) },
             .Replaced => { report.checked+=1; report.made+=1 },
