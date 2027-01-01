@@ -706,16 +706,28 @@ fn Opened.put_letter<T: Tool>(mut o: Opened<T>, id: u32, ch: u32) {
     on(mut o.app,.Edit { id, edit: .Put { text: one } })
     o.fresh = true
 }
+// A menu keeps the release of the button that opened it. The scene has to hear of it too, or the mouse stays on that button wherever it goes.
+// It comes up outside the window, where it presses nothing.
+fn Opened.let_go<T: Tool>(mut o: Opened<T>, ev: ui.engine.HostEvent) needs { ui.WindowHost, auto.desktop.Desktop } {
+    if ev.kind != ui.engine.EV_UP || (o.scene.eph.press.is_none() && !o.scene.has_pointer_capture()) { return }
+    o.route(ui.engine.HostEvent { a: -1600, b: -1600, ..ev })
+    o.route(ui.engine.HostEvent { kind: ui.engine.EV_MOVE, ..ev })
+}
+// What began the drag may be gone by now, as after a key that leads elsewhere, and then nobody puts down what is carried.
+fn Opened.put_down<T: Tool>(mut o: Opened<T>, ev: ui.engine.HostEvent) {
+    let over = ev.kind == ui.engine.EV_BLUR || (ev.kind == ui.engine.EV_UP && ui.engine.button_from_mods(ev.mods) is .Left)
+    if over && o.app.look.load is .Some(_) { let _ = o.app.look.drop(); o.fresh = true }
+}
 fn Opened.send<T: Tool>(mut o: Opened<T>, ev: ui.engine.HostEvent) needs { ui.WindowHost, auto.desktop.Desktop } {
     if ev.kind == ui.engine.EV_QUIT { o.request_close(); return }
     if ev.t_ns > o.app.look.now { o.app.look.now = ev.t_ns }
     if ev.kind == ui.engine.EV_RESIZE { o.sized(ev.a.to_f32()/16.0,ev.b.to_f32()/16.0) }
-    if o.before(ev) { o.settle(); return }
+    if o.before(ev) { o.let_go(ev); o.put_down(ev); o.settle(); return }
     // Give isolated small controls the unused space beside them. Never steal a real hit.
     let routed = if (ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_UP) && o.app.look.menus.len() == 0 { o.near_button(ev) } else { ev }
     if ev.kind == ui.engine.EV_UP { for s in o.app.look.moves.sinks { if s.held && !s.id.is_none() { if s.says is .Some(w) { if w != called(o.scene,s.id) { o.app.look.missed = true } } } } }
     let tab = ev.kind == ui.engine.EV_KEY && ev.a == 9; let from = o.scene.focused(); if tab && o.in_row(from) { o.was_at(from) }
-    o.route(routed); o.app.look.missed = false
+    o.route(routed); o.app.look.missed = false; o.put_down(ev)
     // Tab goes past what only the mouse can use
     if tab { let first = o.scene.focused(); for _ in 0..64u64 { if o.takes(o.scene.focused()) { break }; o.route(ev); if o.scene.focused() == first { break } }; o.settle(); o.tabbed(from,ev.mods&2 != 0) }
     o.settle()
