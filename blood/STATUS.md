@@ -83,7 +83,7 @@ Show progress during indexing. The first results become visible when the catalog
 
 ### Copy to a project
 
-`materialize(mut db, request, progress)?` and `autoasset materialize <ID> <DEST>` accept an asset or pack ID. The original two-argument function call also works. A pack gets its own named folder, with the tree below one cataloged pack root intact. Extracted copies take precedence over archived copies. Only cataloged pack files are included, with no ZIP containers. Format selection is for individual assets.
+`materialize(mut db, request, progress)?` and `autoasset materialize <ID> <DEST>` accept an asset or pack ID. The original two-argument function call also works. A pack gets its own named folder, with the tree below one cataloged pack root intact. Extracted copies take precedence over archived copies. Only cataloged pack files are included, with no ZIP containers. One thing that is there twice in a pack, unpacked and in a ZIP, is copied once. Format selection is for individual assets.
 
 Use `materialize --plan ID [ID ...] DEST` to estimate a list before copying. In process, pass all IDs followed by the destination in the request arguments and set `plan` to `"true"`. The result gives `files`, `bytes`, `free` and `estimate: true`. It reads the available space on the destination volume without creating the folder. Whole packs use stored counts and uncompressed bytes. Assets use the same copy selection, including dependencies and any requested license. The estimate counts repeated items and files already at the destination. It measures payload bytes and excludes filesystem allocation overhead. Changes since indexing can invalidate the estimate.
 

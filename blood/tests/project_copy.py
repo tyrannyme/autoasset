@@ -8,12 +8,61 @@ import tempfile
 import zipfile
 
 from catalog import cli
-from fixtures import fixture
+from fixtures import fixture, png
 from parity import mcp
 
 
 def contents(folder):
     return {p.relative_to(folder).as_posix(): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+
+def once(binary):
+    """A pack stands unpacked and as a ZIP beside it: one thing is copied once, whole, from whichever is there."""
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        kit, home = root/"library"/"Harbor Kit", root/"catalog"
+        files = {f"Kit/{size}x{size}/flag.png": png(i, size, size) for i, size in enumerate((16, 32))}
+        files["Kit/OBJ/ship.obj"] = b"mtllib ship.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl Sail\nf 1 2 3\n"
+        files["Kit/OBJ/ship.mtl"] = b"newmtl Sail\nmap_Kd ../Textures/sail.png\n"
+        files["Kit/Textures/sail.png"] = png(4)
+        # the same drawing twice under two names, as in an animation that stands still: both are its own
+        files |= {f"Kit/Wave/wave_{i}.png": png(9 if i < 3 else 10, 20, 20) for i in range(1, 5)}
+        for name, data in files.items():
+            path = kit/"files"/name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        with zipfile.ZipFile(kit/"harbor.zip", "w") as z:
+            for name, data in files.items():
+                z.writestr(name, data)
+
+        def run(*args):
+            return cli(binary, home, *args)
+
+        run("add", root/"library")
+        run("scan", "--no-thumbs")
+        ship, = run("search", "--kind", "model")["items"]
+        model = {"OBJ/ship.obj", "OBJ/ship.mtl", "Textures/sail.png"}
+        expected = {name: files["Kit/"+name] for name in model}
+        for place in ("unpacked", "zipped"):
+            dest = root/place
+            plan = run("materialize", "--plan", ship["id"], dest)
+            assert plan["files"] == 3 and plan["bytes"] == sum(map(len, expected.values())), (place, plan)
+            brief = run("show", ship["id"], "--brief")
+            assert brief["copies"]["files"] == 3, (place, brief["copies"])
+            result = run("materialize", ship["id"], dest)
+            assert contents(dest) == expected and len(result["copied"]) == 3, (place, sorted(contents(dest)))
+            with mcp(binary, home) as call:
+                response = call("tools/call", {"name": "materialize", "arguments": {"id": ship["id"], "dest": str(root/f"{place} by an agent")}})
+            assert not response["result"].get("isError") and contents(root/f"{place} by an agent") == expected
+            pictures = {i["name"].lower(): i["id"] for i in run("search", "--kind", "image")["items"]}
+            run("materialize", next(v for k, v in pictures.items() if "flag" in k), root/f"{place} flag")
+            assert sorted(contents(root/f"{place} flag").values()) == sorted(files[f"Kit/{n}x{n}/flag.png"] for n in (16, 32)), sorted(contents(root/f"{place} flag"))
+            run("materialize", next(v for k, v in pictures.items() if "wave" in k), root/f"{place} wave")
+            assert len(contents(root/f"{place} wave")) == 4, contents(root/f"{place} wave").keys()
+            # the unpacked one goes, and the catalog doesn't know yet
+            if place == "unpacked":
+                (kit/"files").rename(root/"away")
+        print("A pack unpacked and zipped: one thing lands once")
 
 
 def test(binary):
@@ -108,4 +157,5 @@ def test(binary):
 
 
 if __name__ == "__main__":
+    once(Path(sys.argv[1]).resolve())
     test(Path(sys.argv[1]).resolve())

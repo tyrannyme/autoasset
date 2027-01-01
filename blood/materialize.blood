@@ -68,6 +68,15 @@ fn base_of(item: Selection) -> str fails { Failed } {
     base
 }
 
+/// How far two paths are the same from their start.
+fn alike(a: str,b: str) -> u64 {
+    let n=0u64
+    while n<a.len() && n<b.len() && a.byte(n)==b.byte(n) { n+=1 }
+    n
+}
+
+/// The files of one thing and what they need. A pack can have them twice, as unpacked and in the ZIP beside it:
+/// of files with one name and one content, only the one nearest to the copy that is read is taken.
 fn asset_selection(mut db: Db,r: Request,progress: Progress,mut report: Materialized) -> Option<Selection>
 needs { Sqlite,std.sys.Fs } fails { Failed } {
     let id=report.asset.clone()
@@ -96,18 +105,32 @@ needs { Sqlite,std.sys.Fs } fails { Failed } {
     if formats.is_empty() { formats.push(q.get_text(5)) }
     let src=q.get_int(6)
     let root=q.get_text(7)
+    let near=q.get_text(8)
     q.done()
-    let files=db.query(r#"SELECT f.path,f.ext FROM asset_files af JOIN files f ON f.id=af.file_id
+    let files=db.query(r#"SELECT f.path,f.ext,coalesce(hex(f.hash),'') FROM asset_files af JOIN files f ON f.id=af.file_id
         WHERE af.asset_id=? AND f.pack_id=? AND f.source_id=? ORDER BY f.path"#,[txt(id),txt(pack),Val.Int(src)])?
     let copy: Vec<str> = []
     let have: Vec<str> = []
+    let same: Map<str,u64> = Map.new()
     errdefer { files.done() }
     while files.step()? {
         progress.check()?
         let ext = files.get_text(1)
         if !have.contains(ext) { have.push(ext.clone()) }
-        if r.get("all")=="true" || formats.contains(ext) { copy.push(files.get_text(0)) }
+        if r.get("all")!="true" && !formats.contains(ext) { continue }
+        let path=files.get_text(0)
+        let hash=files.get_text(2)
+        if hash!="" {
+            let one="$hash ${classify.name_of(path)}"
+            if same.lookup(one) is .Some(i) {
+                if alike(path,near)>alike(copy[i],near) { copy[i]=path }
+                continue
+            }
+            same.insert(one,copy.len())
+        }
+        copy.push(path)
     }
+    copy.sort()
     if copy.is_empty() {
         have.sort()
         fail bad("asset has no ${std.text.join(formats,"/")} file; it has: ${std.text.join(have,", ")}")
