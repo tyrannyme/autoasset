@@ -62,8 +62,11 @@ test "a path to paste leads to a real file, unpacked when only a ZIP holds it" {
         std.sys.Fs.write(path,std.bytes.of_str("mine"))?
         let other=unpacked(mut db,thing,"/home/unzipped/zipped")?
         assert other!=path && std.sys.Fs.read(other)?.len()==32 && std.sys.Fs.read(path)?.len()==4
-        assert pack_place(mut db,"loose") is .Some(p) && p.path==written(disk_path("/second","Kit")) && !p.unpacked
-        assert pack_place(mut db,"chosen") is .Some(p) && p.path==written(disk_path("/second","kit.zip")) && p.unpacked
+        if pack_place(mut db,"loose") is .There { path } { assert path==written(disk_path("/second","Kit")) } else { assert false }
+        if pack_place(mut db,"chosen") is .Zip { thing } {
+            let folder=unpacked(mut db,thing,"/home/unzipped/chosen")?
+            assert thing.bytes==32 && folder==written("/home/unzipped/chosen/Chosen") && std.sys.Fs.read("$folder/b.obj")?.len()==32
+        } else { assert false }
         std.sys.Fs.remove("/second/Kit/c.obj")?
         assert place_of(mut db,"loose") is .Lost
     }

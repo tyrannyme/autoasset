@@ -1,11 +1,10 @@
 /// Where another program finds a thing: a path to paste. What only a ZIP holds is unpacked first, and stays.
 namespace autoasset
 
-struct Place { path: str, unpacked: bool = false }
-/// A thing in a ZIP: what has to come out, and how much that is.
-struct Zipped { id: str, item: Selection, bytes: u64 }
+/// What is in a ZIP: what has to come out, and how much that is. Of a pack everything in `base` does.
+struct Zipped { id: str, item: Selection, bytes: u64, pack: bool = false, base: str = "" }
 
-/// What a path stands for: one that is there, or a thing that has to come out of its ZIP first.
+/// What a path stands for: one that is there, or one that has to come out of its ZIP first.
 enum Found { There { path: str }, Zip { thing: Zipped }, Lost }
 
 /// A loose file is used where it lies, for there it has its pictures beside it.
@@ -20,31 +19,44 @@ fn place_of(mut db: Db, id: str) -> Found needs { Sqlite,std.sys.Fs } {
     } catch { _ => .Lost }
 }
 
-/// A pack's folder, or the ZIP it is in.
-fn pack_place(mut db: Db, id: str) -> Option<Place> needs { Sqlite,std.sys.Fs } {
-    let q=try { db.query(r#"SELECT s.path,r.root FROM pack_roots r JOIN sources s ON s.id=r.source_id
-        WHERE r.pack_id=? ORDER BY instr(r.root,'!')>0,s.id,r.root"#,[txt(id)])? } catch { _ => return .None }
-    defer { q.done() }
-    while q.step() ?? false {
-        let file=q.get_text(1).split("!/")[0].clone()
-        let zip=file!=q.get_text(1) || file.ends_with("!")
-        if zip { file=(file.strip_suffix("!") ?? file).clone() }
-        let path=if file=="" { q.get_text(0) } else { disk_path(q.get_text(0),file) }
-        if (try std.sys.Fs.lstat(path)) is .Ok(_) { return .Some(Place { path:written(path),unpacked:zip }) }
-    }
-    .None
+/// A pack's folder. One that only a ZIP holds comes out whole, as it is in there.
+fn pack_place(mut db: Db, id: str) -> Found needs { Sqlite,std.sys.Fs } {
+    try {
+        let q=db.query(r#"SELECT s.id,s.path,r.root FROM pack_roots r JOIN sources s ON s.id=r.source_id
+            WHERE r.pack_id=? ORDER BY instr(r.root,'!')>0,s.id,r.root"#,[txt(id)])?
+        let all: Vec<(i64,str,str)> = []
+        while q.step()? { all.push((q.get_int(0),q.get_text(1),q.get_text(2))) }
+        q.done()
+        for (src,root,base) in all {
+            let zip=base.ends_with("!") || base.contains("!/")
+            let file=if zip { let f=base.split("!/")[0].clone(); (f.strip_suffix("!") ?? f).clone() } else { base.clone() }
+            let path=if file=="" { root.clone() } else { disk_path(root,file) }
+            if !((try std.sys.Fs.lstat(path)) is .Ok(_)) { continue }
+            if !zip { return .There { path:written(path) } }
+            let inside="$base/"
+            let paths: Vec<str> = []
+            for p in db.list("SELECT path FROM files WHERE source_id=? AND pack_id=? AND ext!='zip' ORDER BY path",[Val.Int(src),txt(id)])? { if p.starts_with(inside) { paths.push(p.clone()) } }
+            if paths.is_empty() { continue }
+            let bytes=db.number("SELECT coalesce(sum(size),0) FROM files WHERE source_id=? AND pack_id=? AND ext!='zip' AND substr(path,1,?)=?",
+                [Val.Int(src),txt(id),Val.Int(inside.char_count().to_i64()),txt(inside)])?.to_u64()
+            let own=paths.len()
+            return .Zip { thing:Zipped { id:id.clone(),item:Selection { src,pack:id.clone(),root:root.clone(),near:paths[0].clone(),paths,own },bytes,pack:true,base:base.clone() } }
+        }
+        .Lost
+    } catch { _ => .Lost }
 }
 
-/// Unpack a thing with all it needs into `to`, a folder of its own. Files that are there and the same stay as they are,
+/// Unpack a thing with all it needs, or a whole pack, into `to`, a folder of its own. Files that are there and the same stay as they are,
 /// and one that someone changed is left alone: then the thing stands in a folder beside it.
 fn unpacked(mut db: Db, z: Zipped, to: str) -> str needs { Sqlite,std.sys.Fs } fails { Failed } {
-    let report=Materialized { asset:z.id.clone(),name:db.first("SELECT name FROM assets WHERE id=?",[txt(z.id)])?,pack:"",license:.None }
+    let report=Materialized { asset:z.id.clone(),name:db.first(if z.pack { "SELECT name FROM packs WHERE id=?" } else { "SELECT name FROM assets WHERE id=?" },[txt(z.id)])?,pack:"",license:.None }
     let folder=output_path(mut db,to)?
-    let base=base_of(z.item)?
-    let said=copy_group(mut db,z.item.root,base,z.item.paths,z.item.own,folder,false,false,false,Progress {},mut report)?
+    let base=if z.pack { z.base.clone() } else { base_of(z.item)? }
+    let said=copy_group(mut db,z.item.root,base,z.item.paths,z.item.own,folder,z.pack,false,false,Progress {},mut report)?
     if halfway(said) { fail bad("cannot unpack ${z.item.near}") }
     let aside=try { std.json.Value.parse(said)? } catch { _ => { fail bad("cannot unpack ${z.item.near}") } }
-    if aside.get_view("redirected_to") is .Some(x) { folder=x.as_str() ?? folder }
+    if aside.get_view("redirected_to") is .Some(x) { folder=x.as_str() ?? folder } else if z.pack { folder=disk_path(folder,folder_name(report.name)) }
+    if z.pack { return written(folder) }
     let start=if base=="" { 0u64 } else { base.len()+1 }
     written(disk_path(folder,z.item.near[start..].clone().replace("!/","/")))
 }

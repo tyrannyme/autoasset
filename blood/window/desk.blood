@@ -111,7 +111,7 @@ enum Chore {
 }
 enum Got {
     /// Paths for the clipboard, one on each line. With `big` it would be too much to unpack, and nothing was.
-    Paths { text: str, what: str, n: u64, zips: u64, out: u64, lost: u64, big: u64 }
+    Paths { text: str, what: str, n: u64, out: u64, lost: u64, big: u64 }
     Packs { all: Vec<PackRow>, sources: Vec<Source>, things: u64 }
     /// A search that a later one overtook.
     Skipped
@@ -453,14 +453,13 @@ fn hand(home: str, shared: str, host: u64, gate: std.sync.Atomic<u64>, copy: aut
 /// The most that is unpacked to have a path: more is a copy, and a copy asks first.
 const MOST_OUT: u64 = 1000000000
 fn paths(mut db: autoasset.Db, all: Vec<(str,bool)>, what: str, lost: u64, to: str) -> Got needs { autoasset.Sqlite, std.sys.Fs } {
-    let l: Vec<str> = []; let zips: u64 = 0; let gone = lost; let out: Vec<(u64,autoasset.Zipped)> = []; let sum: u64 = 0
+    let l: Vec<str> = []; let gone = lost; let out: Vec<(u64,autoasset.Zipped)> = []; let sum: u64 = 0
     for (id,pack) in all {
-        if pack { if autoasset.pack_place(mut db,id) is .Some(p) { if p.unpacked { zips += 1 }; l.push(p.path) } else { gone += 1 }; continue }
-        match autoasset.place_of(mut db,id) { .There { path } => l.push(path), .Zip { thing } => { sum += thing.bytes; out.push((l.len(),thing)); l.push("") }, .Lost => gone += 1 }
+        match if pack { autoasset.pack_place(mut db,id) } else { autoasset.place_of(mut db,id) } { .There { path } => l.push(path), .Zip { thing } => { sum += thing.bytes; out.push((l.len(),thing)); l.push("") }, .Lost => gone += 1 }
     }
-    if sum > MOST_OUT { return .Paths { text: "", what: what.clone(), n: 0, zips: 0, out: 0, lost: 0, big: sum } }
+    if sum > MOST_OUT { return .Paths { text: "", what: what.clone(), n: 0, out: 0, lost: 0, big: sum } }
     let n: u64 = 0; for (i,z) in out { let p = try { autoasset.unpacked(mut db,z,"$to/${z.id}")? } catch { _ => "" }; if p == "" { gone += 1 } else { n += 1; l[i] = p } }
-    l.retain { s => s != "" }; .Paths { text: std.text.join(l,"\n"), what: what.clone(), n: l.len(), zips, out: n, lost: gone, big: 0 }
+    l.retain { s => s != "" }; .Paths { text: std.text.join(l,"\n"), what: what.clone(), n: l.len(), out: n, lost: gone, big: 0 }
 }
 /// The first 60,000 letters, whatever they were written with.
 fn plain_text(b: [u8]) -> str {

@@ -1,10 +1,10 @@
-# copy paths: of the first thing found while typing, of a pack in a ZIP, of one and then three things in it, and of an open thing
+# copy paths: of the first thing found while typing, of a pack in a ZIP, of three things in it, and of an open thing
 got() { echo "-- $1"; wl-paste -n | sed "s#$HOME#~#"; echo; wl-paste -n | while IFS= read -r f || [[ -n $f ]]; do [[ -e $f ]] || echo "NOT THERE: $f"; done; }
 copy() { hand ctrl1 shift1 k46 shift0 ctrl0 w${1:-500}; }
 fresh() { hand k1 w200 k1 w200 k1 w300 k53 w100; }
 say crate; hand w700; copy; see a0; got "the first one found, with the keyboard in the search"
-fresh; say wall; hand w900; copy; see a1; got "a pack that is a ZIP"
-hand 35,190 w200 down w60 up w200 35,392 w200 down w60 up w200; copy 900; see a2; got "one in the ZIP"; find "$AT/unzipped" -type f | sed "s#$HOME#~#" | sort
+fresh; say wall; hand w900; copy; see a1; got "a thing before the pack that is called so"
+hand 35,392 w200 down w60 up w200 35,190 w200 down w60 up w200; copy 900; see a2; got "the pack, out of its ZIP"; hand 35,190 w200 down w60 up w200 35,392 w200 down w60 up w200; find "$AT/unzipped" -type f | sed "s#$HOME#~#" | sort | head -5
 hand 199,392 w200 down w60 up w200 363,392 w200 down w60 up w200; copy 1200; see a3; got "three of them"
 hand 500,420 w200 rdown w60 rup w400; see a4; hand k1 w200
 fresh; say boat; hand w700 k28 w900; copy; see a5; got "an open thing"

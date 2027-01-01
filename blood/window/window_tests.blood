@@ -148,10 +148,13 @@ test "a path is copied of what is picked, of the first thing found, or of the pa
     t.run(mut k,COPY_PATH); assert t.jobs.is_empty()
     t.wall.chosen = [2,1]; t.run(mut k,COPY_PATH); assert asked_paths(mut t) == "1,2,"
     t.wall.chosen = []; t.words = "bar"; t.answered = t.seq; t.run(mut k,COPY_PATH); assert asked_paths(mut t) == "1," && t.wall.chosen == [1]
+    // a thing comes before a pack that is called so, which hangs first
+    t.wall.groups = [auto.wall.Group { name: "Packs", dot: false, tiles: [auto.wall.Tile { n: PACK+1, name: "Harbor" }] }, t.wall.groups[0].clone()]; t.wall.chosen = []; t.run(mut k,COPY_PATH); assert asked_paths(mut t) == "1,"
+    t.wall.groups.truncate(1); t.wall.chosen = []; t.run(mut k,COPY_PATH); assert asked_paths(mut t) == "a pack,"; two_hang(mut t)
     // not of an older search while the new one is under way
     t.wall.chosen = []; t.seq += 1; t.run(mut k,COPY_PATH); assert t.jobs.is_empty()
     t.words = ""; t.pack = "a"; t.run(mut k,COPY_PATH); assert asked_paths(mut t) == "a pack,"
-    assert told_paths("Barrel",1,0,0,0) == "Path copied: **Barrel**." && told_paths("",12,0,3,1) == "12 paths copied, one on each line. 3 of them were in a ZIP, so those are unpacked copies. 1 can’t be read."
+    assert told_paths("Barrel",1,0,0) == "Path copied: **Barrel**." && told_paths("",12,3,1) == "12 paths copied, one on each line. 3 of them were in a ZIP, so those are unpacked copies. 1 can’t be read."
 }
 test "the arrow keys begin at the first result of a new search" {
     let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; t.hang()
