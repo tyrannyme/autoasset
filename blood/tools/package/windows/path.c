@@ -3,6 +3,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <shellapi.h>
+#include <shlobj.h>
 static WCHAR value[32768], next[32768];
 // The commit pointer must never reach storage before the new payload.
 // The staging directory is private, freshly extracted and bounded by NSIS.
@@ -30,7 +31,54 @@ static int flush_tree(int length) {
     FindClose(h);
     return ok;
 }
+static int same(const WCHAR *a, const WCHAR *b) {
+    static BYTE left[65536], right[65536];
+    DWORD n=0, m=0, share=FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE;
+    HANDLE f=CreateFileW(a,GENERIC_READ,share,NULL,OPEN_EXISTING,0,NULL);
+    HANDLE g=CreateFileW(b,GENERIC_READ,share,NULL,OPEN_EXISTING,0,NULL);
+    int ok=f!=INVALID_HANDLE_VALUE && g!=INVALID_HANDLE_VALUE;
+    do {
+        ok=ok && ReadFile(f,left,sizeof left,&n,NULL) && ReadFile(g,right,sizeof right,&m,NULL) && n==m;
+        for (DWORD i=0; ok && i<n; i++) ok=left[i]==right[i];
+    } while (ok && n);
+    if (f!=INVALID_HANDLE_VALUE) CloseHandle(f);
+    if (g!=INVALID_HANDLE_VALUE) CloseHandle(g);
+    return ok;
+}
+static void beside(const WCHAR *file, const WCHAR *end, int number) {
+    WCHAR digit[2]={(WCHAR)(L'0'+number),0};
+    lstrcpyW(value,file);
+    lstrcatW(value,end);
+    if (number) lstrcatW(value,digit);
+}
+// An update brings its icon to a launcher too. Every version's launcher starts
+// every version, so one that can't be replaced just stays. A running program
+// can't be overwritten, but it can be renamed. The next setup removes it.
+static void launcher(const WCHAR *fresh, const WCHAR *file) {
+    if (lstrlenW(file)>32000) return;
+    for (int i=1; i<10; i++) { beside(file,L".old",i); DeleteFileW(value); }
+    if (same(fresh,file)) return;
+    beside(file,L".new",0);
+    lstrcpyW(next,value);
+    int ok=CopyFileW(fresh,next,FALSE);
+    HANDLE f=ok ? CreateFileW(next,GENERIC_WRITE,0,NULL,OPEN_EXISTING,0,NULL) : INVALID_HANDLE_VALUE;
+    ok=f!=INVALID_HANDLE_VALUE && FlushFileBuffers(f);
+    if (f!=INVALID_HANDLE_VALUE) CloseHandle(f);
+    if (ok && !MoveFileExW(next,file,MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)) {
+        for (int i=1; i<10; i++) {
+            beside(file,L".old",i);
+            if (!MoveFileExW(file,value,0)) continue;
+            if (!MoveFileExW(next,file,MOVEFILE_WRITE_THROUGH)) MoveFileExW(value,file,0);
+            break;
+        }
+    }
+    DeleteFileW(next);
+    // Explorer remembers icons by their file's name.
+    SHChangeNotify(SHCNE_UPDATEITEM,SHCNF_PATHW,file,NULL);
+    SHChangeNotify(SHCNE_ASSOCCHANGED,SHCNF_IDLIST,NULL,NULL);
+}
 static DWORD change(int argc, WCHAR **argv) {
+    if (argc==4 && !lstrcmpW(argv[1],L"launcher")) { launcher(argv[2],argv[3]); return 0; }
     if (argc==3 && !lstrcmpW(argv[1],L"sync")) {
         lstrcpyW(value,argv[2]);
         return flush_tree(lstrlenW(value)) ? 0 : 7;

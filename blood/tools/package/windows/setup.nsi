@@ -195,6 +195,12 @@ register:
   IfFileExists "$INSTDIR\v$prior\channel.json" 0 installed
   RMDir /r "$INSTDIR\v$prior"
 installed:
+  ; The new version is in place. Nothing from here on can undo it.
+  File /oname=$PLUGINSDIR\launch.exe "launch.exe"
+  ExecWait '"$PLUGINSDIR\path.exe" launcher "$PLUGINSDIR\launch.exe" "$INSTDIR\${COMMAND}.exe"'
+  !ifdef ALIAS
+    ExecWait '"$PLUGINSDIR\path.exe" launcher "$PLUGINSDIR\launch.exe" "$INSTDIR\${ALIAS}.exe"'
+  !endif
   StrCpy $result 0
   Goto finish
 cut_pending:
