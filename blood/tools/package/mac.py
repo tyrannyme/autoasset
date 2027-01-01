@@ -10,8 +10,13 @@ import plistlib
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
+import time
 import zipfile
+
+sys.dont_write_bytecode = True     # an app's copy of the kit stays as it came
+import icons
 
 
 def checked(value, pattern=r'[A-Za-z][A-Za-z0-9_-]*'):
@@ -28,16 +33,6 @@ def sign(path):
     run('codesign', '--force', '--timestamp=none', '--sign', '-', path)
 
 
-def icon(source, target, temp):
-    icons = temp / 'App.iconset'
-    icons.mkdir()
-    for size in (16, 32, 128, 256, 512):
-        for scale, suffix in [(1, ''), (2, '@2x')]:
-            edge = str(scale * size)
-            run('sips', '-z', edge, edge, source, '--out', icons / f'icon_{size}x{size}{suffix}.png')
-    run('iconutil', '-c', 'icns', icons, '-o', target)
-
-
 def copy_resources(src, resources):
     extra = src / 'resources'
     if extra.exists():
@@ -48,6 +43,17 @@ def copy_resources(src, resources):
                 raise SystemExit(f'Package reserves resources/{item.name}')
         shutil.copytree(extra, resources)
     shutil.copytree(src / 'licenses', resources / 'licenses')
+
+
+def permissions(app, programs, verify=False):
+    for path in [app, *app.rglob('*')]:
+        mode = 0o755 if path.is_dir() or path in programs else 0o644
+        if path.is_symlink():
+            raise SystemExit(f'Unexpected link in app: {path}')
+        if not verify:
+            path.chmod(mode)
+        if path.stat().st_mode & 0o7777 != mode:
+            raise SystemExit(f'Expected mode {mode:o} on {path}')
 
 
 def build(src, out, feed):
@@ -83,14 +89,18 @@ def build(src, out, feed):
         main = binaries / 'window'
         if not main.is_file() or not os.access(main, os.X_OK):
             raise SystemExit('Supply an executable macos/window')
-        run('lipo', '-verify_arch', 'arm64', main)
+        run('lipo', main, '-verify_arch', 'arm64')
+        programs = {main}
+        nested = []
         for path in binaries.rglob('*'):
             if path.is_file() and path != main:
                 kind = subprocess.check_output(['file', '-b', path], text=True)
                 if 'Mach-O' in kind:
-                    run('lipo', '-verify_arch', 'arm64', path)
-                    sign(path)
-        icon(src / 'icon.png', resources / 'App.icns', tmp)
+                    run('lipo', path, '-verify_arch', 'arm64')
+                    nested.append(path)
+                if 'executable' in kind or (path.stat().st_mode & 0o111 and 'script' in kind):
+                    programs.add(path)
+        icons.mac(src, resources / 'App.icns', tmp)
         plist = dict(CFBundleExecutable='window', CFBundleIdentifier=ident,
                      CFBundleName=name, CFBundleDisplayName=name, CFBundleIconFile='App.icns',
                      CFBundlePackageType='APPL', CFBundleInfoDictionaryVersion='6.0',
@@ -101,14 +111,20 @@ def build(src, out, feed):
                 CFBundleTypeName=name + ' Document', CFBundleTypeRole='Editor', LSHandlerRank='Alternate')]
         (contents / 'Info.plist').write_bytes(plistlib.dumps(plist))
         (resources / 'channel.json').write_text(json.dumps(dict(version=version, id=ident, base=base)))
+        volume.chmod(0o755)
+        permissions(app, programs)
+        for path in nested:
+            sign(path)
         sign(app)
+        # codesign creates its own files under the packing account's umask.
+        permissions(app, programs)
         run('codesign', '--verify', '--strict', '--deep', app)
+        permissions(app, programs, verify=True)
         stem = f'{files}-{version}-arm64'
         archive = tmp / (stem + '.zip')
         with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as z:
-            for path in sorted(app.rglob('*')):
-                if path.is_file():
-                    z.write(path, path.relative_to(volume))
+            for path in [app, *sorted(app.rglob('*'))]:
+                z.write(path, path.relative_to(volume))
         digest = hashlib.sha512()
         with archive.open('rb') as source:
             for block in iter(lambda: source.read(1024 * 1024), b''):
@@ -125,7 +141,13 @@ def build(src, out, feed):
         dmg = tmp / (stem + '.dmg')
         run('hdiutil', 'create', '-quiet', '-volname', name, '-fs', 'HFS+',
             '-format', 'UDZO', '-srcfolder', volume, dmg)
-        run('hdiutil', 'verify', '-quiet', dmg)
+        try:
+            run('hdiutil', 'verify', '-quiet', dmg)
+        except subprocess.CalledProcessError:
+            # A newly created image can still be busy. Verify the same bytes again.
+            print('Disk image verification failed. Retrying once with diagnostics.', file=sys.stderr)
+            time.sleep(1)
+            subprocess.run(['hdiutil', 'verify', dmg], check=True, stdout=sys.stderr)
         for path in (dmg, archive, manifest):
             path.replace(out / path.name)
             print(path.name, (out / path.name).stat().st_size, flush=True)

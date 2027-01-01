@@ -4,6 +4,14 @@ set -eu
 # registration lets us move our symlinks without replacing someone else's.
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
 cmd=@COMMAND@
+# Run a command with each icon here and its place in the menu.
+icons() {
+    for file in "$here"/icons/*.png; do
+        size=${file##*/}
+        size=${size%.png}
+        "$@" "$file" "$data/icons/hicolor/${size}x$size/apps/$cmd.png" || return 1
+    done
+}
 integrate() (
     set -e
     bin=$HOME/.local/bin
@@ -12,10 +20,19 @@ integrate() (
     cli=$data/$cmd/cli
     previous=$(readlink "$marker" || :)
     desktop=$data/applications/$cmd.desktop
+    # Desktop launchers need not inherit the user's shell PATH.
+    path=$(printf '%s' "$marker" | sed 's/\\/\\\\\\\\/g; s/["$`]/\\\\&/g; s/%/%%/g')
+    entry=$(while IFS= read -r line; do
+        case "$line" in
+            Exec=*) printf 'Exec="%s" %%F\n' "$path" ;;
+            *) printf '%s\n' "$line" ;;
+        esac
+    done < "$here/$cmd.desktop")
     if [ "${1:-}" != --integrate ] && [ "$previous" = "$APPIMAGE" ] &&
         [ -x "$cli" ] && cmp -s "$here/cli" "$cli" &&
-        [ -f "$desktop" ] && cmp -s "$here/$cmd.xml" "$data/mime/packages/$cmd.xml"; then return; fi
-    mkdir -p "$bin" "$data/$cmd" "$data/applications" "$data/icons/hicolor/256x256/apps" "$data/mime/packages"
+        [ "$(cat "$desktop" 2>/dev/null)" = "$entry" ] &&
+        cmp -s "$here/$cmd.xml" "$data/mime/packages/$cmd.xml" && icons cmp -s; then return; fi
+    mkdir -p "$bin" "$data/$cmd" "$data/applications" "$data/mime/packages"
     install -m755 "$here/cli" "$cli.$$"
     mv -fT "$cli.$$" "$cli"
     for name in @ALIASES@; do
@@ -25,26 +42,29 @@ integrate() (
             ln -sfnT "$cli" "$dst"
         fi
     done
-    install -m644 "$here/$cmd.png" "$data/icons/hicolor/256x256/apps/$cmd.png"
-    # Desktop launchers need not inherit the user's shell PATH.
-    path=$(printf '%s' "$marker" | sed 's/\\/\\\\\\\\/g; s/["$`]/\\\\&/g; s/%/%%/g')
-    while IFS= read -r line; do
-        case "$line" in
-            Exec=*) printf 'Exec="%s" %%F\n' "$path" ;;
-            *) printf '%s\n' "$line" ;;
-        esac
-    done < "$here/$cmd.desktop" > "$desktop"
+    icons install -Dm644
+    # An icon-theme.cache that isn't older than this folder hides every icon that came after it. A new file deeper inside
+    # doesn't change the folder's time.
+    touch "$data/icons/hicolor"
+    printf '%s\n' "$entry" > "$desktop"
     install -m644 "$here/$cmd.xml" "$data/mime/packages/$cmd.xml"
     ln -sfnT "$APPIMAGE" "$marker"
     if command -v update-mime-database >/dev/null; then update-mime-database "$data/mime" >/dev/null 2>&1 || :; fi
     if command -v update-desktop-database >/dev/null; then update-desktop-database "$data/applications" || :; fi
+    # An open KDE menu that missed an icon once shows a blank page until it hears that the icons changed.
+    if [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v dbus-send >/dev/null; then
+        dbus-send --session --type=signal /KIconLoader org.kde.KIconLoader.iconChanged int32:0 2>/dev/null || :
+    fi
 )
 if [ -n "${APPIMAGE:-}" ] && [ "${APPDIR:-}" = "$here" ]; then
     if [ "${1:-}" = --integrate ]; then integrate "$@"; exit 0; fi
     # Registration is optional on a read-only home. Do not prevent launch.
-    set +e
-    integrate "$@"
-    set -e
+    # AUTO_TRIAL leaves the menu, the file types and the command to the installed copy.
+    if [ -z "${AUTO_TRIAL:-}" ]; then
+        set +e
+        integrate "$@"
+        set -e
+    fi
     if [ "${APPIMAGE_EXIT_AFTER_INSTALL:-}" = true ]; then exit 0; fi
 fi
 export LD_LIBRARY_PATH="$here/usr/bin:$here/usr/bin/lib:$here/usr/bin/wgpu/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"

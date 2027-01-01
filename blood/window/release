@@ -61,7 +61,8 @@ rest("cgltf.h", "/* cgltf is distributed under MIT license"); rest("dr_mp3.h", "
 t = Path("parts/formats/vendor/cgltf.h").read_text(); i = t.index("/*\n * -- jsmn.c start --"); said("formats/jsmn.txt", t[i:t.index("*/", i)+2]+"\n")
 for f in ("activation-code.h", "pointer-gestures-code.h"): t = Path("parts/desktop", f).read_text(); said(f"{f}.txt", t[:t.index("*/", t.index("Copyright"))+2]+"\n")
 said("SQLite.txt", "SQLite is in the public domain. https://sqlite.org/copyright.html\n")
-put("../site/public/apple-touch-icon.png", "icon.png")
+for name in ("icon.ico", "icon.icns"): put(f"window/icon/{name}", name)
+for picture in Path("window/icon").glob("*.png"): put(picture, f"icon/{picture.name}")
 (root/"product.json").write_text(json.dumps(
     dict(id="test.auto.trialasset", name="TrialAsset", command="trialasset", repository="test/trialasset", version=a.trial, extensions=[], notes=f"This is trial {a.trial}.\nNobody else gets it.") if a.trial else
     dict(id="me.tyranny.autoasset", name="Autoasset", command="autoasset", repository="tyrannyme/autoasset", version=version, extensions=[], notes=a.notes.read_text().strip()), indent=2))

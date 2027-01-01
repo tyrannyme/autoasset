@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Make an AppImage, a setup.exe and the two files an updater reads, from a folder with both builds. See docs/packaging.md."""
-import argparse, base64, hashlib, json, os, re, shutil, subprocess, tempfile, uuid
+import argparse, base64, hashlib, json, os, re, shutil, subprocess, sys, tempfile, uuid
 from pathlib import Path
+sys.dont_write_bytecode = True     # an app's copy of the kit stays as it came
+import icons
 
 here = Path(__file__).resolve().parent
 cache = Path(os.environ.get('ELECTRON_BUILDER_CACHE', Path.home()/'.cache/electron-builder'))
@@ -82,8 +84,10 @@ def main():
                 raise SystemExit('Missing '+binary)
             shutil.copytree(src/'licenses',target/'licenses')
             (target/'channel.json').write_text(json.dumps(dict(version=v,id=ident,base=base)))
-        run('magick',src/'icon.png','-resize','256x256','-background','none','-gravity','center','-extent','256x256',root/(cmd+'.png'))
-        run('magick',root/(cmd+'.png'),'-define','icon:auto-resize=256,128,64,48,32,16',t/'icon.ico')
+        icons.linux(src,root/'icons')
+        shutil.copyfile(root/'icons/256.png',root/(cmd+'.png'))
+        icons.windows(src,root/'icons/256.png',t/'icon.ico')
+        icons.into_program(t/'windows/window.exe',t/'icon.ico')
         (root/'.DirIcon').symlink_to(cmd+'.png')
         types = [f'application/x-{cmd}-{x}' for x in exts]
         mime = 'MimeType='+';'.join(types)+';\n' if types else ''
@@ -94,6 +98,10 @@ def main():
         shutil.copyfile(here/'linux/cli',root/'cli')
         (root/'AppRun').chmod(0o755)
         (root/'usr/bin/window').chmod(0o755)
+        # SquashFS preserves permissions, including a builder's private umask.
+        for path in [root, *root.rglob('*')]:
+            if not path.is_symlink():
+                path.chmod(0o755 if path.is_dir() or path.stat().st_mode & 0o111 else 0o644)
         tools = tool('APPIMAGE_TOOLS','appimage@1.0.3/appimage-tools-runtime-20251108-*/')
         runtime = tools/'runtimes/runtime-x64'
         image = t/(f'{files}-{v}.AppImage' if spec.get('versioned',False) else f'{files}-x86_64.AppImage')
