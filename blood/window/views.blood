@@ -24,7 +24,7 @@ fn Auto.says_where(t: Auto, k: auto.look.Look) -> (str,str,auto.look.Does) {
 }
 /// The buttons under a thing or a list, with that line over them.
 fn Auto.docked(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, body: |mut ui.View<auto.look.Do>| -> ()) {
-    let (s,word,does) = t.says_where(k); auto.look.hinted(mut v,k,s,word,does,{ mut v => body(mut v) },true,true)
+    let (s,word,does) = t.says_where(k); auto.look.hinted(mut v,k,s,word,does,{ mut v => body(mut v) },true,!t.is_open())
 }
 
 // ---- the wall
