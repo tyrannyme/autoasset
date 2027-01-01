@@ -1,0 +1,25 @@
+#!/bin/bash
+# Run from the extracted runtime bundle with a MinGW prefix containing
+# bin/, lib/gcc/x86_64-w64-mingw32/ and the target headers.
+set -euo pipefail
+root=$PWD
+export MINGW_PREFIX=$(realpath "$1")
+export RUSTUP_TOOLCHAIN=stable
+export PATH="$root/bin:$MINGW_PREFIX/bin:$PATH"
+mkdir -p bin
+ln -sf "$(command -v llvm-dlltool)" bin/x86_64-w64-mingw32-dlltool
+curl -fsSL https://codeload.github.com/gfx-rs/wgpu-native/tar.gz/refs/tags/v29.0.1.1 -o native.tar.gz
+echo '6008651e1d10022d4ded15b69405b4ba88577be5d623938ba98ad241b2cbf818  native.tar.gz' | sha256sum -c
+tar xzf native.tar.gz
+cd wgpu-native-29.0.1.1
+patch -p1 <../wgpu-blocks.patch
+sed 's/\r$//' ../webgpu/webgpu.h >ffi/webgpu-headers/webgpu.h
+diff --strip-trailing-cr ../webgpu/wgpu.h ffi/wgpu.h
+export BINDGEN_EXTRA_CLANG_ARGS="--target=x86_64-w64-windows-gnu -isystem $MINGW_PREFIX/x86_64-w64-mingw32/sys-root/mingw/include"
+ln -sf "$root/wgpu-link" "$root/bin/link"
+export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="$root/bin/link"
+export CC_x86_64_pc_windows_gnu="$root/wgpu-link"
+nice -n 19 cargo build --release --locked --target x86_64-pc-windows-gnu -j 6 --no-default-features --features wgsl,vulkan,dx12
+dll=target/x86_64-pc-windows-gnu/release/wgpu_native.dll
+objdump -p "$dll" | grep 'DLL Name'
+sha256sum "$dll"

@@ -23,27 +23,29 @@ It's free and runs on your computer without an account or an internet connection
 
 | To | Use | Run |
 |---|---|---|
-| Browse packs, listen to sounds and drag files into a game | [Desktop app](#the-desktop-app) | `autoasset-app` |
-| Find and copy assets from a terminal or script | [Command line](#quick-start) | `autoasset` |
+| Browse packs, listen to sounds and copy files into a game | [Desktop app](#the-desktop-app) | `autoasset` |
+| Find and copy assets from a terminal or script | [Command line](#quick-start) | `autoasset search`, and more |
 | Give an agent the same catalog | [MCP server](#for-agents) | `autoasset mcp` |
 
-Whichever you pick, [scan your folders](#quick-start) from the command line first. All three read the same catalog. You can also serve it over [HTTP](#http-api) with `autoasset serve`.
+It's one program, and all three read the same catalog. Add your folders in the app or [from the command line](#quick-start). You can also serve it over [HTTP](#http-api) with `autoasset serve`.
 
 ## Install
 
-Download the Linux or Windows archive from [GitHub Releases](https://github.com/tyrannyme/autoasset/releases). Unpack it and put `autoasset` and `autoasset-app` on your `PATH`.
+Download it from [GitHub Releases](https://github.com/tyrannyme/autoasset/releases/latest). Once it's installed, Autoasset tells you about a new version, and updates when you say so.
 
-**To build from source**, you need Rust 1.100 or newer, a C compiler and CMake. SQLite is bundled. On Linux, install the [development packages for the desktop app](CONTRIBUTING.md#setup) first.
+| System | File | First start |
+|---|---|---|
+| Windows | `Autoasset-Setup.exe` | Windows warns about a program it doesn't know. Choose **More info**, then **Run anyway**. |
+| Linux, from Ubuntu 22.04 on | `Autoasset-x86_64.AppImage` | Make it executable and run it. Keep it in a folder you can write to, so it can update itself. |
+| Mac with Apple silicon, macOS 15 or newer | the `.dmg` | Drag Autoasset to Applications and open it. When macOS says it wasn't opened, choose **Done**, then **Open Anyway** under System Settings → Privacy & Security. |
 
-```sh
-git clone https://github.com/tyrannyme/autoasset.git
-cd autoasset
-cargo build --release
-```
+On Windows and Linux that also gives your terminal the `autoasset` command. On a Mac the command is `/Applications/Autoasset.app/Contents/MacOS/window`.
 
-The two programs land in `target/release/`. Add that directory to your `PATH` for the commands below.
+**Coming from 0.1?** Install this one by hand, once, and delete the old `autoasset` and `autoasset-app`. Your library, notes and lists come along. A copy of them as they were stays in `before-0.2.0` beside your catalog.
 
-The desktop app uses GPUI and needs a GPU. The CLI, MCP server and HTTP API open no window and need no GPU. Even the 3D thumbnails are drawn on the CPU.
+**To build from source**, see [the window's notes](blood/window/STATUS.md). It's written in [Blood](https://blood-lang.org).
+
+The app draws with your graphics card. The commands, the MCP server and the HTTP API open no window and need no graphics card.
 
 ## Quick start
 
@@ -55,7 +57,7 @@ autoasset scan                       # index the files and make thumbnails
 autoasset overview                   # counts by kind and license, and the biggest packs
 ```
 
-Now run `autoasset-app` to browse, or search from here.
+Now run `autoasset` to browse, or search from here.
 
 ```sh
 autoasset packs "farm"
@@ -77,13 +79,13 @@ The CLI prints text in a terminal and JSON when piped. Use `--text` or `--json` 
 
 ## The desktop app
 
-Home shows packs in columns by kind, your recent additions and your shortlists. **Rediscover** picks out packs you haven't opened in a year. If you know what you want, type it in the search box at the top.
+It opens on all your packs, sorted by kind. Type what you need, and packs and things come with each letter. `Ctrl K` finds every command, pack and list.
 
-- **Open a pack** to see where it came from, read its license and readme, and filter the grid. Select an asset to see it in the side panel. **Compare** puts two packs side by side.
-- **Turn a model around.** Drag to orbit, scroll to zoom and double-click to start over. The preview shows glTF, GLB, OBJ and FBX models with their textures.
-- **Listen to a row of sounds** by moving through it with the arrow keys. Resting the pointer on a sound plays it too.
-- **Drag an asset out** into Godot, Unity, Blender or a file manager. Even if you drop it somewhere that moves files, it's moving a copy.
-- **Keep a shortlist for each game.** Add individual assets or whole packs. **Copy all into…** copies the lot into the game's project folder.
+- **Open a pack** to see what is in it. Its license, readme and folder are in the panel at the right. Pick two packs to **compare** them side by side.
+- **Turn a model around.** Drag to turn it and scroll to zoom. `1`, `3` and `7` look from the front, the right and the top, as in Blender. `Z` shows the wireframe.
+- **Listen to sounds.** A click opens one and plays it. The arrow keys go to the next. Click anywhere on the wave to play from there.
+- **Copy to project** puts what you picked in your game, with its textures. Undo takes it back. You can also drag things into Godot, Unity, Blender or a file manager. They get copies.
+- **Keep a list for each game.** Put things or whole packs in it, and copy the whole list at once.
 
 ## What it does
 
@@ -109,7 +111,7 @@ An asset's ID comes from the contents of its main file. Move it, rename it or sc
 
 **Not read yet.** Autoasset lists `.unitypackage`, RAR, 7z and ZIPs inside ZIPs but doesn't open them. It reads the Blender version from a `.blend` file but doesn't read the meshes or make a thumbnail.
 
-The catalog and thumbnails live in `~/.local/share/autoasset` on Linux (`$XDG_DATA_HOME/autoasset` if set) and `%LOCALAPPDATA%\autoasset` on Windows. Set `$AUTOASSET_HOME` to use another folder on either system.
+The catalog and thumbnails live in `~/.local/share/autoasset` on Linux (`$XDG_DATA_HOME/autoasset` if set), `%LOCALAPPDATA%\autoasset` on Windows and `~/Library/Application Support/autoasset` on a Mac. Set `$AUTOASSET_HOME` to use another folder.
 
 ## For agents
 
@@ -185,7 +187,7 @@ Asset pages hold up to 5,000 entries. The first page (offset 0) includes `total`
 
 The test library takes 386 GB. It has 839k files on disk plus 485k files inside 954 ZIPs, 1.3M entries in all. They come to 1,633 packs and about 180,000 assets.
 
-These measurements used a 12-core desktop with 64 GB of RAM and the library on a SATA SSD (btrfs with zstd). Autoasset ran with 8 worker threads at the lowest CPU priority.
+These are the numbers of Autoasset 0.1.1, on a 12-core desktop with 64 GB of RAM and the library on a SATA SSD (btrfs with zstd). It ran with 8 worker threads at the lowest CPU priority. Newer ones, side by side with 0.1.1, are in [the window's notes](blood/window/STATUS.md#compared-with-the-window-of-011).
 
 | Job | Time | Peak memory |
 |---|---|---|

@@ -1,0 +1,11 @@
+--- a/src/conv.rs
++++ b/src/conv.rs
+@@ -492,7 +492,7 @@
+                 None => base_limits,
+             },
+             // TODO(wgpu.h)
+-            memory_hints: Default::default(),
++            memory_hints: wgt::MemoryHints::Manual { suballocated_device_memory_block_size: (4 << 20)..(16 << 20) },
+             trace: Default::default(),
+             experimental_features: wgt::ExperimentalFeatures::disabled(),
+         },

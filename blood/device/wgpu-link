@@ -1,0 +1,5 @@
+#!/bin/bash
+root=$MINGW_PREFIX
+lib=$root/lib/gcc/x86_64-w64-mingw32/16.0.1
+if [[ " $* " == *" i386pep "* ]]; then exec ld.lld /usr/x86_64-w64-mingw32/sys-root/mingw/lib/dllcrt2.o "$lib/crtbegin.o" -L"$lib" -L/usr/x86_64-w64-mingw32/sys-root/mingw/lib "${@/-l:libpthread.a/-lpthread}" "$lib/crtend.o"; fi
+exec clang --target=x86_64-w64-windows-gnu -isystem "$root/x86_64-w64-mingw32/sys-root/mingw/include" -fuse-ld=lld -L"$lib" -B"$lib/" -L/usr/x86_64-w64-mingw32/sys-root/mingw/lib -B/usr/x86_64-w64-mingw32/sys-root/mingw/lib/ "$@"

@@ -21,14 +21,15 @@ for (const b of document.querySelectorAll(".how button"))
     setTimeout(() => (b.textContent = "Copy"), 1500);
   };
 
-// The big button gives this computer's own file, and every link moves on with each release.
+// The big button gives this computer's own file. Only the Mac's has its version in the name, so its link is looked up.
 const agent = navigator.userAgent,
   os = /Windows/.test(agent)
     ? "windows"
-    : /Linux/.test(agent) && !/Android/.test(agent)
-      ? "linux"
-      : "";
-const files = { windows: /windows.*\.zip$/, linux: /linux.*\.tar\.gz$/ };
+    : /Macintosh/.test(agent)
+      ? "mac"
+      : /Linux/.test(agent) && !/Android/.test(agent)
+        ? "linux"
+        : "";
 const offer = () => {
   if (os) $(".download").href = $(`[data-os=${os}]`).href;
 };
@@ -36,11 +37,8 @@ offer();
 async function newest() {
   const r = await fetch("https://api.github.com/repos/tyrannyme/autoasset/releases/latest");
   if (!r.ok) return;
-  const { assets } = await r.json();
-  for (const [name, file] of Object.entries(files)) {
-    const found = assets.find((a) => file.test(a.name));
-    if (found) $(`[data-os=${name}]`).href = found.browser_download_url;
-  }
+  const found = (await r.json()).assets.find((a) => a.name.endsWith(".dmg"));
+  if (found) $("[data-os=mac]").href = found.browser_download_url;
   offer();
 }
 

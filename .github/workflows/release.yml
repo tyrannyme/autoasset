@@ -1,9 +1,10 @@
 name: Release
 
+# A tag vVERSION builds Autoasset for the three systems, packs it, looks at what came out and publishes it.
+# Run by hand it does the same with a made-up name and publishes nothing. The steps before a tag are in blood/RELEASE.md.
 on:
   push:
     tags: ["v*"]
-  # Builds the binaries without publishing, to check a release before tagging it.
   workflow_dispatch:
 
 concurrency:
@@ -13,79 +14,167 @@ permissions:
   contents: read
 
 env:
-  CARGO_TERM_COLOR: always
+  # Any 64-bit PC, as before. Blood would ask for one with AVX2.
+  BLOOD_CPU: generic
+  # What a run without a tag calls itself. It looks for updates on this computer only.
+  TRIAL_FEED: http://127.0.0.1:39721/asset
 
 jobs:
-  build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-24.04
-            name: linux-x86_64
-          - os: windows-2025
-            name: windows-x86_64
-    runs-on: ${{ matrix.os }}
+  # Blood turns the program into LLVM's language here, for Linux and for Windows.
+  linux:
+    runs-on: ubuntu-24.04
+    container: fedora:44
     timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: dtolnay/rust-toolchain@1.100.0
-
-      - name: System libraries for the desktop app
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libasound2-dev libfontconfig-dev libfreetype-dev libvulkan-dev \
-            libwayland-dev libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-dev
-
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Build
-        run: cargo build --release --locked -p autoasset -p autoasset-app
-
-      - name: Check catalog paths and upgrades
-        run: python tests/catalog_paths.py target/release/autoasset
-
-      - name: Package
+    defaults:
+      run:
         shell: bash
+        working-directory: blood
+    steps:
+      - name: What a build needs
+        working-directory: /
         run: |
-          version="${GITHUB_REF_NAME#v}"
-          [[ "${GITHUB_REF_TYPE}" == "tag" ]] || version="dev"
-          dir="autoasset-${version}-${{ matrix.name }}"
-          mkdir "${dir}"
-          if [[ "${RUNNER_OS}" == "Windows" ]]; then
-            cp target/release/autoasset.exe target/release/autoasset-app.exe "${dir}/"
-            cp README.md LICENSE "${dir}/"
-            7z a "${dir}.zip" "${dir}" > /dev/null
-          else
-            cp target/release/autoasset target/release/autoasset-app README.md LICENSE "${dir}/"
-            tar czf "${dir}.tar.gz" "${dir}"
-          fi
-
+          dnf install -y --setopt=install_weak_deps=False git curl tar xz zstd unzip patch diffutils findutils binutils python3 python3-pillow clang lld llvm \
+            wayland-devel libxcb-devel libX11-devel libxkbcommon-devel freetype-devel harfbuzz-devel fontconfig-devel glib2-devel alsa-lib-devel libcurl-devel openssl-devel pkgconf-pkg-config mesa-vulkan-drivers vulkan-loader
+      - uses: actions/checkout@v7
+      - run: ../.github/install-blood.sh
+      - name: Test
+        run: tools/test autoasset autoasset.window
+      - name: Build for Linux
+        run: window/build
+      - name: Check catalog paths and upgrades
+        run: python3 ../tests/catalog_paths.py build/autoasset && python3 tests/walk.py build/autoasset
+      - name: Write the program for Windows
+        run: |
+          AUTO_DEVICE_DIR="$PWD/device" tools/build autoasset autoasset.window.main --windows --gui --emit-only --release --shared-dx12 "$PWD/device"
+          tar czf build/windows-source.tar.gz -C build/win-autoasset .
+          tar czf build/linux.tar.gz build/autoasset build/wgpu/lib/libwgpu_native.so
       - uses: actions/upload-artifact@v7
         with:
-          name: autoasset-${{ matrix.name }}
+          name: linux
+          path: blood/build/linux.tar.gz
+          if-no-files-found: error
+          retention-days: 3
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-source
+          path: blood/build/windows-source.tar.gz
+          if-no-files-found: error
+          retention-days: 3
+
+  # clang makes the .exe, because Microsoft's libraries are only here.
+  windows:
+    needs: linux
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-source
+      - name: Build
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory source | Out-Null
+          tar xf windows-source.tar.gz -C source
+          Set-Location source
+          ./finish.ps1
+      - name: Check catalog paths and upgrades
+        shell: bash
+        run: |
+          mkdir out && cp source/blood0.exe out/autoasset.exe && cp source/wgpu_native.dll out/
+          python -X utf8 tests/catalog_paths.py out/autoasset.exe
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
           path: |
-            autoasset-*.tar.gz
-            autoasset-*.zip
+            out/autoasset.exe
+            out/wgpu_native.dll
+          if-no-files-found: error
+          retention-days: 3
+
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: blood
+    steps:
+      - uses: actions/checkout@v7
+      - run: ../.github/install-blood.sh
+      - name: Test
+        run: tools/test autoasset autoasset.window
+      - name: Build
+        run: window/build
+      - name: Check catalog paths and upgrades
+        run: python3 ../tests/catalog_paths.py build/autoasset
+      - name: Pack
+        run: |
+          source ../.github/release-kind.sh
+          window/release "$RUNNER_TEMP/stage" --built "${kind[@]}"
+          python3 tools/package/mac.py "$RUNNER_TEMP/stage" "$RUNNER_TEMP/out" "${feed[@]}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-mac
+          path: ${{ runner.temp }}/out/*
+          if-no-files-found: error
+
+  pack:
+    needs: [linux, windows]
+    runs-on: ubuntu-24.04
+    container: fedora:44
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+        working-directory: blood
+    steps:
+      - name: What packing needs
+        working-directory: /
+        run: dnf install -y --setopt=install_weak_deps=False git curl tar zstd p7zip-plugins findutils binutils python3 clang lld llvm ImageMagick mingw64-headers mingw64-crt
+      - uses: actions/checkout@v7
+      - run: ../.github/install-blood.sh
+      - run: ../.github/packing-tools.sh /tmp/packing
+      - uses: actions/download-artifact@v8
+        with:
+          name: linux
+          path: blood/build
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows
+          path: blood/build
+      - name: Pack
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          tar xzf build/linux.tar.gz
+          source ../.github/release-kind.sh
+          window/release /tmp/stage --built "${kind[@]}"
+          python3 tools/package/linux-windows.py /tmp/stage out "${feed[@]}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-linux-windows
+          path: blood/out/*
           if-no-files-found: error
 
   publish:
-    needs: build
+    needs: [pack, mac]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
+          pattern: release-*
           path: dist
           merge-multiple: true
-
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${GITHUB_REF_NAME}" dist/* --repo "${GITHUB_REPOSITORY}" --title "Autoasset ${GITHUB_REF_NAME#v}" --generate-notes
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          # an installed Autoasset finds an update through the three small files, so all of them or none
+          diff <(ls dist) <(printf '%s\n' "Autoasset-$version-arm64.dmg" "Autoasset-$version-arm64.zip" Autoasset-Setup.exe Autoasset-x86_64.AppImage latest-linux.yml latest-mac.yml latest.yml | LC_ALL=C sort)
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --title "Autoasset $version" --notes-file "docs/releases/$version.md"
