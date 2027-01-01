@@ -1,8 +1,8 @@
 [
   {
-    "version": "0.4.41",
-    "archive": "auto-blood-0.4.41-c6044d6.tar.gz",
-    "sha256": "05b8806f35408977394c3e1358627b261cdf3c82b373f778a1ba831c51a0293e",
+    "version": "0.4.45",
+    "archive": "auto-blood-0.4.45-08a1815.tar.gz",
+    "sha256": "0fe4da94a288c89b3d88cc39ec2baf0200cca46aecb43151a7c5ed664d3259bb",
     "copy": {
       "pkg/audio": "parts/audio",
       "pkg/command": "parts/command",

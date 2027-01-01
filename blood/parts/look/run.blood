@@ -718,9 +718,12 @@ fn Opened.put_down<T: Tool>(mut o: Opened<T>, ev: ui.engine.HostEvent) {
     let over = ev.kind == ui.engine.EV_BLUR || (ev.kind == ui.engine.EV_UP && ui.engine.button_from_mods(ev.mods) is .Left)
     if over && o.app.look.load is .Some(_) { let _ = o.app.look.drop(); o.fresh = true }
 }
+// A Mac display tick can name the next frame, ahead of the next clock reading.
+// Keep one time for the window until the clock catches up.
+fn Look.advance(mut k: Look, ns: u64) { k.now = std.num.max<u64>(k.now,ns) }
 fn Opened.send<T: Tool>(mut o: Opened<T>, ev: ui.engine.HostEvent) needs { ui.WindowHost, auto.desktop.Desktop } {
     if ev.kind == ui.engine.EV_QUIT { o.request_close(); return }
-    if ev.t_ns > o.app.look.now { o.app.look.now = ev.t_ns }
+    o.app.look.advance(ev.t_ns)
     if ev.kind == ui.engine.EV_RESIZE { o.sized(ev.a.to_f32()/16.0,ev.b.to_f32()/16.0) }
     if o.before(ev) { o.let_go(ev); o.put_down(ev); o.settle(); return }
     // Give isolated small controls the unused space beside them. Never steal a real hit.
@@ -937,7 +940,7 @@ pub fn Opened.next<T: Tool>(mut o: Opened<T>, hold_close: bool = false, ready: b
     let none = ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }
     let events = Vec.filled(32,none)
     let n = o.sh.poll_window(wait,mut events,mut o.scene,ui.OutlineText {})
-    o.app.look.now = std.perf.now_ns()
+    o.app.look.advance(std.perf.now_ns())
     for i in 0..n { o.queue.push(events[i]) }
     o.drain(); if o.quit { return false }
     o.sized(o.scene.slab.v.vw,o.scene.slab.v.vh)

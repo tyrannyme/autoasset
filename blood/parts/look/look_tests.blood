@@ -356,3 +356,16 @@ test "where one found thing has a picture, all names of its group begin at one p
     let l: Vec<Line> = [.Thing { f: found("Boat",1), framed: true },.Thing { f: found("Boat 2",2), framed: true },.Thing { f: found("Red",3), framed: false }]
     assert l[0].tall() == auto.look.size.PICTURE_ROW && l[1].tall() == l[0].tall() && l[2].tall() == auto.look.size.ROW
 }
+test "the next poll cannot take a window back before a letter typed on a future display tick" {
+    let k = Look { w: 960.0, h: 600.0, now: 1000000000 }
+    let tick = ui.engine.HostEvent { kind: ui.engine.EV_TICK, mods: 0, a: 0, b: 0, t_ns: k.now+50000000 }
+    k.advance(tick.t_ns)
+    let t = Text.of("")
+    assert t.edit(mut k,1,.Put { text: "x" }) && k.blink == tick.t_ns
+    for ns in [tick.t_ns-50000000,tick.t_ns,tick.t_ns-1] {
+        k.advance(ns)
+        assert k.now == tick.t_ns && k.now-k.blink == 0
+    }
+    k.advance(tick.t_ns+1000000)
+    assert k.now-k.blink == 1000000
+}
