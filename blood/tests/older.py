@@ -16,6 +16,7 @@ def rows(file):
 def run(program, home, *words, **more):
     return subprocess.run([program, "--home", home, "--json", *words], capture_output=True, text=True, timeout=60, **more)
 
+KEPT = "before-" + subprocess.run([new, "--version"], capture_output=True, text=True, timeout=60).stdout.split()[1]     # its copy is named after the one that made it
 def copies(home): return sorted(p.name for p in home.glob("before-*"))
 
 with tempfile.TemporaryDirectory(prefix="autoasset-older-") as top:
@@ -27,7 +28,7 @@ with tempfile.TemporaryDirectory(prefix="autoasset-older-") as top:
     (first/"app.json").write_text(json.dumps(LISTS)); before = rows(first/"catalog.sqlite"); assert "pack_assets" not in before
 
     def fresh(name): shutil.copytree(first, top/name); return top/name
-    def is_whole(home, kept="before-0.2.0"):
+    def is_whole(home, kept=KEPT):
         assert rows(home/kept/"catalog.sqlite") == before and json.loads((home/kept/"app.json").read_text()) == LISTS
         now = rows(home/"catalog.sqlite"); assert "pack_assets" in now
         for t in ("sources", "files", "blobs", "packs", "pack_roots", "assets", "asset_files", "notes"): assert now[t] == before[t], t
@@ -35,13 +36,13 @@ with tempfile.TemporaryDirectory(prefix="autoasset-older-") as top:
 
     a = fresh("once")
     for _ in range(2): r = run(new, a, "overview"); assert r.returncode == 0, r.stderr
-    is_whole(a); assert copies(a) == ["before-0.2.0"]
-    assert run(old, a/"before-0.2.0", "overview").returncode == 0
+    is_whole(a); assert copies(a) == [KEPT]
+    assert run(old, a/KEPT, "overview").returncode == 0
     print("ok: the copy is the old one row for row, 0.1.1 opens it, and there is one of it")
 
     b = fresh("together"); many = [subprocess.Popen([new, "--home", b, "overview"], stdout=subprocess.PIPE, stderr=subprocess.PIPE) for _ in range(6)]
     for p in many: out, err = p.communicate(timeout=60); assert p.returncode == 0, err
-    is_whole(b); assert copies(b) == ["before-0.2.0"]
+    is_whole(b); assert copies(b) == [KEPT]
     print("ok: six programs at once make one copy")
 
     seen = {"old": 0, "new": 0}; started = time.monotonic(); run(new, fresh("timed"), "overview"); took = time.monotonic()-started

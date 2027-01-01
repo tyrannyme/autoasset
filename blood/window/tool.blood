@@ -600,9 +600,9 @@ fn Auto.open_pack(mut t: Auto, mut k: auto.look.Look, id: str) {
     t.close(); t.place = LIBRARY; t.pack = id.clone(); t.other = ""; t.words = ""; t.things.clear(); t.order = .Usual; t.kind = .None
     t.kept.opened.insert(id.clone(),t.now); t.dirty = true; t.again(mut k); t.hang(); t.about = .Null; t.reading = .None; t.asks.push(.Detail { id: id.clone() })
 }
-/// Remembers this wall for the way back out of a pack.
+/// Remembers this wall for the way back out of a pack. Words typed in Lists are gone by then: the whole list hangs again.
 fn Auto.from_here(mut t: Auto, id: str) {
-    if t.place == LISTS { t.came = Came { words: t.words.trim(), id: id.clone(), hunt: t.hunt, lists: true, list: t.only_list } } else if t.pack == "" { t.came = Came { words: t.words.trim(), kind: t.kind, order: t.order.clone(), id: id.clone(), hunt: t.hunt } }
+    if t.place == LISTS { t.came = Came { id: id.clone(), lists: true, list: t.only_list } } else if t.pack == "" { t.came = Came { words: t.words.trim(), kind: t.kind, order: t.order.clone(), id: id.clone(), hunt: t.hunt } }
 }
 /// Two packs side by side.
 fn Auto.compare(mut t: Auto, mut k: auto.look.Look, a: str, b: str) {
@@ -890,7 +890,7 @@ impl auto.look.Tool for Auto {
         // one step out is the way back that stands in the work, or the bar's own. Forward goes to the same page again
         let one = t.is_open(); if one || t.pack != "" && t.place == LIBRARY { b.home = HOME; if t.leads() != "" { b.back = OUT } }
         if t.open is .Some(o) { b.reopen = AGAIN_THING; b.item = .Some(mark_of(o.thing.id)) }
-        else if t.place == LISTS {}
+        else if t.place == LISTS { if t.words != "" { b.back = BACK } }
         else if t.other != "" { b.reopen = AGAIN_BOTH; b.item = .Some(mark_of("${t.pack} ${t.other}")) }
         else if t.pack != "" { b.reopen = AGAIN_PACK; b.item = .Some(mark_of(t.pack)) }
         else if t.words.trim() != "" { b.back = HOME; b.reopen = AGAIN_FOUND; b.item = .Some(mark_of(t.words.trim())) }

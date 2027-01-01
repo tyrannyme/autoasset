@@ -51,7 +51,7 @@ pub fn made_ready(home: str, seen: Progress) -> bool needs { Sqlite, std.sys.Fs 
     } catch { Failed { code, message } => { s.say(std.perf.now_ns(),"stopped by error $code"); fail Failed { code, message } } }
 }
 
-/// Before anything changes in a catalog of 0.1, a copy of it goes into `before-0.2.0` beside it, with the lists. Without
+/// Before anything changes in a catalog of 0.1, a copy of it goes into `before-VERSION` beside it, with the lists. Without
 /// that copy nothing is changed. The small pictures stay out: they can be made again, and 0.1 reads the new ones too.
 fn keep_old(mut db: Db, home: str, seen: Progress, mut s: Steps) needs { Sqlite, std.sys.Fs } fails { Failed } {
     if db.number(OLD)? == 0 { return }

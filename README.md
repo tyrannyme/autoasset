@@ -41,7 +41,7 @@ Download it from [GitHub Releases](https://github.com/tyrannyme/autoasset/releas
 
 On Windows and Linux that also gives your terminal the `autoasset` command. On a Mac the command is `/Applications/Autoasset.app/Contents/MacOS/window`.
 
-**Coming from 0.1?** Install this one by hand, once, and delete the old `autoasset` and `autoasset-app`. Your library, notes and lists come along. A copy of them as they were stays in `before-0.2.0` beside your catalog.
+**Coming from 0.1?** Install this one by hand, once, and delete the old `autoasset` and `autoasset-app`. Your library, notes and lists come along. A copy of them as they were stays beside your catalog, in `before-` and the version's number.
 
 **To build from source**, see [the window's notes](blood/window/STATUS.md). It's written in [Blood](https://blood-lang.org).
 
