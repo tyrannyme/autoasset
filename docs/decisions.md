@@ -100,7 +100,7 @@ Settled while building v0. Newest at the bottom of each section.
 
 ## The Blood version
 
-Rust remains the product. The [headless comparison](../blood/STATUS.md) records the Blood 0.0.28 build, remaining differences, recovery checks and timings.
+Until 0.2.0 Rust was the product. The [headless comparison](../blood/STATUS.md) records the Blood 0.0.28 build, remaining differences, recovery checks and timings.
 
 - **One catalog engine serves all clients.** The command and standard-input MCP server open it directly. HTTP runs the same operations with a background indexer. SQLite WAL coordinates processes, so local commands need no resident service.
 - **SQLite 3.55.0 with FTS5 preserves ranking.** The schema and queries use unindexed columns, BM25 and correlated subqueries. Parallel workers read and inspect files. A single ordered writer commits the scan together with its search indexes. Thumbnails commit in a separate cache before the catalog marks them available.
@@ -171,3 +171,11 @@ Rust remains the product. The [headless comparison](../blood/STATUS.md) records 
 - **A script in which something isn't found ends with 1.** `tests/walk.py` plays a few through the window, and makes sure that a wrong one fails.
 - **An order is offered only where it changes something, and is called what it does there.** The packs hang newest first already, and a pack's things by name, so neither offers that order twice. “As usual” said nothing.
 - **What a search finds says its pack over its name.** Inside a pack it needn't. A name that fits two packs is common, and the pack is what tells them apart.
+- **The path that is copied is one the computer can open.** A thing that only a ZIP holds is unpacked first, with what it needs, beside the catalog. Several paths come one on each line. While someone types, the first thing found is meant, because the picture of it is what they look at.
+- **Music shows the cover that is in its file, else its wave in its own colours.** Low is warm and high is blue, on one scale for every piece, so a dark one and a bright one differ at a glance. A pack of music hangs with the first cover its files carry, or with the wave of one piece. A short sound keeps its wave even when it carries a cover, because many sounds of a pack carry the same one.
+- **How loud sounds are is kept, a mute isn't.** Someone who muted a sound yesterday would think today that sound is broken. The slider goes by the ear: in its middle it sounds half as loud.
+- **Pictures play one after the other only when their names say that something happens.** Files that end in a number are mostly colours, kinds or sizes of a thing, and those would flicker past. They play when the numbers begin at 0 or 1 with none missing, all pictures are of one size, and the name or the folder has a word like walk, attack, explosion or frames. In a library with about 40,000 groups of numbered pictures that is 3,500. What the rule misses stands still, as before.
+- **A thing that moves says so on the wall, and doesn't play there.** It has a play sign, and a model also its number of animations. A wall of moving pictures can't be read, and nothing plays by being rested on here. Automodel has the same sign.
+- **The animation that was chosen goes along to the next model** when that has one of the same name, so a row of characters can be compared walking.
+- **A model is framed for all of its animation.** Its places at eight moments count, so an arm that reaches out stays in sight. Once someone has turned or moved the model, the frame is theirs.
+- **Catalogs from before learn what plays while the window rests,** 1,000 things at a time, so a stop loses little. GIFs are read for it, all else is in the catalog already. Animated WebP files and `.aseprite` files stand still.

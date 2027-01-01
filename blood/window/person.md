@@ -30,6 +30,8 @@ The main job: find the thing I own, see or hear it, get it into my project.
 | F6. Search packs and things, best match first | - | the search over the wall, with each letter instead of Enter. Ctrl K finds them too, from anywhere, beside every command and list |
 | F7. Sort results by best match or size | - | the panel > Order; the first is called “Best match” there |
 | F8. `/` puts the keyboard in the search | - | the same key |
+| F10. See only what moves | - | the panel > Kind > Animated. On the wall it has a play sign, and a model its number of animations. The search finds “animated”. New here |
+| F11. Know music by its look | - | a track, and a pack of music, hangs with the cover that is in its file, else with its wave in the colours of its sound. New here |
 | F9. Library totals; "Indexing" or "Up to date" | - | the bar: name and detail |
 
 ## A pack
@@ -58,6 +60,8 @@ The main job: find the thing I own, see or hear it, get it into my project.
 | T6. Name, path, formats, triangles, materials, size, length, license | - | Facts, at the bottom left; its pack stands beside its name, a click leads there |
 | T7. Copy into a project folder | files | the big answer |
 | T10. Copy its path, to paste in a chat or a terminal | files | Ctrl Shift C, or Copy path: on what is picked, on an open thing, in Facts and on a right click. While someone types, it takes the first thing found. Several come one on each line. A thing that only a ZIP holds is unpacked first, with what it needs, into `unzipped` beside the catalog, and stays there; the line says so. More than 1 GB isn’t unpacked that way. A pack gives its folder |
+| T11. See a model's animations, a GIF or pictures that follow each other | the speed of pictures without times of their own: window | it plays as soon as it is open, unless the computer asks for less motion. The line over the answers has play, the needle, the animation by name and the speed. Space, Shift ← →, Home and End do what they do with sounds, ↑ ↓ go to another animation, and “At rest” is the model as it was made. New here |
+| T12. Set how loud sounds are | window | the speaker beside Play on an open sound, and in the line over the wall when one is picked. A mute lasts until the window closes. New here |
 | T8. Drag it out of the window as real files | files | drag it from the wall |
 | T9. Next and previous (arrow keys), back (Alt ←, Backspace, Esc) | - | the arrows by the name; “‹ tree” at the top left, “‹ All packs” in the bar; Backspace and Esc |
 

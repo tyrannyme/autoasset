@@ -1,6 +1,6 @@
 # The window
 
-The program `autoasset`: without a command it opens the window, with one it does that and ends. It calls the core directly. [person.md](person.md) lists everything a person can do in the window and where. Rust 0.1.1 remains the product.
+The program `autoasset`: without a command it opens the window, with one it does that and ends. It calls the core directly. [person.md](person.md) lists everything a person can do in the window and where.
 
 ## Build and try it
 
@@ -15,7 +15,7 @@ tools/whole kit.lock --archives FOLDER          # before a copy is handed to any
 
 ## The catalog
 
-The window and every command use the same folder: `--home`, else `$AUTOASSET_HOME`, else `FOLDER` of [home.blood](../home.blood) in the usual data folder. **`FOLDER` is `autoasset-blood` now, so that a try can't touch the catalog of 0.1.1. The release changes that one word to `autoasset`**, and `window/release` refuses to make one before that. The steps are in [RELEASE.md](../RELEASE.md).
+The window and every command use the same folder: `--home`, else `$AUTOASSET_HOME`, else `FOLDER` of [home.blood](../home.blood) in the usual data folder. That is the folder of 0.1.1, `autoasset`, so **a try always gets `--home` or `$AUTOASSET_HOME`**: without one it opens the real catalog. The steps of a release are in [RELEASE.md](../RELEASE.md).
 
 The first opening of a catalog of 0.1.1, by the window or a command, first makes a copy: `before-0.2.0` beside it, with the catalog and the lists. Only then is the catalog changed, and if anything goes wrong it is as it was. The small pictures aren't in the copy, 0.1.1 can make them again. `tests/older.py OLD NEW` tries that with a real 0.1.1: the copy row for row, six programs at once, 60 kills, a full disk, a folder that can't be written and a damaged file. 0.1.1 opens both the copy and the changed catalog.
 
@@ -36,7 +36,7 @@ It is a program with a window, so no black console comes with it. Called with a 
 `tests/hands/` holds the runs with a real mouse and keyboard, on a desktop nobody sees:
 
 ```sh
-python3 tests/window_library.py /tmp/library
+python3 tests/window_library.py /tmp/library                                       # with --moving for the walk `moves`
 EMPTY=1 tools/hidden tests/hands/try tests/hands/walk /tmp/library /tmp/pictures     # from an empty library
 tools/hidden tests/hands/try tests/hands/lists /tmp/library /tmp/pictures            # all others
 ```

@@ -1,9 +1,8 @@
 // Where the catalog lives, and what happens to one that an older Autoasset made.
 namespace autoasset
 
-/// The folder's name in the usual data folder. The release says "autoasset": there people have the catalog of 0.1.1.
-/// Until then a try can't touch it by accident.
-const FOLDER: str = "autoasset-blood"
+/// The folder's name in the usual data folder: the one of 0.1.1, where people have their catalog. A try needs `--home`.
+const FOLDER: str = "autoasset"
 
 fn home_in(given: str, set: str, windows: bool, mac: bool, local: str, data: str, own: str) -> str {
     if given != "" { return given.clone() }

@@ -1,6 +1,6 @@
 # Autoasset in Blood 0.0.30
 
-The headless port runs on x86-64 Linux and Windows. Rust 0.1.1 remains the product. The port still loses some measurements, and the comparisons below cover a sample. The [window](window/STATUS.md) and the commands are one program.
+The headless port runs on x86-64 Linux and Windows. The port still loses some measurements, and the comparisons below cover a sample. The [window](window/STATUS.md) and the commands are one program.
 
 ## Build and try it
 
@@ -19,7 +19,7 @@ Keep the two implementations in separate homes while comparing them. The command
 
 For Windows, `window/windows` makes the code on Linux and compiles it on a Windows computer with clang and the MSVC build tools. All Windows checks ran without a visible window.
 
-[Auto parts 0.4.40](parts/NOTICE.md) supplies the model and audio readers. [BLAKE3 1.8.9](c/blake3/NOTICE.md) hashes file buffers. Both are source copies with notices. SQLite 3.55.0 builds with FTS5. The lockfile pins the Blood packages. The CPU renderer needs no GPU. EXR, Radiance HDR and bitmap-backed ICO thumbnails require FFmpeg on PATH. PNG-backed icons decode directly. Only the optional provider command uses curl, with credentials supplied at runtime.
+[Auto parts 0.4.41](parts/NOTICE.md) supplies the model and audio readers. [BLAKE3 1.8.9](c/blake3/NOTICE.md) hashes file buffers. Both are source copies with notices. SQLite 3.55.0 builds with FTS5. The lockfile pins the Blood packages. The CPU renderer needs no GPU. EXR, Radiance HDR and bitmap-backed ICO thumbnails require FFmpeg on PATH. PNG-backed icons decode directly. Only the optional provider command uses curl, with credentials supplied at runtime.
 
 ### A first job
 

@@ -84,6 +84,7 @@ It opens on all your packs, sorted by kind. Type what you need, and packs and th
 - **Open a pack** to see what is in it. Its license, readme and folder are in the panel at the right. Pick two packs to **compare** them side by side.
 - **Turn a model around.** Drag to turn it and scroll to zoom. `1`, `3` and `7` look from the front, the right and the top, as in Blender. `Z` shows the wireframe.
 - **Listen to sounds.** A click opens one and plays it. The arrow keys go to the next. Click anywhere on the wave to play from there.
+- **Watch what moves.** Models play their animations, and GIFs and numbered sprites play too. Under **Kind**, **Animated** shows only those.
 - **Copy to project** puts what you picked in your game, with its textures. Undo takes it back. You can also drag things into Godot, Unity, Blender or a file manager. They get copies.
 - **Keep a list for each game.** Put things or whole packs in it, and copy the whole list at once.
 
