@@ -42,7 +42,7 @@ jobs:
       - name: Build for Linux
         run: window/build
       - name: Check catalog paths and upgrades
-        run: python3 ../tests/catalog_paths.py build/autoasset && python3 tests/walk.py build/autoasset
+        run: python3 ../tests/catalog_paths.py build/autoasset && python3 tests/project_copy.py build/autoasset && python3 tests/walk.py build/autoasset
       - name: Write the program for Windows
         run: |
           AUTO_DEVICE_DIR="$PWD/device" tools/build autoasset autoasset.window.main --windows --gui --emit-only --release --shared-dx12 "$PWD/device"

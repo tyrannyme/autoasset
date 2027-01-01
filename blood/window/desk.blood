@@ -58,6 +58,8 @@ enum Ask {
     Follow { items: Vec<Item>, opened: Vec<str> }
     /// Someone says that `item` is at `path`. `beside` was lost with it.
     Point { path: str, item: Item, beside: Vec<Item> }
+    /// Is there a folder?
+    There { path: str }
 }
 enum Job {
     /// Small pictures, by the hash of their file. `kind` says how to tint them.
@@ -129,6 +131,7 @@ enum Got {
     Shut { seq: u64, why: str }
     Copied { seq: u64, what: str, ids: Vec<str>, to: str, files: Vec<(str,u64)>, there: u64, missing: u64, failed: u64, why: str, aside: str, stopped: bool, left: u64 = 0 }
     Weighed { big: Big }
+    There { path: str, there: bool }
     /// The projects all tools share, and which of their folders are there.
     Projects { book: auto.projects.Book, there: Vec<str> }
     /// The folder `was` is kept as `now`, or `why` it isn’t.
@@ -284,7 +287,7 @@ fn desk(home: str, host: u64, gate: std.sync.Atomic<u64>, asks: std.sync.Channel
         while !whole && a is .Find { seq: _, query: _ } { match asks.try_recv() { .Ok(b) => { if b is .Find { seq: _, query: _ } { let _ = got.send(.Skipped); let _ = got.send(.Skipped); a = b } else { next = .Some(b); break } }, .Err(_) => break } }
         if a is .Find { seq, query } { if !whole { rest = .None; if tally is .Some(_) { let _ = got.send(.Skipped) }; tally = .Some(.Count { seq, query: query.clone() }) } }
         while a is .Look { seq: _, words: _ } { let .Ok(b) = asks.try_recv() else { break }; if b is .Look { seq: _, words: _ } { let _ = got.send(.Skipped); a = b } else { next = .Some(b); break } }
-        let g = try { match a.clone() { .Look { seq, words } => looked(mut db,seq,words)?, .Packs => all_packs(mut db)?, .Find { seq, query } => found(mut db,seq,query,if whole { MOST_FOUND } else { FIRST_FOUND })?, .Count { seq, query } => Got.Counted { seq, counts: counted(mut db,query)? }, .Detail { id } => Got.Detail { id: id.clone(), value: parsed(autoasset.detail(mut db,id)?) }, .Follow { items, opened } => followed(mut db,items,opened)?, .Point { path, item, beside } => points_to(mut db,path,item,beside)? } } catch { autoasset.Failed { message, .. } => Got.Trouble { why: "The catalog can’t be read: $message." } }
+        let g = try { match a.clone() { .There { path } => Got.There { path, there: autoasset.is_folder(path) }, .Look { seq, words } => looked(mut db,seq,words)?, .Packs => all_packs(mut db)?, .Find { seq, query } => found(mut db,seq,query,if whole { MOST_FOUND } else { FIRST_FOUND })?, .Count { seq, query } => Got.Counted { seq, counts: counted(mut db,query)? }, .Detail { id } => Got.Detail { id: id.clone(), value: parsed(autoasset.detail(mut db,id)?) }, .Follow { items, opened } => followed(mut db,items,opened)?, .Point { path, item, beside } => points_to(mut db,path,item,beside)? } } catch { autoasset.Failed { message, .. } => Got.Trouble { why: "The catalog can’t be read: $message." } }
         if !whole && g is .Found { all, total, .. } { if all.len() < total { rest = .Some(a.clone()) } }
         let _ = got.send(move g); auto.desktop.wake(host)
     }

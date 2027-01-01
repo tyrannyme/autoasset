@@ -114,7 +114,13 @@ gone Barrel 01""",
 RENAMED = """tap Lists
 wait 900
 see HARBOR PROPS
-gone Harbor Props"""
+gone Harbor Props
+tap HARBOR PROPS
+wait 900
+key Escape
+key Escape
+wait 900
+see HARBOR PROPS"""
 
 # a first copy asks for the folder and then for the name of its project; the menu over the button has the others by name
 PROJECT = """type barrel
@@ -122,11 +128,13 @@ wait 900
 key Down
 tap Copy to project
 wait 600
-see The folder of your project.
+see Your project. Copies go there from now on.
+see Anchor
 type FOLDER
 key Enter
 wait 600
 see Which project is it?
+see It will be made.
 see Your other Auto tools know it by this name.
 type Floppy
 key Enter
@@ -148,6 +156,7 @@ wait 300
 file OTHER
 wait 600
 see Which project is it?
+gone It will be made.
 tap Use it
 wait 600
 see Copies into harbor"""

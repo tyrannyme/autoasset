@@ -4,14 +4,14 @@ namespace autoasset.window
 /// A letter alone may only change what is seen, and only on an open thing: someone may be typing a word. What copies, puts
 /// aside, takes out or leads away has a key with Ctrl. The group Edit leaves Ctrl C to a field that someone writes in.
 fn all_commands(t: Auto) -> Vec<auto.look.Command> {
-    let one = t.is_open(); let lib = t.place == LIBRARY; let lists = t.place == LISTS; let wall = there(!one,"with nothing open"); let look = there(one,"on an open thing"); let turns = there(t.solid(),"on an open model")
+    let one = t.is_open(); let lib = t.place == LIBRARY; let lists = t.place == LISTS; let listed = lists || t.pack != "" && t.came.lists; let wall = there(!one,"with nothing open"); let look = there(one,"on an open thing"); let turns = there(t.solid(),"on an open model")
     let n = t.wall.chosen.len(); let any = one || n > 0; let pick = "Pick something first."; let folders = t.sources.len() > 0; let none = "Add a folder first."
     let two = n == 2 && t.wall.chosen[0] >= PACK && t.wall.chosen[1] >= PACK; let list = t.one_list() is .Some(_); let full = false; for l in t.kept.shortlists { if l.items.len() > 0 { full = true } }
     let pack = if one { t.open is .Some(_) } else { t.the_pack() is .Some(_) }; let inside = t.pack != "" && t.other == ""; let step = there(one || inside,"in a pack")
     let kind = there(!lists && !one,"in Library")
     let list: Vec<auto.look.Command> = [
-        auto.look.Command { id: LIBRARY, name: "Library", key: "F1", tip: "Every pack you own", icon: auto.look.icon.MODELS, group: "Go to", on: lib }
-        auto.look.Command { id: LISTS, name: "Lists", key: "F2", tip: "What you put aside, one list for each game", icon: auto.look.icon.GROUP, group: "Go to", on: lists }
+        auto.look.Command { id: LIBRARY, name: "Library", key: "F1", tip: "Every pack you own", icon: auto.look.icon.MODELS, group: "Go to", on: lib && !listed }
+        auto.look.Command { id: LISTS, name: "Lists", key: "F2", tip: "What you put aside, one list for each game", icon: auto.look.icon.GROUP, group: "Go to", on: listed }
         auto.look.Command { id: FIND, name: "Find", key: "/", tip: "Puts the keyboard in the search field", icon: auto.look.icon.SEARCH, group: "Go to" }
         auto.look.Command { id: BEFORE, name: "Previous", key: if one { "←" } else { "" }, icon: auto.look.icon.LEFT, group: "Go to", away: if one { "" } else { step.clone() } }
         auto.look.Command { id: AFTER, name: "Next", key: if one { "→" } else { "" }, icon: auto.look.icon.RIGHT, group: "Go to", away: if one { "" } else { step } }
