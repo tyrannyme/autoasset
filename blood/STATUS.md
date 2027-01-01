@@ -168,6 +168,22 @@ The last pair used a fresh Blood run after a termination during indexing. The in
 
 The archive-heavy sample also had an earlier pair of full scans, before the final heap and scheduling changes. Blood took 185.32 s and 978 MiB, Rust 299.96 s and 720 MiB. The read and index stages alone took 109.92 s and 203.54 s respectively. Storage contention affected the timings. For this sample the serial check compared a separate Rust index to the earlier complete Blood catalog. The only differences were flags for thumbnails that the index-only run had skipped.
 
+### The same library with 0.1.1
+
+1 January 2027, 0.2.0 at ac65683 and the released 0.1.1, each on its own copy of one catalog with 210,468 things in about 1,600 packs. `bench-queries` of both ran in turn on a busy Linux desktop, three rounds of 400 runs for each query. This is the middle round. **Bold** is the better one.
+
+| Median, and 99 of 100 | Blood | 0.1.1 |
+| --- | --- | --- |
+| Pack search | 0.60 and 1.52 ms | **0.55 and 1.31 ms** |
+| Text search, 50 results | 3.51 and 62.6 ms | **2.78 and 61.4 ms** |
+| Text search with a kind, every second round with a license | 147 and 374 ms | **3.4 and 51 ms** |
+| One thing in full | 0.06 and **0.6 ms** | 0.06 and 0.9 ms |
+| 200 things at a random place | **2.4 and 7.9 ms** | 4.3 and 16.3 ms |
+| Rescan with nothing changed, 8 workers | 8.5 s | **5.1 to 6.0 s** |
+| Memory of that rescan | **0.5 GiB** | 1.3 to 1.5 GiB |
+
+**The license filter is the slow part.** `filters` in [search.blood](search.blood) lists every thing of every matching pack before it searches, about 80 ms here. Asking `EXISTS` for each thing that was found gave the same rows for three searches in 0.4 to 5 ms. That isn't in 0.2.0.
+
 ### Changes since the generated benchmark
 
 - In the first model sample, the time summed across successful model jobs was about 0.30 s reading, 4.66 s decoding geometry, 18.56 s resolving and decoding textures, 69.29 s projecting, shading and filtering, and 2.88 s encoding. Those measurements were for 10,219 successful models. The renderer now reuses flat shading, steps coverage and depth together and filters packed samples. Models share external textures in bounded batches. Shared preparation is included in elapsed time and excluded from individual render timers.

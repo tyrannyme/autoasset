@@ -188,36 +188,25 @@ Asset pages hold up to 5,000 entries. The first page (offset 0) includes `total`
 
 ## Speed
 
-<p align="center"><img alt="Median in-process query times over 400 runs each were 0.5 ms for a pack search, 1.7 ms for a text search returning 50 results and 3.9 ms for a 200-asset grid page." src=".github/readme/speed.png" width="900"></p>
+<p align="center"><img alt="Median in-process query times over 400 runs each were 0.6 ms for a pack search, 3.5 ms for a text search returning 50 results and 2.4 ms for a 200-asset grid page." src=".github/readme/speed.png" width="900"></p>
 
-The test library takes 386 GB. It has 839k files on disk plus 485k files inside 954 ZIPs, 1.3M entries in all. They come to 1,633 packs and about 180,000 assets.
-
-The picture and the tables show Autoasset 0.1.1, on a 12-core desktop with 64 GB of RAM and the library on a SATA SSD (btrfs with zstd). It ran with 8 worker threads at the lowest CPU priority. Newer ones, side by side with 0.1.1, are in [the window's notes](blood/window/STATUS.md#compared-with-the-window-of-011).
-
-| Job | Time | Peak memory |
-|---|---|---|
-| First scan, including hashing and measurements (376 GB read) | 14 min 6 s | 1.4 GiB |
-| Thumbnails for 245k images, models and waveforms | 6 min 46 s | 1.8 GiB |
-| Rescan with nothing changed | 2.6–3.3 s | 1.0 GiB |
-
-The first scan read about 450 MB/s, as fast as the disk could supply the data.
+The test library has 1.85M entries, 501k of them inside ZIPs. They come to about 1,600 packs and 210,000 assets. Its catalog takes 1.2 GB and the thumbnails 1.7 GB.
 
 | Query (in-process, 400 runs each) | p50 | p99 |
 |---|---|---|
-| Text search, 50 results | 1.7 ms | 29 ms |
-| Text search with kind and license filters | 2.5 ms | 30 ms |
-| Pack search | 0.5 ms | 1.3 ms |
-| One asset in full | 0.05 ms | 2.9 ms |
-| A 200-asset grid page at a random place | 3.9 ms | 7.0 ms |
+| Text search, 50 results | 3.5 ms | 63 ms |
+| Text search with a kind, half of them with a license too | 147 ms | 374 ms |
+| Pack search | 0.6 ms | 1.5 ms |
+| One asset in full | 0.06 ms | 0.6 ms |
+| A 200-asset grid page at a random place | 2.4 ms | 7.9 ms |
 
-| `autoasset serve` | Memory |
-|---|---|
-| Idle, indexer off | 16 MiB, 21 MiB after serving a grid page, a pack list and 500 thumbnails |
-| Idle after its startup rescan | 68 MiB (about 1 GiB while the rescan runs) |
+The slow ones are the searches with a license filter.
 
-The catalog takes 874 MB and the thumbnails 1.9 GB.
+A rescan with nothing changed takes 8.5 s and 0.5 GiB of memory. `autoasset serve --no-index` idles at 16 MiB, and at 19 MiB after serving a grid page, a pack list and 500 thumbnails.
 
-Run `bench/run.sh <folder>` on Linux to measure 0.1.1 with your own library. It builds that version from the Rust code here, clears `bench/out/` before each run and writes the results there. Scans and thumbnails run at the lowest CPU priority with 8 worker threads under an 8 GiB memory cap.
+This is version 0.2.0 on a 12-core Linux desktop with 64 GB of RAM that was busy with other work, the middle of three rounds. The library is on a SATA SSD, and the rescan ran with 8 worker threads at the lowest CPU priority. [The same with 0.1.1](blood/STATUS.md#the-same-library-with-011) is in the notes.
+
+To time the queries on your own library, run `autoasset bench-queries --queries bench/queries.txt` from a copy of this repository.
 
 ## Site
 
