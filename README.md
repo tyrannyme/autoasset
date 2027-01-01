@@ -194,13 +194,13 @@ The test library has 1.85M entries, 501k of them inside ZIPs. They come to about
 
 | Query (in-process, 400 runs each) | p50 | p99 |
 |---|---|---|
-| Text search, 50 results | 3.5 ms | 63 ms |
-| Text search with a kind, half of them with a license too | 147 ms | 374 ms |
-| Pack search | 0.6 ms | 1.5 ms |
-| One asset in full | 0.06 ms | 0.6 ms |
-| A 200-asset grid page at a random place | 2.4 ms | 7.9 ms |
+| Text search, 50 results | 3.5 ms | 62 ms |
+| Text search with a kind, half of them with a license too | 4.4 ms | 71 ms |
+| Pack search | 0.6 ms | 1.4 ms |
+| One asset in full | 0.05 ms | 0.6 ms |
+| A 200-asset grid page at a random place | 2.4 ms | 6.5 ms |
 
-The slow ones are the searches with a license filter.
+Two cases take longer. Browsing everything under a common license without a search word takes about 0.1 s. A search for a single letter can take up to 0.4 s.
 
 A rescan with nothing changed takes 8.5 s and 0.5 GiB of memory. `autoasset serve --no-index` idles at 16 MiB, and at 19 MiB after serving a grid page, a pack list and 500 thumbnails.
 

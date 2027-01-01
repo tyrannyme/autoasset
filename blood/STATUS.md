@@ -170,19 +170,29 @@ The archive-heavy sample also had an earlier pair of full scans, before the fina
 
 ### The same library with 0.1.1
 
-1 January 2027, 0.2.0 at ac65683 and the released 0.1.1, each on its own copy of one catalog with 210,468 things in about 1,600 packs. `bench-queries` of both ran in turn on a busy Linux desktop, three rounds of 400 runs for each query. This is the middle round. **Bold** is the better one.
+1 January 2027, 0.2.0 at fd542cb and the released 0.1.1, each on its own copy of one catalog with 210,468 things in about 1,600 packs. `bench-queries` ran on a busy Linux desktop, in three rounds of 400 runs for each query. This is the middle round. **Bold** is the better one.
 
 | Median, and 99 of 100 | Blood | 0.1.1 |
 | --- | --- | --- |
-| Pack search | 0.60 and 1.52 ms | **0.55 and 1.31 ms** |
-| Text search, 50 results | 3.51 and 62.6 ms | **2.78 and 61.4 ms** |
-| Text search with a kind, every second round with a license | 147 and 374 ms | **3.4 and 51 ms** |
-| One thing in full | 0.06 and **0.6 ms** | 0.06 and 0.9 ms |
-| 200 things at a random place | **2.4 and 7.9 ms** | 4.3 and 16.3 ms |
+| Pack search | 0.57 and 1.44 ms | **0.55 and 1.31 ms** |
+| Text search, 50 results | 3.49 and 62.4 ms | **2.78 and 61.4 ms** |
+| Text search with a kind, every second round with a license | 4.4 and 71 ms | **3.4 and 51 ms** |
+| One thing in full | **0.05 and 0.6 ms** | 0.06 and 0.9 ms |
+| 200 things at a random place | **2.4 and 6.5 ms** | 4.3 and 16.3 ms |
 | Rescan with nothing changed, 8 workers | 8.5 s | **5.1 to 6.0 s** |
 | Memory of that rescan | **0.5 GiB** | 1.3 to 1.5 GiB |
 
-**The license filter is the slow part.** `filters` in [search.blood](search.blood) lists every thing of every matching pack before it searches, about 80 ms here. Asking `EXISTS` for each thing that was found gave the same rows for three searches in 0.4 to 5 ms. That isn't in 0.2.0.
+The rows of 0.1.1, and the rescan of both, were measured earlier the same day. The rescan of 0.2.0 was at ac65683, which scans the same way.
+
+**How a license or pack filter asks.** With search words, `filters` in [search.blood](search.blood) uses `EXISTS` for each thing that was found. Without words it lists what the matching packs hold, from the packs on. Left to itself, SQLite went through every membership there is, and the third row took 149 ms. `tests/filters.py` compares the answers of two builds with every filter, alone and mixed.
+
+**Still slower than 0.1.1**, to look at after 0.2.0:
+
+- A rescan looks at the files one after another. 0.1.1 looks at many at once.
+- A license without words takes about 0.1 s of processor time for the common ones. 0.1.1 takes 0.01 s.
+- A very big pack without words takes about 43 ms. 0.1.1 takes 2 ms.
+
+Also for later: on Windows, closing the window can leave `-wal` and `-shm` files beside the catalog. Nothing is lost, and SQLite reads them at the next start.
 
 ### Changes since the generated benchmark
 
