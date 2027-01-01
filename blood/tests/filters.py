@@ -1,5 +1,5 @@
 """Ask two programs the same questions with every kind of filter, alone and mixed, and compare the whole answers.
-filters.py same A HOME_A B HOME_B    each with its own copy of one catalog. PART=0/4 and PORT=20 split it, MIXES=600 sets how many mixed ones
+filters.py same A HOME_A B HOME_B    each with its own copy of one catalog, ends with 1 when an answer differs. PART=0/4 and PORT=20 split it, MIXES=600 sets how many mixed ones
 filters.py time A HOME_A [B HOME_B]  median, worst and processor time of each form, in ms
 """
 import sys,subprocess,time,http.client,json,itertools,statistics as st,random,sqlite3,os
@@ -52,6 +52,6 @@ try:
         if a[:2]!=b[:2]:
             bad+=1
             if bad<9: print("DIFFERS",w,{k:(v if k!="pack" else "…") for k,v in o.items()},a[0],b[0],len(a[1]),len(b[1]))
-    print(f"part {part}/{of}: {len(asks)} questions, {found} with something found, {bad} differ")
+    print(f"part {part}/{of}: {len(asks)} questions, {found} with something found, {bad} differ"); sys.exit(bad>0)
 finally:
   for p in P: p.terminate(); p.wait()
