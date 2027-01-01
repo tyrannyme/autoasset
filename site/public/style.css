@@ -491,6 +491,7 @@ details pre {
 
 nav {
   display: flex;
+  flex-wrap: wrap;
   justify-content: center;
   gap: clamp(20px, 4vw, 52px);
   padding: 0 16px 40px;
@@ -659,7 +660,8 @@ nav a:hover {
 
   nav {
     font-size: 16px;
-    gap: 18px;
+    gap: 14px 18px;
+    padding-inline: 22px;
   }
   nav a {
     gap: 8px;
@@ -667,6 +669,14 @@ nav a:hover {
   nav img {
     width: 22px;
     height: 22px;
+  }
+}
+/* a short phone: the crate stays clear of the name */
+@media (max-width: 760px) and (max-height: 720px) {
+  .hold,
+  .hero .still {
+    --s: min(calc((var(--room) - 90px) * var(--tall)), calc(100vw * var(--wide)));
+    top: calc(var(--room) / 2 + 22px);
   }
 }
 @media (min-width: 761px) and (max-height: 520px) {
@@ -704,6 +714,13 @@ nav a:hover {
     --plate: 76px;
   }
 }
+/* the four tools, two and two */
+@media (max-width: 560px) {
+  nav {
+    display: grid;
+    grid-template-columns: auto auto;
+  }
+}
 @media (max-width: 384px) {
   .get small {
     white-space: normal;
@@ -713,16 +730,12 @@ nav a:hover {
     display: inline;
   }
   nav {
-    gap: 8px;
-    font-size: 13px;
+    gap: 10px;
+    font-size: 15px;
     padding-inline: 8px;
   }
   nav a {
     gap: 6px;
-  }
-  nav img {
-    width: 18px;
-    height: 18px;
   }
   .hold,
   .hero .still {
