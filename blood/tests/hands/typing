@@ -5,4 +5,4 @@ say crate; hand w900; see a1; wrote
 hand k28 w900; see a2; say citadel; hand w900; see a3                          # an open thing: typing closes it
 hand k1 w400; say crate; hand w900 k28 w900; hand k23 w120; say ce; hand w900; see a4; wrote      # I is a key there, but not of "ice"
 hand k1 w400; say crate; hand w900 k28 w900 ctrl1 k46 ctrl0 w500; see a5; say archer; hand k28 w500; see a6; wrote
-hand k1 w500 ctrl1 shift1 k46 shift0 ctrl0 w500; see a7
+hand k1 w500 ctrl1 shift1 k31 shift0 ctrl0 w500; see a7

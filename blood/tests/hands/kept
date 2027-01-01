@@ -4,4 +4,4 @@ hand 120,230 w200 down w60 up w900 30,190 w200 down w60 up w200 ctrl1 k49 ctrl0 
 # the pack's own row in its panel, closed without an answer; then a barrel is picked: the barrel is copied and not the pack
 hand 990,130 w200 down w60 up w600; see a1; hand 860,${ROW:-327} w200 down w60 up w500; see a2; hand k1 w400 30,190 w200 down w60 up w300 ctrl1 k46 ctrl0 w500; into "$TO"; sleep .8; see a3; count
 # another folder is asked for in the computer's window, and meanwhile something else is picked: the first is what is copied
-hand ctrl1 shift1 k46 shift0 ctrl0 w1200 30,190 w200 down w60 up w200 210,190 w200 down w60 up w200 ctrl1 shift1 k46 shift0 ctrl0 w400; see a4; mkdir -p "$TO/two"; hand 1150,219 w200 down w60 up w300; pick "$TO/two"; sleep 1; see a5; count
+hand ctrl1 shift1 k31 shift0 ctrl0 w1200 30,190 w200 down w60 up w200 210,190 w200 down w60 up w200 ctrl1 shift1 k31 shift0 ctrl0 w400; see a4; mkdir -p "$TO/two"; hand 1150,219 w200 down w60 up w300; pick "$TO/two"; sleep 1; see a5; count
