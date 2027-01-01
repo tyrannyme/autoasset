@@ -1,8 +1,8 @@
 #if defined(__x86_64__) || defined(_M_X64)
-#pragma clang attribute push (__attribute__((target("sse4.1"))), apply_to=function)
 #include "blake3_impl.h"
 
 #include <immintrin.h>
+#pragma clang attribute push (__attribute__((target("sse4.1"))), apply_to=function)
 
 #define DEGREE 4
 

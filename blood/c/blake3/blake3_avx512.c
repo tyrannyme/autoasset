@@ -1,8 +1,8 @@
 #if defined(__x86_64__) || defined(_M_X64)
-#pragma clang attribute push (__attribute__((target("avx512f,avx512vl"))), apply_to=function)
 #include "blake3_impl.h"
 
 #include <immintrin.h>
+#pragma clang attribute push (__attribute__((target("avx512f,avx512vl"))), apply_to=function)
 
 #define _mm_shuffle_ps2(a, b, c)                                               \
   (_mm_castps_si128(                                                           \
