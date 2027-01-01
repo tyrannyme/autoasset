@@ -86,6 +86,9 @@ enum Job {
     Stage { ids: Vec<str>, to: str }
     /// Show a file in the computer's own window of files.
     Reveal { path: str }
+    /// Where things are, for the clipboard; with each ID whether it is a pack. What only a ZIP holds is unpacked into `to`.
+    /// `lost` counts those left out already.
+    Paths { all: Vec<(str,bool)>, what: str, lost: u64, to: str }
     RevealPack { id: str }
     RevealThing { id: str }
     /// Open the graphics card for models, while the first one is read.
@@ -107,6 +110,8 @@ enum Chore {
     Remove { paths: Vec<str>, way: Asked }
 }
 enum Got {
+    /// Paths for the clipboard, one on each line. With `big` it would be too much to unpack, and nothing was.
+    Paths { text: str, what: str, n: u64, zips: u64, out: u64, lost: u64, big: u64 }
     Packs { all: Vec<PackRow>, sources: Vec<Source>, things: u64 }
     /// A search that a later one overtook.
     Skipped
@@ -427,6 +432,7 @@ fn hand(home: str, shared: str, host: u64, gate: std.sync.Atomic<u64>, copy: aut
                 let text = try { let f = db.query("SELECT s.path,f.path FROM files f JOIN sources s ON s.id=f.source_id WHERE f.pack_id=? AND f.path=? LIMIT 1",[autoasset.txt(pack),autoasset.txt(path)])?; if !f.step()? { fail autoasset.bad("") }; let a = f.get_text(0); let b = f.get_text(1); f.done(); plain_text(autoasset.load(a,b)?) } catch { _ => "" }
                 let _ = got.send(if text == "" { .Trouble { why: "This text can’t be read. Is a drive missing?" } } else { .Text { title, text } }); auto.desktop.wake(host)
             }
+            .Paths { all, what, lost, to } => { let _ = got.send(paths(mut db,all,what,lost,to)); auto.desktop.wake(host) }
             .Reveal { path } => { reveal(host,path,got); auto.desktop.wake(host) }
             .RevealThing { id } => { let path = try { let f = autoasset.asset_file(mut db,id)?; "${f.root}/${f.path}" } catch { _ => "" }; if path == "" { let _ = got.send(.Trouble { why: "The file can’t be found. Is a drive missing?" }) } else { reveal(host,path.split("!/")[0].clone(),got) }; auto.desktop.wake(host) }
             .RevealPack { id } => { let path = db.first("SELECT s.path||'/'||r.root FROM pack_roots r JOIN sources s ON s.id=r.source_id WHERE pack_id=? LIMIT 1",[autoasset.txt(id)]) ?? ""; reveal(host,path.split("!/")[0].clone(),got); auto.desktop.wake(host) }
@@ -443,6 +449,18 @@ fn hand(home: str, shared: str, host: u64, gate: std.sync.Atomic<u64>, copy: aut
             }
         }
     }
+}
+/// The most that is unpacked to have a path: more is a copy, and a copy asks first.
+const MOST_OUT: u64 = 1000000000
+fn paths(mut db: autoasset.Db, all: Vec<(str,bool)>, what: str, lost: u64, to: str) -> Got needs { autoasset.Sqlite, std.sys.Fs } {
+    let l: Vec<str> = []; let zips: u64 = 0; let gone = lost; let out: Vec<(u64,autoasset.Zipped)> = []; let sum: u64 = 0
+    for (id,pack) in all {
+        if pack { if autoasset.pack_place(mut db,id) is .Some(p) { if p.unpacked { zips += 1 }; l.push(p.path) } else { gone += 1 }; continue }
+        match autoasset.place_of(mut db,id) { .There { path } => l.push(path), .Zip { thing } => { sum += thing.bytes; out.push((l.len(),thing)); l.push("") }, .Lost => gone += 1 }
+    }
+    if sum > MOST_OUT { return .Paths { text: "", what: what.clone(), n: 0, zips: 0, out: 0, lost: 0, big: sum } }
+    let n: u64 = 0; for (i,z) in out { let p = try { autoasset.unpacked(mut db,z,"$to/${z.id}")? } catch { _ => "" }; if p == "" { gone += 1 } else { n += 1; l[i] = p } }
+    l.retain { s => s != "" }; .Paths { text: std.text.join(l,"\n"), what: what.clone(), n: l.len(), zips, out: n, lost: gone, big: 0 }
 }
 /// The first 60,000 letters, whatever they were written with.
 fn plain_text(b: [u8]) -> str {

@@ -56,7 +56,8 @@ needs { Sqlite,std.sys.Fs } fails { Failed } {
     copy_group(mut db,item.root,base_of(item)?,item.paths,item.own,dest,false,r.get("overwrite")=="true",r.get("dry_run")=="true",progress,mut report)?
 }
 
-struct Selection { src: i64, pack: str, root: str, paths: Vec<str>, own: u64 }
+/// `near` is the file the thing is shown from.
+struct Selection { src: i64, pack: str, root: str, near: str, paths: Vec<str>, own: u64 }
 
 /// The folder all of its files are in. What is below it is kept in a copy.
 fn base_of(item: Selection) -> str fails { Failed } {
@@ -158,7 +159,7 @@ needs { Sqlite,std.sys.Fs } fails { Failed } {
         db.number("SELECT 1 FROM files WHERE source_id=? AND pack_id=? AND path=?",[Val.Int(src),txt(pack),txt(lic)])?==1 {
         copy.push(lic)
     }
-    .Some(Selection { src,pack,root,paths:copy,own })
+    .Some(Selection { src,pack,root,near,paths:copy,own })
 }
 
 fn materialize_pack(mut db: Db,r: Request,progress: Progress,mut report: Materialized) -> str needs { Sqlite,std.sys.Fs } fails { Failed } {

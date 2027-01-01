@@ -43,7 +43,7 @@ fn Auto.many(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
     if t.slow(k) { v.col("why",ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top: std.f32.round(k.h*0.3)+auto.look.size.STRIP } }) { mut v => auto.look.words(mut v,"t","Looking…",auto.look.type.HINT,auto.look.color.soft()) } }
     let n = t.wall.chosen.len()
     if n > 0 {
-        let does: Vec<u32> = if t.lost_one() is .Some(_) { [POINT] } else { [COPY,LIST] }; if n == 2 && t.wall.chosen[0] >= PACK && t.wall.chosen[1] >= PACK { does.push(COMPARE) }; if lists { does.push(TAKE_OUT) }
+        let does: Vec<u32> = if t.lost_one() is .Some(_) { [POINT] } else { [COPY,COPY_PATH,LIST] }; if n == 2 && t.wall.chosen[0] >= PACK && t.wall.chosen[1] >= PACK { does.push(COMPARE) }; if lists { does.push(TAKE_OUT) }
         let (s,word,to) = t.says_where(k); auto.wall.picked(mut v,k,t.wall,does,NONE,s,word,to)
     } else if lists && t.things.len() > 0 && t.words == "" {
         t.docked(k,mut v) { mut v => auto.look.answer(mut v,k,"copy",auto.look.icon.FOLDER,if t.one_list() is .Some(_) { "Copy the list to project" } else { "Copy all to project" },.Plain,a(k,COPY_LIST)) }
@@ -133,7 +133,7 @@ fn Auto.about_pack(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: 
             if n == "one" {
                 if r != "" { auto.look.row(mut v,k,"readme",auto.look.icon.FACTS,"Read the readme","",false,w,nth(READ,0)) }
                 if f != "" { auto.look.row(mut v,k,"terms",auto.look.icon.FACTS,"Read the license","",false,w,nth(READ,1)) }
-                if t.other == "" { auto.look.row(mut v,k,"folder",auto.look.icon.FOLDER,"Show in folder","",false,w,a(k,IN_FOLDER)); auto.look.row(mut v,k,"list",auto.look.icon.ADD,"Add the pack to a list","",false,w,nth(WHOLE,0)); auto.look.row(mut v,k,"all",auto.look.icon.FOLDER,"Copy the whole pack",auto.look.file_size(p.bytes),false,w,nth(WHOLE,1)) }
+                if t.other == "" { auto.look.row(mut v,k,"folder",auto.look.icon.FOLDER,"Show in folder","",false,w,a(k,IN_FOLDER)); auto.look.row(mut v,k,"path",auto.look.icon.DUPLICATE,"Copy its path","",false,w,a(k,COPY_PATH)); auto.look.row(mut v,k,"list",auto.look.icon.ADD,"Add the pack to a list","",false,w,nth(WHOLE,0)); auto.look.row(mut v,k,"all",auto.look.icon.FOLDER,"Copy the whole pack",auto.look.file_size(p.bytes),false,w,nth(WHOLE,1)) }
             }
         }
     }
@@ -172,7 +172,7 @@ fn Auto.above_answers(t: Auto, k: auto.look.Look) -> bool { k.work_wide(t.facts,
 fn Auto.tools(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
     if t.leads() != "" { auto.look.back(mut v,k,"out",OUT,t.leads()) }
     let l: Vec<Vec<auto.look.Handle>> = []; if t.solid() { l.push([auto.look.Handle { id: WIRE, on: t.lines },auto.look.Handle { id: FIT, name: "Fit" }]) }
-    l.push([auto.look.Handle { id: FACTS, on: t.facts },auto.look.Handle { id: IN_FOLDER, name: "Folder" }])
+    l.push([auto.look.Handle { id: FACTS, on: t.facts },auto.look.Handle { id: IN_FOLDER, name: "Folder" },auto.look.Handle { id: COPY_PATH, name: "Path" }])
     if t.above_answers(k) {
         v.col("tools",ui.Box { h: .Fill, justify: .End, pad: ui.Insets { left: auto.look.gap.AWAY, right: auto.look.gap.AWAY, bottom: auto.look.room_under()+auto.look.gap.EDGE } }) { mut v =>
             v.row("in",ui.Box { h: .Hug, align: .End }) { mut v =>
@@ -233,7 +233,7 @@ fn Auto.fact_panel(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: 
             tell(mut v,"license","License",{ let l = if x.license != "" { x.license.clone() } else { text_of(o.detail,"license") }; if l == "" { "Not known" } else { l } },w); tell(mut v,"pack","Pack",x.of,w)
         }
         auto.look.section(mut v,"where","Where it is",true) { mut v =>
-            auto.look.row(mut v,k,"show",auto.look.icon.FOLDER,"Show in folder","",false,w,a(k,IN_FOLDER)); auto.look.row(mut v,k,"pack",auto.look.icon.MODELS,"Open its pack","",false,w,a(k,TO_PACK))
+            auto.look.row(mut v,k,"show",auto.look.icon.FOLDER,"Show in folder","",false,w,a(k,IN_FOLDER)); auto.look.row(mut v,k,"path",auto.look.icon.DUPLICATE,"Copy path","",false,w,a(k,COPY_PATH)); auto.look.row(mut v,k,"pack",auto.look.icon.MODELS,"Open its pack","",false,w,a(k,TO_PACK))
             let all = t.places == x.id; let n: u64 = 0; for f in files { if n == 0 || all && n < 40 { v.col("f$n",ui.Box { h: .Hug, pad: ui.Insets { left: 10.0, right: 10.0, top: 2.0, bottom: 4.0 } }) { mut v => let s = auto.look.path_in(mut v,shown(text_of(f,"location")),auto.look.type.PLAIN,w-20.0,4); let _ = auto.look.lines(mut v,"t",s,auto.look.type.PLAIN,auto.look.color.text(),w-20.0,4) } }; n += 1 }
             if n > 1 { auto.look.row(mut v,k,"more",auto.look.icon.NONE,if all { "Only the first" } else { auto.look.counted(n-1,"more place","more places") },"",false,w,a(k,PLACES)) }
         }

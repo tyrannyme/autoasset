@@ -51,7 +51,7 @@ struct Big { what: str, ids: Vec<str>, to: str, files: u64, bytes: u64, free: u6
 /// The path of a folder being written: to add it, or to copy there.
 /// `called` is there once the folder is: what the project in it is called.
 struct Where { what: u32, text: str = "", wrong: bool = false, called: Option<str> = .None, new: bool = false }
-const CALLED: u32 = 145; const COPY_INTO: u32 = 146; const PLACES: u32 = 147
+const CALLED: u32 = 145; const COPY_INTO: u32 = 146; const PLACES: u32 = 147; const COPY_PATH: u32 = 148
 // What a letter changes on an open thing as a key, as it was before: it may be the first of a word
 @derive(Copy) struct Views { facts: bool, lines: bool }
 const BROWSE: u32 = 134; const ADD_AROUND: u32 = 135; const ONLY_FOLDERS: u32 = 136; const PICTURES: u32 = 137; const RETRY: u32 = 138
@@ -687,6 +687,29 @@ fn Auto.copy_these(mut t: Auto, mut k: auto.look.Look, l: Vec<Item>, to: str) {
     let ids: Vec<str> = []; for x in here { ids.push(x.asset.clone()) }; t.take_over(mut k,named(here),ids,to)
 }
 
+/// What a path is asked of: what is meant, else the first thing a search found, else the pack one is in.
+fn Auto.pointed_at(t: Auto) -> Vec<Item> {
+    let l = t.meant(); if l.len() > 0 { return l }
+    if t.words.trim() != "" && t.answered == t.seq { let all = t.wall.order(); if all.len() > 0 { return t.items([all[0]]) } }
+    if t.place == LIBRARY && t.other == "" { if t.pack_at(t.pack) is .Some(i) { return [t.pack_item(i)] } }; []
+}
+fn Auto.paths_of(mut t: Auto, mut k: auto.look.Look) {
+    let l = t.pointed_at(); if l.len() == 0 { k.tell("Pick something first.","",0); return }
+    // one that the search found is picked too, so that it is seen which
+    if !t.is_open() && t.meant().len() == 0 && t.words.trim() != "" { t.wall.chosen = [t.wall.order()[0]] }
+    let all: Vec<(str,bool)> = []; let lost: u64 = 0; for x in l { if t.astray.contains(x.asset) { lost += 1 } else { all.push((x.asset.clone(),x.kind == "pack")) } }
+    if all.len() == 0 { k.tell(if l.len() == 1 { "**${l[0].name}** was moved or renamed. Point to it first." } else { "These were moved or renamed. Point to them first." },"",0); return }
+    t.jobs.push(.Paths { all, what: if l.len() == 1 { l[0].name.clone() } else { "" }, lost, to: "${t.home}/unzipped" })
+}
+/// What the line says once paths are in the clipboard. `zips` are packs in a ZIP, `out` things that came out of one.
+fn told_paths(what: str, n: u64, zips: u64, out: u64, lost: u64) -> str {
+    if n == 0 { return if what != "" { "**$what** can’t be read. Is a drive missing?" } else { "These can’t be read. Is a drive missing?" } }
+    let s = if n == 1 { "Path copied${if what != "" { ": **$what**" } else { "" }}." } else { "${auto.look.thousands(n)} paths copied, one on each line." }
+    if out > 0 { s = "$s ${if n == 1 { "It was in a ZIP, so this is an unpacked copy" } else if out == n { "They were in a ZIP, so these are unpacked copies" } else { "${auto.look.thousands(out)} of them ${if out == 1 { "was in a ZIP, so that is an unpacked copy" } else { "were in a ZIP, so those are unpacked copies" }}" }}." }
+    else if zips > 0 && n == 1 { s = "$s The pack is a ZIP." }
+    if lost > 0 { s = "$s ${auto.look.thousands(lost)} can’t be read." }; s
+}
+
 // ---- lists
 fn Auto.change_lists(mut t: Auto, what: str, now: Vec<List>) {
     t.back.push(.Lists { what: what.clone(), was: t.lists(), now: now.clone() }); t.forth.clear(); t.kept.shortlists = now.clone(); t.dirty = true
@@ -801,6 +824,7 @@ fn Auto.take(mut t: Auto, mut k: auto.look.Look, move g: Got) {
         }
         .Projects { book, there } => t.takes_book(move book,there)
         .Shared { book, there, was, now, why } => { t.takes_book(move book,there,was,now); if why != "" { t.trouble = "The project’s name can’t be kept: $why." } }
+        .Paths { text, what, n, zips, out, lost, big } => if big > 0 { t.trouble = "That is ${auto.look.file_size(big)} to unpack from ZIP files. Copy it to a project instead." } else { if n > 0 { k.want.push(.Copy { text }) }; let s = told_paths(what,n,zips,out,lost); if n > 0 { k.tell(s,"",0) } else { t.trouble = s } }
         .Lacking { missing, failed } => { t.lack = missing; t.broke = failed }
         .Pictured { made, failed, why } => {
             t.scanning = false; t.stop = false; t.scan_line = ""; t.none.clear(); t.soon.clear(); t.turn += 1; t.jobs.push(.Lacking); if t.at_rest() { t.asks.push(.Packs) }
@@ -1056,6 +1080,7 @@ fn Auto.run(mut t: Auto, mut k: auto.look.Look, id: u32) {
         CLEAR => { t.words = ""; t.kind = .None; t.license = ""; t.unseen = false; t.only_list = .None; t.things.clear(); t.matching.clear(); t.again(mut k) }
         COPY => { let l = t.meant(); let to = t.own.project.clone(); t.copy_these(mut k,l,to) }
         CHANGE => if !t.busy(mut k) { t.choose = CHANGE }, BROWSE => t.choose = BROWSE
+        COPY_PATH => t.paths_of(mut k)
         COPY_PACK => if t.pack_at(t.pack) is .Some(i) { let to = t.own.project.clone(); t.copy_these(mut k,[t.pack_item(i)],to) }
         STOP_COPY => t.no_copy = true
         COPY_TO => { let l = t.meant(); t.copy_these(mut k,l,"") }

@@ -142,6 +142,17 @@ test "what is dragged out has a path that its computer takes" {
     assert on_top("$home/drag/3/0/textures/bark.png","$home/drag/3",0) is .Some(p) && p == "${own}textures"
     assert on_top("$home/drag/2/0/oak.glb","$home/drag/3",0) is .None
 }
+fn asked_paths(mut t: Auto) -> str { let s = ""; for j in t.jobs { if j is .Paths { all, .. } { for (id,pack) in all { s.push("$id${if pack { " pack" } else { "" }},") } } }; t.jobs.clear(); s }
+test "a path is copied of what is picked, of the first thing found, or of the pack one is in" {
+    let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; two_hang(mut t)
+    t.run(mut k,COPY_PATH); assert t.jobs.is_empty()
+    t.wall.chosen = [2,1]; t.run(mut k,COPY_PATH); assert asked_paths(mut t) == "1,2,"
+    t.wall.chosen = []; t.words = "bar"; t.answered = t.seq; t.run(mut k,COPY_PATH); assert asked_paths(mut t) == "1," && t.wall.chosen == [1]
+    // not of an older search while the new one is under way
+    t.wall.chosen = []; t.seq += 1; t.run(mut k,COPY_PATH); assert t.jobs.is_empty()
+    t.words = ""; t.pack = "a"; t.run(mut k,COPY_PATH); assert asked_paths(mut t) == "a pack,"
+    assert told_paths("Barrel",1,0,0,0) == "Path copied: **Barrel**." && told_paths("",12,0,3,1) == "12 paths copied, one on each line. 3 of them were in a ZIP, so those are unpacked copies. 1 can’t be read."
+}
 test "the arrow keys begin at the first result of a new search" {
     let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; t.hang()
     for _ in 0..2 { t.wall.step(mut k,wall_id(),0,1) }; let first = t.wall.order()[0]; assert t.wall.chosen != [first]

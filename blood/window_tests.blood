@@ -36,6 +36,39 @@ test "asset_file keeps the source separate from the archive member" {
     }
 }
 
+test "a path to paste leads to a real file, unpacked when only a ZIP holds it" {
+    provide { Sqlite,std.sys.MemFs(),auto.formats.Reader } {
+        let archive=std.enc.hex_decode_vec("504b030414000000080000002100f1866c7a05000000030000000100000061cbcf4b0500504b03041400000008000000210043f96e2a180000002000000005000000622e6f626a2b53300041ae320543286d006271a529182a182918730100504b0102140314000000080000002100f1866c7a050000000300000001000000000000000000000080010000000061504b010214031400000008000000210043f96e2a1800000020000000050000000000000000000000800124000000622e6f626a504b05060000000002000200620000005f0000000000")?
+        std.sys.Fs.make_dir_all("/second/Kit")?; std.sys.Fs.write("/second/kit.zip",archive)?; std.sys.Fs.write("/second/Kit/c.obj",std.bytes.of_str("v 0 0 0"))?
+        let db=Db.open(":memory:")?
+        defer { db.close() }
+        db.exec(SCHEMA)?
+        db.exec(r#"INSERT INTO sources(id,path,added_at) VALUES(2,'/second',1);
+            INSERT INTO packs(id,name,state,added_at,updated_at) VALUES('chosen','Chosen','ready',1,1),('loose','Loose','ready',1,1);
+            INSERT INTO pack_roots(pack_id,source_id,root,loose) VALUES('chosen',2,'kit.zip!',0),('loose',2,'Kit',0);
+            INSERT INTO files(id,source_id,path,size,mtime,hash,kind,ext,role,pack_id) VALUES
+            (2,2,'kit.zip!/b.obj',32,0,x'01','model','obj','asset','chosen'),(3,2,'Kit/c.obj',7,0,x'02','model','obj','asset','loose');
+            INSERT INTO assets(id,name,kind,pack_id,primary_hash,formats,variants,file_count,bytes,rel_path,added_at,sort)
+            VALUES('zipped','B','model','chosen',x'01','obj',1,1,32,'b.obj',1,'b'),('loose','C','model','loose',x'02','obj',1,1,7,'c.obj',1,'c');
+            INSERT INTO asset_files VALUES('zipped',2),('loose',3);"#)?
+        if place_of(mut db,"loose") is .There { path } { assert path==written(disk_path("/second","Kit/c.obj")) } else { assert false }
+        assert place_of(mut db,"nobody") is .Lost
+        let .Zip { thing }=place_of(mut db,"zipped") else { assert false; return }
+        assert thing.bytes==32
+        let path=unpacked(mut db,thing,"/home/unzipped/zipped")?
+        assert path==written("/home/unzipped/zipped/b.obj") && std.sys.Fs.read(path)?.len()==32
+        // the same file again is the same path; one that someone changed stays as it is
+        assert unpacked(mut db,thing,"/home/unzipped/zipped")?==path
+        std.sys.Fs.write(path,std.bytes.of_str("mine"))?
+        let other=unpacked(mut db,thing,"/home/unzipped/zipped")?
+        assert other!=path && std.sys.Fs.read(other)?.len()==32 && std.sys.Fs.read(path)?.len()==4
+        assert pack_place(mut db,"loose") is .Some(p) && p.path==written(disk_path("/second","Kit")) && !p.unpacked
+        assert pack_place(mut db,"chosen") is .Some(p) && p.path==written(disk_path("/second","kit.zip")) && p.unpacked
+        std.sys.Fs.remove("/second/Kit/c.obj")?
+        assert place_of(mut db,"loose") is .Lost
+    }
+}
+
 // Cancel deterministically after the first source has been indexed, while
 // the second source is being listed. Both sources must roll back together.
 layer CancelListing(progress: Progress): std.sys.Fs needs { std.sys.Fs } {

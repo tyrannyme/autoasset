@@ -1,0 +1,50 @@
+/// Where another program finds a thing: a path to paste. What only a ZIP holds is unpacked first, and stays.
+namespace autoasset
+
+struct Place { path: str, unpacked: bool = false }
+/// A thing in a ZIP: what has to come out, and how much that is.
+struct Zipped { id: str, item: Selection, bytes: u64 }
+
+/// What a path stands for: one that is there, or a thing that has to come out of its ZIP first.
+enum Found { There { path: str }, Zip { thing: Zipped }, Lost }
+
+/// A loose file is used where it lies, for there it has its pictures beside it.
+fn place_of(mut db: Db, id: str) -> Found needs { Sqlite,std.sys.Fs } {
+    try {
+        let report=Materialized { asset:id.clone(),name:"",pack:"",license:.None }
+        let .Some(item)=asset_selection(mut db,Request { cmd:"materialize",args:[id.clone()] },Progress {},mut report)? else { return .Lost }
+        if !item.near.contains("!/") { return .There { path:written(disk_path(item.root,item.near)) } }
+        let bytes=0u64
+        for p in item.paths { bytes+=db.number("SELECT size FROM files WHERE source_id=? AND path=?",[Val.Int(item.src),txt(p)])?.to_u64() }
+        .Zip { thing:Zipped { id:id.clone(),item,bytes } }
+    } catch { _ => .Lost }
+}
+
+/// A pack's folder, or the ZIP it is in.
+fn pack_place(mut db: Db, id: str) -> Option<Place> needs { Sqlite,std.sys.Fs } {
+    let q=try { db.query(r#"SELECT s.path,r.root FROM pack_roots r JOIN sources s ON s.id=r.source_id
+        WHERE r.pack_id=? ORDER BY instr(r.root,'!')>0,s.id,r.root"#,[txt(id)])? } catch { _ => return .None }
+    defer { q.done() }
+    while q.step() ?? false {
+        let file=q.get_text(1).split("!/")[0].clone()
+        let zip=file!=q.get_text(1) || file.ends_with("!")
+        if zip { file=(file.strip_suffix("!") ?? file).clone() }
+        let path=if file=="" { q.get_text(0) } else { disk_path(q.get_text(0),file) }
+        if (try std.sys.Fs.lstat(path)) is .Ok(_) { return .Some(Place { path:written(path),unpacked:zip }) }
+    }
+    .None
+}
+
+/// Unpack a thing with all it needs into `to`, a folder of its own. Files that are there and the same stay as they are,
+/// and one that someone changed is left alone: then the thing stands in a folder beside it.
+fn unpacked(mut db: Db, z: Zipped, to: str) -> str needs { Sqlite,std.sys.Fs } fails { Failed } {
+    let report=Materialized { asset:z.id.clone(),name:db.first("SELECT name FROM assets WHERE id=?",[txt(z.id)])?,pack:"",license:.None }
+    let folder=output_path(mut db,to)?
+    let base=base_of(z.item)?
+    let said=copy_group(mut db,z.item.root,base,z.item.paths,z.item.own,folder,false,false,false,Progress {},mut report)?
+    if halfway(said) { fail bad("cannot unpack ${z.item.near}") }
+    let aside=try { std.json.Value.parse(said)? } catch { _ => { fail bad("cannot unpack ${z.item.near}") } }
+    if aside.get_view("redirected_to") is .Some(x) { folder=x.as_str() ?? folder }
+    let start=if base=="" { 0u64 } else { base.len()+1 }
+    written(disk_path(folder,z.item.near[start..].clone().replace("!/","/")))
+}

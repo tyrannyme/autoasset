@@ -79,7 +79,7 @@ The CLI prints text in a terminal and JSON when piped. Use `--text` or `--json` 
 
 ## The desktop app
 
-It opens on all your packs, sorted by kind. Type what you need, and packs and things come with each letter. `Ctrl K` finds every command, pack and list.
+It opens on all your packs, sorted by kind. Type what you need, and packs and things come with each letter. `Ctrl K` finds every command, pack and list. `Ctrl Shift C` copies the path of what you found, ready to paste in a chat or a terminal.
 
 - **Open a pack** to see what is in it. Its license, readme and folder are in the panel at the right. Pick two packs to **compare** them side by side.
 - **Turn a model around.** Drag to turn it and scroll to zoom. `1`, `3` and `7` look from the front, the right and the top, as in Blender. `Z` shows the wireframe.

@@ -57,6 +57,7 @@ The main job: find the thing I own, see or hear it, get it into my project.
 | T5. Hear sounds by resting on them, or by arrow keys | - | arrow keys on the open sound; see "Left out" for hovering |
 | T6. Name, path, formats, triangles, materials, size, length, license | - | Facts, at the bottom left; its pack stands beside its name, a click leads there |
 | T7. Copy into a project folder | files | the big answer |
+| T10. Copy its path, to paste in a chat or a terminal | files | Ctrl Shift C, or Copy path: on what is picked, on an open thing, in Facts and on a right click. While someone types, it takes the first thing found. Several come one on each line. A thing that only a ZIP holds is unpacked first, with what it needs, into `unzipped` beside the catalog, and stays there; the line says so. More than 1 GB isn’t unpacked that way. A pack gives its folder, or its ZIP |
 | T8. Drag it out of the window as real files | files | drag it from the wall |
 | T9. Next and previous (arrow keys), back (Alt ←, Backspace, Esc) | - | the arrows by the name; “‹ tree” at the top left, “‹ All packs” in the bar; Backspace and Esc |
 
