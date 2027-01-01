@@ -89,7 +89,7 @@ fn Auto.show_panel(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: 
             for i in 0..5u64 { let n = t.counts.of(l[i]); if n == 0 && t.kind != .Some(l[i]) { continue }; auto.look.row(mut v,k,"k$i",auto.look.icon.NONE,name_of(l[i]),if t.unseen && t.at_rest() { "" } else { auto.look.thousands(n) },t.kind == .Some(l[i]),w,nth(KIND,i)) }
         }
         auto.look.section(mut v,"order","Order",false) { mut v =>
-            for id in [BEST,NEWEST,BIGGEST,BY_NAME,SHUFFLE] { if id == SHUFFLE && t.pack != "" { continue }; let c = k.command(id); auto.look.row(mut v,k,"o$id",auto.look.icon.NONE,c.name,c.key,c.on,w,a(k,id)) }
+            for id in t.orders() { if id == SHUFFLE && t.pack != "" { continue }; let c = k.command(id); auto.look.row(mut v,k,"o$id",auto.look.icon.NONE,c.name,c.key,c.on,w,a(k,id)) }
         }
         if t.pack == "" {
             auto.look.section(mut v,"license","License",false) { mut v =>
@@ -97,9 +97,8 @@ fn Auto.show_panel(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: 
                 let l = t.licenses(); for i in 0..l.len() { auto.look.row(mut v,k,"l ${l[i].0}",auto.look.icon.NONE,license_name(l[i].0),if t.at_rest() { many(l[i].1,"pack","packs") } else { "" },t.license == l[i].0,w,nth(LICENSE,i)) }
             }
             auto.look.section(mut v,"old","Forgotten",false) { mut v => auto.look.row(mut v,k,"y",auto.look.icon.NONE,"Not opened for a year","",t.unseen,w,a(k,UNSEEN)) }
-            if !t.scanning && t.lack+t.broke > 0 { auto.look.section(mut v,"small","Pictures",false) { mut v =>
-                if t.lack > 0 { auto.look.row(mut v,k,"missing",auto.look.icon.NONE,"Make them","${auto.look.thousands(t.lack)} missing",false,w,a(k,PICTURES)) }
-                if t.broke > 0 { auto.look.row(mut v,k,"failed",auto.look.icon.TURN,"Try again","${auto.look.thousands(t.broke)} failed",false,w,a(k,RETRY)) }
+            if !t.scanning && t.lack > 0 { auto.look.section(mut v,"small","Pictures",false) { mut v =>
+                auto.look.row(mut v,k,"missing",auto.look.icon.NONE,"Make them","${auto.look.thousands(t.lack)} missing",false,w,a(k,PICTURES))
             } }
             auto.look.section(mut v,"folders","Folders",true) { mut v =>
                 for i in 0..t.sources.len() { auto.look.row(mut v,k,"f ${t.sources[i].path}",auto.look.icon.FOLDER,short(t.sources[i].path),"",false,w,auto.look.opens(M_FOLDER+i.to_u32(),.Below,"")) }
@@ -237,8 +236,9 @@ fn Auto.fact_panel(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: 
             tell(mut v,"license","License",{ let l = if x.license != "" { x.license.clone() } else { text_of(o.detail,"license") }; if l == "" { "Not known" } else { l } },w); tell(mut v,"pack","Pack",x.of,w)
         }
         auto.look.section(mut v,"where","Where it is",true) { mut v =>
-            let n: u64 = 0; for f in files { if n < 6 { v.col("f$n",ui.Box { h: .Hug, pad: ui.Insets { left: 10.0, right: 10.0, top: 2.0, bottom: 4.0 } }) { mut v => let _ = auto.look.lines(mut v,"t",narrow(shown(text_of(f,"location")),84),auto.look.type.PLAIN,auto.look.color.text(),w-20.0,4) } }; n += 1 }
             auto.look.row(mut v,k,"show",auto.look.icon.FOLDER,"Show in folder","",false,w,a(k,IN_FOLDER)); auto.look.row(mut v,k,"pack",auto.look.icon.MODELS,"Open its pack","",false,w,a(k,TO_PACK))
+            let all = t.places == x.id; let n: u64 = 0; for f in files { if n == 0 || all && n < 40 { v.col("f$n",ui.Box { h: .Hug, pad: ui.Insets { left: 10.0, right: 10.0, top: 2.0, bottom: 4.0 } }) { mut v => let _ = auto.look.lines(mut v,"t",narrow(shown(text_of(f,"location")),84),auto.look.type.PLAIN,auto.look.color.text(),w-20.0,4) } }; n += 1 }
+            if n > 1 { auto.look.row(mut v,k,"more",auto.look.icon.NONE,if all { "Only the first" } else { many(n-1,"more place","more places") },"",false,w,a(k,PLACES)) }
         }
     }
 }

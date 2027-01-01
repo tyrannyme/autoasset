@@ -13,8 +13,8 @@ fn all_commands(t: Auto) -> Vec<auto.look.Command> {
         auto.look.Command { id: LIBRARY, name: "Library", key: "F1", tip: "Every pack you own", icon: auto.look.icon.MODELS, group: "Go to", on: lib }
         auto.look.Command { id: LISTS, name: "Lists", key: "F2", tip: "What you put aside, one list for each game", icon: auto.look.icon.GROUP, group: "Go to", on: lists }
         auto.look.Command { id: FIND, name: "Find", key: "/", tip: "Puts the keyboard in the search field", icon: auto.look.icon.SEARCH, group: "Go to" }
-        auto.look.Command { id: BEFORE, name: "Previous", key: "←", icon: auto.look.icon.LEFT, group: "Go to", away: if one { "" } else { step.clone() } }
-        auto.look.Command { id: AFTER, name: "Next", key: "→", icon: auto.look.icon.RIGHT, group: "Go to", away: if one { "" } else { step } }
+        auto.look.Command { id: BEFORE, name: "Previous", key: if one { "←" } else { "" }, icon: auto.look.icon.LEFT, group: "Go to", away: if one { "" } else { step.clone() } }
+        auto.look.Command { id: AFTER, name: "Next", key: if one { "→" } else { "" }, icon: auto.look.icon.RIGHT, group: "Go to", away: if one { "" } else { step } }
         auto.look.Command { id: BACK, name: "Back", key: "Backspace", group: "Go to" }
         auto.look.Command { id: HOME, name: "All packs", tip: "Back to every pack you own", group: "Go to", on: !one && lib && t.at_rest() }
         auto.look.Command { id: OPEN, name: "Open", key: "↵", group: "Pick", away: wall.clone(), off: n == 0, first: pick.clone() }
@@ -44,7 +44,7 @@ fn all_commands(t: Auto) -> Vec<auto.look.Command> {
         auto.look.Command { id: NEWEST, name: "Newest first", group: "Order", away: kind.clone(), on: t.order is .New }
         auto.look.Command { id: BIGGEST, name: "Biggest first", group: "Order", away: kind.clone(), on: t.order is .Size }
         auto.look.Command { id: BY_NAME, name: "By name", group: "Order", away: kind.clone(), on: t.order is .Name }
-        auto.look.Command { id: BEST, name: if t.words.trim() != "" { "Best match" } else { "As usual" }, group: "Order", away: kind.clone(), on: t.order is .Usual }
+        auto.look.Command { id: BEST, name: if t.words.trim() != "" { "Best match" } else if t.by_name() { "By name" } else { "Newest first" }, group: "Order", away: kind.clone(), on: t.order is .Usual }
         auto.look.Command { id: SHUFFLE, name: "Shuffle", tip: "To stumble on what you forgot", group: "Order", away: kind.clone(), on: t.order is .Mixed }
         auto.look.Command { id: UNSEEN, name: "Not opened for a year", group: "Order", away: kind, on: t.unseen }
         auto.look.Command { id: ADD_FOLDER, name: "Add a folder", key: "Ctrl O", tip: "Your files stay as they are", icon: auto.look.icon.FOLDER, group: "Folders" }
@@ -57,7 +57,7 @@ fn all_commands(t: Auto) -> Vec<auto.look.Command> {
         auto.look.Command { id: UNDO, name: "Undo", key: "Ctrl Z", tip: if t.back.len() > 0 { said(t.back[t.back.len()-1]) } else { "" }, icon: auto.look.icon.UNDO, group: "Edit", off: t.back.len() == 0, first: "Nothing to undo." }
         auto.look.Command { id: TAKE_BACK, name: "Take back its copy", tip: "Deletes what was copied into your project", group: "Use", off: t.its_copy() is .None, first: "It wasn’t copied since the start." }
         auto.look.Command { id: REDO, name: "Redo", key: "Ctrl Shift Z", also: "Ctrl Y", icon: auto.look.icon.REDO, group: "Edit", off: t.forth.len() == 0, first: "Nothing to redo." }
-    ]
+    ]; let orders = t.orders(); list.retain({ c => !(c.id is NEWEST | BY_NAME) || orders.contains(c.id) })
     // the keys of time while a sound is open. The arrows alone go to the next sound
     for c in t.wall.commands(ZOOM) { list.push(auto.look.Command { away: wall.clone(), ..c.clone() }) }
     if t.sounds() {
@@ -139,7 +139,7 @@ fn rows(t: Auto, k: auto.look.Look, which: u32) -> Vec<auto.look.Item> {
         M_SIDES => if t.solid() { [k.item(auto.space.FRONT), k.item(auto.space.BACK), k.item(auto.space.LEFT), k.item(auto.space.RIGHT), k.item(auto.space.TOP), k.item(auto.space.BOTTOM), line.clone(), k.item(auto.space.TURN_LEFT), k.item(auto.space.TURN_RIGHT), k.item(auto.space.UP), k.item(auto.space.DOWN), line, k.item(auto.space.FLAT)] } else { [] }
         M_TIME => if t.sounds() { [k.item(TIME+auto.time.BACK), k.item(TIME+auto.time.ON), k.item(TIME+auto.time.START), k.item(TIME+auto.time.END), k.item(TIME+auto.time.REPEAT)] } else { [] }
         M_ZOOM => [k.item(ZOOM+auto.wall.LARGER), k.item(ZOOM+auto.wall.SMALLER), line, k.item(ZOOM+auto.wall.USUAL)]
-        M_ORDER => [k.item(BEST), k.item(NEWEST), k.item(BIGGEST), k.item(BY_NAME), k.item(SHUFFLE), line, k.item(UNSEEN)]
+        M_ORDER => { let l = [k.item(id) for id in t.orders()]; l.push(line); l.push(k.item(UNSEEN)); l }
         M_MINE => [k.item(NEW_LIST), k.item(RENAME), k.item(DROP_LIST), line, k.item(COPY_LIST), k.item(POINT), k.item(TAKE_OUT)]
         M_LISTS => { let out: Vec<auto.look.Item> = []; for i in 0..t.kept.shortlists.len() { out.push(auto.look.Item { id: TO_LIST, n: .Some(i), name: t.kept.shortlists[i].name.clone(), key: "${t.kept.shortlists[i].items.len()}" }) }; if out.len() > 0 { out.push(line) }; out.push(k.item(NEW_LIST)); out }
         M_ONES => if t.lost_one() is .Some(_) { [k.item(POINT), k.item(TAKE_OUT), line, k.item(ALL)] } else { let l = [k.item(OPEN), line.clone(), k.item(COPY), k.item(COPY_TO), sub("Add to list",M_LISTS)]; if t.place == LISTS { l.push(k.item(TAKE_OUT)) }; l.push(line); if t.wall.chosen.len() == 2 { l.push(k.item(COMPARE)) }; l.push(k.item(IN_FOLDER)); if t.its_copy() is .Some(_) { l.push(k.item(TAKE_BACK)) }; l.push(k.item(ALL)); l }

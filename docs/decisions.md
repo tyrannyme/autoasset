@@ -167,3 +167,5 @@ Rust remains the product. The [headless comparison](../blood/STATUS.md) records 
 - **A tile keeps its number for as long as its thing exists.** The number is made from the thing's ID, and in a list also from the list. So what is picked, open or looked at stays the same one after a scan, with nothing to translate.
 - **A list takes over a new name even when the ID stays.** A pack whose folder changes only between upper and lower case keeps its ID, and its tile kept the old name.
 - **A script in which something isn't found ends with 1.** `tests/walk.py` plays a few through the window, and makes sure that a wrong one fails.
+- **An order is offered only where it changes something, and is called what it does there.** The packs hang newest first already, and a pack's things by name, so neither offers that order twice. “As usual” said nothing.
+- **What a search finds says its pack over its name.** Inside a pack it needn't. A name that fits two packs is common, and the pack is what tells them apart.

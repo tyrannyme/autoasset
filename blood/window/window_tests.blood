@@ -10,6 +10,18 @@ test "every command can be found, and every menu leads somewhere" {
     let l = auto.look.faults(sample())
     assert std.text.join(l," ") == ""
 }
+fn named_orders(t: Auto) -> str { std.text.join([c.name.clone() for c in all_commands(t) if c.group == "Order"],", ") }
+test "each wall offers the orders that differ there, by what they do" {
+    let t = sample()
+    assert named_orders(t) == "Biggest first, By name, Newest first, Shuffle, Not opened for a year"
+    t.pack = "a"; assert named_orders(t) == "Newest first, Biggest first, By name, Shuffle, Not opened for a year"
+    t.words = "oak"; assert named_orders(t) == "Newest first, Biggest first, By name, Best match, Shuffle, Not opened for a year"
+    for (pack,words) in [("",""),("a",""),("a","oak"),("","oak")] { t.pack = pack.clone(); t.words = words.clone(); assert std.text.join(auto.look.faults(t)," ") == "" }
+}
+test "what a search finds says which pack it is from, and in a pack it needn't" {
+    let t = sample(); t.words = "barrel"; t.answered = t.seq; t.hang(); let all: Vec<str> = []; for g in t.wall.groups { for x in g.tiles { if x.n < PACK { all.push(x.above.clone()) } } }; assert all == ["Harbor","Harbor"]
+    t.pack = "a"; t.hang(); for g in t.wall.groups { for x in g.tiles { assert x.above == "" } }
+}
 test "after a scan the same things are picked and open" {
     let t = sample(); for i in 0..2u64 { t.things[i].n = 0; t.packs[i].n = 0 }; t.numbers()
     // the catalog hands them out new, in another order, and with one before them

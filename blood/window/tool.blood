@@ -51,7 +51,7 @@ struct Big { what: str, ids: Vec<str>, to: str, files: u64, bytes: u64, free: u6
 /// The path of a folder being written: to add it, or to copy there.
 /// `called` is there once the folder is: what the project in it is called.
 struct Where { what: u32, text: str = "", wrong: bool = false, called: Option<str> = .None }
-const CALLED: u32 = 145
+const CALLED: u32 = 145; const PLACES: u32 = 147
 // What a letter changes on an open thing as a key, as it was before: it may be the first of a word
 @derive(Copy) struct Views { facts: bool, lines: bool }
 const BROWSE: u32 = 134; const ADD_AROUND: u32 = 135; const ONLY_FOLDERS: u32 = 136; const PICTURES: u32 = 137; const RETRY: u32 = 138
@@ -109,6 +109,7 @@ struct Auto {
     kind: Option<Kind> = .None
     license: str = ""
     order: Order = .Usual
+    places: str = ""                      // the open thing whose every place is shown, not only the first
     unseen: bool = false
     seed: u64 = 1
     panel: bool = false
@@ -322,7 +323,7 @@ fn Auto.hang(mut t: Auto) {
             turn.sort_by { a, b => (bs[a]+rank(ns[a])).cmp(bs[b]+rank(ns[b])) }
         }
         for i in turn {
-            let tiles: Vec<auto.wall.Tile> = Vec.with_capacity(all[i].len()); for n in all[i] { let a = t.things[n]; tiles.push(auto.wall.Tile { n: a.n, name: a.name.clone(), about: about(a,t.pack == ""), above: if a.by == "" { "" } else { "Found as “${a.by}”" }, news: if a.seconds > 0.0 { length(a.seconds) } else { "" } }) }
+            let tiles: Vec<auto.wall.Tile> = Vec.with_capacity(all[i].len()); for n in all[i] { let a = t.things[n]; tiles.push(auto.wall.Tile { n: a.n, name: a.name.clone(), about: about(a,t.pack == ""), above: if a.by != "" { "Found as “${a.by}”" } else if t.pack == "" { a.of.clone() } else { "" }, news: if a.seconds > 0.0 { length(a.seconds) } else { "" } }) }
             groups.push(auto.wall.Group { name: if names[i] == "" { "Loose" } else { names[i].clone() }, dot: false, tiles })
         }
         if holding.len() > 0 { groups.push(auto.wall.Group { name: "Packs with such things", dot: false, tiles: [t.pack_tile(i) for i in holding] }) }
@@ -1066,6 +1067,7 @@ fn Auto.run(mut t: Auto, mut k: auto.look.Look, id: u32) {
         FACTS => t.facts = !t.facts
         PANEL => if t.is_open() { t.facts = !t.facts } else { t.panel = !t.panel }
         TO_PACK => if t.open is .Some(o) { let p = o.thing.pack.clone(); t.open_pack(mut k,p) }
+        PLACES => if t.open is .Some(o) { t.places = if t.places == o.thing.id { "" } else { o.thing.id.clone() } }
         IN_FOLDER => if t.open is .Some(o) { let f = rows_of(o.detail,"files_detail"); if f.len() > 0 { t.jobs.push(.Reveal { path: text_of(f[0],"location").split("!/")[0].clone() }) } } else { let l = t.meant(); if l.len() == 1 && l[0].kind != "pack" { t.jobs.push(.RevealThing { id: l[0].asset.clone() }) } else if l.len() == 1 { t.jobs.push(.RevealPack { id: l[0].pack.clone() }) } else if t.the_pack() is .Some(p) { t.jobs.push(.RevealPack { id: p }) } }
         COMPARE => { let l = t.meant(); if l.len() == 2 && l[0].kind == "pack" && l[1].kind == "pack" { t.compare(mut k,l[0].asset,l[1].asset) } }
         NEWEST => t.sort(mut k,.New), BIGGEST => t.sort(mut k,.Size), BY_NAME => t.sort(mut k,.Name), BEST => t.sort(mut k,.Usual)
@@ -1084,6 +1086,9 @@ fn Auto.run(mut t: Auto, mut k: auto.look.Look, id: u32) {
     }
 }
 fn naming_id() -> ui.Id { auto.look.dialog_words("name") }
+/// The orders that differ on this wall. Packs hang newest first anyway, and what is in a pack by name.
+fn Auto.by_name(t: Auto) -> bool { t.pack != "" && t.words.trim() == "" }
+fn Auto.orders(t: Auto) -> Vec<u32> { if t.by_name() { [BEST,NEWEST,BIGGEST,SHUFFLE] } else if t.at_rest() { [BEST,BIGGEST,BY_NAME,SHUFFLE] } else { [BEST,NEWEST,BIGGEST,BY_NAME,SHUFFLE] } }
 fn Auto.sort(mut t: Auto, mut k: auto.look.Look, o: Order) { t.order = o.clone(); t.again(mut k) }
 fn Auto.the_pack(t: Auto) -> Option<str> { if t.pack != "" { return .Some(t.pack.clone()) }; let l = t.chosen(); if l.len() == 1 && l[0] >= PACK { let i = t.row(l[0])?; .Some(t.packs[i].id.clone()) } else { .None } }
 /// The list a command is about: the only one shown, or the one that everything picked is in.

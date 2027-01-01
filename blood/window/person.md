@@ -23,12 +23,12 @@ The main job: find the thing I own, see or hear it, get it into my project.
 | Ability in 0.1.1 | Saves | Place |
 | --- | --- | --- |
 | F1. See all packs of a kind, with counts (tabs, Home columns, kind page) | - | Library: groups by kind; the panel > Kind |
-| F2. Sort packs by biggest, newest, name | - | the panel > Order |
+| F2. Sort packs by biggest, newest, name | - | the panel > Order, where only the orders that differ there are offered |
 | F3. Packs with the same name show once | - | Library: each hangs, and the folder that tells them apart stands behind the name, because each holds things of its own |
 | F4. Recently added packs | - | they hang first in their kind; six or more get a group "New this week" |
 | F5. Rediscover packs not opened for a year, Shuffle | - | the panel > Not opened for a year; the panel > Shuffle, or S |
 | F6. Search packs and things, best match first | - | the search over the wall, with each letter instead of Enter. Ctrl K finds them too, from anywhere, beside every command and list |
-| F7. Sort results by best match or size | - | the panel > Order |
+| F7. Sort results by best match or size | - | the panel > Order; the first is called “Best match” there |
 | F8. `/` puts the keyboard in the search | - | the same key |
 | F9. Library totals; "Indexing" or "Up to date" | - | the bar: name and detail |
 
