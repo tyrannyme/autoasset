@@ -33,7 +33,7 @@ static struct {
     WGPUTexture color_t, ms_t, z_t, mask_t, mask_ms_t; WGPUTextureView color, ms, z, mask, mask_ms; uint32_t w, h;
     WGPUTexture tex[TEXTURES]; WGPUTextureView tv[TEXTURES]; Mesh *mesh[MESHES]; Slot ring[RING]; uint32_t next, taken;
     WGPUTexture big_t, small_t; uint32_t suns, lamps; // a fine picture's shadows, kept until an ordinary one is drawn
-    char name[128]; int slow, can_trace; uint64_t most, born; atomic_int broken;
+    char name[128]; int slow, can_trace, posed; uint64_t most, born; atomic_int broken;
 } S;
 static WGPUStringView sv(const char *s) { return (WGPUStringView){s, strlen(s)}; }
 static void got_device(WGPURequestDeviceStatus st, WGPUDevice d, WGPUStringView m, void *u, void *w) { (void)m; (void)u; (void)w; if (st == WGPURequestDeviceStatus_Success) S.dev = d; }
@@ -299,7 +299,7 @@ void stage_card(uint8_t *out, size_t n) { memset(out, 0, n); size_t k = strlen(S
 enum DepthUse { NormalDepth, KeepDepth, ReadDepth };
 static WGPURenderPassEncoder depth_pass(WGPUCommandEncoder e, WGPUTextureView c, WGPUTextureView resolve, WGPUTextureView z, enum DepthUse depth) {
     WGPURenderPassColorAttachment ca = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT; ca.view = c; ca.resolveTarget = resolve; ca.loadOp = WGPULoadOp_Clear; ca.storeOp = resolve ? WGPUStoreOp_Discard : WGPUStoreOp_Store;
-    WGPURenderPassDepthStencilAttachment za = WGPU_RENDER_PASS_DEPTH_STENCIL_ATTACHMENT_INIT; za.view = z; za.depthLoadOp = depth == ReadDepth ? WGPULoadOp_Load : WGPULoadOp_Clear; za.depthStoreOp = c && depth != KeepDepth ? WGPUStoreOp_Discard : WGPUStoreOp_Store; za.depthClearValue = 1;
+    WGPURenderPassDepthStencilAttachment za = WGPU_RENDER_PASS_DEPTH_STENCIL_ATTACHMENT_INIT; za.view = z; za.depthLoadOp = depth == ReadDepth ? WGPULoadOp_Load : WGPULoadOp_Clear; za.depthStoreOp = c && depth == NormalDepth ? WGPUStoreOp_Discard : WGPUStoreOp_Store; za.depthClearValue = 1;
     WGPURenderPassDescriptor d = WGPU_RENDER_PASS_DESCRIPTOR_INIT; d.colorAttachmentCount = c ? 1 : 0; d.colorAttachments = &ca; if (z) d.depthStencilAttachment = &za;
     return wgpuCommandEncoderBeginRenderPass(e, &d);
 }
@@ -357,13 +357,41 @@ int32_t stage_part(uint32_t mesh, uint32_t first, uint32_t count, const float *s
     p->skin = group(S.l_skin, (Thing[]){{.b = p->params}, {.s = S.paint[p->flags >> 5 & 3]}, {.t = S.tv[maps[0]]}, {.t = S.tv[maps[1]]}, {.t = S.tv[maps[2]]}, {.t = S.tv[maps[3]]}, {.t = S.tv[maps[4]]}}, 7, 0);
     return 1;
 }
+// Positions and normals change together. The order, parts, maps and GPU
+// allocation survive. Picking and finished pictures use the same new points.
+int32_t stage_pose(uint32_t id, float *corners, size_t size, const float *xyz, size_t n,
+                   const float *normals, size_t nn, float *box, size_t len) {
+    Mesh *m = id < MESHES ? S.mesh[id] : NULL;
+    if (!m || !m->at || !m->named || n != (size_t)m->points*3 || nn != n || size != n*4 || len != 6) return 0;
+    for (size_t i = 0; i < n; ++i) if (!isfinite(xyz[i]) || !isfinite(normals[i])) return 0;
+    memcpy(box, xyz, 12); memcpy(box+3, xyz, 12);
+    for (size_t i = 0; i < n; i += 3) {
+        memcpy(corners+4*i, xyz+i, 12);
+        memcpy(corners+4*i+3, normals+i, 12);
+        for (int j = 0; j < 3; ++j) {
+            if (xyz[i+j] < box[j]) box[j] = xyz[i+j];
+            if (xyz[i+j] > box[j+3]) box[j+3] = xyz[i+j];
+        }
+    }
+    memcpy(m->at, xyz, n * sizeof(float));
+    ball(m->at, m->named, m->count, m->mid, &m->wide);
+    for (uint32_t i = 0; i < m->parts; ++i) {
+        Part *p = m->part+i;
+        ball(m->at, m->named+p->first, p->count, p->mid, &p->wide);
+        wgpuQueueWriteBuffer(S.q, p->params, LOOK, p->mid, 12);
+    }
+    wgpuQueueWriteBuffer(S.q, m->corners, 0, corners, size * sizeof(float));
+    free(m->tree); free(m->leafs); m->tree = NULL; m->leafs = NULL;
+    m->born = ++S.born; S.posed = 1;
+    return 1;
+}
 void stage_drop_mesh(uint32_t id) {
     if (id >= MESHES || !S.mesh[id]) return; Mesh *m = S.mesh[id];
     for (uint32_t i = 0; i < m->parts; i++) { wgpuBindGroupRelease(m->part[i].skin); wgpuBufferRelease(m->part[i].params); }
     wgpuBufferRelease(m->corners); wgpuBufferRelease(m->order); if (m->lines) wgpuBufferRelease(m->lines); free(m->part); free(m->at); free(m->named); free(m->leafs); free(m->tree); free(m); S.mesh[id] = NULL;
 }
 static int target(uint32_t w, uint32_t h, int drawn) { // drawn: with four samples and depth, not only the picture itself
-    if (S.w != w || S.h != h) { gone(&S.color_t, &S.color); gone(&S.ms_t, &S.ms); gone(&S.z_t, &S.z); gone(&S.pool_t, &S.pool); gone(&S.pool_ms_t, &S.pool_ms); gone(&S.pool_z_t, &S.pool_z); if (S.mask) wgpuBindGroupRelease(S.g_mask); gone(&S.mask_t, &S.mask); gone(&S.mask_ms_t, &S.mask_ms); S.w = w; S.h = h; }
+    if (S.w != w || S.h != h) { F.reusable = 0; gone(&S.color_t, &S.color); gone(&S.ms_t, &S.ms); gone(&S.z_t, &S.z); gone(&S.pool_t, &S.pool); gone(&S.pool_ms_t, &S.pool_ms); gone(&S.pool_z_t, &S.pool_z); if (S.mask) wgpuBindGroupRelease(S.g_mask); gone(&S.mask_t, &S.mask); gone(&S.mask_ms_t, &S.mask_ms); S.w = w; S.h = h; }
     const WGPUTextureUsage out = WGPUTextureUsage_RenderAttachment; make(&S.color_t, &S.color, w, h, WGPUTextureFormat_RGBA8Unorm, out | WGPUTextureUsage_CopySrc, 1);
     if (drawn) make(&S.z_t, &S.z, w, h, WGPUTextureFormat_Depth32Float, out, 4);
     return S.color && (!drawn || S.z);
@@ -647,19 +675,42 @@ static int due(const float *view, uint32_t w, uint32_t h, size_t n, uint32_t wha
     if (what & 1) { parts = F.moved && same && !(what & 32) ? 1 << (F.turn++ & 1) : 3; F.owed = 3 & ~parts; } else { parts = same ? F.owed : 0; F.owed = 0; }
     F.moved = (what & 33) == 1; return parts;
 }
+// Only the work contributes to this key. Handles and outlines may change freely.
+static uint64_t work_key(const float *items, const uint32_t *which, size_t n, uint32_t what) {
+    uint64_t key = (what & 30) + n * 32;
+    for (size_t i = 0; i < n; i++) {
+        const Mesh *m = which[i] < MESHES ? S.mesh[which[i]] : NULL;
+        key = (key ^ (m ? m->born : 0)) * 1099511628211ull;
+        key = (key ^ (m ? m->parts : 0)) * 1099511628211ull;
+    }
+    const uint8_t *bytes = (const uint8_t *)items;
+    for (size_t i = 0; i < n * ITEM; i += 8) {
+        uint64_t value; memcpy(&value, bytes+i, 8);
+        key = (key ^ value) * 1099511628211ull;
+    }
+    return key;
+}
 // lamp: nothing, or the lights of a fine picture, 44 floats each as Lamp in stage.wgsl, the suns first.
-// what: 1 shadows changed, 2 grid, 4 mesh lines, 8 no shadow on the ground, 16 crisp shadows, 32 a picture to keep, 64 the same picture again, as step view[142] of settling.
+// what: 1 shadows changed, 2 grid, 4 mesh lines, 8 no shadow on the ground, 16 crisp shadows, 32 a picture to keep, 64 the same picture again, as step view[142] of settling, 128 marks only.
 // The items come in three groups: the work, then outlines, then handles. Neighbours with the same mesh are drawn in one go.
 int32_t stage_draw(const float *told, size_t nv, const float *items, size_t ni, const uint32_t *which, size_t all, uint32_t picked, uint32_t over, uint32_t w, uint32_t h, uint32_t what, const float *lamp, size_t nl, uint32_t suns, const float *corners, size_t nc, const uint32_t *batch, size_t nb) {
     if (!S.dev || atomic_load(&S.broken) || nv * 4 != VIEW || ni != all * (ITEM / 4) || (uint64_t)picked + over > all || !w || !h || w > 8192 || h > 8192 || nl % (LAMP / 4) || nl / (LAMP / 4) > 128 || (nl && (!suns || suns > nl / (LAMP / 4))) || !target(w, h, 1)) return 0;
     Slot *s = &S.ring[S.next % RING]; if (atomic_load(&s->state) == 1) return -1; // the card is still busy
     float view[VIEW / 4]; memcpy(view, told, VIEW); int shades = what & 1; Sparks fx; if (!sparks_in(&fx, corners, nc, batch, nb)) return 0;
     size_t n = all - picked - over; const int crisp = (what & 16) != 0, step = what & 64 ? (int)view[142] : 0;
+    const int marks = (what & 128) != 0;
+    if (S.posed && !marks) {
+        if (step) return 0;
+        shades = 1; what |= 1; S.posed = 0;
+    }
+    if (marks && (!F.reusable || F.rested < 0 || step || nl || nc || nb || !crisp ||
+        F.w != w || F.h != h || memcmp(F.original, told, VIEW) ||
+        F.scene_key != work_key(items, which, n, what))) return 0;
     if (step && (step != F.rested + 1 || !crisp || nl || what & 1 || S.slow || F.w != w || F.h != h || !rest(step))) return 0;
-    if (!step && F.stirred && crisp && !nl) { shades = 1; F.stirred = 0; } if (step) shades = F.stirred = 1;
+    if (!marks && !step && F.stirred && crisp && !nl) { shades = 1; F.stirred = 0; } if (step) shades = F.stirred = 1;
     if (picked && (!prepare(P_MASK) || !prepare(P_OUTLINE))) return 0;
     room_for(all); const int fine = nl > 0, light = crisp && !fine; int without = -1; float near = 0;
-    int parts = light ? due(view, w, h, n, what) : (F.moved = 0);
+    int parts = marks ? 0 : light ? due(view, w, h, n, what) : (F.moved = 0);
     if (light) {
         if (!finish_for(w, h)) return 0; if (view[143] > 0 && !prepare(P_PALE)) return 0;
         make(&F.ms_t, &F.ms, w, h, WGPUTextureFormat_RGBA16Float, WGPUTextureUsage_RenderAttachment, 4);
@@ -692,19 +743,34 @@ int32_t stage_draw(const float *told, size_t nv, const float *items, size_t ni, 
     // Settling jitters the projection. Keep the unjittered overlay from the first draw.
     const int reuse_overlay = grid && step && F.over;
     if (grid) all_of.what &= ~2u;
-    S.light = light; if (light && parts) fills(e, view, items, which, n, parts); if (without >= 0) look_around(e, all_of, without, near, parts); WGPUBindGroup eye = eye_for(view);
-    if (all_of.pool) { mirrored(e, all_of, w, h); all_of.mirror = group(S.l_across, (Thing[]){{.t = S.pool}}, 1, 0); }
-    p = depth_pass(e, light ? F.ms : S.ms, light ? F.light : S.color, S.z, grid && !reuse_overlay ? KeepDepth : NormalDepth); scene(p, eye, all_of); sparks(p, fx); now = -1; if (all_of.mirror) wgpuBindGroupRelease(all_of.mirror);
-    S.light = 0;
+    WGPUBindGroup eye;
+    if (marks) {
+        eye = eye_for(view);
+        p = NULL;
+    } else {
+        if (!step) {
+            F.reusable = light && !nc && !nb;
+            if (F.reusable) {
+                memcpy(F.original, told, VIEW);
+                F.scene_key = work_key(items, which, n, what);
+            }
+        }
+        if (reuse_overlay) make(&F.jitter_t, &F.jitter, w, h, WGPUTextureFormat_Depth32Float, WGPUTextureUsage_RenderAttachment, 4);
+        S.light = light; if (light && parts) fills(e, view, items, which, n, parts); if (without >= 0) look_around(e, all_of, without, near, parts); eye = eye_for(view);
+        if (all_of.pool) { mirrored(e, all_of, w, h); all_of.mirror = group(S.l_across, (Thing[]){{.t = S.pool}}, 1, 0); }
+        p = depth_pass(e, light ? F.ms : S.ms, light ? F.light : S.color, reuse_overlay ? F.jitter : S.z, grid && !reuse_overlay ? KeepDepth : NormalDepth); scene(p, eye, all_of); sparks(p, fx); now = -1; if (all_of.mirror) wgpuBindGroupRelease(all_of.mirror);
+        S.light = 0;
+    }
     if (light && (over || grid) && !reuse_overlay) {
-        leave(p);
+        if (p) leave(p);
         make(&F.over_t, &F.over, w, h, WGPUTextureFormat_RGBA8Unorm, WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding, 1);
         p = depth_pass(e, S.ms, F.over, S.z, grid ? ReadDepth : NormalDepth);
         wgpuRenderPassEncoderSetBindGroup(p, 0, eye, 0, NULL);
         if (grid && use(p, &now, P_GRID)) wgpuRenderPassEncoderDraw(p, 6, 1, 6, 0);
     }
     if (!reuse_overlay) for (size_t i = n + picked, r; (r = runs(NULL, which, all, &i)); i += r) { if (!(m = hold(p, which[i]))) continue; if (!use(p, &now, P_OVER)) break; wgpuRenderPassEncoderDrawIndexed(p, m->count, (uint32_t)r, 0, 0, (uint32_t)i); }
-    leave(p); if (lit) wgpuBindGroupRelease(lit); if (step) settle(e, eye, step); F.rested = light ? step : -1; if (light) finish(e, eye, view, (over || grid) ? F.over : F.none);
+    if (p) leave(p); if (lit) wgpuBindGroupRelease(lit); if (step) settle(e, eye, step);
+    if (!marks) F.rested = light ? step : -1; if (light) finish(e, eye, view, (over || grid) ? F.over : F.none);
     if (picked) {
         if (!S.mask) {
             S.mask_t = texture(w, h, WGPUTextureFormat_R8Unorm, WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding, 1, 1); S.mask_ms_t = texture(w, h, WGPUTextureFormat_R8Unorm, WGPUTextureUsage_RenderAttachment, 1, 4);

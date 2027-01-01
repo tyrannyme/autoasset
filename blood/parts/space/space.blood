@@ -79,6 +79,7 @@ pub struct Space {
     took: [f32; 2] = [0.0,0.0]           // how many ms the last two sharp pictures took
     by_hand: u64 = 0                     // when the hand or a turn last changed the view, 0 once it is over
     stale: bool = true
+    marked: bool = false
     settled: u32 = 0                     // how clean the picture of a scene has become since it was drawn: see auto.stage.settle
     shade: bool = true
     drag: Drag = .None
@@ -132,6 +133,8 @@ pub fn Space.aim_at(mut s: Space, b: auto.stage.Bounds, light: auto.stage.Light,
 pub fn Space.look_from(mut s: Space, c: auto.stage.Camera) { s.cam = c; s.fits = false; s.turn = .None; s.auto_flat = false; s.stale = true }
 /// Something in the set moved, or how it is shown changed.
 pub fn Space.changed(mut s: Space) { s.stale = true; s.shade = true }
+/// Only the choice, the tool or its handles changed.
+pub fn Space.marks(mut s: Space) { s.marked = true }
 /// Something moves by itself that throws no shadow, such as effects or weather: a new picture, with the shadows as they are.
 pub fn Space.again(mut s: Space) { s.stale = true }
 fn Space.fitted(s: Space, dir: auto.stage.V3) -> auto.stage.Camera {
@@ -220,7 +223,7 @@ pub fn Space.finish(mut s: Space) -> Heard {
     s.drop(); h
 }
 // Nothing is held any more, and letting the button go does nothing.
-fn Space.drop(mut s: Space) { s.before_drag = .None; s.keys = Transform {}; s.drag = .None; s.by_hand = 0; s.grip.held = false; s.grip.which.clear(); s.grip.was.clear(); s.grip.targets.clear(); s.line.clear(); s.stale = true }
+fn Space.drop(mut s: Space) { s.before_drag = .None; s.keys = Transform {}; s.drag = .None; s.by_hand = 0; s.grip.held = false; s.grip.which.clear(); s.grip.was.clear(); s.grip.targets.clear(); s.line.clear(); s.marks() }
 // What is held isn't there now: things came or went under the mouse, or the tool is another.
 fn Space.target(s: Space, j: u64) -> Option<u64> {
     let wanted=s.grip.targets[j]; let i=s.grip.which[j]
@@ -266,7 +269,7 @@ fn Space.down(mut s: Space, t: auto.look.Touch) -> Heard {
 // Remember which handle and which thing the mouse is on.
 fn Space.rest(mut s: Space, part: u32, thing: Option<u64>) {
     if s.grip.part == part && s.beneath == thing { return }
-    s.grip.part = part; s.beneath = thing; s.stale = true
+    s.grip.part = part; s.beneath = thing; s.marks()
 }
 /// Which of `set.items` is under a spot, and where it is met. `free`: only what may be chosen.
 pub fn Space.thing(s: Space, x: f32, y: f32, free: bool) -> Option<(u64,auto.stage.Hit)> {
@@ -275,7 +278,7 @@ pub fn Space.thing(s: Space, x: f32, y: f32, free: bool) -> Option<(u64,auto.sta
     if auto.stage.under(l,s.meshes,s.lens().ray(x,y)) is .Some((i,h)) { .Some((at[i],h)) } else { .None }
 }
 fn Space.pick(mut s: Space, x: f32, y: f32, more: bool) -> Heard {
-    let hit = s.thing(x,y,true); s.rest(0,.None); s.stale = true
+    let hit = s.thing(x,y,true); s.rest(0,.None); s.marks()
     if hit is .Some((i,_)) {
         if !more { s.chosen = [i] } else if s.chosen.contains(i) { s.chosen = without(s.chosen,i) } else { s.chosen.push(i) }
     } else if more { return .Nothing } else { s.chosen.clear() }
@@ -283,7 +286,7 @@ fn Space.pick(mut s: Space, x: f32, y: f32, more: bool) -> Heard {
 }
 // All whose middle is in the box join what is chosen.
 fn Space.boxed(mut s: Space) -> Heard {
-    let l = s.lens(); let a = s.from; let b = s.last; s.stale = true
+    let l = s.lens(); let a = s.from; let b = s.last; s.marks()
     for i in 0..s.set.items.len() {
         if s.fixed.contains(i) || s.chosen.contains(i) { continue }
         let p = l.pixel(s.box_of([i]).middle())
@@ -299,7 +302,7 @@ fn Space.zoom(mut s: Space, notches: f32, p: (f32,f32)) {
     if a is .Some(q) && meets(s.lens().ray(p.0,p.1),s.cam.at,n) is .Some(r) { let d = q.minus(r); s.cam = auto.stage.Camera { eye: s.cam.eye.plus(d), at: s.cam.at.plus(d) } }
 }
 /// No ring and no half drawn line.
-pub fn Space.let_go(mut s: Space) { if s.before_drag is .Some((cam,tall)) && (s.drag == .Turn || s.drag == .Slide || s.drag == .Zoom) { s.cam = cam; s.tall = tall }
+pub fn Space.let_go(mut s: Space) { if s.before_drag is .Some((cam,tall)) && (s.drag == .Turn || s.drag == .Slide || s.drag == .Zoom) { s.cam = cam; s.tall = tall; s.stale = true }
     s.ring.clear(); s.restore() }
 // A ring that lies on the surface under the pointer, half turned towards you.
 fn Space.aim(mut s: Space, p: (f32,f32)) {
@@ -382,12 +385,20 @@ fn Space.stand(mut s: Space, mut sh: ui.Window, k: auto.look.Look, at: Option<ui
     if s.few < 1.0 && !held { s.stale = true } // the hand rests: sharp again
     if !s.stale && s.few < 1.0 { return true }
     if !s.stale && k.panel_moves() { return cube }
-    if !s.stale && (s.settled >= auto.stage.SETTLES || s.alive || !s.alone || s.light.crisp <= 0.0) { return cube }
+    if !s.stale && !s.marked && (s.settled >= auto.stage.SETTLES || s.alive || !s.alone || s.light.crisp <= 0.0) { return cube }
     let few = if held { share(s.took) } else { 1.0f32 }; let to = s.scale*few
     let pw = std.f32.round(s.wide*to); let ph = std.f32.round(s.h*to)
     let l = auto.stage.Lens { w: pw, h: ph, dots: to, pads: auto.stage.Pads { top: s.pads.top*to, bottom: s.pads.bottom*to }, ..s.lens() }
     let n = pw.to_u64()*ph.to_u64()*4; if s.bytes.len() != n { s.bytes = Vec.filled(n,0u8) }; s.dots = [pw.to_u64(),ph.to_u64()]
     let ow: u32 = 0; let oh: u32 = 0
+    if !s.stale && s.marked {
+        if s.picks { s.lay() }
+        if s.alone && auto.stage.marks(l,s.light,s.set,s.look) && auto.stage.Card.take(mut s.bytes,mut ow,mut oh,1) == 1 {
+            s.marked = false
+            s.picture = sh.replace_image(s.picture,s.bytes,s.dots[0],s.dots[1]); return true
+        }
+        s.stale = true
+    }
     if !s.stale { // nothing changed: a little cleaner
         s.settled += 1
         if !auto.stage.settle(l,s.light,s.set,s.look,s.settled) || auto.stage.Card.take(mut s.bytes,mut ow,mut oh,1) != 1 { s.settled = auto.stage.SETTLES; return cube }
@@ -398,7 +409,7 @@ fn Space.stand(mut s: Space, mut sh: ui.Window, k: auto.look.Look, at: Option<ui
     if !auto.stage.draw(l,s.light,s.set,s.look,s.shade || !s.alone) || auto.stage.Card.take(mut s.bytes,mut ow,mut oh,1) != 1 { return true }
     if few == 1.0 { s.took = [s.took[1],(std.perf.now_ns()-from).to_f32()/1000000.0] }
     s.picture = sh.replace_image(s.picture,s.bytes,s.dots[0],s.dots[1])
-    s.stale = false; s.shade = false; s.settled = 0; s.few = few
+    s.stale = false; s.marked = false; s.shade = false; s.settled = 0; s.few = few
     true
 }
 // The floor and its light without the work. `shadow`: the work's shadow is still on it, and it takes the place of the picture.

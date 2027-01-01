@@ -1,5 +1,6 @@
 namespace auto.audio
 pub extern service Device {
+    fn volume(level: f32) = "studio_volume"
     fn stream(path: [u8], stamp: [u8], frames: u64, offset: u64, check: i32) -> i32 = "studio_stream"
     fn play(samples: [i16], offset: u32) -> i32 = "studio_play"
     fn once(samples: [i16], channels: u32, offset: u64, rate: u32) -> i32 = "studio_play_once"

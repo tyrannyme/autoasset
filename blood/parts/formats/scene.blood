@@ -161,6 +161,10 @@ pub fn render_scene(codec: Mesh,src: [u8],files: [External],max_triangles: u64) 
 priv fn expand_scene(codec: Mesh,src: [u8],files: [External],max_triangles: u64,attributes: bool) -> Scene needs { Reader } fails { Error } {
     let key=open_data(codec,src,files)?
     defer Reader.release(key)
+    read_scene(key,max_triangles,attributes)?
+}
+
+priv fn read_scene(key: u64,max_triangles: u64,attributes: bool) -> Scene needs { Reader } fails { Error } {
     let info=measure(key)?
     if info.triangles>max_triangles || info.triangles>std.u64.MAX/108 { fail .Limit }
     let xyz=Vec.filled(info.triangles*9,0.0f32)
@@ -209,4 +213,35 @@ priv fn read_materials(key: u64,count: u64,attributes: bool) -> Vec<Material> ne
             sharp:match Reader.dots(key,i) { 1 => .Some(true), 2 => .Some(false), _ => .None } })
     }
     move palette
+}
+
+pub struct Clip { pub name: str, pub long: f64, start: f64, index: u64 }
+/// One owner on one worker. Sample as often as needed and release once, without cloning the handle.
+pub struct Animation { pub clips: Vec<Clip>, key: u64 }
+
+/// Keep the parsed model alongside its ordinary resting scene. Unusable clips
+/// are left out, so one bad channel cannot spoil the other clips.
+pub fn animate(codec: Mesh, src: [u8], files: [External], max_triangles: u64) -> (Scene, Animation) needs { Reader } fails { Error } {
+    let key = open_data(codec,src,files)?
+    errdefer { Reader.release(key) }
+    let scene = read_scene(key,max_triangles,true)?
+    let clips: Vec<Clip> = []
+    for i in 0..scene.info.animations.to_u64() {
+        let span: [f64;2] = [0.0,0.0]
+        if Reader.clip(key,i,mut span) == 1 {
+            let name = try { text_at(key,5,i)? } catch { _ => "" }
+            clips.push(Clip { name, long: span[1]-span[0], start: span[0], index: i })
+        }
+    }
+    (move scene, Animation { clips: move clips, key })
+}
+
+/// Both slices have scene.xyz.len() numbers, in the same order as its corners.
+pub fn Animation.pose(mut a: Animation, clip: u64, seconds: f64, mut xyz: [f32], mut normals: [f32]) -> bool needs { Reader } {
+    if a.key == 0 || clip >= a.clips.len() { return false }
+    let c = a.clips[clip]
+    Reader.pose(a.key,c.index,c.start+std.num.min(c.long,std.num.max(0.0,seconds)),mut xyz,mut normals) == 1
+}
+pub fn Animation.release(mut a: Animation) needs { Reader } {
+    if a.key != 0 { Reader.release(a.key); a.key = 0; a.clips.clear() }
 }

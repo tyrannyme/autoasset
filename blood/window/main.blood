@@ -40,7 +40,7 @@ fn go(args: Vec<str>, mut renewal: Renewal, spot: str, note: str) -> u8 needs { 
     let opens = Vec.filled(65536,0u8)
     // Two windows on one library would each write its lists, so the one that is open comes to the front instead.
     if script.len() == 0 && note == "" && auto.desktop.launch(profile(home),"") is .Delivered { std.sys.Stdio.eprintln("Autoasset is open already."); return 0 }
-    let t = Auto { home: home.clone(), own: Own.read("$home/window.json"), now: std.sys.Clock.wall().ns/1000000000 }; t.wall.size = std.num.clamp(t.own.size.to_f32(),auto.wall.LEAST,auto.wall.MOST); t.wall.usual = Own {}.size.to_f32(); t.panel = t.own.panel
+    let t = Auto { home: home.clone(), own: Own.read("$home/window.json"), now: std.sys.Clock.wall().ns/1000000000 }; t.wall.size = std.num.clamp(t.own.size.to_f32(),auto.wall.LEAST,auto.wall.MOST); t.wall.usual = Own {}.size.to_f32(); t.panel = t.own.panel; t.volume.at = std.num.clamp(t.own.volume.to_f32(),0.0,1.0)
     if Kept.read("$home/app.json") is .Some(x) { t.kept = x } else { t.keeps = false; t.trouble = "Your lists can’t be read: $home/app.json is damaged. It is left as it is." }
     t.stage.pads = auto.stage.Pads { top: TOP+16.0, bottom: auto.look.room_under() }; t.asks.push(.Packs)
     let shared = auto.projects.path(); let book = auto.projects.read(shared) ?? auto.projects.Book {}; let known = book.stamp; t.there = autoasset.folders_there(book); t.book = move book
@@ -191,6 +191,7 @@ fn Live.clear(mut l: Live, mut t: Auto) needs { auto.stage.Card } {
 /// What is heard goes with the needle. True when that is to be drawn.
 fn Live.plays(mut l: Live, mut t: Auto, mut look: auto.look.Look) -> bool needs { auto.audio.Device } {
     let pulled = t.sound.pulled(); let loops = t.time.loops; let sides = t.sides; let rate = t.rate
+    l.heard.volume = t.volume.heard()
     match l.heard.follow(t.pcm,sides,rate,mut t.time.now,mut t.time.playing,loops,pulled,look.now) {
         .Goes => look.again(16)
         .Refused => t.trouble = "Sound can’t be played on this computer now."
@@ -231,7 +232,7 @@ fn Live.round(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channel
     let n: u64 = 0; while n < 48 { let .Ok(g) = got.try_recv() else { break }; l.hear(mut w,move g); n += 1 }
     if n == 48 { w.changed() }
     let at = w.place(wall_id()); if w.app.tool.ticks(mut w.app.look,at) { w.changed() }
-    let size = w.app.tool.wall.size.to_f64(); if size != w.app.tool.own.size { w.app.tool.own.size = size; w.app.tool.dirty = true }
+    let size = w.app.tool.wall.size.to_f64(); if size != w.app.tool.own.size { w.app.tool.own.size = size; w.app.tool.dirty = true }; let loud = std.f64.round(w.app.tool.volume.at.to_f64()*100.0)/100.0; if loud != w.app.tool.own.volume { w.app.tool.own.volume = loud; w.app.tool.dirty = true }
     let k = w.app.look.clone(); if w.app.tool.dress(k) || l.wall_painted { l.wall_painted = false; w.changed() }
     w.app.tool.ends(k)
     if w.app.tool.looks(k) { w.changed() }

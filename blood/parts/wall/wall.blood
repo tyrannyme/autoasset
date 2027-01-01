@@ -19,7 +19,7 @@ pub struct Tile {
 /// Pictures that stand the same way, under one head that stays in sight.
 /// `dot: false` is for a group that says nothing about how things stand: Favourites, a folder.
 /// `sort` is a word at the right of its head that opens the menu `sorts`, like "Newest first", and `more` the menu behind three dots there.
-pub struct Group { pub name: str, pub state: auto.look.State = .Waits, pub dot: bool = true, pub tiles: Vec<Tile>, pub sort: str = "", pub sorts: u32 = 0, pub more: u32 = 0 }
+pub struct Group { pub name: str, pub state: auto.look.State = .Waits, pub dot: bool = true, pub icon: auto.look.icon.Icon = auto.look.icon.NONE, pub tiles: Vec<Tile>, pub sort: str = "", pub sorts: u32 = 0, pub more: u32 = 0 }
 /// What the mouse did to the wall that the tool may care about.
 pub enum Heard {
     Nothing
@@ -412,9 +412,9 @@ fn head(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, g: Group, w: 
     v.row(key,ui.Box { w: .Fixed(w), h: .Fixed(HEAD), align: .Center, gap: 8.0, style: st, pad: ui.Insets { left: 10.0, right: 10.0, bottom: 1.0 } }) { mut v =>
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,HEAD-1.0,w,1.0), fill: auto.look.color.line() })
         // a long name leaves room for all that stands behind it
-        let many = auto.look.thousands(g.tiles.len()); let rest = 28.0+std.f32.ceil(v.measure_text(many,auto.look.font(auto.look.type.BODY)))+(if g.dot { 24.0 } else { 0.0 })+(if g.sorts != 0 { 44.0+std.f32.ceil(v.measure_text(g.sort,auto.look.font(auto.look.type.STRONG))) } else { 0.0 })+(if g.more != 0 { 36.0 } else { 0.0 })
+        let many = auto.look.thousands(g.tiles.len()); let rest = 28.0+std.f32.ceil(v.measure_text(many,auto.look.font(auto.look.type.BODY)))+(if g.dot { 24.0 } else { 0.0 })+(if g.icon.ink != 0 { 24.0 } else { 0.0 })+(if g.sorts != 0 { 44.0+std.f32.ceil(v.measure_text(g.sort,auto.look.font(auto.look.type.STRONG))) } else { 0.0 })+(if g.more != 0 { 36.0 } else { 0.0 })
         let name = auto.look.cut(mut v,g.name,auto.look.type.STRONG,std.num.max<f32>(40.0,w-rest))
-        if g.dot { auto.look.dot(mut v,"d",g.state) }; auto.look.words(mut v,"n",name,auto.look.type.STRONG,auto.look.color.text()); auto.look.words(mut v,"c",many,auto.look.type.BODY,auto.look.color.soft())
+        if g.dot { auto.look.dot(mut v,"d",g.state) }; if g.icon.ink != 0 { auto.look.icon(mut v,"k",g.icon,auto.look.size.ICON,auto.look.color.soft()) }; auto.look.words(mut v,"n",name,auto.look.type.STRONG,auto.look.color.text()); auto.look.words(mut v,"c",many,auto.look.type.BODY,auto.look.color.soft())
         if g.sorts != 0 || g.more != 0 { v.space() }
         if g.sorts != 0 { opener(mut v,k,"sort",g.sort,auto.look.opens(g.sorts,.Below,"Sort them")) }
         if g.more != 0 { let f = auto.look.Face { over: .Some(auto.look.color.over(auto.look.color.head())), radii: auto.look.round(auto.look.corner.TOOL) }; auto.look.press(mut v,k,"more",ui.Box { w: .Fixed(28.0), h: .Fixed(24.0), justify: .Center },f,auto.look.opens(g.more,.Below,"More")) { mut v => auto.look.icon(mut v,"i",auto.look.icon.MORE,auto.look.size.ICON,auto.look.color.text()) } }

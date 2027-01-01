@@ -43,12 +43,12 @@ fn all_commands(t: Auto) -> Vec<auto.look.Command> {
         auto.look.Command { id: IN_FOLDER, name: "Show in folder", key: "Ctrl Shift O", tip: "In your computer’s own window of files", icon: auto.look.icon.FOLDER, group: "Use", off: !pack && t.meant().len() != 1, first: "Pick one thing or a pack first." }
         auto.look.Command { id: COMPARE, name: "Compare two packs", tip: "Side by side, with their facts", icon: auto.look.icon.COMPARE, group: "Pick", away: kind.clone(), off: !two, first: "Pick two packs first." }
         auto.look.Command { id: PANEL, name: if lists { "Lists" } else if t.pack != "" { "About" } else { "Kinds and folders" }, key: "Ctrl \\", tip: if lists { "One list, or all" } else { "Kind, license, order, and your folders" }, icon: if lists { auto.look.icon.GROUP } else if t.pack != "" { auto.look.icon.FACTS } else { auto.look.icon.FILTER }, group: "View", away: wall.clone(), on: t.panel }
-        auto.look.Command { id: NEWEST, name: "Newest first", group: "Order", away: kind.clone(), on: t.order is .New }
-        auto.look.Command { id: BIGGEST, name: "Biggest first", group: "Order", away: kind.clone(), on: t.order is .Size }
-        auto.look.Command { id: BY_NAME, name: "By name", group: "Order", away: kind.clone(), on: t.order is .Name }
-        auto.look.Command { id: BEST, name: if t.words.trim() != "" { "Best match" } else if t.by_name() { "By name" } else { "Newest first" }, group: "Order", away: kind.clone(), on: t.order is .Usual }
-        auto.look.Command { id: SHUFFLE, name: "Shuffle", tip: "To stumble on what you forgot", group: "Order", away: kind.clone(), on: t.order is .Mixed }
-        auto.look.Command { id: UNSEEN, name: "Not opened for a year", group: "Order", away: kind, on: t.unseen }
+        auto.look.Command { id: NEWEST, name: "Newest first", icon: auto.look.icon.CLOCK, group: "Order", away: kind.clone(), on: t.order is .New }
+        auto.look.Command { id: BIGGEST, name: "Biggest first", icon: auto.look.icon.SIZE, group: "Order", away: kind.clone(), on: t.order is .Size }
+        auto.look.Command { id: BY_NAME, name: "By name", icon: auto.look.icon.NAMES, group: "Order", away: kind.clone(), on: t.order is .Name }
+        auto.look.Command { id: BEST, name: if t.words.trim() != "" { "Best match" } else if t.by_name() { "By name" } else { "Newest first" }, icon: if t.words.trim() != "" { auto.look.icon.SPOT } else if t.by_name() { auto.look.icon.NAMES } else { auto.look.icon.CLOCK }, group: "Order", away: kind.clone(), on: t.order is .Usual }
+        auto.look.Command { id: SHUFFLE, name: "Shuffle", tip: "To stumble on what you forgot", icon: auto.look.icon.SHUFFLE, group: "Order", away: kind.clone(), on: t.order is .Mixed }
+        auto.look.Command { id: UNSEEN, name: "Not opened for a year", icon: auto.look.icon.EYEOFF, group: "Order", away: kind, on: t.unseen }
         auto.look.Command { id: ADD_FOLDER, name: "Add a folder", key: "Ctrl O", tip: "Your files stay as they are", icon: auto.look.icon.FOLDER, group: "Folders" }
         auto.look.Command { id: SCAN, name: "Look for new files", key: "F5", tip: "Looks through your folders again", group: "Folders", off: !folders || t.scanning, first: if t.scanning { "That is going on now." } else { none } }
         auto.look.Command { id: PICTURES, name: "Make missing pictures", tip: "The small ones on the wall", group: "Folders", off: t.lack == 0 || t.scanning, first: if t.scanning { "That is going on now." } else { "None is missing." } }
@@ -65,6 +65,8 @@ fn all_commands(t: Auto) -> Vec<auto.look.Command> {
     if t.sounds() {
         for c in t.sound.commands(t.time,TIME) { let q = c.clone(); if q.id == TIME+auto.time.BACK || q.id == TIME+auto.time.ON { q.key = "Shift ${c.key}" }; list.push(q) }
     } else { let on = t.time.playing; list.push(auto.look.Command { id: PLAY, name: if on { "Stop" } else { "Play" }, key: "Space", icon: if on { auto.look.icon.STOP } else { auto.look.icon.PLAY }, group: "View", away: there(t.picked_sound() is .Some(_),"on a sound"), on }) }
+    // how loud it is, wherever there is a button to play
+    let heard = t.sounds() || t.picked_sound() is .Some(_); for c in t.volume.commands(t.sounds()) { list.push(auto.look.Command { away: there(heard,"on a sound"), ..c.clone() }) }
     // Blender's keys while a model is open: sides, steps, flat. One model has nothing to pick, so "." and Home are the same.
     if t.solid() {
         auto.space.bind(mut list,false,[(FIT,auto.space.HOME)])
@@ -89,7 +91,7 @@ fn before(k: auto.look.Look, i: auto.look.Item) -> auto.look.icon.Icon {
         M_ORDER => return auto.look.icon.ALIGN
         M_ZOOM => return auto.look.icon.SIZE
         M_SIDES => return auto.look.icon.VIEWS
-        M_TIME => return auto.look.icon.SOUND
+        M_TIME => return auto.look.icon.CLOCK
         _ => return auto.look.icon.MENU
     }
     if i.id == TIME+auto.time.START { return auto.look.icon.LEFT }; if i.id == TIME+auto.time.END { return auto.look.icon.RIGHT }
@@ -101,7 +103,7 @@ fn before(k: auto.look.Look, i: auto.look.Item) -> auto.look.icon.Icon {
         RIGHT => auto.look.icon.RIGHT
         UP | auto.space.TOP | auto.space.UP => auto.look.icon.UP
         DOWN | auto.space.BOTTOM | auto.space.DOWN | NEWS => auto.look.icon.DOWN
-        HOME | CLEAR | BEST => auto.look.icon.MODELS
+        HOME | CLEAR => auto.look.icon.MODELS
         OPEN => auto.look.icon.SIZE
         ALL => auto.look.icon.ALL
         NONE => auto.look.icon.DESELECT
@@ -113,11 +115,6 @@ fn before(k: auto.look.Look, i: auto.look.Item) -> auto.look.icon.Icon {
         LOSE => auto.look.icon.BIN
         SCAN | RETRY => auto.look.icon.ROTATE
         PICTURES => auto.look.icon.EYEOFF
-        NEWEST => auto.look.icon.ADD
-        BIGGEST => auto.look.icon.PACK
-        BY_NAME => auto.look.icon.FACTS
-        SHUFFLE => auto.look.icon.TURN
-        UNSEEN => auto.look.icon.EYEOFF
         TO_LIST => auto.look.icon.GROUP
         TO_FOLDER | SET_FOLDER | SHOW_FOLDER | CHANGE => auto.look.icon.FOLDER
         auto.space.FRONT | auto.space.BACK => auto.look.icon.REVIEW
@@ -139,7 +136,7 @@ fn rows(t: Auto, k: auto.look.Look, which: u32) -> Vec<auto.look.Item> {
         M_VIEW => [k.item(LIBRARY), k.item(LISTS), k.item(BACK), k.item(HOME), line.clone(), sub("Order",M_ORDER), sub("Picture size",M_ZOOM,t.is_open()), k.item(CLEAR), line.clone(), k.item(FIT), sub("Look from",M_SIDES,!t.solid()), k.item(WIRE), line, k.item(PANEL), k.item(FACTS), k.item(auto.look.FULL)]
         M_THING => [k.item(OPEN), k.item(BEFORE), k.item(AFTER), line.clone(), k.item(COPY), k.item(COPY_TO), k.item(COPY_PATH), k.item(COPY_PACK), k.item(STOP_COPY), k.item(LIST), line.clone(), k.item(PLAY), sub("Time",M_TIME,!t.sounds()), line.clone(), k.item(TO_PACK), k.item(IN_FOLDER), k.item(COMPARE)]
         M_SIDES => if t.solid() { [k.item(auto.space.FRONT), k.item(auto.space.BACK), k.item(auto.space.LEFT), k.item(auto.space.RIGHT), k.item(auto.space.TOP), k.item(auto.space.BOTTOM), line.clone(), k.item(auto.space.TURN_LEFT), k.item(auto.space.TURN_RIGHT), k.item(auto.space.UP), k.item(auto.space.DOWN), line, k.item(auto.space.FLAT)] } else { [] }
-        M_TIME => if t.sounds() { [k.item(TIME+auto.time.BACK), k.item(TIME+auto.time.ON), k.item(TIME+auto.time.START), k.item(TIME+auto.time.END), k.item(TIME+auto.time.REPEAT)] } else { [] }
+        M_TIME => if t.sounds() { [k.item(TIME+auto.time.BACK), k.item(TIME+auto.time.ON), k.item(TIME+auto.time.START), k.item(TIME+auto.time.END), k.item(TIME+auto.time.REPEAT), line, k.item(VOLUME+auto.time.LOUDER), k.item(VOLUME+auto.time.QUIETER), k.item(VOLUME+auto.time.MUTE)] } else { [] }
         M_ZOOM => [k.item(ZOOM+auto.wall.LARGER), k.item(ZOOM+auto.wall.SMALLER), line, k.item(ZOOM+auto.wall.USUAL)]
         M_ORDER => { let l = [k.item(id) for id in t.orders()]; l.push(line); l.push(k.item(UNSEEN)); l }
         M_MINE => [k.item(NEW_LIST), k.item(RENAME), k.item(DROP_LIST), line, k.item(COPY_LIST), k.item(POINT), k.item(TAKE_OUT)]

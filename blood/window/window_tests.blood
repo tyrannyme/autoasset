@@ -417,3 +417,16 @@ test "what a command needs first is said only where the command belongs" {
     for c in all_commands(t) { if c.id == OPEN { assert c.first == "Pick something first." } }; t.open = .Some(Opened { thing: t.things[0].clone(), shown: .Model })
     for c in all_commands(t) { if c.id == OPEN { assert c.first == "" && c.away != "" } }
 }
+
+test "how loud it is stays for the next time, and a mute doesn't" {
+    provide { std.sys.MemFs() } {
+        std.sys.Fs.write("/w.json",std.bytes.of_str("{\"project\":\"/a\",\"recent\":[],\"size\":200.0,\"panel\":true}"))?
+        let old = Own.read("/w.json"); assert old.volume == 1.0 && old.panel && old.project == "/a"
+        old.volume = 0.4; std.sys.Fs.write("/w.json",std.bytes.of_str(std.json.encode(old)))?; assert Own.read("/w.json").volume == 0.4
+    }
+    let t = Auto {}; let k = auto.look.Look { w: 1000.0, h: 700.0 }; t.volume.at = 0.5
+    t.run(mut k,VOLUME+auto.time.MUTE); assert t.volume.heard() == 0.0 && t.volume.at == 0.5
+    t.run(mut k,VOLUME+auto.time.LOUDER); assert t.volume.heard() == 0.25
+    // where nothing can be played, nothing says so
+    for c in all_commands(t) { if c.id >= VOLUME && c.id < VOLUME+auto.time.VOLUMES { assert c.away != "" } }
+}

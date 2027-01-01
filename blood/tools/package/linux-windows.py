@@ -50,6 +50,7 @@ def main():
     name = checked(spec['name'])
     cmd = checked(spec['command'])
     old = checked(spec.get('legacy', name))
+    files = checked(spec.get('files', old))
     if 'updater' in spec:
         if 'legacy' not in spec or spec['updater'] != old.lower()+'-updater':
             raise SystemExit('updater must be the lower-case legacy name followed by -updater')
@@ -95,7 +96,7 @@ def main():
         (root/'usr/bin/window').chmod(0o755)
         tools = tool('APPIMAGE_TOOLS','appimage@1.0.3/appimage-tools-runtime-20251108-*/')
         runtime = tools/'runtimes/runtime-x64'
-        image = t/(f'{old}-{v}.AppImage' if spec.get('versioned',False) else f'{old}-x86_64.AppImage')
+        image = t/(f'{files}-{v}.AppImage' if spec.get('versioned',False) else f'{files}-x86_64.AppImage')
         shutil.copyfile(runtime,image)
         run(tools/'linux/x64/mksquashfs',root,image,'-offset',str(runtime.stat().st_size),'-noappend',
             '-all-root','-no-progress','-processors','4','-comp','gzip',stdout=subprocess.DEVNULL)
@@ -148,7 +149,7 @@ def main():
         run('clang','--target=x86_64-w64-windows-gnu','-fuse-ld=lld','-nostdlib','-Os','-isystem',include,
             '-L'+str(mingw/'lib'),'-Wl,-e,entry','-mconsole','-DCONSOLE_ENTRY','-o','launch.com',here/'windows/launch.c','-lkernel32',cwd=t)
         run(nsis/'linux/makensis','-V2','-WX','setup.nsi',cwd=t,env=dict(os.environ,NSISDIR=str(nsis)))
-        setup = t/(f'{old}-{v}-Setup.exe' if spec.get('versioned',False) else f'{old}-Setup.exe')
+        setup = t/(f'{files}-{v}-Setup.exe' if spec.get('versioned',False) else f'{files}-Setup.exe')
         (t/'payload.exe').rename(setup)
         for artifact, manifest in [(image,'latest-linux.yml'),(setup,'latest.yml')]:
             info = dict(url=artifact.name,sha512=digest(artifact),size=artifact.stat().st_size)

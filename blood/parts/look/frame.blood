@@ -27,11 +27,11 @@ fn style_of(f: Face, off: bool) -> ui.Style {
 }
 /// What a press is about: its message, its tip, and whether it can be pressed now.
 /// `other` is what the right button does there: most often it opens a menu with `k.open_at`.
-pub struct Does { pub what: Do, pub tip: str = "", pub side: Side = .Below, pub off: bool = false, pub menu: bool = false, pub other: Option<Do> = .None }
+pub struct Does { pub what: Do, pub tip: str = "", pub side: Side = .Below, pub off: bool = false, pub menu: bool = false, pub other: Option<Do> = .None, pub slides: Option<f32> = .None }
 /// Running command `id`, with its own tip.
-pub fn does(k: Look, id: u32) -> Does { let c = k.command(id); Does { what: .Run { id }, tip: tip_of(c,""), off: c.off || c.away.len() > 0 } }
+pub fn does(k: Look, id: u32) -> Does { let c = k.command(id); Does { what: .Run { id }, tip: tip_of(c,""), off: c.off || c.away.len() > 0, slides: c.slides } }
 /// The same under another name.
-pub fn does_as(k: Look, id: u32, name: str) -> Does { let c = k.command(id); Does { what: .Run { id }, tip: tip_of(c,name), off: c.off || c.away.len() > 0 } }
+pub fn does_as(k: Look, id: u32, name: str) -> Does { let c = k.command(id); Does { what: .Run { id }, tip: tip_of(c,name), off: c.off || c.away.len() > 0, slides: c.slides } }
 /// Opening menu number `menu` from the thing that is pressed.
 pub fn opens(menu: u32, side: Side, tip: str) -> Does { Does { what: .Base { act: .Open { menu, from: ui.NO_KEY, side } }, tip: tip.clone(), side, menu: true } }
 
@@ -54,13 +54,16 @@ pub fn press(mut v: ui.View<Do>, k: Look, key: str, b: ui.Box, f: Face, d: Does,
         if q > 0.0 && !on { look.bg = .Some(if f.ground is .Some(g) { ui.Color.mix_srgb(g,c,q) } else { c.with_alpha(c.a*q) }) }
     }
     let run: u32 = if d.what is .Run { id: cmd } { cmd } else { 0 }
+    let rises = run != 0 && !d.off && d.slides is .Some(_); let tip = if rises { "" } else { d.tip.clone() }      // its slider says what the tip would
     if holds { look.bg = if f.ground is .Some(g) { .Some(auto.look.color.down(g)) } else { f.over }; look.hover_bg = look.bg }
     else if !d.off { look = k.sinks_in(look,id,f,run,match b.w { .Fixed { pt } => pt, _ => 0.0 }) }
     let st = v.style(look)
-    v.row(key,ui.Box { style: st, align: .Center, ..b }) { mut v =>
+    v.row(key,ui.Box { style: st, align: .Center, gap: if rises { 0.0 } else { b.gap }, ..b }) { mut v =>
         if ring { rings(mut v,k,f) }
-        body(mut v)
+        if rises { v.row("on",ui.Box { w: .Hug, h: .Hug, align: .Center, gap: b.gap }) { mut v => body(mut v) } } else { body(mut v) }
+        if rises { v.spacer("slides",.Fixed(0.0),.Fixed(0.0)); v.spacer("rises $run",.Fixed(0.0),.Fixed(0.0)) }
     }
+    if rises { nudges(mut v,run,d.slides ?? 0.0,ui.InputMask.of(.Key)) }
     if k.reader {
         let why = ""
         if d.what is .Run { id: cmd } {
@@ -78,11 +81,11 @@ pub fn press(mut v: ui.View<Do>, k: Look, key: str, b: ui.Box, f: Face, d: Does,
         let what = if d.menu && d.what is .Base { act: .Open { menu, from: _, side } } { Do.Base { act: .Open { menu, from: id, side } } } else { d.what.clone() }
         if d.menu { v.on_input_masked(ui.InputMask.of(.Down).with(.Move).with(.Leave),|move e| match e.kind {
             .Down { button: .Left, clicks: _ } => .Send(what.clone())
-            _ => tipping(e,id,d.tip,d.side,k)
+            _ => tipping(e,id,tip,d.side,k)
         }) }
         v.on_click(what)
     }
-    if (!d.menu || d.off) && !(d.off && k.reader) { tipped(mut v,k,id,d.tip,d.side) }
+    if (!d.menu || d.off) && !(d.off && k.reader) { tipped(mut v,k,id,tip,d.side) }
     if d.other is .Some(o) { let to = o.clone(); v.on_input_masked(ui.InputMask.of(.Down),|move e| match e.kind { .Down { button: .Right, clicks: _ } => .Send(to.clone()), _ => .Pass }) }
 }
 fn spoken(mut v: ui.View<Do>, k: Look, key: str, d: Does) {

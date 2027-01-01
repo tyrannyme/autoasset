@@ -33,6 +33,8 @@ pub struct Opened<T> {
     word_in: bool = false            // the last of them opened the field that words go into
     escaped: Option<(u64,str)> = .None   // Escape was pressed while there was news: how the window was, and the news
     menu_drag: bool = false
+    down_at: u64 = 0
+    menu_press: bool = false     // this press opened the menu
     meant: Option<(u64,u64,u32,str)> = .None    // the row of a menu under the hand: which menu, which row, and what stood there
     coast_stopped: bool = false
     swallow_up: bool = false         // the down finished a modal operation
@@ -52,7 +54,7 @@ fn toward(a: Aim, r: ui.Rect, x: f32, y: f32) -> bool {
     t > 0.0 && t <= 1.0 && y >= a.y+t*(r.y-a.y) && y <= a.y+t*(r.y+r.h-a.y)
 }
 /// Open a window. With `script`, no window appears: the steps in it are played instead.
-/// `move X Y`, `press`, `release`, `click X Y`, `right X Y`, `wheel N`, `key Ctrl K`, `let B` (the key goes up),
+/// `move X Y`, `press [right]`, `release [right]`, `click X Y`, `right X Y`, `wheel N`, `key Ctrl K`, `let B` (the key goes up),
 /// `type words`, `wait MS`, `size W H`, `shot FILE.png`. One on a line. With `;` between them, all of them arrive before the next picture,
 /// as they do when a computer is busy. `see words` and `gone words` say what must be there and what not, `tap words` presses what says them.
 pub fn open<T: Tool>(title: str, w: f32, h: f32, move tool: T, script: Vec<str>) -> Option<Opened<T>> needs { ui.WindowHost, auto.desktop.Desktop, Fonts } {
@@ -119,6 +121,7 @@ pub fn overlays<T: Tool>(a: Both<T>, mut v: ui.View<Do>, w: f32 = 0.0) {
     for i in 0..m.left.len() { menu(mut v,k,"left$i",m.left[i].l,m.left[i].items,m.left[i].g.is,true) }
     for i in 0..k.menus.len() { let l = k.menus[i]; menu(mut v,k,"at$i",l,items_of(a,l.menu),if i < m.menus.len() { m.menus[i].g.is } else { 0.0 },false) }
     if (k.shown && k.menus.len() == 0) || m.tip.is > 0.0 { tip(mut v,k) }
+    if k.rise is .Some(r) { if r.up { risen(mut v,k,r) } }
     if k.load is .Some(l) { ghost(mut v,k,l) }
 }
 // A part heard the mouse move from a window drawn before: whether a button is down is said now.
@@ -325,6 +328,10 @@ fn Opened.lanes<T: Tool>(o: Opened<T>, level: u64) -> ui.Id {
 }
 // A menu has just opened: one with a field has the keyboard there, and nothing in it yet.
 fn Opened.menu_opened<T: Tool>(mut o: Opened<T>, level: u64) {
+    if level == 0 {
+        o.menu_press = o.app.look.held || o.app.look.held_other
+        o.meant = .None
+    }
     if o.app.look.menu_text != "" { o.app.look.menu_text = "" }
     if has_field(o.items(level)) { o.app.look.menu_field = true; o.app.look.asked = .Some(menu_field(level)) }
 }
@@ -390,7 +397,7 @@ fn Opened.before<T: Tool>(mut o: Opened<T>, ev: ui.engine.HostEvent) -> bool nee
         }
     }
     if kind == ui.engine.EV_BLUR {
-        o.menu_drag = false; o.swallow_up = false; o.app.look.quiet = ui.NO_KEY; o.app.look.value = .None
+        o.menu_press = false; o.menu_drag = false; o.swallow_up = false; o.app.look.quiet = ui.NO_KEY; o.app.look.value = .None
         o.app.tool.on(mut o.app.look,.Input { event: ev })
         o.app.look.capture = false; o.app.look.mods = ui.Mods {}
     }
@@ -411,6 +418,7 @@ fn Opened.before<T: Tool>(mut o: Opened<T>, ev: ui.engine.HostEvent) -> bool nee
     }
     let left = ui.engine.button_from_mods(ev.mods) is .Left
     if kind == ui.engine.EV_DOWN {
+        o.menu_press = false; o.down_at = ev.t_ns
         o.app.look.quiet = o.app.look.over
         o.app.look.moves.from_x = o.x; o.app.look.moves.from_y = o.y; let_key(mut o.app)
         let rim = o.rim(o.x,o.y); if left && rim != 0 { o.window(rim); return true }
@@ -431,6 +439,20 @@ fn Opened.before<T: Tool>(mut o: Opened<T>, ev: ui.engine.HostEvent) -> bool nee
         return false
     }
     if kind == ui.engine.EV_UP { if !o.app.look.lets { o.app.look.space = false }; if left { o.app.look.held = false } else { o.app.look.held_other = false } }
+    if kind == ui.engine.EV_UP && o.menu_press {
+        o.menu_press = false
+        // The menu can cover its button. At fractional scale its left edge
+        // can also land just beyond the press. A sideways slip is still a click.
+        let dy = o.y-o.app.look.moves.from_y
+        if o.app.look.menus.len() > 0 {
+            if ev.t_ns < o.down_at+auto.look.time.MENU_DRAG*1000000 || std.f32.abs(dy) < 6.0 { o.meant = .None; return true }
+            // Sliding along the row that appeared under the hand is still
+            // the opening click. The row can even be a destructive command.
+            if o.under(o.app.look.moves.from_x,o.app.look.moves.from_y) is .Some((l,.Some(n))) {
+                if o.under(o.x,o.y) is .Some((a,.Some(b))) && a == l && b == n { o.meant = .None; return true }
+            }
+        }
+    }
     if o.menu_drag && (kind == ui.engine.EV_UP || kind == ui.engine.EV_MOVE) {
         if kind == ui.engine.EV_UP { o.menu_drag = false }
         return false
@@ -501,6 +523,7 @@ fn Opened.before<T: Tool>(mut o: Opened<T>, ev: ui.engine.HostEvent) -> bool nee
     if ev.mods&ui.engine.MOD_REPEAT != 0 && !o.app.look.is_writing() && o.scene.field_route(o.scene.focused()) is .None {
         for c in o.app.look.commands { if c.action != 0 && (is_key(c.key,key,mods) || is_key(c.also,key,mods)) { return true } }
     }
+    if key is .Enter && ev.mods&ui.engine.MOD_REPEAT != 0 && o.app.tool.bar(o.app.look).primary != 0 && !o.app.look.is_writing() && o.scene.field_route(o.scene.focused()) is .None { return true }
     o.app.look.pressed_at = ev.t_ns
     o.key(key,mods)
 }
@@ -641,6 +664,18 @@ fn Opened.key<T: Tool>(mut o: Opened<T>, key: ui.KeyIn, mods: ui.Mods) -> bool n
     }
     if key is .F { n: 10 } && o.scene.rect_of(menu_button()) is .Some(_) { o.app.look.finding = false; o.app.look.want.push(.Open { menu: MENU, from: menu_button(), side: .Below }); o.fresh = true; return true }
     if why != 0 { if waits && key is .Char { ch } { std.text.push_scalar(mut o.word,ch); o.word_at = o.app.look.pressed_at }; run(mut o.app,why); o.fresh = true; return true }        // what is off says why, to a key too
+    // A panel opts in only while its safe main button is present. Explicit
+    // shortcuts, the wall, focused controls, fields and menus all go first.
+    if key is .Enter && !chord && !mods.shift && !mods.opt && !mine && bar.primary != 0 && o.app.look.menus.len() == 0 {
+        for c in o.app.look.commands {
+            if c.id != bar.primary { continue }
+            if c.destructive || c.hold || c.icon.ink == auto.look.icon.BIN.ink || c.key == "Del" || c.also == "Del" || by_accident(c.name,"Enter") { return false }
+            let id = c.id
+            o.app.look.by_key = true; run(mut o.app,id); o.app.look.by_key = false
+            o.app.look.sink(ui.NO_KEY,id); o.app.look.commands = commands(o.app.tool); o.fresh = true
+            return true
+        }
+    }
     if waits && key is .Char { ch } {
         // the letters before this one did their work as keys: it is taken back, and what they said goes away
         if o.word != "" { o.app.look.told = .None; o.app.tool.on(mut o.app.look,.Word); o.app.look.commands = commands(o.app.tool); bar = o.app.tool.bar(o.app.look) }
@@ -844,6 +879,7 @@ fn Opened.clock<T: Tool>(mut o: Opened<T>) -> u64 {
         let wait = (if o.app.look.warm > 0 && o.app.look.since-o.app.look.warm < auto.look.time.TIP_WARM*1000000 { auto.look.time.TIP_NEXT } else { auto.look.time.TIP })*1000000
         if o.app.look.now >= o.app.look.since+wait { o.app.look.shown = true; o.fresh = true } else { next = std.num.min<u64>(next,(o.app.look.since+wait-o.app.look.now)/1000000+1) }
     }
+    next = std.num.min<u64>(next,o.rises())
     o.near_news()
     if o.app.look.told is .Some(t) { if o.app.look.now >= t.until { o.app.look.told = .None; o.fresh = true } else { next = std.num.min<u64>(next,(t.until-o.app.look.now)/1000000+1) } }
     if o.app.look.is_writing() {
@@ -1069,8 +1105,11 @@ fn Opened.act<T: Tool>(mut o: Opened<T>, s: str) needs { ui.WindowHost, auto.des
         "blur" => { o.host(ui.engine.EV_BLUR,0,0,0); o.step += 1 }
         "move" => { o.host(ui.engine.EV_MOVE,0,x,y); o.step += 1 }
         "back" | "forward" => { o.host(TRAVEL,0,if word == "back" { -1 } else { 1 },0); o.step += 1 }
-        "press" => { o.host(ui.engine.EV_DOWN,0,hx,hy); o.step += 1 }
-        "release" => { o.host(ui.engine.EV_UP,0,hx,hy); o.step += 1 }
+        "press" | "release" => {
+            if rest != "" && rest != "left" && rest != "right" { o.fails("Use left or right."); return }
+            o.host(if word == "press" { ui.engine.EV_DOWN } else { ui.engine.EV_UP },if rest == "right" { 0x10000 } else { 0 },hx,hy)
+            o.step += 1
+        }
         "click" => { let m = if v.len() > 2 { v[2].to_u32() } else { 0u32 }; o.host(ui.engine.EV_MOVE,m,x,y); o.host(ui.engine.EV_DOWN,m,x,y); o.host(ui.engine.EV_UP,m,x,y); o.step += 1 }        // across, down, and 1 with Ctrl, 2 with Shift, 3 with both
         "right" => { o.host(ui.engine.EV_MOVE,0,x,y); o.host(ui.engine.EV_DOWN,0x10000,x,y); o.host(ui.engine.EV_UP,0x10000,x,y); o.step += 1 }
         "wheel" => { o.host(ui.engine.EV_SCROLL,if v.len() > 2 && v[2] > 0.0 { 1 } else { 0 },-y,-x); o.step += 1 }        // down, right, 1 with Ctrl

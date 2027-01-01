@@ -1,6 +1,8 @@
 namespace auto.formats
 pub shareable extern service Reader {
     fn open_scene(kind: i32, src: [u8], mtl: [u8]) -> u64 = "studio_open_scene"
+    fn clip(key: u64, index: u64, mut times: [f64]) -> i32 = "studio_clip"
+    fn pose(key: u64, index: u64, seconds: f64, mut xyz: [f32], mut normals: [f32]) -> i32 = "studio_pose"
     fn release(key: u64) = "studio_release"
     fn attach(key: u64, index: u64, src: [u8]) -> i32 = "studio_attach"
     fn inspect(src: [u8], mut info: [u64]) -> i32 = "studio_inspect"

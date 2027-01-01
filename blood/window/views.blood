@@ -43,7 +43,7 @@ fn Auto.many(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
     if t.slow(k) { v.col("why",ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top: std.f32.round(k.h*0.3)+auto.look.size.STRIP } }) { mut v => auto.look.words(mut v,"t","Looking…",auto.look.type.HINT,auto.look.color.soft()) } }
     let n = t.wall.chosen.len()
     if n > 0 {
-        let does: Vec<u32> = if t.lost_one() is .Some(_) { [POINT] } else { [COPY,COPY_PATH,LIST] }; if n == 2 && t.wall.chosen[0] >= PACK && t.wall.chosen[1] >= PACK { does.push(COMPARE) }; if lists { does.push(TAKE_OUT) }
+        let does: Vec<u32> = if t.lost_one() is .Some(_) { [POINT] } else if t.picked_sound() is .Some(_) { [PLAY,VOLUME+auto.time.MUTE,COPY,COPY_PATH,LIST] } else { [COPY,COPY_PATH,LIST] }; if n == 2 && t.wall.chosen[0] >= PACK && t.wall.chosen[1] >= PACK { does.push(COMPARE) }; if lists { does.push(TAKE_OUT) }
         let (s,word,to) = t.says_where(k); auto.wall.picked(mut v,k,t.wall,does,NONE,s,word,to)
     } else if lists && t.things.len() > 0 && t.words == "" {
         t.docked(k,mut v) { mut v => auto.look.answer(mut v,k,"copy",auto.look.icon.FOLDER,if t.one_list() is .Some(_) { "Copy the list to project" } else { "Copy all to project" },.Plain,a(k,COPY_LIST)) }
@@ -86,21 +86,21 @@ fn Auto.show_panel(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: 
         if lists { t.list_rows(k,mut v,w); return }
         if t.pack != "" { t.about_pack(k,mut v,w) }
         auto.look.section(mut v,"kind","Kind",false) { mut v =>
-            let on = t.kind is .None; auto.look.row(mut v,k,"all",auto.look.icon.NONE,"Everything","",on,w,nth(KIND,99))
+            let on = t.kind is .None; auto.look.row(mut v,k,"all",auto.look.icon.MODELS,"Everything","",on,w,nth(KIND,99))
             let l = [Kind.Model,Kind.Picture,Kind.Sound,Kind.Music,Kind.Font]
-            for i in 0..5u64 { let n = t.counts.of(l[i]); if n == 0 && t.kind != .Some(l[i]) { continue }; auto.look.row(mut v,k,"k$i",auto.look.icon.NONE,name_of(l[i]),if t.unseen && t.at_rest() { "" } else { auto.look.thousands(n) },t.kind == .Some(l[i]),w,nth(KIND,i)) }
+            for i in 0..5u64 { let n = t.counts.of(l[i]); if n == 0 && t.kind != .Some(l[i]) { continue }; auto.look.row(mut v,k,"k$i",icon_of(l[i]),name_of(l[i]),if t.unseen && t.at_rest() { "" } else { auto.look.thousands(n) },t.kind == .Some(l[i]),w,nth(KIND,i)) }
         }
         auto.look.section(mut v,"order","Order",false) { mut v =>
-            for id in t.orders() { if id == SHUFFLE && t.pack != "" { continue }; let c = k.command(id); auto.look.row(mut v,k,"o$id",auto.look.icon.NONE,c.name,c.key,c.on,w,a(k,id)) }
+            for id in t.orders() { if id == SHUFFLE && t.pack != "" { continue }; let c = k.command(id); auto.look.row(mut v,k,"o$id",c.icon,c.name,c.key,c.on,w,a(k,id)) }
         }
         if t.pack == "" {
             auto.look.section(mut v,"license","License",false) { mut v =>
                 auto.look.row(mut v,k,"any",auto.look.icon.NONE,"Any license","",t.license == "",w,nth(LICENSE,99))
                 let l = t.licenses(); for i in 0..l.len() { auto.look.row(mut v,k,"l ${l[i].0}",auto.look.icon.NONE,license_name(l[i].0),if t.at_rest() { auto.look.counted(l[i].1,"pack","packs") } else { "" },t.license == l[i].0,w,nth(LICENSE,i)) }
             }
-            auto.look.section(mut v,"old","Forgotten",false) { mut v => auto.look.row(mut v,k,"y",auto.look.icon.NONE,"Not opened for a year","",t.unseen,w,a(k,UNSEEN)) }
+            auto.look.section(mut v,"old","Forgotten",false) { mut v => auto.look.row(mut v,k,"y",auto.look.icon.EYEOFF,"Not opened for a year","",t.unseen,w,a(k,UNSEEN)) }
             if !t.scanning && t.lack > 0 { auto.look.section(mut v,"small","Pictures",false) { mut v =>
-                auto.look.row(mut v,k,"missing",auto.look.icon.NONE,"Make them","${auto.look.thousands(t.lack)} missing",false,w,a(k,PICTURES))
+                auto.look.row(mut v,k,"missing",auto.look.icon.PICTURE,"Make them","${auto.look.thousands(t.lack)} missing",false,w,a(k,PICTURES))
             } }
             auto.look.section(mut v,"folders","Folders",true) { mut v =>
                 for i in 0..t.sources.len() { auto.look.row(mut v,k,"f ${t.sources[i].path}",auto.look.icon.FOLDER,short(t.sources[i].path),"",false,w,auto.look.opens(M_FOLDER+i.to_u32(),.Below,"")) }
@@ -113,7 +113,7 @@ fn Auto.show_panel(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: 
 fn Auto.list_rows(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: f32) {
     let l = t.kept.shortlists; let sum: u64 = 0; for x in l { sum += x.items.len() }
     auto.look.section(mut v,"lists","",false) { mut v =>
-        auto.look.row(mut v,k,"all",auto.look.icon.NONE,"All lists",auto.look.thousands(sum),t.only_list is .None,w,nth(ONE_LIST,99999))
+        auto.look.row(mut v,k,"all",auto.look.icon.GROUP,"All lists",auto.look.thousands(sum),t.only_list is .None,w,nth(ONE_LIST,99999))
         for i in 0..l.len() { auto.look.row(mut v,k,"l ${l[i].name}",auto.look.icon.GROUP,l[i].name,auto.look.thousands(l[i].items.len()),t.only_list == .Some(i),w,nth(ONE_LIST,i)) }
         auto.look.row(mut v,k,"new",auto.look.icon.ADD,"New list","",false,w,a(k,NEW_LIST))
     }
@@ -166,7 +166,7 @@ fn Auto.one(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
     t.docked(k,mut v) { mut v => t.answers(k,mut v) }
 }
 // Below these widths even the icon tiles would have to share the line that names the project.
-fn Auto.above_answers(t: Auto, k: auto.look.Look) -> bool { k.work_wide(t.facts,true) < (if t.solid() { 660.0 } else { 510.0 }) }
+fn Auto.above_answers(t: Auto, k: auto.look.Look) -> bool { k.work_wide(t.facts,true) < (if t.solid() { 660.0 } else if t.sounds() { 558.0 } else { 510.0 }) }
 
 /// What stands in the corners over a thing: the way back, unless the bar has it, its tools, and the view cube of a model.
 fn Auto.tools(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
@@ -177,12 +177,12 @@ fn Auto.tools(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
         v.col("tools",ui.Box { h: .Fill, justify: .End, pad: ui.Insets { left: auto.look.gap.AWAY, right: auto.look.gap.AWAY, bottom: auto.look.room_under()+auto.look.gap.EDGE } }) { mut v =>
             v.row("in",ui.Box { h: .Hug, align: .End }) { mut v =>
                 auto.look.tiles(mut v,k,"left",l,true)
-                if t.solid() { v.spacer("space",.Fill,.Fixed(1.0)); auto.space.cube(mut v,k,"cube",CUBE,t.stage) } else if t.sounds() { v.spacer("space",.Fill,.Fixed(1.0)); auto.time.player(mut v,k,"player",TIME,t.time,t.sound.pulled()) }
+                if t.solid() { v.spacer("space",.Fill,.Fixed(1.0)); auto.space.cube(mut v,k,"cube",CUBE,t.stage) } else if t.sounds() { v.spacer("space",.Fill,.Fixed(1.0)); auto.time.player(mut v,k,"player",TIME,t.time,t.sound.pulled(),.Some(t.volume)) }
             }
         }
         return
     }
-    auto.look.tools(mut v,k,"tools",auto.look.Tools { left: l }) { mut v => if t.solid() { auto.space.cube(mut v,k,"cube",CUBE,t.stage) } else if t.sounds() { auto.time.player(mut v,k,"player",TIME,t.time,t.sound.pulled()) } }
+    auto.look.tools(mut v,k,"tools",auto.look.Tools { left: l }) { mut v => if t.solid() { auto.space.cube(mut v,k,"cube",CUBE,t.stage) } else if t.sounds() { auto.time.player(mut v,k,"player",TIME,t.time,t.sound.pulled(),.Some(t.volume)) } }
 }
 /// How big a picture is shown on a stage: whole steps up, so dots stay sharp; anything down.
 fn framed(w: f32, h: f32, real_w: u64, real_h: u64) -> (f32,f32) {

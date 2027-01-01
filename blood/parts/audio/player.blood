@@ -2,6 +2,8 @@ namespace auto.audio
 /// What is heard of one sound: it starts and stops with a window's needle, and the needle goes with the sound card.
 /// While the needle is pulled, one short moment after the other is heard from where it is.
 pub struct Player {
+    /// Linear gain, applied on the next follow or follow_file, including during a pull.
+    pub volume: f32 = 1.0
     pub mute: bool = false       // nothing is heard, and a clock moves the needle: for scripts and tests
     /// This sound is only the beginning of a longer one that is still being made. At its end the needle stays there and `playing` stays
     /// true, and the whole one goes on from there once you give it and set this to false. A pause meanwhile stays a pause.
@@ -41,6 +43,7 @@ fn Player.round(mut p: Player, path: [u8], stamp: [u8], pcm: [i16], frames: u64,
         if p.moment && !p.mute { Device.stop() }; if p.sounding { p.hush() }; p.moment = false; p.file = file
     }
     p.frames = frames; p.rate = rate
+    if !p.mute && (playing || pulled || p.sounding || p.moment) { Device.volume(p.volume) }
     if pulled {
         if p.sounding { p.hush() }
         // a next moment that cuts this one off before it has faded clicks

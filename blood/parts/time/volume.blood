@@ -1,0 +1,50 @@
+namespace auto.time
+// How loud it is: a speaker beside Play. A click mutes, and the slider comes up over it while the mouse or the keyboard is on it.
+
+/// How loud a tool is. Keep one in the tool, with `first`, the number of its first command: it takes `VOLUMES` of them.
+/// Save `at`, and not that it is muted: a window that starts without a sound looks broken.
+@derive(Copy) pub struct Volume {
+    pub first: u32
+    pub at: f32 = 1.0            // where the slider stands, 0 to 1
+    pub off: bool = false        // muted
+    last: f32 = 0.5              // where it goes back to from nothing
+}
+pub const LOUDER: u32 = 0; pub const QUIETER: u32 = 1; pub const MUTE: u32 = 2
+pub const VOLUMES: u32 = 3       // so many numbers it takes
+pub fn Volume.silent(t: Volume) -> bool { t.off || t.at <= 0.0 }
+/// What to multiply the sound with: `player.volume = volume.heard()`. In the middle of the slider it is half as loud to the ear, which is a quarter here.
+pub fn Volume.heard(t: Volume) -> f32 { if t.silent() { 0.0 } else { t.at*t.at } }
+/// `alone`: a sound is open and the arrows up and down and the letter M are free, so they do it without Ctrl, too.
+pub fn Volume.commands(t: Volume, alone: bool = false) -> Vec<auto.look.Command> {
+    let mute = t.silent()
+    [
+        auto.look.Command { id: t.first+LOUDER, name: "Louder", key: if alone { "↑" } else { "Ctrl ↑" }, also: if alone { "Ctrl ↑" } else { "" }, icon: auto.look.icon.SOUND, group: "Time", local: true, off: !mute && t.at >= 1.0, first: "It’s as loud as it gets." }
+        auto.look.Command { id: t.first+QUIETER, name: "Quieter", key: if alone { "↓" } else { "Ctrl ↓" }, also: if alone { "Ctrl ↓" } else { "" }, icon: auto.look.icon.SOUND, group: "Time", local: true, off: mute, first: "It’s silent already." }
+        // Ctrl M is no key for it: with Command it puts a window away on a Mac
+        auto.look.Command { id: t.first+MUTE, name: if mute { "Sound on" } else { "Mute" }, aliases: "volume speaker silent", key: if alone { "M" } else { "Ctrl Shift M" }, also: if alone { "Ctrl Shift M" } else { "" }, icon: if mute { auto.look.icon.SILENT } else { auto.look.icon.SOUND }, group: "Time", local: true, slides: .Some(if mute { 0.0 } else { t.at }) }
+    ]
+}
+fn Volume.to(mut t: Volume, x: f32) { t.at = std.f32.clamp(std.f32.round(x*100.0)/100.0,0.0,1.0); t.off = false }
+/// Carries out one of them. False when `id` isn't one.
+pub fn Volume.run(mut t: Volume, id: u32) -> bool {
+    if id < t.first || id >= t.first+VOLUMES { return false }
+    let quiet = t.silent()
+    match id-t.first {
+        MUTE => if !quiet { t.off = true } else { t.off = false; if t.at <= 0.0 { t.at = t.last } }
+        // from a mute, louder is the sound again as it was
+        LOUDER => if t.off && t.at > 0.0 { t.off = false } else { t.to((std.f32.round(t.at*20.0)+1.0)/20.0) }
+        _ => if !quiet { if t.at >= 0.1 { t.last = t.at }; t.to((std.f32.round(t.at*20.0)-1.0)/20.0) }
+    }
+    true
+}
+/// What the hand does with the slider. False when `id` isn't it.
+pub fn Volume.touch(mut t: Volume, id: u32, e: auto.look.Touch) -> bool {
+    if id != t.first+MUTE { return false }; if e.right || e.middle { return true }
+    if t.silent() && e.share() <= 0.0 { return true }      // quieter than nothing: what it goes back to stays
+    match e.hand { .Down => { if t.at >= 0.1 { t.last = t.at }; t.to(e.share()) }, .Drag => t.to(e.share()), _ => () }
+    true
+}
+/// The speaker by itself, where something plays without a needle: in the row under a wall, beside your own Play.
+pub fn speaker(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, t: Volume, w: f32 = 36.0, h: f32 = 36.0) {
+    auto.look.block(mut v,k,key,"",w,h,up(k,t.first+MUTE),auto.look.Block { ground: ui.Color.clear(), sign: if t.silent() { auto.look.icon.SILENT } else { auto.look.icon.SOUND }, size: auto.look.size.ICON_TOOL })
+}

@@ -1,0 +1,82 @@
+namespace auto.look
+// A value that is seldom needed, such as how loud it is, takes no room beside its button. Its slider comes up over the button, in the place
+// of the tip, while the mouse or the keyboard is on it. A command asks for that with `slides`, and then any button of it does it.
+
+// `from`: the button. `up`: it shows. `until`: a key changed the value, and it shows until then.
+@derive(Copy) struct Rise { id: u32, from: ui.Id, at: ui.Rect, since: u64 = 0, until: u64 = 0, up: bool = false }
+const WAY: f32 = 120.0; const GAP: f32 = 6.0; const STEP: f32 = 0.05
+fn risen_id() -> ui.Id { ui.key("window").child("rise at").child("rise") }
+fn holds(r: ui.Rect, x: f32, y: f32) -> bool { x >= r.x && x < r.x+r.w && y >= r.y && y < r.y+r.h }
+
+// The arrows on the button and the wheel on the box. What they send is what the slider would. The button leaves the wheel alone: it may stand in a list.
+fn nudges(mut v: ui.View<Do>, id: u32, at: f32, by: ui.InputMask) {
+    v.on_input_masked(by,|move e| {
+        let to: f32 = match e.kind {
+            .Key { key, repeat: _ } => match key { .Left | .Down => at-STEP, .Right | .Up => at+STEP, .Home => 0.0, .End => 1.0, _ => return .Pass }
+            .Wheel { dx: _, dy, precise } => { if dy == 0.0 || e.mods.cmd || e.mods.ctrl { return .Pass }; at-(if precise { dy*0.002 } else if dy > 0.0 { STEP } else { -STEP }) }
+            _ => return .Pass
+        }
+        .Send(Do.Base { act: .Nudge { id, touch: Touch { hand: .Move, x: 4.0+100.0*std.f32.clamp(to,0.0,1.0), y: 8.0, w: 108.0, h: 16.0 } } })
+    })
+}
+// The box over the button: what a click does and its key, as in a tip, and the slider.
+fn risen(mut v: ui.View<Do>, k: Look, r: Rise) {
+    let c = k.command(r.id); let at = c.slides ?? 0.0; let w = WAY+8.0+34.0; let W = w+18.0; let H: f32 = 52.0; let b = r.at
+    let x = inside(std.f32.round(b.x+b.w*0.5-W*0.5),k.w-W-8.0); let y = b.y-H-GAP; if y < 6.0 { y = b.y+b.h+GAP }
+    at_seen(mut v,"rise at",x-1.0,y-1.0,if k.cuts { 1.0 } else { k.moves.rise.is },if k.still { 1.0 } else { 0.96 },(b.x+b.w*0.5,if y < b.y { b.y } else { b.y+b.h }),(W+2.0,H+2.0),false) { mut v =>
+        let outer = v.style(style_of(Face { ground: .Some(auto.look.color.tip_line()), radii: round(6.0), shade: .Some(auto.look.shade.TIP) },true)); let inner = v.style(ui.Style { bg: .Some(auto.look.color.tip()), radius: 5.0 })
+        v.col("rise",ui.Box { w: .Fixed(W+2.0), h: .Fixed(H+2.0), style: outer, pad: ui.Insets.all(1.0) }) { mut v =>
+            v.col("in",ui.Box { w: .Fixed(W), h: .Fixed(H), style: inner, gap: 6.0, pad: ui.Insets.xy(9.0,7.0) }) { mut v =>
+                v.row("t",ui.Box { w: .Hug, h: .Fixed(16.0), gap: 10.0 }) { mut v => words(mut v,"n",c.name,auto.look.type.STRONG,auto.look.color.text()); if c.key.len() > 0 { words(mut v,"k",c.key,auto.look.type.KEY,auto.look.color.soft()) } }
+                v.row("s",ui.Box { w: .Fixed(w), h: .Fixed(16.0), align: .Center, gap: 8.0 }) { mut v =>
+                    way(mut v,k,r.id,at,WAY,c.name,true)
+                    v.row("v",ui.Box { w: .Fixed(34.0), h: .Fixed(16.0), justify: .End }) { mut v => words(mut v,"t","${std.f32.round(at*100.0).to_u64()}%",auto.look.type.BODY,auto.look.color.text()) }
+                }
+            }
+        }
+        // what lies under it must not feel the mouse, and the wheel anywhere on it is for the slider
+        v.on_input_masked(ui.InputMask.of(.Down).with(.Move),|move e| { let _ = e; .Take })
+        nudges(mut v,r.id,at,ui.InputMask.of(.Wheel))
+    }
+}
+// The button with a slider that `id` is, or stands on.
+fn Opened.riser<T: Tool>(o: Opened<T>, id: ui.Id) -> Option<(u32,ui.Id)> {
+    if id.is_none() { return .None }; let d = o.scene.slab.v.decl; let .Some(n) = d.find(id) else { return .None }; let j = n.to_u64()
+    for _ in 0..4u32 { for c in o.app.look.slid { if o.scene.rect_of(d.id[j].child("rises ${c.0}")) is .Some(_) { return .Some((c.0,d.id[j])) } }; if j == 0 { break }; j = d.parent[j].to_u64() }
+    .None
+}
+// The button of command `id`, wherever it stands.
+fn Opened.button_of<T: Tool>(o: Opened<T>, id: u32) -> ui.Id { let d = o.scene.slab.v.decl; for i in 1..d.id.len() { let p = d.id[d.parent[i].to_u64()]; if d.id[i] == p.child("rises $id") { return p } }; ui.NO_KEY }
+// Lets it come and go. Says in how many milliseconds to look again.
+fn Opened.rises<T: Tool>(mut o: Opened<T>) -> u64 {
+    let now = o.app.look.now; let was = o.app.look.slid.clone(); let all: Vec<(u32,f32)> = []
+    for c in o.app.look.commands { if c.slides is .Some(x) { all.push((c.id,x)) } }
+    if all.len() == 0 && was.len() == 0 { return 100 }
+    o.app.look.slid = all.clone(); let old = o.app.look.rise
+    let free = o.app.look.menus.len() == 0 && !o.app.look.finding
+    let to: Option<Rise> = .None
+    if free {
+        // it stays while the mouse is on the button, on the box, or on the way from one to the other, and as long as it is pulled
+        if old is .Some(r) { if o.scene.rect_of(r.from) is .Some(b) {
+            let on = holds(b,o.x,o.y) || (r.up && (o.app.look.held || (if o.scene.rect_of(risen_id()) is .Some(q) { holds(ui.Rect.new(q.x-4.0,q.y-4.0,q.w+8.0,q.h+8.0),o.x,o.y) || holds(ui.Rect.new(b.x,std.num.min<f32>(q.y,b.y),b.w,std.num.max<f32>(q.y+q.h,b.y+b.h)-std.num.min<f32>(q.y,b.y)),o.x,o.y) } else { false })))
+            if on || r.until > now || (o.app.look.ring && o.app.look.focus == r.from) { to = .Some(Rise { at: b, ..r }) }
+        } }
+        let here: Option<(u32,ui.Id)> = if o.app.look.held || o.app.look.held_other { .None } else { o.riser(o.scene.hovered()) }
+        if here is .Some((id,from)) { if !(to is .Some(r) && r.from == from) { if o.scene.rect_of(from) is .Some(b) { to = .Some(Rise { id, from, at: b, since: now }) } } }
+        else if to is .None && o.app.look.ring { if o.riser(o.app.look.focus) is .Some((id,from)) { if o.scene.rect_of(from) is .Some(b) { to = .Some(Rise { id, from, at: b, up: true }) } } }
+        // a key changed it: its button shows what is so now
+        for c in all { for p in was { if p.0 == c.0 && p.1 != c.1 && o.app.look.by_keys() {
+            let from = o.button_of(c.0); if o.scene.rect_of(from) is .Some(b) { to = .Some(Rise { id: c.0, from, at: b, until: now+auto.look.time.RISEN*1000000, up: true }) }
+        } } }
+    }
+    // pressed with the mouse it doesn't keep the keyboard, or the next arrow would be for it and not for the work
+    if !o.app.look.held && !o.app.look.ring && o.app.look.asked is .None { if o.riser(o.app.look.focus) is .Some(_) { o.app.look.asked = .Some(ui.NO_KEY); o.fresh = true } }
+    let next: u64 = 100
+    if to is .Some(r) {
+        let q = r; if !q.up { let due = q.since+auto.look.time.RISE*1000000; if now >= due { q.up = true } else { next = (due-now)/1000000+1 } }
+        if q.until > now { next = std.num.min<u64>(next,(q.until-now)/1000000+1) }; to = .Some(q)
+    }
+    let shows = if to is .Some(r) { r.up } else { false }; let did = if old is .Some(r) { r.up } else { false }
+    if shows != did { o.fresh = true } else if shows { if to is .Some(a) && old is .Some(b) { if a.from != b.from || a.at.x != b.at.x || a.at.y != b.at.y { o.fresh = true } } }
+    o.app.look.rise = to; next
+}

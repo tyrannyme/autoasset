@@ -14,6 +14,7 @@ pub extern service Card {
     fn pieces(mesh: u32, triangles: [u32], mut numbers: [u32]) -> i32 = "stage_pieces"
     fn subset(mesh: u32, triangles: [u32]) -> i32 = "stage_subset"
     fn mesh(corners: [f32], order: [u32]) -> i32 = "stage_mesh"
+    fn pose(id: u32, mut corners: [f32], xyz: [f32], normals: [f32], mut bounds: [f32]) -> i32 = "stage_pose"
     fn part(mesh: u32, first: u32, count: u32, skin: [f32], maps: [u32]) -> i32 = "stage_part"
     fn drop_mesh(id: u32) = "stage_drop_mesh"
     fn draw(view: [f32], items: [f32], which: [u32], picked: u32, over: u32, w: u32, h: u32, what: u32, lamps: [f32], suns: u32, corners: [f32], batches: [u32]) -> i32 = "stage_draw"
@@ -59,6 +60,16 @@ pub fn load(move corners: Vec<f32>, move order: Vec<u32>, both: bool = false) ->
     let points: Vec<V3> = []; let i: u64 = 0
     while i < n { points.push(v3(corners[i*CORNER],corners[i*CORNER+1],corners[i*CORNER+2])); i += std.num.max(1u64,n/700) }
     .Some(Mesh { id: id.to_u32(), corners, order, points, bounds })
+}
+/// Replace only the positions and normals in load order, three floats per point each.
+/// Call on the window thread and redraw the scene. Its parts and textures stay in place.
+pub fn Mesh.pose(mut m: Mesh, xyz: [f32], normals: [f32]) -> bool needs { Card } {
+    let b: [f32;6] = [0.0,0.0,0.0,0.0,0.0,0.0]
+    if Card.pose(m.id,mut m.corners,xyz,normals,mut b) != 1 { return false }
+    m.bounds = Bounds { lo: v3(b[0],b[1],b[2]), hi: v3(b[3],b[4],b[5]) }
+    let stride = 3*std.num.max(1u64,xyz.len()/3/700)
+    for i in 0..m.points.len() { let j = i*stride; m.points[i] = v3(xyz[j],xyz[j+1],xyz[j+2]) }
+    true
 }
 pub fn Mesh.part(m: Mesh, first: u32, count: u32, s: Skin) -> bool needs { Card } {
     Card.part(m.id,first,count,[s.r,s.g,s.b,s.a, s.glow.x,s.glow.y,s.glow.z,s.rough, s.metal,s.cut,s.bump,if s.both { 1.0 } else { 0.0 }, LINED,LINED,LINED_BLUE,if s.casts { 1.0 } else { 0.0 }, s.occlusion,0.0,0.0,0.0,
@@ -277,8 +288,13 @@ pub fn draw(l: Lens, t: Light, s: Set, look: Look, shadows: bool = true) -> bool
 /// `draw`. Shadows lose their grain and widen with distance as in a finished picture. False when the last picture was not the step
 /// before, for one model's light, and where the processor draws: the picture then stays as it is.
 pub fn settle(l: Lens, t: Light, s: Set, look: Look, step: u32) -> bool needs { Card } { t.crisp > 0.0 && step > 0 && step <= SETTLES && send(l,t,s,look,false,[],false,step) }
+/// Refresh outlines and handles on the current scene without replacing any gathered samples.
+/// False if the scene must be drawn again.
+pub fn marks(l: Lens, t: Light, s: Set, look: Look) -> bool needs { Card } {
+    t.crisp > 0.0 && send(l,t,s,look,false,[],false,0,true)
+}
 pub const SETTLES: u32 = 32
-fn send(l: Lens, t: Light, s: Set, look: Look, shadows: bool, lamps: [f32], kept: bool = false, step: u32 = 0) -> bool needs { Card } {
+fn send(l: Lens, t: Light, s: Set, look: Look, shadows: bool, lamps: [f32], kept: bool = false, step: u32 = 0, marking: bool = false) -> bool needs { Card } {
     let all = s.items.len()+s.picked.len()+s.over.len()
     let numbers: Vec<f32> = Vec.with_capacity(all*36); let which: Vec<u32> = Vec.with_capacity(all)
     for i in s.items { i.write(mut numbers,mut which) }
@@ -291,6 +307,7 @@ fn send(l: Lens, t: Light, s: Set, look: Look, shadows: bool, lamps: [f32], kept
     if look.bare { what += 8 }
     if t.crisp > 0.0 { what += 16 }
     if kept { what += 32 }
+    if marking { what += 128 }
     let told = view(l,t); if step > 0 { what += 64; stir(mut told,l,t,step) }
     Card.draw(told,numbers,which,s.picked.len().to_u32(),s.over.len().to_u32(),l.w.to_u32(),l.h.to_u32(),what,lamps,if lamps.len() > 0 { SUNS } else { 0u32 },s.effects.corners,s.effects.told()) == 1
 }

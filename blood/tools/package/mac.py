@@ -55,6 +55,7 @@ def build(src, out, feed):
     ident = checked(spec['id'], r'[A-Za-z][A-Za-z0-9.-]*')
     name = checked(spec['name'])
     old = checked(spec.get('legacy', name))
+    files = checked(spec.get('files', old))
     repo = checked(spec['repository'], r'[A-Za-z0-9_-]+/[A-Za-z0-9_-]+')
     version = checked(spec['version'], r'(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2}')
     exts = [checked(x, r'[a-z0-9]{1,20}') for x in spec['extensions']]
@@ -102,7 +103,7 @@ def build(src, out, feed):
         (resources / 'channel.json').write_text(json.dumps(dict(version=version, id=ident, base=base)))
         sign(app)
         run('codesign', '--verify', '--strict', '--deep', app)
-        stem = f'{old}-{version}-arm64'
+        stem = f'{files}-{version}-arm64'
         archive = tmp / (stem + '.zip')
         with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as z:
             for path in sorted(app.rglob('*')):

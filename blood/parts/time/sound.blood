@@ -145,10 +145,11 @@ pub fn sound(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, id: u32,
     v.describe_label("Sound"); v.describe(ui.READ_ONLY,"${moment(t.now,t.long)} of ${moment(t.long,t.long)}")
 }
 /// The small player: how far it is, how long, and the button. It is as high as the answers and stands in their row, at the right.
-/// `first` is the number of time's first command. `pulled`: the needle is in a hand.
-pub fn player(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, first: u32, t: Time, pulled: bool = false) {
+/// `first` is the number of time's first command. `pulled`: the needle is in a hand. With a `volume` the speaker stands beside the button.
+pub fn player(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, first: u32, t: Time, pulled: bool = false, volume: Option<Volume> = .None) {
     v.row(key,ui.Box { w: .Hug, h: .Fixed(auto.look.size.ANSWER), align: .Center, gap: 12.0 }) { mut v =>
         v.col("time",ui.Box { w: .Hug, h: .Hug, align: .End }) { mut v => auto.look.words(mut v,"now",moment(t.now,t.long),auto.look.type.ANSWER,auto.look.color.text()); auto.look.words(mut v,"long","of ${moment(t.long,t.long)}",auto.look.type.SMALL,auto.look.color.soft()) }
+        if volume is .Some(q) { speaker(mut v,k,"speaker",q,36.0,auto.look.size.ANSWER) }
         let d = auto.look.does(k,first+PLAY); d.side = .Above
         auto.look.press(mut v,k,"play",ui.Box { w: .Fixed(auto.look.size.ANSWER), h: .Fixed(auto.look.size.ANSWER), justify: .Center },auto.look.Face { ground: .Some(auto.look.color.answer()), over: .Some(auto.look.color.answer_over()), radii: auto.look.round(auto.look.corner.BIG) },d) { mut v =>
             auto.look.icon(mut v,"i",if t.playing && !pulled { auto.look.icon.PAUSE } else { auto.look.icon.PLAY },auto.look.size.ICON_ANSWER,auto.look.color.on_answer()) }

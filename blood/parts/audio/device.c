@@ -22,8 +22,28 @@ uint64_t studio_position(void) { return latest; }
 static uint64_t submitted, end;
 static uint32_t ramp;
 static atomic_int stopping;
+// Only the producer changes the envelope. Anchor it to submitted so a
+// partial device write or a retry consumes only the samples actually sent.
+static _Atomic float volume = 1.0f;
+static float initial, target;
+static uint64_t changed;
+static uint32_t transition;
+void studio_volume(float level) {
+  atomic_store(&volume, !(level > 0) ? 0 : level < 1 ? level : 1);
+}
+static float level_at(uint64_t frame) {
+  if (frame <= changed) return initial;
+  if (frame - changed >= transition) return target;
+  return initial + (target - initial) * ((float)(frame - changed) / transition);
+}
 static size_t fill(short *dst, size_t frames) {
-  int release = atomic_load(&stopping);
+  float next = atomic_load(&volume);
+  if (next != target) {
+    initial = level_at(submitted);
+    changed = submitted;
+    target = next;
+  }
+  int release = ramp && atomic_load(&stopping);
   if (release && end - submitted > ramp)
     end = submitted + ramp;
   if (frames > end - submitted) frames = end - submitted;
@@ -32,8 +52,13 @@ static size_t fill(short *dst, size_t frames) {
     uint32_t gain = base && t < ramp ? (uint32_t)t : ramp;
     if (release && end - t - 1 < gain)
       gain = (uint32_t)(end - t - 1);
-    for (unsigned c = 0; c < channels; c++)
-      dst[i*channels+c] = pcm[(t%length)*channels+c] * (int64_t)gain / ramp;
+    float level = level_at(t);
+    const short *src = pcm + (t % length) * channels;
+    for (unsigned c = 0; c < channels; c++) {
+      int sample = src[c];
+      if (gain != ramp) sample = sample * (int64_t)gain / ramp;
+      dst[i*channels+c] = level == 1 ? sample : (int)(sample * level);
+    }
   }
   return frames;
 }
@@ -42,6 +67,9 @@ void studio_stop(void);
 
 static int begin_output(uint32_t rate) {
   atomic_store(&reason, SOUND_OK);
+  initial = target = atomic_load(&volume);
+  changed = 0;
+  transition = rate >= 200 ? rate / 200 : 1;
   if (start(rate))
     return 1;
   if (studio_reason() == SOUND_OK) atomic_store(&reason, SOUND_ERROR);
@@ -139,9 +167,7 @@ int studio_faded(const short *src, size_t n, uint32_t ch, uint64_t offset,
 #include <mmsystem.h>
 static HWAVEOUT device;
 static WAVEHDR *buffers;
-static size_t prepared, completed;
-// Keep each buffer well below waveOut's DWORD byte count and frame counter.
-#define BLOCK_FRAMES (1u << 24)
+static size_t prepared;
 // waveOut can return completed blocks in batches about 30 ms apart.
 // Queue 60 ms through 192 kHz, independent of the 5 ms release envelope.
 enum { AHEAD = 6, MAX_FRAMES = 1920 };
@@ -186,7 +212,7 @@ static DWORD WINAPI stream(void *unused) {
 }
 void studio_stop(void) {
   if (worker) {
-    atomic_store(&stopping, 1);
+    if (ramp) atomic_store(&stopping, 1); else atomic_store(&quit, 1);
     if (WaitForSingleObject(worker, 100) != WAIT_OBJECT_0) {
       atomic_store(&quit, 1);
       SetEvent(ready);
@@ -203,7 +229,7 @@ void studio_stop(void) {
     device = NULL;
   }
   if (ready) { CloseHandle(ready); ready = NULL; }
-  prepared = completed = 0;
+  prepared = 0;
   free(buffers);
   buffers = NULL;
   release_pcm(pcm);
@@ -215,73 +241,40 @@ static int start(uint32_t rate) {
   WAVEFORMATEX fmt = {
       WAVE_FORMAT_PCM, (WORD)channels, rate, rate * stride, stride, 16, 0};
   HWAVEOUT h = NULL;
-  if (ramp && !(ready = CreateEvent(NULL, FALSE, FALSE, NULL))) return 0;
+  if (!(ready = CreateEvent(NULL, FALSE, FALSE, NULL))) return 0;
   if (wave_error(waveOutOpen(&h, WAVE_MAPPER, &fmt, (DWORD_PTR)ready, 0,
-                  ramp ? CALLBACK_EVENT : CALLBACK_NULL)))
+                  CALLBACK_EVENT)))
     return 0;
   device = h;
-  size_t count = 1 + (length - 1) / BLOCK_FRAMES;
-  buffers = calloc(ramp ? AHEAD : count, sizeof(WAVEHDR));
-  if (!buffers || waveOutPause(device))
-    return 0;
-  if (ramp) {
-    atomic_store(&done, 0);
-    atomic_store(&quit, 0);
-    quantum = rate / 100 < MAX_FRAMES ? rate / 100 : MAX_FRAMES;
-    for (size_t i = 0; i < AHEAD && submitted < end; i++) {
-      WAVEHDR *b = buffers + i;
-      b->lpData = (char *)blocks[i];
-      b->dwBufferLength = (DWORD)(quantum * stride);
-      if (waveOutPrepareHeader(device, b, sizeof *b)) return 0;
-      prepared++;
-      if (!send_block(i)) return 0;
-    }
-    if (waveOutRestart(device)) return 0;
-    worker = CreateThread(NULL, 0, stream, NULL, 0, NULL);
-    return worker != NULL;
-  }
-  for (size_t i = 0; i < count; ++i) {
+  buffers = calloc(AHEAD, sizeof(WAVEHDR));
+  if (!buffers || waveOutPause(device)) return 0;
+  atomic_store(&done, 0);
+  atomic_store(&quit, 0);
+  quantum = rate / 100 < MAX_FRAMES ? rate / 100 : MAX_FRAMES;
+  if (!quantum) quantum = 1;
+  for (size_t i = 0; i < AHEAD && submitted < end; i++) {
     WAVEHDR *b = buffers + i;
-    size_t frame = i * BLOCK_FRAMES;
-    size_t size = length - frame;
-    if (size > BLOCK_FRAMES)
-      size = BLOCK_FRAMES;
-    b->lpData = (char *)(pcm + frame * channels);
-    b->dwBufferLength = (DWORD)(size * stride);
-    if (!once) {
-      if (i == 0) {
-        b->dwFlags = WHDR_BEGINLOOP;
-        b->dwLoops = 0xffffffffu;
-      }
-      if (i + 1 == count)
-        b->dwFlags |= WHDR_ENDLOOP;
-    }
-    if (waveOutPrepareHeader(device, b, sizeof *b))
-      return 0;
+    b->lpData = (char *)blocks[i];
+    b->dwBufferLength = (DWORD)(quantum * stride);
+    if (waveOutPrepareHeader(device, b, sizeof *b)) return 0;
     prepared++;
-    if (wave_error(waveOutWrite(device, b, sizeof *b)))
-      return 0;
+    if (!send_block(i)) return 0;
   }
-  return !waveOutRestart(device);
+  if (waveOutRestart(device)) return 0;
+  worker = CreateThread(NULL, 0, stream, NULL, 0, NULL);
+  return worker != NULL;
 }
 uint64_t studio_clock(void) {
   if (!device)
     return UINT64_MAX;
-  if (ramp) {
-    int state = atomic_load(&done);
-    if (state < 0) return UINT64_MAX;
-    if (state && once) return base + length;
-  } else if (once) {
-    while (completed < prepared && (buffers[completed].dwFlags & WHDR_DONE))
-      ++completed;
-    if (completed == prepared)
-      return base + length;
-  }
+  int state = atomic_load(&done);
+  if (state < 0) return UINT64_MAX;
+  if (state && once) return base + length;
   MMTIME at = {.wType = TIME_SAMPLES};
   if (wave_error(waveOutGetPosition(device, &at, sizeof at)) || at.wType != TIME_SAMPLES)
     return UINT64_MAX;
-  // Lift the 32-bit device counter using completed blocks on long tracks.
-  uint64_t floor = once && !ramp ? completed * BLOCK_FRAMES : latest - base;
+  // Lift the 32-bit device counter using the last observation on long tracks.
+  uint64_t floor = latest - base;
   uint64_t pos = (floor & ~UINT64_C(0xffffffff)) | at.u.sample;
   if (pos + (UINT64_C(1) << 31) < floor)
     pos += UINT64_C(1) << 32;
@@ -339,13 +332,9 @@ static void *feed(void *unused) {
         usleep(1000);
       continue;
     }
-    size_t at = submitted % length;
-    size_t n = length - at;
-    if (n > 480)
-      n = 480;
     short block[480 * 2];
-    if (ramp) n = fill(block, 480);
-    snd_pcm_sframes_t wrote = snd_pcm_writei(device, ramp ? block : pcm + at * channels, n);
+    size_t n = fill(block, 480);
+    snd_pcm_sframes_t wrote = snd_pcm_writei(device, block, n);
     if (wrote > 0) {
       stalled = 0;
       submitted += wrote;

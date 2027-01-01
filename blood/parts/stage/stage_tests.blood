@@ -136,3 +136,45 @@ test "an off-centre crop leaves rays through the same points" {
         assert r.from.plus(r.dir.times(p.minus(r.from).dot(r.dir))).minus(p).len()<0.001
     }
 }
+
+test "outlines keep a settled scene and the next sample, including its grid" {
+    provide { Card } {
+        if Card.open(0) != 1 { return }
+        let corners: Vec<f32> = []
+        for (x,y) in [(-1.0f32,0.0f32),(1.0,0.0),(0.0,1.0)] {
+            for k in [x,y,0.0,0.0,0.0,1.0,0.0,0.0,1.0,1.0,1.0,1.0] { corners.push(k) }
+        }
+        let .Some(m) = load(move corners,[0,1,2]) else { assert false; return }
+        defer Card.drop_mesh(m.id)
+        assert m.part(0,3,Skin { both: true })
+        let l = Lens { cam: Camera { eye: v3(0.0,1.5,4.0), at: V3 {} }, w: 96.0, h: 96.0, pads: Pads { top: 0.0, bottom: 0.0 }, radius: 2.0 }
+        let light = outdoors(V3 {},2.0,-35.0,50.0)
+        let item = Item { mesh: m.id, place: still() }
+        let set = Set { items: [item] }
+        let px = Vec.filled(96*96*4,0u8); let out = px.clone(); let w = 0u32; let h = 0u32
+        for grid in [false,true] {
+            let look = Look { grid }
+            assert draw(l,light,set,look) && Card.take(mut px,mut w,mut h,1) == 1
+            for i in 1..=SETTLES {
+                assert settle(l,light,set,look,i) && Card.take(mut px,mut w,mut h,1) == 1
+                if i != 10 && i != SETTLES { continue }
+                assert !marks(Lens { tall: 3.0, ..l },light,set,look)
+                assert !marks(l,light,Set {},look)
+                set.picked = [item]
+                assert marks(l,light,set,look) && Card.take(mut out,mut w,mut h,1) == 1
+                assert px != out
+                set.picked.clear()
+                assert marks(l,light,set,look) && Card.take(mut out,mut w,mut h,1) == 1
+                assert px == out
+            }
+        }
+        let xyz: [f32;9] = [0.0,0.0,0.0, 2.0,0.0,0.0, 1.0,1.0,0.0]
+        let up: [f32;9] = [0.0,0.0,1.0, 0.0,0.0,1.0, 0.0,0.0,1.0]
+        assert !m.pose(xyz,up[0..6])
+        assert m.pose(xyz,up)
+        assert m.bounds.hi.x == 2.0 && m.points[1].x == 2.0 && m.corner(0).x == 0.0
+        assert !marks(l,light,set,Look { grid: true })
+        assert draw(l,light,set,Look { grid: true }) && Card.take(mut out,mut w,mut h,1) == 1
+        assert px != out
+    }
+}

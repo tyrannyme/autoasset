@@ -5,6 +5,9 @@ static struct {
     WGPUTexture light_t, ms_t, over_t, sparks_t, first_t, sum_t, glow_t[GLOWS * 2 + 1]; WGPUTextureView light, ms, over, sparks, first, sum, none, glow[GLOWS * 2 + 1]; uint32_t w, h; // glow: bright, then each size across and down
     WGPUBindGroupLayout l_one, l_all, l_cube; WGPURenderPipeline bright, smear, lay, share, finish, halve, soften;
     WGPUTexture cube_t, raw_t, cube_ms_t, cube_z_t; WGPUTextureView cube, raw, cube_ms, cube_z, side[2][STEPS][6], step[STEPS]; // raw: as drawn, and smaller copies. cube: one level for each roughness. side 0 of raw, 1 of cube
+    // Keep the first view's depth for the grid while subsequent samples jitter.
+    WGPUTexture jitter_t; WGPUTextureView jitter;
+    float original[VIEW/4]; uint64_t scene_key; int reusable;
     float at[4], last[7]; int from[FILLS], got, turn, moved, owed, rested, stirred; // rested: how far a picture at rest has settled; stirred: its shadows are not those of a window. The rest: see due and fills in stage.c
     WGPUTexture pale_t, pale_z_t, fill_t; WGPUTextureView pale, pale_z, fill, pale_side[6]; WGPURenderPipeline gather; // how pale things are seen from a lamp
 } F;
@@ -19,7 +22,7 @@ static int finish_for(uint32_t w, uint32_t h) {
         F.bright = after("smear_vs", "bright_fs", LIGHT, F.l_one); F.smear = after("smear_vs", "smear_fs", LIGHT, F.l_one); F.halve = pipeline((Shape){"smear_vs", "half_cube_fs", LIGHT, 1, .l = {S.l_view, F.l_cube}, .three = 1}); F.gather = after("smear_vs", "fill_fs", LIGHT, F.l_cube); F.soften = pipeline((Shape){"smear_vs", "cube_fs", LIGHT, 1, .l = {S.l_view, F.l_cube}, .three = 1}); F.finish = after("smear_vs", "finish_fs", WGPUTextureFormat_RGBA8Unorm, F.l_all);
         F.none = S.nothing;
     }
-    if (F.w != w || F.h != h) { gone(&F.light_t, &F.light); gone(&F.ms_t, &F.ms); gone(&F.over_t, &F.over); gone(&F.sparks_t, &F.sparks); gone(&F.first_t, &F.first); gone(&F.sum_t, &F.sum); F.rested = 0; for (int i = 0; i <= GLOWS * 2; i++) gone(&F.glow_t[i], &F.glow[i]); F.w = w; F.h = h; }
+    if (F.w != w || F.h != h) { gone(&F.jitter_t, &F.jitter); gone(&F.light_t, &F.light); gone(&F.ms_t, &F.ms); gone(&F.over_t, &F.over); gone(&F.sparks_t, &F.sparks); gone(&F.first_t, &F.first); gone(&F.sum_t, &F.sum); F.rested = 0; for (int i = 0; i <= GLOWS * 2; i++) gone(&F.glow_t[i], &F.glow[i]); F.w = w; F.h = h; }
     make(&F.light_t, &F.light, w, h, LIGHT, WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding | WGPUTextureUsage_StorageBinding, 1);
     return F.finish && F.light && !atomic_load(&S.broken);
 }

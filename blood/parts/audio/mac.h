@@ -9,12 +9,9 @@ static atomic_int failed;
 static void refill(void *unused, AudioQueueRef q, AudioQueueBufferRef buf) {
   if (submitted == end)
     return;
-  size_t at = submitted % length;
   size_t frames = buf->mAudioDataBytesCapacity / (channels * sizeof(short));
-  if (ramp) frames = fill(buf->mAudioData, frames);
-  else if (frames > length - at) frames = length - at;
+  frames = fill(buf->mAudioData, frames);
   buf->mAudioDataByteSize = frames * channels * sizeof(short);
-  if (!ramp) memcpy(buf->mAudioData, pcm + at * channels, buf->mAudioDataByteSize);
   submitted += frames;
   OSStatus err = AudioQueueEnqueueBuffer(q, buf, 0, NULL);
   if (err) {

@@ -1,4 +1,4 @@
-// The Blood wrapper owns each context for the duration of one call. All paths
+// The Blood wrapper owns each context until release. All paths
 // are returned to the caller as data. Neither loader is given a filesystem
 // path.
 #include "vendor/cgltf.h"
@@ -14,6 +14,8 @@ typedef struct {
   size_t triangles, vertices;
   int inspection;
   int still; // as the meshes were before they hung on their bones
+  float *normals; // tightly packed when sampling a clip
+  size_t *seen, room; // where an indexed point was first expanded in this primitive
   float *attributes; // normal xyz, uv, rgba per triangle corner during expansion
 } preview;
 static int external(const char *s) { return s && *s && strncmp(s, "data:", 5); }
@@ -23,6 +25,7 @@ void studio_release(uint64_t key) {
     cgltf_free(p->g);
   if (p->u)
     ufbx_free_scene(p->u);
+  free(p->seen);
   free(p);
 }
 static int attach(cgltf_buffer *b, const uint8_t *data, size_t n) {
@@ -170,6 +173,19 @@ size_t studio_resources(uint64_t key, int field) {
 size_t studio_name(uint64_t key, int field, size_t i, uint8_t *dst,
                    size_t cap) {
   preview *p = (preview *)(uintptr_t)key;
+  if (field == 5) {
+    if (p->g) {
+      if (i >= p->g->animations_count || !p->g->animations[i].name) return 0;
+      const char *name = p->g->animations[i].name;
+      size_t n = strlen(name);
+      if (n <= cap) memcpy(dst, name, n);
+      return n;
+    }
+    if (i >= p->u->anim_stacks.count) return 0;
+    ufbx_string name = p->u->anim_stacks.data[i]->name;
+    if (name.length && name.length <= cap) memcpy(dst, name.data, name.length);
+    return name.length;
+  }
   if (field == 4) {
     // Keep each FBX texture object, including repeats and embedded files.
     if (!p->u || i >= p->u->textures.count)
@@ -359,6 +375,24 @@ static float *bones_of(const cgltf_skin *s) {
   return out;
 }
 
+// Morph in mesh space, before skinning. Node weights override mesh defaults.
+static void morph(const cgltf_node *node, const cgltf_primitive *prim, size_t v,
+                  cgltf_attribute_type kind, float *value) {
+  const float *weights = node->weights ? node->weights : node->mesh->weights;
+  if (!weights) return;
+  for (size_t i = 0; i < prim->targets_count; ++i) {
+    if (!weights[i]) continue;
+    const cgltf_morph_target *target = &prim->targets[i];
+    for (size_t j = 0; j < target->attributes_count; ++j) {
+      cgltf_attribute *a = target->attributes+j;
+      float delta[3];
+      if (a->type != kind || a->data->type != cgltf_type_vec3 ||
+          !cgltf_accessor_read_float(a->data,v,delta,3)) continue;
+      for (int k = 0; k < 3; ++k) value[k] += weights[i]*delta[k];
+    }
+  }
+}
+
 static int draw_parts(preview *p, cgltf_node *node, const float *bones, float *xyz,
                       uint32_t *ids, size_t *at) {
   if (node->has_mesh_gpu_instancing &&
@@ -399,6 +433,13 @@ static int draw_parts(preview *p, cgltf_node *node, const float *bones, float *x
     const cgltf_accessor *weights = bones ? cgltf_find_accessor(prim, cgltf_attribute_type_weights, 0) : NULL;
     int hangs = joints && weights && joints->type == cgltf_type_vec4 && weights->type == cgltf_type_vec4;
     for (size_t j = 0; j < copies; j++) {
+      int reuse = p->normals && prim->indices && a->count <= n;
+      if (reuse && a->count > p->room) {
+        size_t *seen = realloc(p->seen, a->count*sizeof(size_t));
+        if (!seen) return 0;
+        p->seen = seen; p->room = a->count;
+      }
+      if (reuse) memset(p->seen,0,a->count*sizeof(size_t));
       float place[16], held[16];
       if (node->has_mesh_gpu_instancing) {
         if (!instance_transform(node, j, place))
@@ -406,7 +447,7 @@ static int draw_parts(preview *p, cgltf_node *node, const float *bones, float *x
       } else
         cgltf_node_transform_world(node, place);
       for (size_t f = 0; f < faces; f++) {
-        ids[*at] = prim->material ? (uint32_t)(prim->material - p->g->materials)
+        if (ids) ids[*at] = prim->material ? (uint32_t)(prim->material - p->g->materials)
                                   : UINT32_MAX;
         for (size_t k = 0; k < 3; k++) {
           size_t t = 3 * f + k;
@@ -416,15 +457,28 @@ static int draw_parts(preview *p, cgltf_node *node, const float *bones, float *x
             t = f + ((f & 1) && k < 2 ? 1 - k : k);
           size_t v =
               prim->indices ? cgltf_accessor_read_index(prim->indices, t) : t;
+          if (v >= a->count) return 0;
+          size_t off = 9*(*at) + 3*k;
+          if (reuse && p->seen[v]) {
+            memcpy(xyz+off,xyz+p->seen[v]-1,12);
+            memcpy(p->normals+off,p->normals+p->seen[v]-1,12);
+            continue;
+          }
+          if (reuse) p->seen[v] = off+1;
           float a3[3];
-          if (v >= a->count || !cgltf_accessor_read_float(a, v, a3, 3))
-            return 0;
+          if (!cgltf_accessor_read_float(a, v, a3, 3)) return 0;
+          if (prim->targets_count) morph(node,prim,v,cgltf_attribute_type_position,a3);
           const float *w = hangs && hung(node->skin, bones, joints, weights, v, held) ? held : place;
+          if (p->attributes || p->normals) {
+            float *dst = p->normals ? p->normals+off : p->attributes + 27*(*at) + 9*k;
+            float n3[3];
+            if (normals && normals->type == cgltf_type_vec3 && v < normals->count && cgltf_accessor_read_float(normals,v,n3,3)) {
+              if (prim->targets_count) morph(node,prim,v,cgltf_attribute_type_normal,n3);
+              normal(dst,w,n3);
+            }
+          }
           if (p->attributes) {
             float *dst = p->attributes + 27*(*at) + 9*k;
-            float n3[3];
-            if (normals && normals->type == cgltf_type_vec3 && v < normals->count && cgltf_accessor_read_float(normals,v,n3,3))
-              normal(dst,w,n3);
             if (uv && v < uv->count) cgltf_accessor_read_float(uv,v,dst+3,2);
             dst[5] = dst[6] = dst[7] = dst[8] = 1;
             if (color && v < color->count) {
@@ -544,9 +598,14 @@ int studio_counts(uint64_t key, uint64_t *info, size_t fields) {
         if (!b->data && b->size > strlen(b->uri))
           return 0;
       }
-      if (cgltf_load_buffers(&opt, d, NULL) != cgltf_result_success ||
-          cgltf_validate(d) != cgltf_result_success)
-        return 0;
+      if (cgltf_load_buffers(&opt, d, NULL) != cgltf_result_success) return 0;
+      // Validate geometry and all buffer ranges once. A clip with mismatched
+      // key counts is rejected independently in studio_clip().
+      size_t clips = d->animations_count;
+      d->animations_count = 0;
+      cgltf_result valid = cgltf_validate(d);
+      d->animations_count = clips;
+      if (valid != cgltf_result_success) return 0;
       for (size_t i = 0; i < d->buffer_views_count; i++)
         if (d->buffer_views[i].has_meshopt_compression)
           return 0;
@@ -638,18 +697,21 @@ static int draw_ufbx(preview *p, float *xyz, uint32_t *ids) {
                            : slot < m->materials.count ? m->materials.data[slot]
                                                        : NULL;
       for (size_t k = 0; k < n; k++) {
-        ids[at] = mat ? mat->typed_id : UINT32_MAX;
+        if (ids) ids[at] = mat ? mat->typed_id : UINT32_MAX;
         for (size_t v = 0; v < 3; v++) {
           ufbx_vec3 pos =
               ufbx_get_vertex_vec3(corner, indices[3 * k + v]);
-          if (p->attributes) {
-            size_t ix = indices[3*k+v];
-            float *dst = p->attributes + 27*at + 9*v;
+          size_t ix = indices[3*k+v];
+          if (p->attributes || p->normals) {
+            float *dst = p->normals ? p->normals+9*at+3*v : p->attributes + 27*at + 9*v;
             if (up->exists && ix < up->indices.count) {
               ufbx_vec3 a = ufbx_get_vertex_vec3(up, ix);
               if (local) a = ufbx_transform_direction(&nm, a);
               dst[0] = a.x; dst[1] = a.y; dst[2] = a.z;
             }
+          }
+          if (p->attributes) {
+            float *dst = p->attributes + 27*at + 9*v;
             if (m->vertex_uv.exists && ix < m->vertex_uv.indices.count) {
               ufbx_vec2 a = ufbx_get_vertex_vec2(&m->vertex_uv, ix);
               dst[3] = a.x; dst[4] = 1.0 - a.y;
@@ -744,3 +806,5 @@ int studio_expand_attributes(uint64_t key, float *xyz, size_t floats, uint32_t *
     if (!isfinite(attributes[i])) return 0;
   return ok;
 }
+
+#include "animation.h"

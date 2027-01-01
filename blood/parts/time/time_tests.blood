@@ -163,3 +163,18 @@ test "a step in a sound is as long as any other, wherever a click put the needle
     let s = Sound {}; let t = Time {}; s.take(mut t,measure(Vec.filled(400,0.5f32),1),1.6); t.go(1.15); t.step(1.0); assert std.f64.abs(t.now-1.25) < 1.0e-9
     t.step(-1.0); assert std.f64.abs(t.now-1.15) < 1.0e-9; t.step(9.0); assert t.now > 1.59 && t.now < 1.6
 }
+test "how loud it is: keys, the slider, a mute and back" {
+    let t = Volume { first: 70 }; assert t.heard() == 1.0
+    assert t.run(70+QUIETER) && std.f32.abs(t.at-0.95) < 0.001 && t.run(70+LOUDER) && t.at == 1.0 && t.run(70+LOUDER) && t.at == 1.0 && t.heard() == 1.0
+    assert !t.run(69) && !t.run(73) && !t.touch(70+LOUDER,auto.look.Touch { hand: .Down, x: 54.0, w: 108.0 })
+    for h in [auto.look.Hand.Down,auto.look.Hand.Drag,auto.look.Hand.Up] { assert t.touch(70+MUTE,auto.look.Touch { hand: h, x: 44.0, w: 108.0 }) }; assert std.f32.abs(t.at-0.4) < 0.001 && std.f32.abs(t.heard()-0.16) < 0.001
+    // the mouse over it changes nothing
+    let _ = t.touch(70+MUTE,auto.look.Touch { hand: .Move, x: 4.0, w: 108.0 }); assert std.f32.abs(t.at-0.4) < 0.001
+    let _ = t.run(70+MUTE); assert t.silent() && t.heard() == 0.0 && std.f32.abs(t.at-0.4) < 0.001; let _ = t.run(70+QUIETER); assert t.silent()
+    let _ = t.run(70+LOUDER); assert !t.silent() && std.f32.abs(t.at-0.4) < 0.001; let _ = t.run(70+MUTE); let _ = t.run(70+MUTE); assert std.f32.abs(t.at-0.4) < 0.001
+    // pulled down to nothing it is muted, and comes back to where it was
+    let _ = t.touch(70+MUTE,auto.look.Touch { hand: .Down, x: 44.0, w: 108.0 }); let _ = t.touch(70+MUTE,auto.look.Touch { hand: .Drag, x: -20.0, w: 108.0 }); assert t.silent() && t.at == 0.0
+    let _ = t.run(70+MUTE); assert std.f32.abs(t.at-0.4) < 0.001
+    let _ = t.run(70+MUTE); let _ = t.touch(70+MUTE,auto.look.Touch { hand: .Down, x: 0.0, w: 108.0 }); let _ = t.run(70+LOUDER); assert std.f32.abs(t.at-0.4) < 0.001
+    let c = t.commands(true); assert c.len() == VOLUMES.to_u64() && c[2].key == "M" && c[2].also == "Ctrl Shift M" && c[2].slides == .Some(t.at) && t.commands()[2].key == "Ctrl Shift M"
+}

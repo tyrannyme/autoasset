@@ -8,6 +8,8 @@ const COPY: u32 = 30; const COPY_TO: u32 = 31; const LIST: u32 = 32; const NEW_L
 const FIT: u32 = 41; const WIRE: u32 = 42; const FACTS: u32 = 44; const TO_PACK: u32 = 45; const IN_FOLDER: u32 = 46; const COMPARE: u32 = 47
 // Time has twelve numbers of its own, from here on.
 const TIME: u32 = 900; const PLAY: u32 = 900
+// How loud it is has three.
+const VOLUME: u32 = 920
 const PANEL: u32 = 50; const NEWEST: u32 = 51; const BIGGEST: u32 = 52; const BY_NAME: u32 = 53; const BEST: u32 = 54; const SHUFFLE: u32 = 55; const UNSEEN: u32 = 56
 const ADD_FOLDER: u32 = 60; const SCAN: u32 = 61; const UNDO: u32 = 70; const REDO: u32 = 71
 // What only this window's own parts send.
@@ -155,6 +157,7 @@ struct Auto {
     fit_h: f32 = 0.0
     time: auto.time.Time = auto.time.Time {}   // of the sound that is open, or that plays where it hangs
     sound: auto.time.Sound = auto.time.Sound {}
+    volume: auto.time.Volume = auto.time.Volume { first: VOLUME }
     // saved
     kept: Kept = Kept {}
     keeps: bool = true                    // false when the file is there and can't be read
@@ -307,11 +310,11 @@ fn Auto.hang(mut t: Auto) {
         if t.pack == "" { for id in t.matching { if t.pack_at(id) is .Some(i) { if t.kind is .None || t.holds(t.packs[i]) { if named_so(t.packs[i].name,t.words) { called.push(i) } else { holding.push(i) } } } } }
         // as on the whole wall, what has no picture hangs behind the others
         let ps = t.packs.view_of(); called.sort_by { a, b => (if ps[a].bare { 1u8 } else { 0u8 }).cmp(if ps[b].bare { 1u8 } else { 0u8 }) }; holding.sort_by { a, b => (if ps[a].bare { 1u8 } else { 0u8 }).cmp(if ps[b].bare { 1u8 } else { 0u8 }) }
-        if called.len() > 0 { groups.push(auto.wall.Group { name: "Packs", dot: false, tiles: [t.pack_tile(i) for i in called] }) }
-        let names: Vec<str> = []; let all: Vec<Vec<u64>> = []; let at = Map.new<str,u64>(); let way = t.parted()
+        if called.len() > 0 { groups.push(auto.wall.Group { name: "Packs", icon: auto.look.icon.PACK, dot: false, tiles: [t.pack_tile(i) for i in called] }) }
+        let names: Vec<str> = []; let signs: Vec<auto.look.icon.Icon> = []; let all: Vec<Vec<u64>> = []; let at = Map.new<str,u64>(); let way = t.parted()
         for n in 0..t.things.len() {
             let a = t.things[n]; let g = if t.other != "" { a.of.clone() } else if way { folder(a.path) } else { name_of(a.kind) }
-            let i = at.get(g) ?? std.u64.MAX; if i == std.u64.MAX { i = names.len(); at.insert(g.clone(),i); names.push(g); all.push([]) }
+            let i = at.get(g) ?? std.u64.MAX; if i == std.u64.MAX { i = names.len(); at.insert(g.clone(),i); names.push(g); signs.push(if t.other != "" { auto.look.icon.PACK } else if way { auto.look.icon.FOLDER } else { icon_of(a.kind) }); all.push([]) }
             all[i].push(n)
         }
         // by folder as they come; by kind always the same way round
@@ -323,9 +326,9 @@ fn Auto.hang(mut t: Auto) {
         }
         for i in turn {
             let tiles: Vec<auto.wall.Tile> = Vec.with_capacity(all[i].len()); for n in all[i] { let a = t.things[n]; tiles.push(auto.wall.Tile { n: a.n, name: a.name.clone(), about: about(a,t.pack == ""), above: if a.by != "" { "Found as “${a.by}”" } else if t.pack == "" { a.of.clone() } else { "" }, news: if a.seconds > 0.0 { length(a.seconds) } else { "" } }) }
-            groups.push(auto.wall.Group { name: if names[i] == "" { "Loose" } else { names[i].clone() }, dot: false, tiles })
+            groups.push(auto.wall.Group { name: if names[i] == "" { "Loose" } else { names[i].clone() }, icon: signs[i], dot: false, tiles })
         }
-        if holding.len() > 0 { groups.push(auto.wall.Group { name: "Packs with such things", dot: false, tiles: [t.pack_tile(i) for i in holding] }) }
+        if holding.len() > 0 { groups.push(auto.wall.Group { name: "Packs with such things", icon: auto.look.icon.PACK, dot: false, tiles: [t.pack_tile(i) for i in holding] }) }
     }
     t.shown_packs = 0; for g in groups { for x in g.tiles { if x.n >= PACK { t.shown_packs += 1 } } }
     t.wall.groups = move groups; t.wall.place = t.named_place(); t.dressed.clear(); t.wall.tidy()
@@ -391,14 +394,14 @@ fn Auto.hang_packs(t: Auto) -> Vec<auto.wall.Group> {
     let new: Vec<auto.wall.Tile> = []; let rest: Vec<u64> = []
     for i in l { if t.order is .Usual && new.len() < 24 && t.now-ps[i].added < WEEK && ps[i].added > oldest+86400 { new.push(t.pack_tile(i)) } else { rest.push(i) } }
     if new.len() < 6 { new.clear(); rest = l.clone() }      // too few for a row of their own: they are the first of their kind anyway
-    let out: Vec<auto.wall.Group> = []; if new.len() > 0 { out.push(auto.wall.Group { name: "New this week", dot: false, tiles: new }) }
-    if t.order is .Mixed { let tiles: Vec<auto.wall.Tile> = []; for i in rest { tiles.push(t.pack_tile(i)) }; if tiles.len() > 0 { out.push(auto.wall.Group { name: "Shuffled", dot: false, tiles }) }; return out }
+    let out: Vec<auto.wall.Group> = []; if new.len() > 0 { out.push(auto.wall.Group { name: "New this week", icon: auto.look.icon.CLOCK, dot: false, tiles: new }) }
+    if t.order is .Mixed { let tiles: Vec<auto.wall.Tile> = []; for i in rest { tiles.push(t.pack_tile(i)) }; if tiles.len() > 0 { out.push(auto.wall.Group { name: "Shuffled", icon: auto.look.icon.SHUFFLE, dot: false, tiles }) }; return out }
     // a few packs fill one row or two together; each kind of its own row would leave most of it empty
     let kinds = [Kind.Model,Kind.Picture,Kind.Sound,Kind.Music,Kind.Font,Kind.Other]
-    if rest.len() <= 24 { let tiles: Vec<auto.wall.Tile> = []; if t.order is .Usual { for kind in kinds { for i in rest { if ps[i].kind == kind { tiles.push(t.pack_tile(i)) } } } } else { for i in rest { tiles.push(t.pack_tile(i)) } }; if tiles.len() > 0 { out.push(auto.wall.Group { name: "Packs", dot: false, tiles }) }; return out }
+    if rest.len() <= 24 { let tiles: Vec<auto.wall.Tile> = []; if t.order is .Usual { for kind in kinds { for i in rest { if ps[i].kind == kind { tiles.push(t.pack_tile(i)) } } } } else { for i in rest { tiles.push(t.pack_tile(i)) } }; if tiles.len() > 0 { out.push(auto.wall.Group { name: "Packs", icon: auto.look.icon.PACK, dot: false, tiles }) }; return out }
     for kind in [Kind.Model,Kind.Picture,Kind.Sound,Kind.Music,Kind.Font,Kind.Other] {
         let tiles: Vec<auto.wall.Tile> = []; for i in rest { if ps[i].kind == kind { tiles.push(t.pack_tile(i)) } }
-        if tiles.len() > 0 { out.push(auto.wall.Group { name: match kind { .Model => "3D packs", .Picture => "Picture packs", .Sound => "Sound packs", .Music => "Music packs", .Font => "Font packs", .Other => "Other packs" }, dot: false, tiles }) }
+        if tiles.len() > 0 { out.push(auto.wall.Group { name: match kind { .Model => "3D packs", .Picture => "Picture packs", .Sound => "Sound packs", .Music => "Music packs", .Font => "Font packs", .Other => "Other packs" }, icon: icon_of(kind), dot: false, tiles }) }
     }
     out
 }
@@ -414,7 +417,7 @@ fn Auto.hang_lists(mut t: Auto) -> Vec<auto.wall.Group> {
             let n = mark_of("$i/${x.asset}")%PACK; tiles.push(auto.wall.Tile { n, name: x.name.clone(), about: if t.astray.contains(x.asset) && !t.scanning { "Open it to say where it is now." } else if whole { "The whole pack." } else { of.clone() }, news: if whole { "Pack" } else { "" } })
             t.things.push(Asset { n, id: x.asset.clone(), name: x.name.clone(), kind: if whole { .Other } else { kind_of(x.kind,0.0) }, pack: x.pack.clone(), of, thumb: x.thumb.clone() ?? "" }); t.from_list.push(i)
         }
-        if tiles.len() > 0 { out.push(auto.wall.Group { name: t.kept.shortlists[i].name.clone(), dot: false, tiles }) }
+        if tiles.len() > 0 { out.push(auto.wall.Group { name: t.kept.shortlists[i].name.clone(), icon: auto.look.icon.GROUP, dot: false, tiles }) }
     }
     t.numbers()
     // one thing can be in a list twice
@@ -961,7 +964,7 @@ impl auto.look.Tool for Auto {
                 else if id == NAMING { if t.naming is .Some(n) { t.naming = .Some(Naming { text, ..n.clone() }) } }
             }
             .Enter { id } => t.run(mut k,if id == PATH || id == CALLED { PATHED } else if id == NAMING { NAMED } else { TAKE_FIRST })
-            .Touch { id, touch } => match id {
+            .Touch { id, touch } => if !t.volume.touch(id,touch) { match id {
                 HUNG => t.on_wall(mut k,touch)
                 BIG => if touch.hand is .Down || touch.hand is .Drag { t.wall.size = auto.wall.sized_at(touch.share()) }
                 PLAIN_STAGE => if touch.hand is .Down && touch.right { k.open_at(M_STAGE,touch.left+touch.x,touch.top+touch.y) }
@@ -969,7 +972,7 @@ impl auto.look.Tool for Auto {
                 CUBE => if t.stage.touch_cube(touch) is .Some(s) { let q = k.clone(); t.stage.side(q,s); t.turned = true }
                 WAVE => if t.sound.touch(mut t.time,touch) is .Menu { left, top, .. } { k.open_at(M_STAGE,left,top) }
                 _ => ()
-            }
+            } }
             .Back => t.step_back(mut k)
             _ => ()
         }
@@ -1064,7 +1067,7 @@ fn Auto.licenses(t: Auto) -> Vec<(str,u64)> {
     out.sort_by { a, b => b.1.cmp(a.1) }; if out.len() > 8 { out.truncate(8) }; out
 }
 fn Auto.run(mut t: Auto, mut k: auto.look.Look, id: u32) {
-    if t.wall.run(ZOOM,id) { return }
+    if t.wall.run(ZOOM,id) || t.volume.run(id) { return }
     match id {
         LIBRARY => {
             // always every pack; one step out is Back

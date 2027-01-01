@@ -481,22 +481,22 @@ pub fn slider(mut v: ui.View<Do>, k: Look, key: str, id: u32, name: str, at: f32
         v.row("v",ui.Box { w: .Fixed(34.0), h: .Fixed(16.0), justify: .End }) { mut v => words(mut v,"t",value,auto.look.type.BODY,auto.look.color.text()) }
     }
 }
-fn way(mut v: ui.View<Do>, k: Look, id: u32, at: f32, long: f32, name: str) {
+fn way(mut v: ui.View<Do>, k: Look, id: u32, at: f32, long: f32, name: str, risen: bool = false) {
     let x = std.num.max<f32>(0.0,std.num.min<f32>(1.0,at))
     let me = v.scope_id().child("way"); let q = if k.cuts { x } else { glide(mut v,k,"goes",x) }
     v.stack("way",ui.Box.fixed(long,16.0)) { mut v =>
-        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,7.0,long,2.0), fill: auto.look.color.field() })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,7.0,long,2.0), fill: if risen { auto.look.color.tip_line() } else { auto.look.color.field() } })
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,7.0,long*q,2.0), fill: auto.look.color.soft() })
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new((long-8.0)*q,1.0,8.0,14.0), fill: auto.look.color.answer(), radius: auto.look.corner.KEY })
         if (k.ring && k.focus == me) || k.pose == .Focus { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(1.0,1.0,long-2.0,14.0), fill: ui.Color.clear(), border_w: 1.0, border_color: auto.look.color.text() }) }
         v.spacer("slides",.Fixed(0.0),.Fixed(0.0))       // the base sees by this that the arrow keys belong here
     }
-    pulls(mut v,k,id,name,x,4.0)
+    pulls(mut v,k,id,name,x,4.0,!risen)
 }
 // The hand and the keyboard on a way that begins `in_` from both ends. What it sends always counts from 4, as `share` does.
-fn pulls(mut v: ui.View<Do>, k: Look, id: u32, name: str, x: f32, in_: f32) {
+fn pulls(mut v: ui.View<Do>, k: Look, id: u32, name: str, x: f32, in_: f32, keys: bool = true) {
     v.describe_label(name)
-    v.on_input_masked(ui.InputMask.pointer().with(.Key),|move e| {
+    v.on_input_masked(if keys { ui.InputMask.pointer().with(.Key) } else { ui.InputMask.pointer() },|move e| {
         let .Key { key, repeat: _ } = e.kind else { let t = touch_of(k,e); t.x = 4.0+(t.x-in_)*(t.w-8.0)/(t.w-2.0*in_); return .Send(Do.Base { act: .Into { id, words: ui.NO_KEY, touch: t, original: 4.0+(t.w-8.0)*x } }) }
         let to: f32 = match key { .Left | .Down => x-0.02, .Right | .Up => x+0.02, .Home => 0.0, .End => 1.0, _ => return .Pass }
         let t = touch_of(k,e); t.x = 4.0+(t.w-8.0)*std.num.max<f32>(0.0,std.num.min<f32>(1.0,to)); t.y = 8.0

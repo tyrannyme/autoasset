@@ -15,11 +15,13 @@ pub struct Command {
     pub group: str = ""          // its heading in the search. Without one, the search leaves it out
     pub on: bool = false         // it is on now
     pub toggle: bool = false     // the same command turns it on and off
+    pub destructive: bool = false // never the default answer to Enter
     pub hold: bool = false       // it lasts as long as its key is down: Do.Run, then Do.Let
     pub off: bool = false        // there is nothing to do it to now
     pub local: bool = false      // it belongs to one part of the window, like the stage or the time bar. Where two parts want the same key, the first in the list has it
     pub away: str = ""           // it belongs to another place: "in Scene"
     pub first: str = ""          // said when it can't be done: "Open a scene first."
+    pub slides: Option<f32> = .None      // a value from 0 to 1 behind its button, such as how loud it is. The slider for it comes up over the button, and sends Do.Touch with the command's number
 }
 /// These the base does itself. A tool's own numbers start at 10.
 pub const SEARCH: u32 = 1
@@ -165,6 +167,7 @@ pub struct Bar {
     pub types: ui.Id = ui.NO_KEY     // words typed while no field is open go in here. It may open only when they come
     pub types_in: u32 = 0            // its number. While it isn't there yet its letters come as Do.Edit, a field of one line too
     pub recent: Vec<str> = []        // give what was searched for last while `types` is empty: a list under it, for as long as it has the keyboard. What is taken comes as Do.Write
+    pub primary: u32 = 0         // safe main button of the open panel, when nothing else takes Enter
     pub asks: u32 = 0                // a dialog is open, and this command closes it
     pub done: f32 = 0.0              // a line under the bar while something loads, 0 to 1
 }
@@ -236,6 +239,8 @@ pub struct Look {
     missed: bool = false             // what is let go is not what was pressed
     pub over: ui.Id = ui.NO_KEY              // what the mouse is on, of all that has a tip
     over_rect: ui.Rect = ui.Rect.new(0.0,0.0,0.0,0.0)
+    rise: Option<Rise> = .None       // the slider that stands over its button now, or is about to
+    slid: Vec<(u32,f32)> = []        // the values of such buttons, as they were last
     tip: str = ""
     side: Side = .Below
     since: u64 = 0

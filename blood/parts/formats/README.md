@@ -31,8 +31,12 @@ In your package: `Dep { name: "auto.formats", allow_ffi: true }`
 | `scene_info`, `textures` | Counts and picture names, once those files are there |
 | `scene` | Every triangle where it stands, and the number of its material |
 | `render_scene` | The same with normals, texture places, colours and the pictures inside the file: all a 3D view needs |
+| `animate` | The resting scene and a player for its glTF, GLB or FBX clips |
 | `fbx_materials`, `fbx_texture_refs` | An FBX file's materials and pictures, without its shapes |
 
+- Use `let (scene,a) = auto.formats.animate(codec,bytes,files,max_triangles)?` and `defer a.release()`. Keep one owner per player on a worker and never clone the player. Independent workers can each open a model.
+- `a.clips` holds the playable clips. Each has a `name` and a length in seconds, `long`. A bad key count or key order leaves that clip out. A file the parser cannot open still fails.
+- Allocate two float buffers of length `scene.xyz.len()`. Call `a.pose(index,seconds,mut xyz,mut normals)` from zero to the clip length. Times outside that range stop at the ends. On success, send the buffers to the window and call `mesh.pose(xyz,normals)` followed by `space.changed()`. Keep the corner order of the original scene. For a mesh you reordered, apply the same reorder to both buffers.
 - FBX and glTF meshes follow their joints in the saved pose. glTF uses the first four weights per vertex. If posing spreads parts more than four times as far apart relative to their triangle sizes, the reader keeps the original shape so the model stays visible.
 - **It opens no files itself.** You pass the bytes. For a `.gltf` or `.obj` ask `external` first, read those files, and pass them as `External`. A `.glb` needs none.
 - `max_triangles` is your limit. A bigger model fails with `.Limit` instead of filling the memory.

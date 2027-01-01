@@ -60,6 +60,7 @@ struct Moves {
     find: Goes = Goes {}
     asks: Goes = Goes {}
     tip: Goes = Goes {}
+    rise: Goes = Goes {}
     page: Goes = Goes {}, place: u32 = 0
     answers: bool = false                                   // there were big answers when the window was last drawn
     stood: Vec<ui.Id> = []                                  // lists a part has just put in their place: the way back leaves them alone
@@ -212,6 +213,7 @@ pub fn Both.glides<T: Tool>(mut a: Both<T>, mut scene: ui.Scene<Do>, mut fresh: 
     // a tip goes at once, and the next one beside it is there at once
     let tip = a.look.shown && a.look.menus.len() == 0; let warm = a.look.warm > 0 && a.look.since >= a.look.warm && a.look.since-a.look.warm < auto.look.time.TIP_WARM*1000000
     on = a.look.moves.tip.go(k,cuts || !tip || warm,if tip { 1.0 } else { 0.0 },quick) || on
+    let up = a.look.rise is .Some(r) && r.up; on = a.look.moves.rise.go(k,cuts || !up,if up { 1.0 } else { 0.0 },quick) || on
     // the menus, with what stood in them for those that go
     let now = a.look.menus.clone(); let was = std.mem.replace(mut a.look.moves.menus,[]); let all: Vec<Left> = []
     // a submenu in the place of another one goes on from there, so that crossing the rows starts nothing over
