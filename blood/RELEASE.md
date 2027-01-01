@@ -1,7 +1,7 @@
 # Releasing Autoasset in Blood
 
 1. **Flip the folder.** In [home.blood](home.blood), `FOLDER` changes from `autoasset-blood` to `autoasset`. That is where people have the catalog of 0.1.1, and the first start brings it along. `window/release` refuses to build or stage a release before that, also when a program from before is still in `build/`.
-2. **Set the version** in `cli.blood`, `package.blood` and `window/package.blood`. Commit.
+2. **Set the version** in `cli.blood`, `package.blood` and `window/package.blood`. Take “Rust 0.1.1 remains the product” out of both STATUS files. Commit.
 3. **Try it.** Everything in [STATUS.md](STATUS.md) and [window/STATUS.md](window/STATUS.md), and `tests/older.py` with the newest version that people have. Copies of catalogs only, never a real one.
 4. **Write the notes** in `docs/releases/VERSION.md`. They are the page of the release, and what Autoasset shows before it updates.
 5. **Check the parts**: `tools/whole kit.lock --archives FOLDER`, where FOLDER holds the archive `kit.lock` names. If it doesn't end with 0, nothing goes out.

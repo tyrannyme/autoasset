@@ -131,9 +131,13 @@ For "What do I have for a cozy farming game?", start with packs. Once you've pic
 |---|---|
 | `library` | Finds packs matching a query. Leave the query out for an overview of the library too. |
 | `search` | Finds assets by text, kind, pack, license, format, width, triangle count or duration. |
-| `get` | Returns one asset or pack in full, with its thumbnail when available. |
+| `show` | Returns the short version of an asset or pack, with its license, size and the files it needs. |
+| `get` | Returns one asset or pack in full. Set `thumbnail` for its picture. |
 | `annotate` | Saves a description, tags or a license assessment as an AI note. |
-| `materialize` | Copies an asset and the files it needs into a project folder. |
+| `materialize` | Copies an asset and the files it needs into a folder or a project. |
+| `projects` | Lists your projects and their folders. |
+| `check` | Finds what is wrong with the library and says what to do. |
+| `guide` | Explains a first job, or one topic. |
 
 An agent with a shell can also use the [CLI](#quick-start) and read its JSON output.
 
@@ -171,6 +175,7 @@ autoasset ai --scope assets --pack PACK_ID  # use an ID from autoasset packs
 | `GET /v1/packs` | Lists packs. Use `q`, `kind`, `license`, `sort`, `offset` and `limit`. |
 | `GET /v1/packs/{id}` | One pack with license details, readme and document paths, locations and sample assets. |
 | `GET /v1/assets` | Lists assets. Takes the same parameters as packs, plus `pack` and `format`. |
+| `GET /v1/counts` | Counts matching assets by kind. Takes the same filters as assets, except `kind`. |
 | `GET /v1/assets/{id}` | One asset with its files and locations. |
 | `POST /v1/assets/{id}/materialize` | Copies an asset into a folder. |
 | `GET /v1/files/{id}` | Reads a file from disk or inside a ZIP. Give an asset ID for its main file or a file number from `files_detail`. |
@@ -187,7 +192,7 @@ Asset pages hold up to 5,000 entries. The first page (offset 0) includes `total`
 
 The test library takes 386 GB. It has 839k files on disk plus 485k files inside 954 ZIPs, 1.3M entries in all. They come to 1,633 packs and about 180,000 assets.
 
-These are the numbers of Autoasset 0.1.1, on a 12-core desktop with 64 GB of RAM and the library on a SATA SSD (btrfs with zstd). It ran with 8 worker threads at the lowest CPU priority. Newer ones, side by side with 0.1.1, are in [the window's notes](blood/window/STATUS.md#compared-with-the-window-of-011).
+The picture and the tables show Autoasset 0.1.1, on a 12-core desktop with 64 GB of RAM and the library on a SATA SSD (btrfs with zstd). It ran with 8 worker threads at the lowest CPU priority. Newer ones, side by side with 0.1.1, are in [the window's notes](blood/window/STATUS.md#compared-with-the-window-of-011).
 
 | Job | Time | Peak memory |
 |---|---|---|
@@ -212,7 +217,7 @@ The first scan read about 450 MB/s, as fast as the disk could supply the data.
 
 The catalog takes 874 MB and the thumbnails 1.9 GB.
 
-Run `bench/run.sh <folder>` on Linux to measure your own library. It clears `bench/out/` before each run and writes the results there. Scans and thumbnails run at the lowest CPU priority with 8 worker threads under an 8 GiB memory cap.
+Run `bench/run.sh <folder>` on Linux to measure 0.1.1 with your own library. It builds that version from the Rust code here, clears `bench/out/` before each run and writes the results there. Scans and thumbnails run at the lowest CPU priority with 8 worker threads under an 8 GiB memory cap.
 
 ## Site
 
@@ -220,7 +225,7 @@ Run `bench/run.sh <folder>` on Linux to measure your own library. It clears `ben
 
 ## Contributing and security
 
-Bug reports and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers setup and checks. Please report suspected vulnerabilities privately through the process in [SECURITY.md](SECURITY.md).
+Bug reports and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers what fits, and setup and checks for the Rust code of 0.1. [The window's notes](blood/window/STATUS.md#build-and-try-it) cover them for this version. Please report suspected vulnerabilities privately through the process in [SECURITY.md](SECURITY.md).
 
 ## License
 
