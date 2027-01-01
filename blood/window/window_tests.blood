@@ -206,7 +206,7 @@ test "the strokes of an OTF letter come back to where they began" {
 
 test "a pack is called like the search when its name has the word, also for several of them" {
     assert named_so("Tree Pack","trees") && named_so("Box Kit","boxes") && named_so("Lighthouses","light") && named_so("Cape Light","light")
-    assert !named_so("Cape Light","lighthouse") && !named_so("Car Kit","cargo") && !named_so("Tree Pack","tree house")
+    assert !named_so("Cape Light","lighthouse") && !named_so("Car Box","cargo") && !named_so("Tree Pack","tree house")
 }
 fn touching(h: auto.look.Hand, x: f32) -> auto.look.Touch { auto.look.Touch { hand: h, x, y: 200.0, w: 1000.0, h: 600.0, clicks: 1 } }
 test "a sound that comes plays from its start, and a click on it plays from there" {

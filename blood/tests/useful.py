@@ -32,9 +32,9 @@ PACKS = {
     "Casual Interface": {"PNG": "blue_button00 blue_button01 blue_panel green_button00 green_panel red_cross yellow_tick slider_horizontal"},
     "Tileable Ground Textures": {"PNG": "Grass001_Color Grass001_Normal Ground_Sand Ground_Snow Ground_Mud Rock_Mossy_Color Rock_Mossy_Normal "
                                  "Bricks_Old_Color Planks_Oak_Color Metal_Rusty_Color Cobblestone_Color Lava_Color"},
-    "Impact Sounds": {"Audio": "footstep_grass_000 footstep_grass_001 footstep_snow_000 footstep_snow_001 footstep_wood_000 footstep_concrete_000 "
-                      "impact_glass_000 impact_glass_heavy_000 impact_metal_000 impact_metal_heavy_000 impact_wood_000 impact_punch_000"},
-    "Interface Sounds": {"Audio": "click_001 click_002 click_soft confirm_001 error_001 back_001 open_001 close_001 toggle_001 scroll_001 bong_001"},
+    "Bumps Sounds": {"Audio": "footstep_grass_001 footstep_grass_002 footstep_snow_001 footstep_snow_002 footstep_wood_001 footstep_concrete_001 "
+                     "knock_glass_001 knock_glass_heavy_001 knock_metal_001 knock_metal_heavy_001 knock_wood_001 knock_punch_001"},
+    "Little Noises": {"Audio": "click_001 click_002 click_soft confirm_001 error_001 back_001 open_001 close_001 toggle_001 scroll_001 bong_001"},
     "Weapons And Explosions": {"Audio": "pistol_shot_01 rifle_shot_01 shotgun_reload laser_small_01 laser_large_01 explosion_far explosion_near sword_swing sword_hit"},
     "Quiet Places": {"Music": "Forest_Birds_Loop Rain_On_Leaves_Loop Cave_Drips_Loop Night_Crickets_Loop Village_Morning Calm_Harp"},
     "Boss Battles": {"Music": "Battle_Of_The_Bridge Final_Boss_Theme Drums_Of_War Victory_Fanfare Defeat"},
