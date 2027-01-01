@@ -11,7 +11,7 @@ build used rustc 1.100.0 with x86_64-pc-windows-gnu installed, clang,
 llvm-dlltool and LLD 22.1.8, a MinGW GCC 16.0.1 prefix with headers, and
 mingw64-crt 13.0.0-3.fc44 under /usr. See the two scripts for the locked
 Cargo build and link. The rebuilt DLL is under the extracted source's
-target/x86_64-pc-windows-gnu/release directory. PE build dates and debug
+target/x86_64-pc-windows-gnu/release directory. Build paths are remapped at compile time. PE build dates and debug
 paths can vary. Use SHA256SUMS to check the delivered build.
 
 This runtime also works with the existing Vulkan path. Define

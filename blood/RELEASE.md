@@ -9,6 +9,8 @@
 7. **Try the update** before anyone gets it, as below.
 8. **Publish**: push the tag `vVERSION`, before `main`. The [workflow](../.github/workflows/release.yml) builds again and publishes the seven files together: a program that is installed finds an update through the three `latest` files. Push `main` once the release is there, because the site's links lead to the newest one.
 
+**Look into every finished file** before it goes anywhere: `tools/check-package --names NAMES FILE…` reads all of it, programs and libraries too, for paths of a home folder, mail addresses and the words in NAMES. That list is yours and stays out of the repository, and so does what `--report` writes.
+
 People with 0.1.1 have no updater. They install this one by hand once, and the notes say so.
 
 ## By hand

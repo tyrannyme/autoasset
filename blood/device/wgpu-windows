@@ -5,6 +5,7 @@ set -euo pipefail
 root=$PWD
 export MINGW_PREFIX=$(realpath "$1")
 export RUSTUP_TOOLCHAIN=stable
+export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=/rust --remap-path-prefix=$root=/wgpu"
 export PATH="$root/bin:$MINGW_PREFIX/bin:$PATH"
 mkdir -p bin
 ln -sf "$(command -v llvm-dlltool)" bin/x86_64-w64-mingw32-dlltool

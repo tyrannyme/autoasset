@@ -320,13 +320,13 @@ test "sizes, days and times as people say them" {
 }
 fn letters_of(path: str, w: f32, most: u64 = 1) -> str { path_of(path,w,most) { s => s.char_count().to_f32() } }
 test "a path keeps its beginning and its name" {
-    assert file_name("/home/me/Trees/") == "Trees" && file_name("C:\\Art\\oak.glb") == "oak.glb" && file_name("oak.glb") == "oak.glb" && file_name("/") == "/"
-    let p = "/home/me/games/harbour/assets/oak.glb"
-    assert letters_of(p,60.0) == p && letters_of(p,30.0) == "/home/…/harbour/assets/oak.glb" && letters_of(p,15.0) == "/home/…/oak.glb"
+    assert file_name("/data/me/Trees/") == "Trees" && file_name("C:\\Art\\oak.glb") == "oak.glb" && file_name("oak.glb") == "oak.glb" && file_name("/") == "/"
+    let p = "/data/me/games/harbour/assets/oak.glb"
+    assert letters_of(p,60.0) == p && letters_of(p,30.0) == "/data/…/harbour/assets/oak.glb" && letters_of(p,15.0) == "/data/…/oak.glb"
     assert letters_of(p,5.0).contains("…") && letters_of(p,5.0).char_count() <= 5 && letters_of("C:\\Art\\Trees\\oak.glb",14.0) == "C:\\…\\oak.glb"
     // over several lines, which end after a stroke
-    assert letters_of(p,20.0,3) == p && letters_of(p,20.0,2) == "/home/…/harbour/assets/oak.glb" && letters_of("oak_with_many_leaves.glb",12.0,3) == "oak_with_many_leaves.glb"
-    let l = breaks_of(p,20.0,0.0) { s => s.char_count().to_f32() }; assert p[l[0].0..l[0].1] == "/home/me/games/"
+    assert letters_of(p,20.0,3) == p && letters_of(p,20.0,2) == "/data/…/harbour/assets/oak.glb" && letters_of("oak_with_many_leaves.glb",12.0,3) == "oak_with_many_leaves.glb"
+    let l = breaks_of(p,20.0,0.0) { s => s.char_count().to_f32() }; assert p[l[0].0..l[0].1] == "/data/me/games/"
     let l = breaks_of("open 24/7 now",8.0,0.0) { s => s.char_count().to_f32() }; assert l[0].1 == 4
     assert same(["C:\\Art\\oak.glb"],["C:/Art\\oak.glb"]) && same(["C:\\Art\\oak.glb"],["\\\\?\\C:\\Art\\oak.glb"]) && same(["\\\\nas\\a.png"],["//?/UNC/nas/a.png"]) && !same(["/a"],["/b"])
 }

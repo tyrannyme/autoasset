@@ -33,7 +33,7 @@ if grep -qE '^native-src: native/[^/]+/stage\.c ' "$dir/MANIFEST.txt"; then
     dll="$lib/wgpu_native.dll"
     if [[ -n ${AUTO_DEVICE_DIR:-} ]]; then     # the build from patches/wgpu, which shares one device with the window
         dll="$AUTO_DEVICE_DIR/wgpu_native.dll"
-        echo "fe4e81366a5ba0b5a7c9faf0db798f505cf408d8b64b596228c9c2e3fda659ec  $dll" | sha256sum -c
+        echo "663657058dbaa8a5d596351bce9b8d657c6eeb82b9974f3f92602485a438830e  $dll" | sha256sum -c
         if grep -qE '^native-src: native/[^/]+/win/d3d12_win\.c ' "$dir/MANIFEST.txt"; then
             sed -i "1i#define AUTO_STAGE_SHARED_DX12 1" "$dir"/native/p*/stage.c
         fi

@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""Read a finished package, including its binaries. Never run an installer."""
+import argparse
+from hashlib import sha256
+from pathlib import Path
+from io import BytesIO
+import re
+import shutil
+import subprocess
+import sys
+
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--names', required=True, type=Path, help='private names, one per line in a local file')
+parser.add_argument('--report', type=Path, help='new PRIVATE file for inspecting matches')
+parser.add_argument('--reviewed', type=Path, help='local list of accepted context hashes, one per line')
+parser.add_argument('packages', nargs='+', type=Path)
+args = parser.parse_args()
+names = [s.strip().lower().encode() for s in args.names.read_text().splitlines()
+         if s.strip() and not s.lstrip().startswith('#')]
+if not names or max(map(len, names)) > 256:
+    parser.error('Provide private names, each at most 256 bytes')
+reviewed = set(args.reviewed.read_text().split()) if args.reviewed else set()
+if any(not re.fullmatch('[0-9a-f]{64}', s) for s in reviewed):
+    parser.error('Invalid context hash')
+report = args.report.open('x') if args.report else None
+if report:
+    args.report.chmod(0o600)
+home = re.compile(rb'(?:/(?:home|users)/|[a-z]:[\\/]+users[\\/]+)[^\x00/\\\r\n]')
+email = re.compile(rb'[\w.+-]@[\w.-]{1,253}\.[a-z]{2,63}(?![a-z])')
+private = [(word, re.compile(rb'(?<![a-z0-9])' + re.escape(word) + rb'(?![a-z0-9])')) for word in names]
+
+
+def scan(stream, label, hits):
+    # Defer matches near a chunk boundary until we have their full context.
+    tail = b''
+    while True:
+        chunk = stream.read(1024 * 1024)
+        data = tail + chunk
+        for text in (data, data.replace(b'\0', b'')) if b'\0' in data else (data,):
+            lower = text.lower()
+            checks = [('private name', rx) for word, rx in private if word in lower]
+            if b'users' in lower or b'home' in lower:
+                checks.append(('home path', home))
+            if b'@' in lower:
+                checks.append(('email address', email))
+            for kind, pattern in checks:
+                for match in pattern.finditer(lower):
+                    start, end = match.span()
+                    if chunk and end > len(text) - 32:
+                        continue
+                    context = text[max(0, start-32):end+32]
+                    key = sha256(kind.encode() + context).hexdigest()
+                    if kind != 'home path' and key in reviewed:
+                        continue
+                    if report and key not in hits:
+                        print(i, label, kind, key, repr(context), file=report)
+                    hits[key] = (label, kind)
+        if not chunk:
+            break
+        tail = data[-1024:]
+
+
+def unpack(path, hits):
+    name = path.name.lower()
+    if name.endswith(('.tar.gz', '.tgz', '.tar.zst', '.tar.xz', '.tar')):
+        commands = [['tar', flag, str(path)] for flag in ('-tvf', '-xOf')]
+    elif name.endswith(('.appimage', '.zip', '.dmg', '.7z', 'setup.exe')):
+        seven = shutil.which('7zz') or shutil.which('7z')
+        if not seven:
+            raise SystemExit('Install 7-Zip to check this package')
+        flags = ['-tNsis'] if name.endswith('setup.exe') else ['-tSquashFS'] if name.endswith('.appimage') else []
+        commands = [[seven, 'l', '-ba', *flags, str(path)], [seven, 'x', '-so', '-y', *flags, str(path)]]
+    else:
+        raise SystemExit('Unsupported package format')
+    for label, command in zip(('member names', 'contents'), commands):
+        with subprocess.Popen(command, stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as child:
+            scan(child.stdout, label, hits)
+            if child.wait():
+                raise SystemExit(f'Could not unpack {label} of package {i}')
+
+
+failed = False
+for i, package in enumerate(args.packages, 1):
+    hits = {}
+    scan(BytesIO(package.name.encode()), 'filename', hits)
+    with package.open('rb') as src:
+        scan(src, 'container', hits)
+    unpack(package.resolve(), hits)
+    for label, kind in sorted(set(hits.values())):
+        print(f'Package {i} ({label}) contains a possible {kind}', file=sys.stderr)
+    failed |= bool(hits)
+if failed:
+    sys.exit(1)
+print(f'Checked {len(args.packages)} package(s)')

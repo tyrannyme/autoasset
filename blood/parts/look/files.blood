@@ -77,7 +77,7 @@ fn date(days: i64) -> (i64,u64,i64) {
     let z = days+719468; let era = (if z >= 0 { z } else { z-146096 })/146097; let d = z-era*146097; let y = (d-d/1460+d/36524-d/146096)/365; let of = d-(365*y+y/4-y/100); let m = (5*of+2)/153
     let month = if m < 10 { m+3 } else { m-9 }; (y+era*400+(if month <= 2 { 1i64 } else { 0i64 }),month.to_u64(),of-(153*m+2)/5+1)
 }
-/// The last part of a path, as people call a file or a folder: "Trees" for "/home/me/Trees/".
+/// The last part of a path, as people call a file or a folder: "Trees" for "/data/me/Trees/".
 pub fn file_name(path: str) -> str { let l = path.replace("\\","/").split("/"); let i = l.len(); while i > 0 { i -= 1; if l[i].len() > 0 { return l[i].clone() } }; path.clone() }
 /// A path in a line `w` wide. Where it's too long its middle goes, for how it begins and what it's called say most.
 /// `most` is how many lines it may take, when `lines` shows it with the same width.

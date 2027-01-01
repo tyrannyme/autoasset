@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+"""Collect verified archives for one release. No network access or publishing."""
+import argparse
+import hashlib
+from pathlib import Path
+import re
+import shutil
+import tempfile
+
+
+def collect(folder, source, prefix, suffix):
+    name = source.name
+    if not re.fullmatch(re.escape(prefix) + r'[0-9][A-Za-z0-9.-]*' + re.escape(suffix), name):
+        raise SystemExit(f'Expected {prefix}…{suffix}, got {name}')
+    sidecar = source.with_name(name + '.sha256')
+    if not sidecar.is_file():
+        sidecar = source.parent / 'SHA256SUMS'
+    if not source.is_file() or not sidecar.is_file():
+        raise SystemExit(f'Need both {source} and its checksum')
+    target = folder / name
+    shutil.copyfile(source, target)
+    with target.open('rb') as data:
+        digest = hashlib.file_digest(data, 'sha256').hexdigest()
+    lines = [line for line in sidecar.read_text().splitlines() if line.endswith('  ' + name)]
+    entry = f'{digest}  {name}'
+    if lines != [entry]:
+        raise SystemExit(f'Expected one matching SHA-256 for {name} in {sidecar}')
+    return entry
+
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('out', type=Path, help='a new folder')
+for part in ('kit', 'device', 'linux', 'win64'):
+    parser.add_argument(part, type=Path)
+parser.add_argument('mac', type=Path)
+args = parser.parse_args()
+if args.out.exists():
+    parser.error(f'{args.out} already exists')
+args.out.parent.mkdir(parents=True, exist_ok=True)
+with tempfile.TemporaryDirectory(dir=args.out.parent) as work:
+    folder = Path(work) / 'assets'
+    folder.mkdir()
+    sums = [collect(folder, args.kit, 'auto-blood-', '.tar.gz'),
+            collect(folder, args.device, 'auto-device-win64-', '.tar.gz')]
+    for target, source in [('linux', args.linux), ('win64', args.win64), ('mac-arm64', args.mac)]:
+        sums.append(collect(folder, source, f'small-{target}-', '.tar.zst'))
+        if source.name.split('-')[-1] != args.linux.name.split('-')[-1]:
+            parser.error('All helpers must name the same Flesh revision')
+    (folder / 'SHA256SUMS').write_text(''.join(line + '\n' for line in sums))
+    folder.rename(args.out)
+print(args.out)
