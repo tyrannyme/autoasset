@@ -76,7 +76,7 @@ fn asset_json(q: Stmt, compact: bool) -> str needs { Sqlite } {
     row
 }
 const RANK: str = "bm25(assets_fts,10.0,2.0,6.0,4.0)"
-const FACTS: str = "a.width,a.height,round(a.duration,2),a.triangles,a.materials"
+const FACTS: str = "a.width,a.height,round(a.duration,2),a.triangles,a.materials,(SELECT y.n FROM playing y WHERE y.asset_id=a.id)"
 fn notes_for(mut db: Db, target: str, mut row: str, detail: bool, compact: bool) needs { Sqlite } fails { Failed } {
     let q = db.query(r#"SELECT field,json_object('value',json(CASE WHEN field='tags' THEN value ELSE json_quote(value) END),
         'origin',origin,'author',author,'note',id),CASE WHEN field='tags' THEN value ELSE json_quote(value) END
@@ -117,6 +117,7 @@ fn filters(r: Request, packs: bool, ranked: bool, mut clauses: Vec<str>, mut arg
             }
         }
     }
+    if !packs && r.opt.contains("playing") { clauses.push("a.n IN (SELECT x.n FROM playing y JOIN assets x ON x.id=y.asset_id)") }
     if r.opt.contains("missing") {
         let prefix = if packs { "p" } else { "a" }
         clauses.push("NOT EXISTS (SELECT 1 FROM notes n WHERE n.target='${prefix}:'||$prefix.id AND n.field=? AND n.reverted_at IS NULL)")
@@ -225,7 +226,7 @@ fn search(mut db: Db, r: Request, compact: bool) -> str needs { Sqlite } fails {
             rows.push(row)
         } else {
             one.int(1,stmt.get_int(0))
-            if one.step()? { let row=asset_json(one,compact); if by.get_cloned("${stmt.get_int(0)}") is .Some(w) { append_field(mut row,"matched",std.json.encode(w)) }; rows.push(row) }
+            if one.step()? { let row=asset_json(one,compact); if r.opt.contains("plays") && !one.is_null(6) { append_field(mut row,"plays",one.get_text(6)) }; if by.get_cloned("${stmt.get_int(0)}") is .Some(w) { append_field(mut row,"matched",std.json.encode(w)) }; rows.push(row) }
             one.done()
         }
     }

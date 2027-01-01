@@ -111,6 +111,12 @@ CREATE TABLE IF NOT EXISTS asset_files(
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS asset_files_file ON asset_files(file_id);
 
+-- What plays: how many animations a model has, or how many pictures follow each other.
+CREATE TABLE IF NOT EXISTS playing(
+  asset_id TEXT PRIMARY KEY,
+  n INTEGER NOT NULL
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS pack_assets(
   pack_id TEXT NOT NULL,
   asset_n INTEGER NOT NULL,

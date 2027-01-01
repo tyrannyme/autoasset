@@ -1,0 +1,6 @@
+# things that play: a model opens and plays, its next animation, one from the menu, half as fast; then pictures one by one, a GIF, and colours that stand still
+say jump; hand w700 k28 w700; see c0
+hand w250; see c1; hand shift1 k106 shift0 w200; see c2; hand shift1 k106 shift0 w200; see c3
+hand k1 w300 ctrl1 k30 ctrl0; say figure; hand w700 k28 w900; see c4; hand k108 w800; see c5
+hand k1 w300 ctrl1 k30 ctrl0; say night; hand w700 k28 w900; see c6
+hand k1 w300 ctrl1 k30 ctrl0; say flag; hand w700; see c7; hand k28 w900; see c8

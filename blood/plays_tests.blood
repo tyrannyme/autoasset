@@ -1,0 +1,47 @@
+namespace autoasset
+
+fn numbered(stem: str,n: u64,from: u64=1,dir: str="Hero") -> Vec<str> { ["$dir/$stem${i+from}.png" for i in 0..n] }
+fn at_once(l: Vec<str>) -> u64 { film_among(l).len() }
+
+test "only pictures whose name says that something happens play one after the other" {
+    for (stem,dir) in [("walk_","Hero"),("Hero_Walk_Left_","Hero"),("HeroRun","Hero"),("frame000","spark_large_blue"),("","Attack"),("Hero_12_B_","Single Sprites"),("pixelExplosion0","Explosion")] { assert at_once(numbered(stem,4,1,dir))==4 }
+    // colours, kinds, parts and amounts of a thing
+    for (stem,dir) in [("shoe","Brown"),("barrel_","Props"),("dieRed","Dice"),("sidewalk","Street"),("SideWalk","Street"),("throwing_axe_","Weapons"),("frame_wood_","Panels"),("","Bow"),("Bow_","Item Icons/Single Sprites"),("run_","Skill icons"),("land_dirt","Tiles"),("walker_","Robots")] { assert at_once(numbered(stem,4,1,dir))==0 }
+    assert at_once(numbered("ship_damage",3))==0 && at_once(numbered("ship_damage",5))==5
+    assert at_once(numbered("Hero_12_B_",300,1,"Single Sprites"))==0
+}
+test "they play in the order of their numbers, and only when none is missing" {
+    let l: Vec<str> = ["h/run10.png","h/run9.png","h/run2.png","h/run1.png","h/run3.png","h/run4.png","h/run5.png","h/run6.png","h/run7.png","h/run8.png"]
+    assert film_among(l)==[3u64,2,4,5,6,7,8,9,1,0]
+    l.truncate(9); assert film_among(l).is_empty()
+    assert at_once(["h/Run (1).png","h/Run (2).png","h/Run (3).png"])==3 && at_once(numbered("run",2))==0 && at_once(numbered("run",5,4))==0
+    // the same ones in two sizes and as two kinds of file: one of each
+    let both=numbered("run",4,0,"small"); for x in numbered("run",6,0,"large") { both.push(x.clone()) }; for x in numbered("run",6,0,"large") { both.push(x.replace(".png",".webp")) }
+    assert film_among(both)==[4u64,5,6,7,8,9]
+}
+
+const ROUND: str = "47494638396109000700820000000000c8000ac8006ec8002ec8005000000000000000000021ff0b4e45545343415045322e30030100000021f90409070000002c000000000900070000082100030018084020c181061102187090e1c1850f0110383851c0418b0f310e1410100021f904090c0000002c000000000900070082000000c82832c8280dc82871c828500000000000000000000820000108042060e0c08207010430b8d0a0428600081894e87080430016075a0c080021f90409000000002c000000000900070082000000c8500ac8506ec85035c8505000000000000000000008210001080c2070200082051116043060a1c086051b125838d1a18085172f16d41810003b"
+fn red(f: Film,i: u64) -> str {
+    let out=""
+    for p in 0..(f.w*f.h).to_u64() { out.push(if f.pictures[i][p*4+3]==0 { "." } else { "#" }); if p%f.w.to_u64()==f.w.to_u64()-1 { out.push("\n") } }
+    out
+}
+test "a GIF gives every picture, on nothing where it is clear, and how long each stands" {
+    let data=std.enc.hex_decode_vec(ROUND)?
+    let f=gif(data)?
+    assert f.w==9 && f.h==7 && f.pictures.len()==3
+    // no time at all is a tenth of a second, as in a browser
+    assert std.f64.abs(f.ends[0]-0.07)<1.0e-9 && std.f64.abs(f.ends[1]-0.19)<1.0e-9 && std.f64.abs(f.ends[2]-0.29)<1.0e-9
+    for k in 0..3u64 {
+        let want=""
+        for y in 0..7u64 { for x in 0..9u64 { want.push(if (x+y*2+k)%5==0 { "#" } else { "." }) }; want.push("\n") }
+        assert red(f,k)==want
+        assert f.pictures[k][(5-k)%5*4]==200 && f.pictures[k][(5-k)%5*4+1]==40*k.to_u8()
+    }
+    assert gif(data,false)?.pictures.is_empty() && gif(data,false)?.ends==f.ends
+    // too much of it: smaller pictures, and all of them
+    let small=gif(data,true,300)?
+    assert small.pictures.len()==3 && small.w==4 && small.h==3
+    // cut off anywhere nothing breaks
+    for n in 0..data.len() { let cut=try gif(data[..n].to_vec()); if cut is .Ok(c) { assert c.pictures.len()==c.ends.len() } }
+}

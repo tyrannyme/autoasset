@@ -52,14 +52,14 @@ fn go(args: Vec<str>, mut renewal: Renewal, spot: str, note: str) -> u8 needs { 
     if script.len() == 0 { if note == "" { renewal.news = auto.newer.open() }; w.app.tool.news = renewal.news.clone() }
     w.app.look.focus_on(auto.wall.strip_words(auto.look.work().child("all").child("strip")))
     let asks = std.sync.Channel.new<Ask>(4096); let jobs = std.sync.Channel.new<Job>(4096); let chores = std.sync.Channel.new<Chore>(64); let got = std.sync.Channel.new<Got>(64)
-    let host = if script.len() > 0 { 0 } else { w.sh.host_handle() }; let signal = autoasset.Progress {}; let copy = autoasset.Progress {}; let closing = std.sync.Atomic.new(false); let frame = autoasset.Progress {}; let hold = std.sync.Atomic.new(true)
+    let host = if script.len() > 0 { 0 } else { w.sh.host_handle() }; let signal = autoasset.Progress {}; let copy = autoasset.Progress {}; let closing = std.sync.Atomic.new(false); let frame = autoasset.Progress {}; let hold = std.sync.Atomic.new(true); let acts = std.sync.Channel.new<Act>(4096); let latest = std.sync.Atomic.new(0u64)
     scope {
-        let a = fork { desk(home,host,gate,asks,got) }; let b = fork { reader(home,host,gate,signal,closing,chores,got) }; let c = fork { provide { std.sys.Env.Snapshot } { hand(home,shared,host,gate,copy,jobs,got) } }; let d = fork { provide { std.sys.Env.Snapshot } { hand(home,shared,host,gate,copy,jobs,got) } }; let e = fork { provide { std.sys.Env.Snapshot } { hand(home,shared,host,gate,copy,jobs,got) } }; let f = fork { framer(home,host,gate,frame,hold,closing,got) }; let g = fork { bring(home,host,gate,seen,got) }; let p = fork { if host != 0 { follows(shared,host,known,closing,got) } }
+        let a = fork { desk(home,host,gate,asks,got) }; let b = fork { reader(home,host,gate,signal,closing,chores,got) }; let c = fork { provide { std.sys.Env.Snapshot } { hand(home,shared,host,gate,copy,jobs,got) } }; let d = fork { provide { std.sys.Env.Snapshot } { hand(home,shared,host,gate,copy,jobs,got) } }; let e = fork { provide { std.sys.Env.Snapshot } { hand(home,shared,host,gate,copy,jobs,got) } }; let m = fork { player(home,host,gate,latest,acts,got) }; let f = fork { framer(home,host,gate,frame,hold,closing,got) }; let g = fork { bring(home,host,gate,seen,got) }; let p = fork { if host != 0 { follows(shared,host,known,closing,got) } }
         let live = Live { off: script.len() > 0, mute: mute || script.len() > 0, heard: auto.audio.Player { mute: mute || script.len() > 0 } }
         while true {
-            if live.off { live.settle(mut w,asks,jobs,chores,got) }
+            live.acts(mut w.app.tool,latest,acts); if live.off { live.settle(mut w,asks,jobs,chores,got) }
             if !w.next() { break }
-            live.round(mut w,asks,jobs,chores,got,signal,copy); live.rests(mut w,frame,hold); if !live.off { live.waits(mut w,seen); if auto.desktop.next_open(mut opens) is .Some(_) { let _ = auto.desktop.raise(w.sh) } }; if !live.off && live.renews(mut w,mut renewal) { break }
+            live.round(mut w,asks,jobs,chores,got,signal,copy); live.acts(mut w.app.tool,latest,acts); live.rests(mut w,frame,hold); if !live.off { live.waits(mut w,seen); if auto.desktop.next_open(mut opens) is .Some(_) { let _ = auto.desktop.raise(w.sh) } }; if !live.off && live.renews(mut w,mut renewal) { break }
             w.show()
         }
         renewal.news = w.app.tool.news.clone(); renewal.news.asking = false
@@ -68,10 +68,10 @@ fn go(args: Vec<str>, mut renewal: Renewal, spot: str, note: str) -> u8 needs { 
         auto.audio.Device.stop(); closing.store(true,.SeqCst); signal.cancel(); frame.cancel(); live.leave(mut w,asks,jobs,chores,got); copy.cancel()
         // the window goes at once, whatever the disk still holds up
         if !live.off { w.sh.close() }
-        std.sync.Channel.close(asks); std.sync.Channel.close(jobs); std.sync.Channel.close(chores); std.sync.Channel.close(got)
-        std.tasks.Task.join_ok(move a); std.tasks.Task.join_ok(move b); std.tasks.Task.join_ok(move c); std.tasks.Task.join_ok(move d); std.tasks.Task.join_ok(move e); std.tasks.Task.join_ok(move f); std.tasks.Task.join_ok(move g); std.tasks.Task.join_ok(move p)
+        std.sync.Channel.close(asks); std.sync.Channel.close(jobs); std.sync.Channel.close(chores); std.sync.Channel.close(acts); std.sync.Channel.close(got)
+        std.tasks.Task.join_ok(move a); std.tasks.Task.join_ok(move b); std.tasks.Task.join_ok(move c); std.tasks.Task.join_ok(move d); std.tasks.Task.join_ok(move e); std.tasks.Task.join_ok(move f); std.tasks.Task.join_ok(move m); std.tasks.Task.join_ok(move g); std.tasks.Task.join_ok(move p)
     }
-    std.sync.Channel.release(move asks); std.sync.Channel.release(move jobs); std.sync.Channel.release(move chores); std.sync.Channel.release(move got)
+    std.sync.Channel.release(move asks); std.sync.Channel.release(move jobs); std.sync.Channel.release(move chores); std.sync.Channel.release(move acts); std.sync.Channel.release(move got)
     if w.failed { 1 } else { 0 }
 }
 
@@ -107,9 +107,18 @@ struct Live {
     heard: auto.audio.Player
     copy_from: u64 = 0
     busy: u64 = 0                    // someone does something, until this time
+    film: Option<Reels> = .None      // the pictures of what is open, and which of them is shown
+    film_at: u64 = 0
+    meshed: u64 = 0                  // the opening whose model stands on the stage
+    posing: bool = false             // a pose is asked for
+    posed: Option<(u64,u64,f64)> = .None
     step: u64 = 0
     step_done: u64 = 0
     step_at: u64 = 0                 // the opening of the catalog, and since when it is there
+}
+/// What plays goes its own way: the one that is open now, and nothing before it.
+fn Live.acts(mut l: Live, mut t: Auto, latest: std.sync.Atomic<u64>, acts: std.sync.Channel<Act>) {
+    latest.store(t.look_seq,.SeqCst); let q = std.mem.replace(mut t.acts,[]); for x in q { if x is .Show { seq: _, id: _, kind: _ } { l.worked += 1 } }; Vec.drain_with(move q) { move x => let _ = acts.send(move x) }
 }
 fn Live.send(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channel<Ask>, jobs: std.sync.Channel<Job>, chores: std.sync.Channel<Chore>) needs { auto.stage.Card } {
     let q = std.mem.replace(mut w.app.tool.asks,[]); for x in q { l.asked += if x is .Find { seq: _, query: _ } { 2 } else { 1 } }; Vec.drain_with(move q) { move x => let _ = asks.send(move x) }
@@ -142,6 +151,8 @@ fn Live.hear(mut l: Live, mut w: auto.look.Opened<Auto>, move g: Got) needs { au
         .Trouble { why: _ } => { l.asked = 0 }
         .Brought { why, .. } => { if why != "" { l.asked = 0; l.worked = 0 } }
         .Projects { book: _, there: _ } => ()
+        .Posed { seq: _, .. } | .Reach { seq: _, .. } => ()
+        .Stirred => { w.app.tool.asks.push(.Packs); w.app.tool.again(mut w.app.look); w.changed(); return }
         .Reframed => { w.app.tool.fresh.clear(); w.app.tool.turn += 1; w.changed(); return }
         _ => less(mut l.worked)
     }
@@ -153,6 +164,13 @@ fn Live.hear(mut l: Live, mut w: auto.look.Opened<Auto>, move g: Got) needs { au
         .Model { seq, mesh } => { if seq == w.app.tool.look_seq { l.model(mut w,seq,move mesh) }; w.changed() }
         .Image { seq, w: a, h: b, real_w, real_h, px } => { if seq == w.app.tool.look_seq { l.big = w.sh.replace_image(l.big,px,a,b); w.app.tool.show_as(seq,.Image { picture: l.big, w: a, h: b, real_w, real_h }) }; w.changed() }
         .Sound { seq, pcm, sides, rate, slots, seconds } => { if seq == w.app.tool.look_seq { l.heard.stop(); w.app.tool.pcm = move pcm; w.app.tool.sides = sides; w.app.tool.rate = rate; w.app.tool.hears(seconds,move slots); w.app.tool.show_as(seq,.Sound) }; w.changed() }
+        .Still { seq: _ } => ()
+        .Rolls { seq, clips, film } => if seq == w.app.tool.look_seq {
+            let goes = !l.off && !w.app.look.still; let r = Reel { clips: move clips }; if film is .Some(f) { r.pictures = f.px.len(); r.ends = f.ends.clone() }
+            l.film = move film; l.film_at = std.u64.MAX; l.posed = .None; l.posing = false; w.app.tool.rolls(move r,goes); w.changed()
+        }
+        .Posed { seq, xyz, normals } => { l.posing = false; if seq == l.meshed && seq == w.app.tool.look_seq && w.app.tool.stage.meshes.len() > 0 { if w.app.tool.stage.meshes[0].pose(xyz,normals) { w.app.tool.stage.changed(); w.changed() } } }
+        .Reach { seq, clip, cloud } => if seq == w.app.tool.look_seq { let k = w.app.look.clone(); w.app.tool.reaches(k,clip,move cloud); w.changed() }
         .Font { seq, bytes } => {
             if seq == w.app.tool.look_seq {
                 let good = auto.look.face(mut w.sh,FACE.to_u64(),bytes)
@@ -177,6 +195,7 @@ fn Live.model(mut l: Live, mut w: auto.look.Opened<Auto>, seq: u64, move s: Shap
     let parts = s.parts.clone(); let corners = std.mem.replace(mut s.corners,[]); let order = std.mem.replace(mut s.order,[])
     let .Some(m) = auto.stage.load(move corners,move order,true) else { for x in paints { if x > 1 { auto.stage.Card.drop_texture(x) } }; w.app.tool.show_as(seq,.Shut { why: "This model is too big for the graphics card. You can still copy it" }); return }
     for p in parts { let _ = m.part(p.first.to_u32(),p.count.to_u32(),auto.stage.Skin { r: p.r, g: p.g, b: p.b, rough: 0.85, cut: if p.cut { 0.5 } else { 0.0 }, both: true, pixels: if p.paint is .Some(i) { s.paints[i].sharp } else { false }, paint: if p.paint is .Some(i) { paints[i] } else { auto.stage.WHITE } }) }
+    l.meshed = seq; l.posing = false; l.posed = .None; if s.from.len() > 0 { w.app.tool.acts.push(.Order { seq, from: s.from.clone() }) }
     let floor = s.floor; hung(mut w.app.tool,seq,move m,move paints)
     if seq == w.app.tool.look_seq { if w.app.tool.open is .Some(o) { w.app.tool.open = .Some(Opened { floor, ..o.clone() }) } }
 }
@@ -188,8 +207,21 @@ fn hung(mut t: Auto, seq: u64, move m: auto.stage.Mesh, move paints: Vec<u32>) {
 fn Live.clear(mut l: Live, mut t: Auto) needs { auto.stage.Card } {
     let _ = l; for m in t.stage.meshes { auto.stage.Card.drop_mesh(m.id) }; t.stage.meshes.clear(); t.stage.set.items.clear(); for x in t.paints { if x > 1 { auto.stage.Card.drop_texture(x) } }; t.paints.clear(); t.stage.changed()
 }
+/// What is seen goes with the needle: the next picture, or the next pose of a model. True when that is to be drawn.
+fn Live.rolls(mut l: Live, mut w: auto.look.Opened<Auto>) -> bool needs { ui.WindowHost } {
+    if !w.app.tool.moves() { if l.film is .Some(_) { l.film = .None }; return false }
+    let now = w.app.look.now; let on = w.app.tool.rolled(now); if on { w.app.look.again(0) }
+    if l.film is .Some(f) {
+        let i = w.app.tool.picture_now(); if i != l.film_at && i < f.px.len() && w.app.tool.pictured() { l.film_at = i; l.big = w.sh.replace_image(l.big,f.px[i],f.w,f.h); let seq = w.app.tool.look_seq; w.app.tool.show_as(seq,.Image { picture: l.big, w: f.w, h: f.h, real_w: f.real_w, real_h: f.real_h }); return true }
+    } else if w.app.tool.reel is .Some(r) {
+        let seq = w.app.tool.look_seq; let want = (seq,r.clip,w.app.tool.time.now)
+        if !l.posing && l.meshed == seq && w.app.tool.solid() && l.posed != .Some(want) { l.posing = true; l.posed = .Some(want); w.app.tool.acts.push(.Pose { seq, clip: r.clip, at: want.2 }) }
+    }
+    on
+}
 /// What is heard goes with the needle. True when that is to be drawn.
 fn Live.plays(mut l: Live, mut t: Auto, mut look: auto.look.Look) -> bool needs { auto.audio.Device } {
+    if t.moves() { l.heard.stop(); return false }
     let pulled = t.sound.pulled(); let loops = t.time.loops; let sides = t.sides; let rate = t.rate
     l.heard.volume = t.volume.heard()
     match l.heard.follow(t.pcm,sides,rate,mut t.time.now,mut t.time.playing,loops,pulled,look.now) {
@@ -239,9 +271,9 @@ fn Live.round(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channel
     w.app.tool.sharpens(mut w.app.look)
     for p in w.app.tool.too_many() { w.sh.release_image(p); w.changed() }
     let on = w.app.tool.pictured(); if w.app.look.on_picture != on { w.app.look.on_picture = on; w.changed() }
-    let t0 = w.app.look.now; if l.plays(mut w.app.tool,mut w.app.look) { w.changed() }; if w.app.tool.sounds() { let wide = w.app.look.w-w.app.look.panel_shows(w.app.tool.facts); if w.app.tool.sound.tick(mut w.app.look,w.app.tool.time,wide) { w.changed() } }; w.app.tool.stood(); l.scan(mut w,signal); if l.copies(mut w.app.tool,mut w.app.look,t0,copy) { w.changed() }
-    if w.app.tool.solid() { w.app.tool.stage.pads.bottom = auto.look.room_under(w.app.tool.above_answers(k)) }
-    if w.app.tool.solid() { let r = w.place(stage_id()); if w.app.tool.stage.draw(mut w.sh,k,r) { w.changed() }; let a = w.app.tool.stage.w; let b = w.app.tool.stage.h; if a != w.app.tool.fit_w || b != w.app.tool.fit_h { if w.app.tool.fit_w > 0.0 && !w.app.tool.turned { w.app.tool.stage.fit(k); w.app.tool.lands = .None; w.changed() }; w.app.tool.fit_w = a; w.app.tool.fit_h = b }; if w.app.tool.lands is .None && !w.app.tool.stage.is_moving() { w.app.tool.measure(); if w.app.tool.lands is .Some(_) { w.changed() } } }
+    let t0 = w.app.look.now; if l.rolls(mut w) { w.changed() }; if l.plays(mut w.app.tool,mut w.app.look) { w.changed() }; if w.app.tool.sounds() { let wide = w.app.look.w-w.app.look.panel_shows(w.app.tool.facts); if w.app.tool.sound.tick(mut w.app.look,w.app.tool.time,wide) { w.changed() } }; w.app.tool.stood(); l.scan(mut w,signal); if l.copies(mut w.app.tool,mut w.app.look,t0,copy) { w.changed() }
+    if w.app.tool.solid() { w.app.tool.stage.pads.bottom = auto.look.room_under(w.app.tool.above_answers(k))+w.app.tool.line_tall() }
+    if w.app.tool.solid() { let r = w.place(stage_id()); if w.app.tool.stage.draw(mut w.sh,k,r) { w.changed() }; let a = w.app.tool.stage.w; let b = w.app.tool.stage.h; if a != w.app.tool.fit_w || b != w.app.tool.fit_h { if w.app.tool.fit_w > 0.0 && !w.app.tool.turned { w.app.tool.fits(k); w.app.tool.lands = .None; w.changed() }; w.app.tool.fit_w = a; w.app.tool.fit_h = b }; if w.app.tool.lands is .None && !w.app.tool.stage.is_moving() { w.app.tool.measure(); if w.app.tool.lands is .Some(_) { w.changed() } } }
     else if w.app.tool.stage.meshes.len() > 0 && !w.app.tool.is_open() { l.clear(mut w.app.tool) }
     if w.app.tool.open is .Some(o) { if o.shown is .Waits { if o.thing.kind == .Model { let top = auto.look.size.BAR; w.app.tool.stage.stands(k,ui.Rect.new(0.0,top,k.work_wide(w.app.tool.facts),k.h-top)) }; w.app.look.again(100); if k.now > o.since+300000000 { w.changed() } } }
     if w.app.tool.trouble != "" { let s = std.mem.replace(mut w.app.tool.trouble,""); w.app.look.keep(s,"OK",0,if w.app.tool.scan_failed { "scan" } else { "" }); w.changed() }

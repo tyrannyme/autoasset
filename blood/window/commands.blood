@@ -64,14 +64,15 @@ fn all_commands(t: Auto) -> Vec<auto.look.Command> {
     for c in t.wall.commands(ZOOM) { list.push(auto.look.Command { away: wall.clone(), ..c.clone() }) }
     if t.sounds() {
         for c in t.sound.commands(t.time,TIME) { let q = c.clone(); if q.id == TIME+auto.time.BACK || q.id == TIME+auto.time.ON { q.key = "Shift ${c.key}" }; list.push(q) }
-    } else { let on = t.time.playing; list.push(auto.look.Command { id: PLAY, name: if on { "Stop" } else { "Play" }, key: "Space", icon: if on { auto.look.icon.STOP } else { auto.look.icon.PLAY }, group: "View", away: there(t.picked_sound() is .Some(_),"on a sound"), on }) }
+    } else if t.moves() { for c in t.reel_commands() { list.push(c.clone()) } } else { let on = t.time.playing; list.push(auto.look.Command { id: PLAY, name: if on { "Stop" } else { "Play" }, key: "Space", icon: if on { auto.look.icon.STOP } else { auto.look.icon.PLAY }, group: "View", away: there(t.picked_sound() is .Some(_),"on a sound"), on }) }
     // how loud it is, wherever there is a button to play
-    let heard = t.sounds() || t.picked_sound() is .Some(_); for c in t.volume.commands(t.sounds()) { list.push(auto.look.Command { away: there(heard,"on a sound"), ..c.clone() }) }
+    let heard = t.sounds() || t.picked_sound() is .Some(_); if !t.moves() { for c in t.volume.commands(t.sounds()) { list.push(auto.look.Command { away: there(heard,"on a sound"), ..c.clone() }) } }
     // Blender's keys while a model is open: sides, steps, flat. One model has nothing to pick, so "." and Home are the same.
     if t.solid() {
         auto.space.bind(mut list,false,[(FIT,auto.space.HOME)])
         list = [c.clone() for c in list if c.id != auto.space.FRAME]
-        for i in 0..list.len() { if list[i].id == FIT { list[i].also = "." } }
+        // with time to go through, Home is its start, as with a sound
+        for i in 0..list.len() { if list[i].id == FIT { if t.moves() { list[i].key = "."; list[i].also = "" } else { list[i].also = "." } } }
     }
     // what it needs first is only true where it belongs: Enter on an open thing doesn't ask to pick something
     for i in 0..list.len() { if list[i].away != "" { list[i].first = "" } }
@@ -91,7 +92,8 @@ fn before(k: auto.look.Look, i: auto.look.Item) -> auto.look.icon.Icon {
         M_ORDER => return auto.look.icon.ALIGN
         M_ZOOM => return auto.look.icon.SIZE
         M_SIDES => return auto.look.icon.VIEWS
-        M_TIME => return auto.look.icon.CLOCK
+        M_TIME | M_RATE => return auto.look.icon.CLOCK
+        M_CLIPS => return auto.look.icon.PLAY
         _ => return auto.look.icon.MENU
     }
     if i.id == TIME+auto.time.START { return auto.look.icon.LEFT }; if i.id == TIME+auto.time.END { return auto.look.icon.RIGHT }
@@ -134,9 +136,10 @@ fn rows(t: Auto, k: auto.look.Look, which: u32) -> Vec<auto.look.Item> {
         M_EDIT => [k.item(UNDO), k.item(REDO), k.item(TAKE_BACK), line.clone(), k.item(ALL), k.item(NONE), sub("Move",M_MOVE), line, k.item(FIND)]
         M_MOVE => [k.item(LEFT), k.item(RIGHT), k.item(UP), k.item(DOWN)]
         M_VIEW => [k.item(LIBRARY), k.item(LISTS), k.item(BACK), k.item(HOME), line.clone(), sub("Order",M_ORDER), sub("Picture size",M_ZOOM,t.is_open()), k.item(CLEAR), line.clone(), k.item(FIT), sub("Look from",M_SIDES,!t.solid()), k.item(WIRE), line, k.item(PANEL), k.item(FACTS), k.item(auto.look.FULL)]
-        M_THING => [k.item(OPEN), k.item(BEFORE), k.item(AFTER), line.clone(), k.item(COPY), k.item(COPY_TO), k.item(COPY_PATH), k.item(COPY_PACK), k.item(STOP_COPY), k.item(LIST), line.clone(), k.item(PLAY), sub("Time",M_TIME,!t.sounds()), line.clone(), k.item(TO_PACK), k.item(IN_FOLDER), k.item(COMPARE)]
+        M_THING => [k.item(OPEN), k.item(BEFORE), k.item(AFTER), line.clone(), k.item(COPY), k.item(COPY_TO), k.item(COPY_PATH), k.item(COPY_PACK), k.item(STOP_COPY), k.item(LIST), line.clone(), k.item(PLAY), sub("Time",M_TIME,!t.sounds() && !t.moves() && t.picked_sound() is .None), line.clone(), k.item(TO_PACK), k.item(IN_FOLDER), k.item(COMPARE)]
         M_SIDES => if t.solid() { [k.item(auto.space.FRONT), k.item(auto.space.BACK), k.item(auto.space.LEFT), k.item(auto.space.RIGHT), k.item(auto.space.TOP), k.item(auto.space.BOTTOM), line.clone(), k.item(auto.space.TURN_LEFT), k.item(auto.space.TURN_RIGHT), k.item(auto.space.UP), k.item(auto.space.DOWN), line, k.item(auto.space.FLAT)] } else { [] }
-        M_TIME => if t.sounds() { [k.item(TIME+auto.time.BACK), k.item(TIME+auto.time.ON), k.item(TIME+auto.time.START), k.item(TIME+auto.time.END), k.item(TIME+auto.time.REPEAT), line, k.item(VOLUME+auto.time.LOUDER), k.item(VOLUME+auto.time.QUIETER), k.item(VOLUME+auto.time.MUTE)] } else { [] }
+        M_TIME => if t.sounds() { [k.item(TIME+auto.time.BACK), k.item(TIME+auto.time.ON), k.item(TIME+auto.time.START), k.item(TIME+auto.time.END), k.item(TIME+auto.time.REPEAT), line, k.item(VOLUME+auto.time.LOUDER), k.item(VOLUME+auto.time.QUIETER), k.item(VOLUME+auto.time.MUTE)] } else if t.moves() { let l = [k.item(TIME+auto.time.BACK), k.item(TIME+auto.time.ON), k.item(TIME+auto.time.START), k.item(TIME+auto.time.END), k.item(TIME+auto.time.REPEAT), line.clone(), sub("Speed",M_RATE)]; if t.reel is .Some(r) { if r.clips.len() > 0 { l.push(line); l.push(k.item(CLIP_BEFORE)); l.push(k.item(CLIP_AFTER)); l.push(sub("Animation",M_CLIPS)) } }; l } else { [k.item(VOLUME+auto.time.LOUDER), k.item(VOLUME+auto.time.QUIETER), k.item(VOLUME+auto.time.MUTE)] }
+        M_CLIPS | M_RATE => t.reel_menu(which)
         M_ZOOM => [k.item(ZOOM+auto.wall.LARGER), k.item(ZOOM+auto.wall.SMALLER), line, k.item(ZOOM+auto.wall.USUAL)]
         M_ORDER => { let l = [k.item(id) for id in t.orders()]; l.push(line); l.push(k.item(UNSEEN)); l }
         M_MINE => [k.item(NEW_LIST), k.item(RENAME), k.item(DROP_LIST), line, k.item(COPY_LIST), k.item(POINT), k.item(TAKE_OUT)]
@@ -145,6 +148,7 @@ fn rows(t: Auto, k: auto.look.Look, which: u32) -> Vec<auto.look.Item> {
         M_WALL => if t.place == LISTS { [k.item(NEW_LIST), k.item(COPY_LIST), line, k.item(ALL), k.item(PANEL)] } else { [k.item(ALL), sub("Order",M_ORDER), k.item(PANEL), line, k.item(ADD_FOLDER), k.item(SCAN)] }
         M_STAGE => {
             let l = [k.item(COPY), k.item(COPY_TO), k.item(COPY_PATH), sub("Add to list",M_LISTS), line.clone()]
+            if t.moves() { l.push(k.item(PLAY)); l.push(sub("Time",M_TIME)) }
             if t.solid() { l.push(k.item(FIT)); l.push(sub("Look from",M_SIDES)); l.push(k.item(WIRE)); l.push(line.clone()) } else if t.sounds() { l.push(k.item(PLAY)); l.push(sub("Time",M_TIME)); l.push(line.clone()) }
             for c in [FACTS,TO_PACK,IN_FOLDER,TAKE_BACK] { l.push(k.item(c)) }; l
         }

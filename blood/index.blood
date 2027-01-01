@@ -59,6 +59,7 @@ fn read_file(root: str,e: Entry,paths: PackPaths,progress: Progress) -> Facts ne
             facts.values[0]=Val.Int(size.0.to_i64())
             facts.values[1]=Val.Int(size.1.to_i64())
         }
+        if e.ext=="gif" { facts.values[9]=Val.Int((try { gif(bytes,false)?.ends.len() } catch { _ => 0u64 }).to_i64()) }
     } else {
         let _ = try inspect(mut facts.values,bytes,root,e,paths)
         // these can't be drawn, but some carry a cover
@@ -287,6 +288,7 @@ needs { Sqlite, std.sys.Fs } fails { Failed } {
 fn tidy(mut db: Db) needs { Sqlite } fails { Failed } {
     db.exec(r#"DELETE FROM assets_fts WHERE rowid IN (SELECT n FROM assets WHERE NOT EXISTS (SELECT 1 FROM asset_files WHERE asset_id=assets.id));
         DELETE FROM assets WHERE NOT EXISTS (SELECT 1 FROM asset_files WHERE asset_id=assets.id);
+        DELETE FROM playing WHERE asset_id NOT IN (SELECT id FROM assets);
         DELETE FROM packs_fts WHERE pack_id NOT IN (SELECT pack_id FROM pack_roots);
         DELETE FROM packs WHERE id NOT IN (SELECT pack_id FROM pack_roots);"#)?
 }

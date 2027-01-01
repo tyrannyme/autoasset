@@ -1,8 +1,9 @@
-"""Make a small library of made-up packs to try the window with: python3 window_library.py FOLDER [--font FILE] [--big N] [--many N]
+"""Make a small library of made-up packs to try the window with: python3 window_library.py FOLDER [--font FILE] [--moving] [--big N] [--many N]
 
---font copies a font in as a pack. --big N adds N things in packs of 100, and five times as many files that are none, to feel how a big library is. --many N makes one pack of N pictures instead, to copy.
+--font copies a font in as a pack. --moving adds a pack of things that play: a model with animations, a GIF, and pictures that follow each other. --big N adds N things in packs of 100, and five times as many files that are none, to feel how a big library is. --many N makes one pack of N pictures instead, to copy.
 """
 import argparse
+import json
 import math
 from pathlib import Path
 import random
@@ -198,10 +199,74 @@ def make(root, font=None, big=0):
                 z.writestr(f"notes/{k // 200:03}/{k:05}.txt", str(i * 20000 + k))
 
 
+
+def walker(path):
+    """A figure of boxes, as GLB. Each part hangs in a node of its own, and three animations turn the nodes."""
+    data = bytearray(); views, accessors, meshes = [], [], []
+
+    def put(floats, kind, target=None):
+        n = {"SCALAR": 1, "VEC3": 3, "VEC4": 4}[kind]; rows = [floats[i:i + n] for i in range(0, len(floats), n)]
+        views.append({"buffer": 0, "byteOffset": len(data), "byteLength": len(floats) * 4, **({"target": target} if target else {})}); data.extend(struct.pack(f"<{len(floats)}f", *floats))
+        accessors.append({"bufferView": len(views) - 1, "componentType": 5126, "count": len(rows), "type": kind, "min": [min(c) for c in zip(*rows)], "max": [max(c) for c in zip(*rows)]})
+        return len(accessors) - 1
+
+    def box(w, h, d, drop, material):
+        points, normals = [], []
+        for axis in range(3):
+            for side in (-1, 1):
+                a, b = [(axis + 1) % 3, (axis + 2) % 3][::side]; corner = []
+                for u, v in ((-1, -1), (1, -1), (1, 1), (-1, -1), (1, 1), (-1, 1)):
+                    q = [0, 0, 0]; q[axis], q[a], q[b] = side, u, v; corner.append((q[0] * w / 2, q[1] * h / 2 - drop, q[2] * d / 2))
+                points += [x for p in corner for x in p]; normals += [side if i == axis else 0 for _ in range(6) for i in range(3)]
+        meshes.append({"primitives": [{"attributes": {"POSITION": put(points, "VEC3", 34962), "NORMAL": put(normals, "VEC3", 34962)}, "material": material}]})
+        return len(meshes) - 1
+
+    def turn(axis, degrees):
+        a = math.radians(degrees) / 2; return [math.sin(a) * (i == axis) for i in range(3)] + [math.cos(a)]
+
+    def clip(name, long, parts):
+        samplers, channels = [], []
+        for node, axis, degrees in parts:
+            samplers.append({"input": put([long * i / (len(degrees) - 1) for i in range(len(degrees))], "SCALAR"), "output": put([x for q in degrees for x in turn(axis, q)], "VEC4")})
+            channels.append({"sampler": len(samplers) - 1, "target": {"node": node, "path": "rotation"}})
+        return {"name": name, "samplers": samplers, "channels": channels}
+
+    nodes = [{"name": "Body", "mesh": box(.7, .9, .4, 0, 0), "translation": [0, 1.25, 0], "children": [1, 2, 3, 4, 5]}, {"name": "Head", "mesh": box(.5, .5, .5, -.3, 1), "translation": [0, .5, 0]}]
+    nodes += [{"name": n, "mesh": box(.22, .8, .24, .4, m), "translation": [x, y, 0]} for n, x, y, m in (("Left arm", -.48, .42, 1), ("Right arm", .48, .42, 1), ("Left leg", -.2, -.45, 2), ("Right leg", .2, -.45, 2))]
+    swing = [0, 32, 0, -32, 0]; back = [-x for x in swing]
+    clips = [clip("Figure|Walk", 1.0, [(2, 0, swing), (3, 0, back), (4, 0, back), (5, 0, swing)]), clip("Figure|Wave", 1.6, [(3, 2, [0, 150, 120, 150, 120, 0])]), clip("Figure|Fall", 2.0, [(0, 0, [0, -12, -60, -90, -90])])]
+    g = {"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}], "nodes": nodes, "meshes": meshes, "animations": clips, "buffers": [{"byteLength": len(data)}], "bufferViews": views, "accessors": accessors,
+         "materials": [{"pbrMetallicRoughness": {"baseColorFactor": [*c, 1], "metallicFactor": 0, "roughnessFactor": .9}} for c in (RED, SAND, SEA)]}
+    head = json.dumps(g).encode(); head += b" " * (-len(head) % 4)
+    path.write_bytes(struct.pack("<4sII", b"glTF", 2, 28 + len(head) + len(data)) + struct.pack("<I4s", len(head), b"JSON") + head + struct.pack("<I4s", len(data), b"BIN\0") + data)
+
+
+def ball(i, n, color=(226, 120, 60)):
+    """One moment of a ball that jumps, 24 dots wide."""
+    im = Image.new("RGBA", (24, 24)); up = abs(math.sin(i / n * math.pi)); y = 18 - up * 13; w = 4 if up > .2 else 5
+    d = ImageDraw.Draw(im); d.ellipse((12 - w, y - 4, 11 + w, y + 4), color); d.point((10, y - 2), (255, 255, 255)); d.line((8, 23, 15, 23), (40, 40, 46, 255))
+    return im
+
+
+def moving(root):
+    p = root / "Moving Things"; (p / "Ball").mkdir(parents=True); (p / "Flags").mkdir(); (p / "LICENSE.txt").write_text(CC0)
+    walker(p / "Figure.glb")
+    for i in range(6): ball(i, 6).save(p / "Ball" / f"ball_jump_{i}.png")
+    f = [Image.new("P", (32, 20)) for _ in range(8)]
+    for i, im in enumerate(f):
+        im.putpalette([24, 26, 44, 250, 214, 120, 120, 132, 190] + [0] * 759); d = ImageDraw.Draw(im)
+        for k in range(7): d.point(((k * 13 + 5) % 32, (k * 7 + 3) % 20), 1 if (k + i) % 4 else 2)
+        d.ellipse((i * 4, 6, i * 4 + 5, 11), 1)
+    f[0].save(p / "night sky.gif", save_all=True, append_images=f[1:], duration=[90, 90, 90, 300, 90, 90, 90, 90], loop=0)
+    # one flag in four colours: it stands still
+    for i, c in enumerate((RED, SEA, LEAF, SAND)): Image.new("RGB", (24, 16), tuple(int(x * 255) for x in c)).save(p / "Flags" / f"flag_{i + 1}.png")
+
+
 if __name__ == "__main__":
-    a = argparse.ArgumentParser(description=__doc__); a.add_argument("folder"); a.add_argument("--font"); a.add_argument("--big", type=int, default=0); a.add_argument("--many", type=int, default=0); a = a.parse_args()
+    a = argparse.ArgumentParser(description=__doc__); a.add_argument("folder"); a.add_argument("--font"); a.add_argument("--moving", action="store_true"); a.add_argument("--big", type=int, default=0); a.add_argument("--many", type=int, default=0); a = a.parse_args()
     if a.many:
         d = Path(a.folder) / "Many Stones"; d.mkdir(parents=True)
         for i in range(a.many): Image.new("RGB", (16, 16), (i >> 8, i & 255, 90)).save(d / f"stone{chr(97 + i % 26)}{chr(97 + i // 26 % 26)}{chr(97 + i // 676)}.png")
         raise SystemExit
     make(Path(a.folder), a.font, a.big)
+    if a.moving: moving(Path(a.folder))

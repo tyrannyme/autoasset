@@ -2,7 +2,7 @@
 // hands that make pictures, open files and copy. They all use the core's own code.
 namespace autoasset.window
 
-@derive(Copy, Eq) enum Kind { Model, Picture, Sound, Music, Font, Other }
+@derive(Copy, Eq) enum Kind { Model, Picture, Sound, Music, Font, Other, Moving }
 /// One thing in the library.
 struct Asset {
     n: u64 = 0                    // its own number, once it hangs: see `numbers`
@@ -21,6 +21,7 @@ struct Asset {
     triangles: u64 = 0
     materials: u64 = 0
     bytes: u64 = 0
+    plays: u64 = 0                // animations of a model, or pictures that follow each other
     by: str = ""                  // another word for the one searched for, which found it: "oak" for wood
 }
 struct PackRow {
@@ -36,14 +37,15 @@ struct PackRow {
     preview: str = ""
     faces: Vec<str> = []          // IDs of some of its things
     bare: bool = false            // it has no picture to hang
+    plays: bool = false           // something in it moves
     twin: str = ""                // another pack is called the same: the folder that tells them apart
 }
 struct Source { id: i64, path: str, scanned: i64 }
 /// How many things there are of each kind: of all that match, whatever kind is shown.
-@derive(Copy) struct Counts { total: u64 = 0, models: u64 = 0, pictures: u64 = 0, sounds: u64 = 0, music: u64 = 0, fonts: u64 = 0 }
-fn Counts.of(c: Counts, k: Kind) -> u64 { match k { .Model => c.models, .Picture => c.pictures, .Sound => c.sounds, .Music => c.music, .Font => c.fonts, .Other => 0 } }
+@derive(Copy) struct Counts { total: u64 = 0, models: u64 = 0, pictures: u64 = 0, sounds: u64 = 0, music: u64 = 0, fonts: u64 = 0, moving: u64 = 0 }
+fn Counts.of(c: Counts, k: Kind) -> u64 { match k { .Model => c.models, .Picture => c.pictures, .Sound => c.sounds, .Music => c.music, .Font => c.fonts, .Moving => c.moving, .Other => 0 } }
 /// What is asked for on the wall.
-struct Query { words: str = "", pack: str = "", other: str = "", kind: str = "", long: Option<bool> = .None, license: str = "", sort: str = "" }
+struct Query { words: str = "", pack: str = "", other: str = "", kind: str = "", long: Option<bool> = .None, license: str = "", sort: str = "", moving: bool = false }
 
 /// Work for the desk.
 enum Ask {
@@ -143,6 +145,14 @@ enum Got {
     Shared { book: auto.projects.Book, there: Vec<str>, was: str, now: str, why: str }
     /// Small pictures of old models are new: a floor left in the file is gone from them.
     Reframed
+    /// What moves in an old catalog is known now.
+    Stirred
+    /// The open thing plays: a model its clips, or else pictures one after the other.
+    Rolls { seq: u64, clips: Vec<Clip>, film: Option<Reels> }
+    Still { seq: u64 }
+    Posed { seq: u64, xyz: Vec<f32>, normals: Vec<f32> }
+    /// Where a clip takes the model.
+    Reach { seq: u64, clip: u64, cloud: Vec<auto.stage.V3> }
     /// The catalog of 0.1 is open, or why it isn't.
     Brought { why: str, old: bool }
     Lacking { missing: u64, failed: u64 }
@@ -165,7 +175,7 @@ enum Got {
 struct Paint { w: u64, h: u64, px: Vec<u8>, sharp: bool = false }
 struct Part { first: u64, count: u64, r: f32, g: f32, b: f32, cut: bool, paint: Option<u64> }
 /// `floor`: how large a floor was that its maker left in the file. It isn't drawn.
-struct Shape { corners: Vec<f32>, order: Vec<u32>, parts: Vec<Part>, paints: Vec<Paint>, floor: [f32; 2] = [0.0,0.0] }
+struct Shape { corners: Vec<f32>, order: Vec<u32>, parts: Vec<Part>, paints: Vec<Paint>, from: Vec<u32> = [], floor: [f32; 2] = [0.0,0.0] }
 
 const SMALL: u64 = 192            // a small picture is this wide and high
 const SHARPER: u64 = 4            // and up to so many times that where the tiles are large
@@ -186,7 +196,7 @@ fn Asset.of(v: std.json.Value) -> Asset {
     let seconds = if v.get_view("duration") is .Some(x) { x.as_f64() ?? 0.0 } else { 0.0 }
     let formats = ""; for f in rows_of(v,"formats") { if formats != "" { formats.push(", ") }; formats.push(std.text.ascii_upper_str(f.as_str() ?? "")) }
     let pack = v.get("pack") ?? .Null
-    Asset { id: text_of(v,"id"), name: text_of(v,"name"), kind: kind_of(text_of(v,"kind"),seconds), pack: text_of(pack,"id"), of: text_of(pack,"name"), formats, license: text_of(v,"license"), path: text_of(v,"path"), thumb: text_of(v,"thumb"), w: count_of(v,"width"), h: count_of(v,"height"), seconds, triangles: count_of(v,"triangles"), materials: count_of(v,"materials"), bytes: count_of(v,"bytes"), by: text_of(v,"matched") }
+    Asset { id: text_of(v,"id"), name: text_of(v,"name"), kind: kind_of(text_of(v,"kind"),seconds), pack: text_of(pack,"id"), of: text_of(pack,"name"), formats, license: text_of(v,"license"), path: text_of(v,"path"), thumb: text_of(v,"thumb"), w: count_of(v,"width"), h: count_of(v,"height"), seconds, triangles: count_of(v,"triangles"), materials: count_of(v,"materials"), bytes: count_of(v,"bytes"), by: text_of(v,"matched"), plays: count_of(v,"plays") }
 }
 /// The kind a pack hangs under: fonts from a tenth on, else what it has most of. Its sounds are
 /// music when more than half of them last half a minute.
@@ -210,6 +220,7 @@ fn asked(q: Query, cmd: str, limit: u64, offset: u64) -> autoasset.Request {
     if q.license != "" { r.opt.insert("license",q.license.clone()) }
     if q.pack != "" && cmd != "packs" { r.opt.insert("pack",q.pack.clone()) }
     if cmd == "search" && q.long is .Some(l) { r.opt.insert(if l { "min_duration" } else { "max_duration" },if l { "30" } else { "29.9999" }) }
+    if cmd != "packs" { r.opt.insert("plays","true"); if q.moving { r.opt.insert("playing","true") } }
     if q.sort != "" { r.opt.insert("sort",q.sort.clone()) }
     r
 }
@@ -238,7 +249,8 @@ fn all_packs(mut db: autoasset.Db) -> Got needs { autoasset.Sqlite } fails { aut
         if items.len() < 5000 { break }
     }
     let bare = Set.new<str>(); for id in db.list("SELECT id FROM packs p WHERE preview_hash IS NULL AND NOT EXISTS (SELECT 1 FROM json_each(coalesce(p.sample_assets,'[]')) s JOIN assets a ON a.id=s.value WHERE a.thumb_hash NOT NULL OR a.kind='font')",[])? { bare.insert(id.clone()) }
-    for i in 0..all.len() { all[i].bare = bare.contains(all[i].id) }
+    let moving = Set.new<str>(); for id in db.list("SELECT DISTINCT m.pack_id FROM playing y JOIN assets a ON a.id=y.asset_id JOIN pack_assets m ON m.asset_n=a.n",[])? { moving.insert(id.clone()) }
+    for i in 0..all.len() { all[i].bare = bare.contains(all[i].id); all[i].plays = moving.contains(all[i].id) }
     twins(mut db,mut all)?
     let sources: Vec<Source> = []; let s = db.query("SELECT id,path,coalesce(scanned_at,0) FROM sources ORDER BY id",[])?
     while s.step()? { sources.push(Source { id: s.get_int(0), path: s.get_text(1), scanned: s.get_int(2) }) }
@@ -263,9 +275,10 @@ fn looked(mut db: autoasset.Db, seq: u64, words: str) -> Got needs { autoasset.S
     .Looked { seq, all }
 }
 fn counted(mut db: autoasset.Db, q: Query) -> Counts needs { autoasset.Sqlite } fails { autoasset.Failed } {
-    if q.other != "" { let a = counted(mut db,Query { other: "", ..q.clone() })?; let b = counted(mut db,Query { pack: q.other.clone(), other: "", ..q.clone() })?; return Counts { total: a.total+b.total, models: a.models+b.models, pictures: a.pictures+b.pictures, sounds: a.sounds+b.sounds, music: a.music+b.music, fonts: a.fonts+b.fonts } }
-    let v = parsed(autoasset.search(mut db,asked(Query { kind: "", long: .None, sort: "", ..q.clone() },"counts",1,0),false)?)
-    Counts { total: count_of(v,"total"), models: count_of(v,"model"), pictures: count_of(v,"image"), sounds: count_of(v,"audio"), music: count_of(v,"music"), fonts: count_of(v,"font") }
+    if q.other != "" { let a = counted(mut db,Query { other: "", ..q.clone() })?; let b = counted(mut db,Query { pack: q.other.clone(), other: "", ..q.clone() })?; return Counts { total: a.total+b.total, models: a.models+b.models, pictures: a.pictures+b.pictures, sounds: a.sounds+b.sounds, music: a.music+b.music, fonts: a.fonts+b.fonts, moving: a.moving+b.moving } }
+    let v = parsed(autoasset.search(mut db,asked(Query { kind: "", long: .None, sort: "", moving: false, ..q.clone() },"counts",1,0),false)?)
+    let moving = parsed(autoasset.search(mut db,asked(Query { kind: "", long: .None, sort: "", moving: true, ..q.clone() },"counts",1,0),false)?)
+    Counts { total: count_of(v,"total"), models: count_of(v,"model"), pictures: count_of(v,"image"), sounds: count_of(v,"audio"), music: count_of(v,"music"), fonts: count_of(v,"font"), moving: count_of(moving,"total") }
 }
 /// The catalog opens beside the window, because each step of it may wait for the disk. The other threads wait at this gate: 0 is shut, 1 open, 2 it can't be opened.
 fn bring(home: str, host: u64, gate: std.sync.Atomic<u64>, seen: autoasset.Progress, got: std.sync.Channel<Got>) needs { autoasset.Sqlite, std.sys.Fs, auto.desktop.Wake } {
@@ -381,6 +394,8 @@ fn framer(home: str, host: u64, gate: std.sync.Atomic<u64>, frame: autoasset.Pro
     while !closing.load(.SeqCst) {
         if hold.load(.SeqCst) { std.sys.Clock.sleep(std.time.millis(250)); continue }
         frame.stop.store(false,.SeqCst); if hold.load(.SeqCst) || closing.load(.SeqCst) { continue }
+        let stirred = try { let db = autoasset.catalog(home,false)?; defer { db.close() }; autoasset.old_plays(mut db,frame)? } catch { autoasset.Failed { code, .. } => { if code == 9 { continue }; 0u64 } }
+        if stirred > 0 { let _ = got.send(.Stirred); auto.desktop.wake(host); continue }
         let made = try { let db = autoasset.catalog(home,false)?; defer { db.close() }; count_of(parsed(autoasset.reframe(mut db,home,frame,150)?),"made") } catch { autoasset.Failed { code, .. } => { if code != 9 { return }; let _ = got.send(.Reframed); auto.desktop.wake(host); continue } }
         if made > 0 { let _ = got.send(.Reframed); auto.desktop.wake(host); continue }
         return
@@ -605,7 +620,7 @@ fn opened(mut db: autoasset.Db, seq: u64, id: str, kind: Kind) -> Got needs { st
             let paths = autoasset.pack_paths(db.list("SELECT path FROM files WHERE source_id=? AND pack_id=?",[.Int(source),autoasset.txt(pack)])?)
             if !autoasset.can_thumb(job.ext) { fail autoasset.bad("${std.text.ascii_upper_str(job.ext)} models can’t be shown yet. You can still copy it.") }
             let scene = try { autoasset.geometry(job,paths)? } catch { auto.formats.Error.Limit => fail autoasset.bad("This model is too big to show. You can still copy it."), _ => fail autoasset.bad("This model can’t be read") }
-            let (rest,floor) = autoasset.unfloored(move scene); .Model { seq, mesh: Shape { floor, ..shaped(rest,job,paths)? } }
+            let moving = scene.info.animations > 0; let left = if moving { autoasset.without_floor(scene.xyz) } else { [] }; let (rest,floor) = autoasset.unfloored(move scene); let s = shaped(rest,job,paths)?; let from = if moving { [left[t.to_u64()] for t in s.from] } else { [] }; .Model { seq, mesh: Shape { floor, from, ..s } }
         }
         .Picture => {
             let data = autoasset.load(job.root,job.path)?
@@ -613,7 +628,7 @@ fn opened(mut db: autoasset.Db, seq: u64, id: str, kind: Kind) -> Got needs { st
             let w = i.w.to_u64(); let h = i.h.to_u64(); let big = std.num.max<u64>(w,h); let (rw,rh) = (w,h)
             if big > 2048 { i = autoasset.shrink(i,std.num.max<u64>(1,w*2048/big).to_u32(),std.num.max<u64>(1,h*2048/big).to_u32()) }
             // whole steps keep a small one's dots sharp
-            else if big*2 <= 1024 { let n = 1024/big; let px = Vec.filled(w*n*h*n*4,0u8); for y in 0..h*n { for x in 0..w*n { let a = (y*w*n+x)*4; let b = ((y/n)*w+x/n)*4; for c in 0..4u64 { px[a+c] = i.pixels[b+c] } } }; i = image.Image { w: (w*n).to_u32(), h: (h*n).to_u32(), pixels: px } }
+            else if big*2 <= 1024 { let n = 1024/big; let px = larger(i.pixels,w,h,n); i = image.Image { w: (w*n).to_u32(), h: (h*n).to_u32(), pixels: px } }
             let (x0,y0,x1,y1) = filled(i); let lit = dark(i,x0,y0,x1,y1); let (a,b) = (i.w.to_u64(),i.h.to_u64()); if lit { under(mut i.pixels,a,0,0,a,b) }
             .Image { seq, w: i.w.to_u64(), h: i.h.to_u64(), real_w: rw, real_h: rh, px: i.pixels }
         }
@@ -629,7 +644,7 @@ fn opened(mut db: autoasset.Db, seq: u64, id: str, kind: Kind) -> Got needs { st
             catch { auto.formats.Error.Limit => fail autoasset.bad("This sound is longer than 20 minutes. You can still copy it."), _ => fail autoasset.bad("This sound can’t be read") }
         }
         .Font => .Font { seq, bytes: autoasset.load(job.root,job.path)? }
-        .Other => fail autoasset.bad("There is no way to look at this here. You can still copy it.")
+        .Other | .Moving => fail autoasset.bad("There is no way to look at this here. You can still copy it.")
     }
 }
 fn whole(x: [f32]) -> Vec<i16> { let out: Vec<i16> = Vec.with_capacity(x.len()); for v in x { out.push((std.num.clamp(if std.f32.is_finite(v) { v } else { 0.0 },-1.0,1.0)*32767.0).to_i16()) }; out }
@@ -639,7 +654,7 @@ fn shaped(scene: auto.formats.Scene, job: autoasset.Job, paths: autoasset.PackPa
     let n = scene.xyz.len()/9; if n == 0 { fail autoasset.bad("This model has no shapes in it") }
     let gltf = autoasset.mesh(job.ext) is .Gltf; let skins = autoasset.surfaces(scene,job,paths,autoasset.Images {},gltf); let last = skins.len()-1
     let many = Vec.filled(skins.len(),0u64); for t in 0..n { many[std.num.min<u64>(scene.material_ids[t].to_u64(),last)] += 1 }
-    let out = Shape { corners: Vec.filled(n*36,0.0f32), order: Vec.with_capacity(n*3), parts: [], paints: [] }; let at = Vec.filled(skins.len(),0u64); let sum: u64 = 0
+    let out = Shape { corners: Vec.filled(n*36,0.0f32), order: Vec.with_capacity(n*3), parts: [], paints: [], from: Vec.filled(n,0u32) }; let at = Vec.filled(skins.len(),0u64); let sum: u64 = 0
     for m in 0..skins.len() { at[m] = sum; sum += many[m] }
     for m in 0..skins.len() {
         if many[m] == 0 { continue }
@@ -649,7 +664,7 @@ fn shaped(scene: auto.formats.Scene, job: autoasset.Job, paths: autoasset.PackPa
         out.parts.push(Part { first: at[m]*3, count: many[m]*3, r: light(s.rgb[0]), g: light(s.rgb[1]), b: light(s.rgb[2]), cut, paint })
     }
     for t in 0..n {
-        let m = std.num.min<u64>(scene.material_ids[t].to_u64(),last); let to = at[m]*36; at[m] += 1
+        let m = std.num.min<u64>(scene.material_ids[t].to_u64(),last); let to = at[m]*36; out.from[at[m]] = t.to_u32(); at[m] += 1
         let p = [auto.stage.v3(scene.xyz[t*9],scene.xyz[t*9+1],scene.xyz[t*9+2]),auto.stage.v3(scene.xyz[t*9+3],scene.xyz[t*9+4],scene.xyz[t*9+5]),auto.stage.v3(scene.xyz[t*9+6],scene.xyz[t*9+7],scene.xyz[t*9+8])]
         let flat = p[1].minus(p[0]).cross(p[2].minus(p[0])).unit()
         for c in 0..3u64 {

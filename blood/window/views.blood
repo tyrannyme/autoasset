@@ -12,7 +12,7 @@ fn a(k: auto.look.Look, id: u32) -> auto.look.Does { auto.look.does(k,id) }
 fn Auto.to_list(t: Auto, k: auto.look.Look) -> auto.look.Does { if t.kept.shortlists.len() == 0 { auto.look.does_as(k,NEW_LIST,"Add to list") } else { auto.look.opens(M_LISTS,.Above,"Add to list|Put it aside for a game|L") } }
 /// The answers for what is meant: into the project, or aside.
 fn Auto.answers(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
-    let compact = t.is_open() && k.work_wide(t.facts,true) < 740.0 && (t.solid() || k.work_wide(t.facts,true) < 580.0)
+    let compact = t.is_open() && k.work_wide(t.facts,true) < (if t.solid() || t.sounds() { 740.0 } else { 580.0 })
     auto.look.answer(mut v,k,"copy",auto.look.icon.FOLDER,if compact { "Copy" } else { "Copy to project" },.Plain,a(k,COPY))
     auto.look.answer(mut v,k,"list",auto.look.icon.ADD,"Add to list",.Plain,t.to_list(k))
 }
@@ -87,8 +87,8 @@ fn Auto.show_panel(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: 
         if t.pack != "" { t.about_pack(k,mut v,w) }
         auto.look.section(mut v,"kind","Kind",false) { mut v =>
             let on = t.kind is .None; auto.look.row(mut v,k,"all",auto.look.icon.MODELS,"Everything","",on,w,nth(KIND,99))
-            let l = [Kind.Model,Kind.Picture,Kind.Sound,Kind.Music,Kind.Font]
-            for i in 0..5u64 { let n = t.counts.of(l[i]); if n == 0 && t.kind != .Some(l[i]) { continue }; auto.look.row(mut v,k,"k$i",icon_of(l[i]),name_of(l[i]),if t.unseen && t.at_rest() { "" } else { auto.look.thousands(n) },t.kind == .Some(l[i]),w,nth(KIND,i)) }
+            let l = [Kind.Model,Kind.Picture,Kind.Sound,Kind.Music,Kind.Font,Kind.Moving]
+            for i in 0..6u64 { let n = t.counts.of(l[i]); if n == 0 && t.kind != .Some(l[i]) { continue }; auto.look.row(mut v,k,"k$i",icon_of(l[i]),name_of(l[i]),if t.unseen && t.at_rest() { "" } else { auto.look.thousands(n) },t.kind == .Some(l[i]),w,nth(KIND,i)) }
         }
         auto.look.section(mut v,"order","Order",false) { mut v =>
             for id in t.orders() { if id == SHUFFLE && t.pack != "" { continue }; let c = k.command(id); auto.look.row(mut v,k,"o$id",c.icon,c.name,c.key,c.on,w,a(k,id)) }
@@ -151,7 +151,7 @@ fn Auto.one(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
             ground(mut v); let r = t.lands ?? ui.Rect.new(0.0,0.0,0.0,0.0); lands(mut v,r.x,r.y,r.w) { mut v => () }
             let there = v.style(ui.Style { opacity: k.lands(spot_id()) }); v.col("shown",ui.Box { h: .Fill, style: there }) { mut v => auto.space.stage(mut v,k,"stage",STAGE,t.stage) }
         }
-        .Image { picture, w: _, h: _, real_w, real_h } => t.hung_at(k,mut v,w,h,framed(w,h,real_w,real_h),picture)
+        .Image { picture, w: _, h: _, real_w, real_h } => t.hung_at(k,mut v,w,h,framed(w,h-t.line_tall(),real_w,real_h),picture)
         .Sound => auto.time.sound(mut v,k,"stage",WAVE,t.sound,t.time,w,h,auto.look.room_under(t.above_answers(k)))
         .Font => t.letters(k,mut v,w,h)
         .Shut { why } => { v.stack("stage",ui.Box { h: .Fill }) { mut v => ground(mut v); v.col("why",ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top: std.f32.round(h*0.4) } }) { mut v => auto.look.words(mut v,"t","$why${if why.ends_with(".") || why.ends_with("?") { "" } else { "." }}",auto.look.type.HINT,auto.look.color.text()) } }; auto.look.touched(mut v,k,PLAIN_STAGE,false) }
@@ -163,10 +163,14 @@ fn Auto.one(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
         }
     }
     t.tools(k,mut v)
-    t.docked(k,mut v) { mut v => t.answers(k,mut v) }
+    t.docked(k,mut v) { mut v =>
+        if t.moves() { v.col("moving",ui.Box { w: .Hug, h: .Hug, align: .Center, gap: auto.look.gap.LINE }) { mut v => t.motion_line(k,mut v); v.row("does",ui.Box { w: .Hug, h: .Hug, gap: auto.look.gap.ANSWERS }) { mut v => t.answers(k,mut v) } } } else { t.answers(k,mut v) }
+    }
 }
+/// What the line to play with takes of the work's foot.
+fn Auto.line_tall(t: Auto) -> f32 { if t.moves() { LINE_TALL+auto.look.gap.LINE } else { 0.0 } }
 // Below these widths even the icon tiles would have to share the line that names the project.
-fn Auto.above_answers(t: Auto, k: auto.look.Look) -> bool { k.work_wide(t.facts,true) < (if t.solid() { 660.0 } else if t.sounds() { 558.0 } else { 510.0 }) }
+fn Auto.above_answers(t: Auto, k: auto.look.Look) -> bool { k.work_wide(t.facts,true) < (if t.solid() { 660.0 } else if t.sounds() { 640.0 } else { 510.0 }) }
 
 /// What stands in the corners over a thing: the way back, unless the bar has it, its tools, and the view cube of a model.
 fn Auto.tools(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
@@ -174,7 +178,7 @@ fn Auto.tools(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
     let l: Vec<Vec<auto.look.Handle>> = []; if t.solid() { l.push([auto.look.Handle { id: WIRE, on: t.lines },auto.look.Handle { id: FIT, name: "Fit" }]) }
     l.push([auto.look.Handle { id: FACTS, on: t.facts },auto.look.Handle { id: IN_FOLDER, name: "Folder" },auto.look.Handle { id: COPY_PATH, name: "Path" }])
     if t.above_answers(k) {
-        v.col("tools",ui.Box { h: .Fill, justify: .End, pad: ui.Insets { left: auto.look.gap.AWAY, right: auto.look.gap.AWAY, bottom: auto.look.room_under()+auto.look.gap.EDGE } }) { mut v =>
+        v.col("tools",ui.Box { h: .Fill, justify: .End, pad: ui.Insets { left: auto.look.gap.AWAY, right: auto.look.gap.AWAY, bottom: auto.look.room_under()+auto.look.gap.EDGE+t.line_tall() } }) { mut v =>
             v.row("in",ui.Box { h: .Hug, align: .End }) { mut v =>
                 auto.look.tiles(mut v,k,"left",l,true)
                 if t.solid() { v.spacer("space",.Fill,.Fixed(1.0)); auto.space.cube(mut v,k,"cube",CUBE,t.stage) } else if t.sounds() { v.spacer("space",.Fill,.Fixed(1.0)); auto.time.player(mut v,k,"player",TIME,t.time,t.sound.pulled(),.Some(t.volume)) }
@@ -197,10 +201,12 @@ fn lands(mut v: ui.View<auto.look.Do>, x: f32, y: f32, z: f32, body: |mut ui.Vie
 /// A picture on its stage. The square round it is the spot that small pictures travel to and from. Without a size it stands
 /// where a model will.
 fn Auto.hung_at(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: f32, h: f32, size: (f32,f32), picture: ui.ImageId) {
-    let (a,b) = size; let pads = t.stage.pads; let tall = h-pads.top-pads.bottom; let z = std.num.max<f32>(a,b); let top = TOP+std.f32.round((h-TOP-UNDER-z)*0.5); if z == 0.0 { z = tall/FILLS/auto.stage.FIT; a = z; b = z; top = pads.top+(tall-z)*0.5 }
+    let (a,b) = size; let pads = t.stage.pads; let tall = h-pads.top-pads.bottom; let free = h-t.line_tall()-TOP-UNDER; let z = std.num.min<f32>(std.num.max<f32>(a,b),free); let top = TOP+std.f32.round((free-z)*0.5); if z == 0.0 { z = tall/FILLS/auto.stage.FIT; a = z; b = z; top = pads.top+(tall-z)*0.5 }
     v.stack("stage",ui.Box { h: .Fill }) { mut v => ground(mut v) }
     let there = v.style(ui.Style { opacity: k.lands(spot_id()) })
-    lands(mut v,std.f32.round((w-z)*0.5),top,z) { mut v => auto.look.at(mut v,"p",std.f32.round((z-a)*0.5),std.f32.round((z-b)*0.5)) { mut v => v.image_styled("i",ui.Size { w: a, h: b },picture,there) } }
+    // one that is wider than there is room in height stands out of the square, left and right
+    lands(mut v,std.f32.round((w-z)*0.5),top,z) { _ => () }
+    v.col("hung",ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: std.f32.round((w-a)*0.5), top: std.f32.round(top+(z-b)*0.5) } }) { mut v => v.image_styled("i",ui.Size { w: a, h: b },picture,there) }
     v.stack("over",ui.Box { h: .Fill }) { mut v => v.spacer("all",.Fill,.Fill) }; auto.look.touched(mut v,k,PLAIN_STAGE,false)
 }
 fn short_name(s: str) -> str { clipped(s,22) }
@@ -225,10 +231,10 @@ fn Auto.fact_panel(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: 
         auto.look.section(mut v,"what","",false) { mut v =>
             let rw = x.w; let rh = x.h; if o.shown is .Image { picture: _, w: _, h: _, real_w, real_h } { rw = real_w; rh = real_h }; let sec = x.seconds; if o.shown is .Sound { sec = t.time.long }
             let v2 = rows_of(o.detail,"formats"); let formats = x.formats.clone(); if formats == "" { for f in v2 { if formats != "" { formats.push(", ") }; formats.push(std.text.ascii_upper_str(f.as_str() ?? "")) } }
-            tell(mut v,"kind","Kind",match x.kind { .Model => "3D model", .Picture => "Picture", .Sound => "Sound", .Music => "Music", .Font => "Font", .Other => "Other" },w); tell(mut v,"form","Format",formats,w)
+            tell(mut v,"kind","Kind",match x.kind { .Model => "3D model", .Picture => "Picture", .Sound => "Sound", .Music => "Music", .Font => "Font", .Moving | .Other => "Other" },w); tell(mut v,"form","Format",formats,w)
             let tri = std.num.max<u64>(x.triangles,count_of(o.detail,"triangles")); if tri > 0 { tell(mut v,"tri","Triangles",auto.look.thousands(tri),w) }; let m = std.num.max<u64>(x.materials,count_of(o.detail,"materials")); if m > 0 { tell(mut v,"mat","Materials",auto.look.thousands(m),w) }
             if o.floor[0] > 0.0 { tell(mut v,"floor","Floor","${side(o.floor[0])} × ${side(o.floor[1])}, not shown",w) }
-            if x.kind is .Picture && rw > 0 { tell(mut v,"dots","Dots","$rw × $rh",w) }; if sec > 0.0 { tell(mut v,"long","Length",length(sec),w) }
+            if x.kind is .Picture && rw > 0 { tell(mut v,"dots","Dots","$rw × $rh",w) }; if t.reel is .Some(r) { if r.clips.len() > 0 { tell(mut v,"clips","Animations","${r.clips.len()}",w) } else { tell(mut v,"clips","Plays","${r.pictures} pictures",w) } }; if sec > 0.0 { tell(mut v,"long","Length",length(sec),w) }
             let b = std.num.max<u64>(x.bytes,count_of(o.detail,"bytes")); if b > 0 { tell(mut v,"size","Size",auto.look.file_size(b),w) }
             tell(mut v,"license","License",{ let l = if x.license != "" { x.license.clone() } else { text_of(o.detail,"license") }; if l == "" { "Not known" } else { l } },w); tell(mut v,"pack","Pack",x.of,w)
         }

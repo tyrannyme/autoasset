@@ -4,7 +4,7 @@ namespace autoasset.window
 
 fn on_wall(t: Auto) -> Counts {
     let c = Counts {}
-    for g in t.wall.groups { for x in g.tiles { if x.n >= PACK { continue }; c.total += 1; match t.things[t.row(x.n) ?? 0].kind { .Model => c.models += 1, .Picture => c.pictures += 1, .Sound => c.sounds += 1, .Music => c.music += 1, .Font => c.fonts += 1, .Other => {} } } }
+    for g in t.wall.groups { for x in g.tiles { if x.n >= PACK { continue }; c.total += 1; match t.things[t.row(x.n) ?? 0].kind { .Model => c.models += 1, .Picture => c.pictures += 1, .Sound => c.sounds += 1, .Music => c.music += 1, .Font => c.fonts += 1, .Other | .Moving => {} } } }
     c
 }
 fn alike(a: Counts, b: Counts) -> bool { a.total == b.total && a.models == b.models && a.pictures == b.pictures && a.sounds == b.sounds && a.music == b.music && a.fonts == b.fonts }

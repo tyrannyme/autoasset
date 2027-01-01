@@ -11,7 +11,7 @@ namespace autoasset.window
 }
 @derive(std.Json) struct List { name: str, dest: Option<str> = .None, items: Vec<Item> = [] }
 struct Kept { shortlists: Vec<List> = [], opened: Map<str,i64> = Map.new<str,i64>() }
-@derive(std.Json) struct Own { project: str = "", recent: Vec<str> = [], size: f64 = 160.0, panel: bool = false, volume: f64 = 1.0 }
+@derive(std.Json) struct Own { project: str = "", recent: Vec<str> = [], size: f64 = 160.0, panel: bool = false, volume: f64 = 1.0, rate: f64 = 10.0 }
 
 fn Kept.text(k: Kept) -> str { "{\"shortlists\":${std.json.encode(k.shortlists)},\"opened\":${std.json.encode(k.opened)}}" }
 /// None when the file is there but can't be read: then it must not be written over.
@@ -30,12 +30,12 @@ fn Kept.read(path: str) -> Option<Kept> needs { std.sys.Fs } {
 }
 fn Own.read(path: str) -> Own needs { std.sys.Fs } { try { std.json.decode<Own>(std.sys.Fs.read_text(path)?)? } catch { _ => Own {} } }
 
-fn name_of(k: Kind) -> str { match k { .Model => "3D models", .Picture => "Pictures", .Sound => "Sounds", .Music => "Music", .Font => "Fonts", .Other => "Other" } }
+fn name_of(k: Kind) -> str { match k { .Model => "3D models", .Picture => "Pictures", .Sound => "Sounds", .Music => "Music", .Font => "Fonts", .Moving => "Animated", .Other => "Other" } }
 /// Its sign, the same wherever a kind is named.
-fn icon_of(k: Kind) -> auto.look.icon.Icon { match k { .Model => auto.look.icon.REVIEW, .Picture => auto.look.icon.PICTURE, .Sound => auto.look.icon.WAVE, .Music => auto.look.icon.MUSIC, .Font => auto.look.icon.FONT, .Other => auto.look.icon.NONE } }
+fn icon_of(k: Kind) -> auto.look.icon.Icon { match k { .Model => auto.look.icon.REVIEW, .Picture => auto.look.icon.PICTURE, .Sound => auto.look.icon.WAVE, .Music => auto.look.icon.MUSIC, .Font => auto.look.icon.FONT, .Moving => auto.look.icon.PLAY, .Other => auto.look.icon.NONE } }
 /// The catalog's name for it.
-fn one_of(k: Kind) -> str { match k { .Model => "Model", .Picture => "Picture", .Sound => "Sound", .Music => "Music", .Font => "Font", .Other => "Other" } }
-fn plain(k: Kind) -> str { match k { .Model => "model", .Picture => "image", .Sound | .Music => "audio", .Font => "font", .Other => "video" } }
+fn one_of(k: Kind) -> str { match k { .Model => "Model", .Picture => "Picture", .Sound => "Sound", .Music => "Music", .Font => "Font", .Moving => "Animated", .Other => "Other" } }
+fn plain(k: Kind) -> str { match k { .Model => "model", .Picture => "image", .Sound | .Music => "audio", .Font => "font", .Moving => "", .Other => "video" } }
 fn length(s: f64) -> str { if s < 10.0 { let t = (s*10.0+0.5).to_u64(); return "${t/10}.${t%10} s" }; let n = (s+0.5).to_u64(); let r = n%60; "${n/60}:${if r < 10 { "0" } else { "" }}$r" }
 /// The last part of a path, the way people name a folder.
 /// A path as its computer writes it: on Windows without the core's prefix, and with its own strokes.

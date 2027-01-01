@@ -1,0 +1,146 @@
+// Every picture of a GIF. The language's own reader gives the first one.
+namespace autoasset
+
+/// Pictures that follow each other, all of one size, and when each of them ends. `ends` is empty where the file doesn't say.
+pub struct Film { w: u32=0, h: u32=0, pictures: Vec<Vec<u8>> = [], ends: Vec<f64> = [] }
+
+const NONE_YET: u64 = 4096
+/// What `n` dots are, in the packing GIF has. Less of them when the data ends early.
+fn unpacked_dots(b: [u8],min: u64,n: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(n)
+    let before=Vec.filled(4096,0u64)
+    let last=Vec.filled(4096,0u8)
+    let back: Vec<u8> = []
+    let clear=1u64<<min
+    let size=min+1
+    let next=clear+2
+    let old=NONE_YET
+    let first=0u8
+    let held=0u64
+    let bits=0u64
+    let at=0u64
+    while out.len()<n {
+        while bits<size {
+            if at==b.len() { return out }
+            held=held|b[at].to_u64()<<bits
+            bits+=8
+            at+=1
+        }
+        let code=held&((1u64<<size)-1)
+        held=held>>size
+        bits-=size
+        if code==clear { size=min+1; next=clear+2; old=NONE_YET; continue }
+        if code==clear+1 { break }
+        if old==NONE_YET {
+            if code>clear { break }
+            first=code.to_u8()
+            out.push(first)
+            old=code
+            continue
+        }
+        if code>next || (code==next && next==4096) { break }
+        let c=code
+        if code==next { back.push(first); c=old }
+        while c>clear { back.push(last[c]); c=before[c] }
+        first=c.to_u8()
+        out.push(first)
+        let i=back.len()
+        while i>0 { i-=1; if out.len()<n { out.push(back[i]) } }
+        back.clear()
+        if next<4096 {
+            before[next]=old
+            last[next]=first
+            next+=1
+            if next==1u64<<size && size<12 { size+=1 }
+        }
+        old=code
+    }
+    out
+}
+
+/// Without `draw` only when each picture ends. `most`: so many bytes of pictures; larger ones get smaller.
+fn gif(data: [u8],draw: bool=true,most: u64=268435456) -> Film fails { image.Error } {
+    if data.len()<13 || !std.bytes.starts_with(data,b"GIF8") { fail .Malformed }
+    let w=le(data,6,2)
+    let h=le(data,8,2)
+    if w==0 || h==0 || w*h>16777216 { fail .Unsupported }
+    let film=Film { w:w.to_u32(),h:h.to_u32() }
+    let parts=1u64
+    if draw { let n=gif(data,false)?.ends.len(); while w*h*4/(parts*parts)*n>most { parts+=1 } }
+    let canvas=if draw { Vec.filled(w*h*4,0u8) } else { [] }
+    let at=13u64
+    let all=(0u64,0u64)
+    if data[10]&0x80!=0 { all=(at,2u64<<(data[10]&7).to_u64()); at+=3*all.1 }
+    let wait=0.1
+    let clear: Option<u64> = .None
+    let after=0u64
+    let time=0.0
+    while at<data.len() {
+        let mark=data[at]
+        at+=1
+        if mark==0x21 {
+            if at>=data.len() { break }
+            let what=data[at]
+            at+=1
+            if what==0xf9 && at+5<data.len() && data[at]==4 {
+                let f=data[at+1]
+                let t=le(data,at+2,2)
+                // what browsers do with a picture that is there for no time
+                wait=if t<2 { 0.1 } else { t.to_f64()/100.0 }
+                clear=if f&1!=0 { .Some(data[at+4].to_u64()) } else { .None }
+                after=(f>>2&7).to_u64()
+            }
+            while at<data.len() && data[at]!=0 { at+=1+data[at].to_u64() }
+            at+=1
+            continue
+        }
+        if mark!=0x2c || at+9>=data.len() { break }
+        let (x,y,fw,fh)=(le(data,at,2),le(data,at+2,2),le(data,at+4,2),le(data,at+6,2))
+        let f=data[at+8]
+        at+=9
+        let colours=all
+        if f&0x80!=0 { colours=(at,2u64<<(f&7).to_u64()); at+=3*colours.1 }
+        if at>=data.len() { break }
+        let min=data[at].to_u64()
+        at+=1
+        let packed: Vec<u8> = []
+        while at<data.len() && data[at]!=0 {
+            let n=std.num.min(data[at].to_u64(),data.len()-at-1)
+            if draw { for b in data[at+1..at+1+n] { packed.push(b) } }
+            at+=1+n
+        }
+        at+=1
+        if draw {
+            if min<1 || min>8 || colours.0+3*colours.1>data.len() || fw*fh>16777216 { break }
+            let was=if after==3 { canvas.clone() } else { [] }
+            let dots=unpacked_dots(packed,min,fw*fh)
+            let lines: Vec<u64> = []
+            if f&0x40!=0 { for (from,step) in [(0u64,8u64),(4,8),(2,4),(1,2)] { let l=from; while l<fh { lines.push(l); l+=step } } } else { for l in 0..fh { lines.push(l) } }
+            for i in 0..dots.len() {
+                let c=dots[i].to_u64()
+                let px=x+i%fw
+                let py=y+lines[i/fw]
+                if px>=w || py>=h || c>=colours.1 || clear==.Some(c) { continue }
+                let to=(py*w+px)*4
+                for k in 0..3u64 { canvas[to+k]=data[colours.0+3*c+k] }
+                canvas[to+3]=255
+            }
+            if parts==1 { film.pictures.push(canvas.clone()) } else {
+                let i=shrink(image.Image { w:w.to_u32(),h:h.to_u32(),pixels:canvas.clone() },std.num.max(1,w/parts).to_u32(),std.num.max(1,h/parts).to_u32())
+                film.w=i.w
+                film.h=i.h
+                film.pictures.push(i.pixels)
+            }
+            if after==2 {
+                for py in y..std.num.min(h,y+fh) { for px in x..std.num.min(w,x+fw) { for k in 0..4u64 { canvas[(py*w+px)*4+k]=0 } } }
+            } else if after==3 { canvas=was }
+        }
+        time+=wait
+        film.ends.push(time)
+        wait=0.1
+        clear=.None
+        after=0
+    }
+    if film.ends.is_empty() { fail .Malformed }
+    film
+}

@@ -228,7 +228,7 @@ test "a letter alone never copies, puts aside, takes out or leads away" {
     for c in all { assert c.key.len() != 1 || c.id == FIND || c.away.len() > 0; assert c.also.len() != 1 || c.away.len() > 0 }
     for shown in [Shown.Sound,Shown.Model,Shown.Font] {
         let t = sample(); t.open = .Some(Opened { thing: t.things[0].clone(), shown: shown.clone() }); if shown is .Sound { t.hears(1.0,[auto.time.Slot {}]) }
-        for c in all_commands(t) { if c.key.len() == 1 { let b = c.key.byte(0); assert b < 65 || b > 90 || c.id == WIRE || c.id == FACTS } }
+        for c in all_commands(t) { if c.key.len() == 1 { let b = c.key.byte(0); assert b < 65 || b > 90 || c.id == WIRE || c.id == FACTS || c.id == VOLUME+auto.time.MUTE } }
     }
 }
 test "a word that is typed on an open thing goes to the search, and its first letters are taken back as keys" {
@@ -237,6 +237,8 @@ test "a word that is typed on an open thing goes to the search, and its first le
     t.on(mut k,.Edit { id: WORDS, edit: .Put { text: "iz" } }); assert t.words == "iz" && !t.is_open() && t.wall.chosen.is_empty()
     // the search isn't drawn yet
     t.on(mut k,.Edit { id: WORDS, edit: .Put { text: "c" } }); assert t.words == "izc"
+    // "metal" on a sound that plays mutes nothing
+    t = sample(); t.open = .Some(Opened { thing: t.things[0].clone(), shown: .Sound }); t.hears(1.0,[auto.time.Slot {}]); t.on(mut k,.Letter); t.run(mut k,VOLUME+auto.time.MUTE); assert t.volume.silent(); t.on(mut k,.Word); assert !t.volume.silent()
 }
 test "the first copy asks for the folder, with none filled in" {
     let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; t.wall.groups = [auto.wall.Group { name: "3D models", dot: false, tiles: [auto.wall.Tile { n: 1, name: "Barrel" }] }]; t.wall.chosen = [1]; t.run(mut k,COPY)
@@ -429,4 +431,44 @@ test "how loud it is stays for the next time, and a mute doesn't" {
     t.run(mut k,VOLUME+auto.time.LOUDER); assert t.volume.heard() == 0.25
     // where nothing can be played, nothing says so
     for c in all_commands(t) { if c.id >= VOLUME && c.id < VOLUME+auto.time.VOLUMES { assert c.away != "" } }
+}
+
+fn walks() -> Reel { Reel { clips: [Clip { name: "Still", long: 0.0 }, Clip { name: "Walk", long: 2.0 }, Clip { name: "Wave", long: 1.0 }] } }
+fn plays_model() -> Auto { let t = sample(); t.open = .Some(Opened { thing: t.things[0].clone(), shown: .Model }); t.rolls(walks(),true); t }
+fn plays_pictures(move ends: Vec<f64>) -> Auto { let t = sample(); t.open = .Some(Opened { thing: t.things[0].clone(), shown: .Image { picture: ui.ImageId.none(), w: 8, h: 8, real_w: 8, real_h: 8 } }); t.rolls(Reel { pictures: 4, ends: move ends },true); t }
+fn clip_on(t: Auto) -> str { if t.reel is .Some(r) { if r.clip < r.clips.len() { return r.clips[r.clip].name.clone() } }; "" }
+test "while something moves every command has its place, and every one can be run" {
+    for n in 0..3u64 {
+        let t = match n { 0 => plays_model(), 1 => plays_pictures([]), _ => plays_pictures([0.1,0.2,0.4,0.5]) }; assert t.moves(); assert std.text.join(auto.look.faults(t)," ") == ""
+        let k = auto.look.Look { w: 960.0, h: 600.0 }; k.commands = all_commands(t)
+        for m in [M_TIME,M_CLIPS,M_RATE,M_STAGE,M_THING] { let l = menus(t,k,m); let tall: f32 = 8.0; for i in l { tall += if i.line { 9.0 } else { 31.0 } }; assert tall <= 472.0 }
+        for c in all_commands(t) { let one = match n { 0 => plays_model(), 1 => plays_pictures([]), _ => plays_pictures([0.1,0.2,0.4,0.5]) }; let q = k.clone(); one.run(mut q,c.id) }
+    }
+}
+test "a model plays its first animation that lasts, and the next model the one that was chosen" {
+    let t = plays_model(); let k = auto.look.Look { w: 1000.0, h: 700.0 }; assert clip_on(t) == "Walk" && t.time.playing && t.time.long == 2.0 && t.time.loops
+    t.run(mut k,CLIP_AFTER); assert clip_on(t) == "Wave" && t.time.now == 0.0 && t.time.long == 1.0
+    t.quiet(); assert !t.moves(); t.rolls(walks(),false); assert clip_on(t) == "Wave" && !t.time.playing
+    // round the end, and at rest there is nothing to play until someone asks for it
+    t.run(mut k,CLIP_AFTER); assert clip_on(t) == "Still"; t.run(mut k,CLIP_BEFORE); assert clip_on(t) == "Wave"
+    t.on(mut k,.Nth { id: CLIP, n: 3 }); assert clip_on(t) == "" && !t.time.playing && t.time.long == 0.0; t.run(mut k,CLIP_BEFORE); assert clip_on(t) == "Wave"
+}
+test "time goes on by what has passed and as fast as chosen, round and round or to the end" {
+    let t = plays_model(); let k = auto.look.Look { w: 1000.0, h: 700.0 }; let s: u64 = 1000000000
+    assert t.rolled(s) && t.time.now == 0.0; for i in 1..8u64 { t.rolled(s+i*s/4) }; assert std.f64.abs(t.time.now-1.75) < 1.0e-9
+    t.rolled(3*s+s/4); assert std.f64.abs(t.time.now) < 1.0e-9
+    t.on(mut k,.Nth { id: RATE, n: 2 }); t.rolled(3*s+s/2); assert std.f64.abs(t.time.now-0.125) < 1.0e-9
+    // a window that stood for a while doesn't jump
+    t.rolled(60*s); assert std.f64.abs(t.time.now-0.25) < 1.0e-9
+    t.run(mut k,TIME+auto.time.REPEAT); for i in 1..40u64 { t.rolled(60*s+i*s/4) }; assert !t.time.playing && t.time.now == 2.0
+    // Repeat was for what moves: sounds keep their own
+    t.quiet(); assert !t.time.loops && !t.rounds; t = sample(); t.time.loops = false; t.open = .Some(Opened { thing: t.things[0].clone(), shown: .Model }); t.rolls(walks(),true); assert t.time.loops; t.quiet(); assert !t.time.loops && t.rounds
+}
+test "pictures follow each other by their own times, or as many a second as chosen" {
+    let t = plays_pictures([0.1,0.2,0.4,0.5]); let k = auto.look.Look { w: 1000.0, h: 700.0 }; assert t.picture_now() == 0 && t.time.long == 0.5
+    t.time.now = 0.3; assert t.picture_now() == 2; t.run(mut k,TIME+auto.time.ON); assert t.picture_now() == 3 && !t.time.playing && t.time.now == 0.4
+    t.run(mut k,TIME+auto.time.ON); assert t.picture_now() == 0; t.run(mut k,TIME+auto.time.BACK); assert t.picture_now() == 3
+    t = plays_pictures([]); assert t.turns() && std.f64.abs(t.time.long-0.4) < 1.0e-9; for i in 0..4u64 { assert t.picture_now() == i; t.run(mut k,TIME+auto.time.ON) }; assert t.picture_now() == 0
+    // another speed keeps the picture that is seen, and stays for the next time
+    t.run(mut k,TIME+auto.time.ON); t.run(mut k,TIME+auto.time.ON); t.on(mut k,.Nth { id: RATE, n: 6 }); assert t.own.rate == 24.0 && t.picture_now() == 2 && t.dirty
 }

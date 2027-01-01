@@ -182,6 +182,8 @@ needs { Sqlite, std.sys.Fs } fails { Failed } {
     for id in new_ids {
         progress.check()?
         db.run("UPDATE assets SET copies=max(1,(SELECT count(*) FROM asset_files af JOIN files f ON f.id=af.file_id WHERE af.asset_id=?1 AND f.hash=assets.primary_hash)) WHERE id=?1",[txt(id)])?
+        let n=plays(mut db,id)?
+        note_plays(mut db,id,n)?
         asset_fts(mut db,id,p.id)?
     }
     pack_fts(mut db,p.id)?

@@ -1,0 +1,173 @@
+// What plays: models with animations, GIFs, and pictures that follow each other like the steps of a walk.
+namespace autoasset
+
+const ACTS: str = "|walk|walking|run|running|idle|idling|attack|attacking|jump|jumping|die|dying|dead|death|hit|hurt|damage|fall|falling|fly|flying|explosion|explode|exploding|spin|spinning|shoot|shooting|cast|casting|swim|swimming|climb|climbing|crouch|crouching|dash|dashing|roll|rolling|sleep|sleeping|anim|animation|animated|seq|sequence|loop|blink|blinking|dance|dancing|swing|swinging|stab|stabbing|reload|reloading|landing|sitting|carry|carrying|push|pushing|pull|pulling|mining|watering|fishing|chop|chopping|appear|disappear|spawn|despawn|vanish|flicker|burning|moving|movement|trot|gallop|"
+const WAYS: str = "|left|right|up|down|front|back|side|north|south|east|west|n|s|e|w|ne|nw|se|sw|l|r|u|d|"
+const SINGLES: str = "|single sprites|individual sprites|sprite sequence|png sequence|"
+fn among(all: str,w: str) -> bool { w!="" && all.contains("|$w|") }
+
+/// "FX_bigWalk" is fx, big, walk.
+fn parts_of(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let w=""
+    let low=false
+    for c in s.chars() {
+        let one=""
+        std.text.push_char(mut one,c)
+        let big=one.lower()!=one
+        if !std.text.is_alphabetic(c) || (big && low) { if w!="" { out.push(ids.lower(w)) }; w="" }
+        if std.text.is_alphabetic(c) { std.text.push_char(mut w,c) }
+        low=std.text.is_alphabetic(c) && !big
+    }
+    if w!="" { out.push(ids.lower(w)) }
+    out
+}
+fn does(l: Vec<str>,n: u64) -> bool {
+    let l=l.clone()
+    while !l.is_empty() && among(WAYS,l[l.len()-1]) { l.truncate(l.len()-1) }
+    if l.is_empty() { return false }
+    let w=l[l.len()-1].clone()
+    let old=if l.len()>1 { l[l.len()-2].clone() } else { "" }
+    if w=="frame" { return old=="" || among(ACTS,old) }
+    // three pictures of damage are how much there is of it, and a sidewalk goes nowhere
+    if w is "damage" | "hit" && n<4 { return false }
+    if w=="walk" && old is "side" | "street" | "cross" | "cat" | "board" { return false }
+    among(ACTS,w)
+}
+/// Whether `n` pictures in `dir` that are called `stem` and a number are the steps of one movement. Numbers alone say
+/// nothing: colours and kinds of a thing are numbered too. So their name has to say that something happens.
+fn one_movement(dir: str,stem: str,n: u64) -> bool {
+    if ids.lower("$dir/$stem").contains("icon") { return false }
+    let folder=ids.lower(classify.name_of(dir).to_owned())
+    let l=parts_of(stem)
+    if l.is_empty() { let f=parts_of(folder); return does(f,n) || (f.len()>0 && f[f.len()-1] is "frames" | "sequence") }
+    does(l,n) || (among(SINGLES,folder) && n<=16)
+}
+/// Which of these files play one after the other, in that order. None when they don't.
+fn film_among(paths: [str]) -> Vec<u64> {
+    let groups: Vec<(str,str,Vec<(u64,u64)>)> = []
+    let at=Map.new<str,u64>()
+    for i in 0..paths.len() {
+        let p=paths[i].replace("!/","/")
+        let name=classify.name_of(p).to_owned()
+        let ext=name.len()
+        while ext>0 && name.byte(ext-1)!='.' { ext-=1 }
+        if ext==0 { continue }
+        let end=ext-1
+        if end>0 && name.byte(end-1)==')' { end-=1 }
+        let from=end
+        while from>0 && classify.is_digit(name.byte(from-1)) { from-=1 }
+        if from==end || end-from>6 || (end<ext-1 && (from==0 || name.byte(from-1)!='(')) { continue }
+        let number=std.num.parse_u64(name[from..end]) ?? continue
+        let dir=classify.parent_of(p).to_owned()
+        let stem=name[..(if end<ext-1 { from-1 } else { from })].clone()
+        let key="$dir\0$stem\0${ids.lower(name[ext..])}"
+        let g=at.get(key) ?? groups.len()
+        if g==groups.len() { at.insert(key,g); groups.push((dir,stem,[])) }
+        groups[g].2.push((number,i))
+    }
+    let best: Vec<u64> = []
+    for g in mut groups {
+        if g.2.len()<3 || g.2.len()<=best.len() { continue }
+        g.2.sort_by { a,b => a.0.cmp(b.0) }
+        let first=g.2[0].0
+        let whole=first<=1
+        for i in 0..g.2.len() { if g.2[i].0!=first+i { whole=false; break } }
+        if whole && one_movement(g.0,g.1,g.2.len()) { best=[x.1 for x in g.2] }
+    }
+    best
+}
+
+/// The files of a thing that play one after the other, all of one size.
+fn sequence(mut db: Db,id: str) -> Vec<Review> needs { Sqlite } fails { Failed } {
+    let q=db.query("SELECT s.path,f.path,f.ext,f.size,f.mtime,s.id,coalesce(b.width,0),coalesce(b.height,0) FROM asset_files af JOIN files f ON f.id=af.file_id
+        JOIN sources s ON s.id=f.source_id JOIN blobs b ON b.hash=f.hash WHERE af.asset_id=? AND f.kind='image' AND f.error IS NULL ORDER BY s.id,f.path LIMIT 5000",[txt(id)])?
+    defer { q.done() }
+    let all: Vec<Review> = []
+    let sizes: Vec<(i64,i64)> = []
+    while q.step()? {
+        all.push(Review { job:Job { hash:[],kind:"image",ext:q.get_text(2),path:q.get_text(1),root:q.get_text(0),size:q.get_int(3).to_u64(),pack:0 },source:q.get_int(5),pack:"",modified:q.get_int(4) })
+        sizes.push((q.get_int(6),q.get_int(7)))
+    }
+    let l=film_among([r.job.path.clone() for r in all])
+    for i in l { if sizes[i]!=sizes[l[0]] || sizes[i].0==0 || !can_thumb(all[i].job.ext) { return [] } }
+    [all[i].clone() for i in l]
+}
+/// How many animations a model has, or how many pictures play one after the other. 0: it stands still.
+fn plays(mut db: Db,id: str) -> i64 needs { Sqlite } fails { Failed } {
+    let q=db.query("SELECT a.kind,a.variants,coalesce(b.animations,0) FROM assets a JOIN blobs b ON b.hash=a.primary_hash WHERE a.id=?",[txt(id)])?
+    defer { q.done() }
+    if !q.step()? { return 0 }
+    let n=q.get_int(2)
+    if q.get_text(0)=="model" { return n }
+    if q.get_text(0)!="image" { return 0 }
+    if n>1 { return n }
+    if q.get_int(1)<3 { 0 } else { sequence(mut db,id)?.len().to_i64() }
+}
+fn note_plays(mut db: Db,id: str,n: i64) needs { Sqlite } fails { Failed } {
+    if n>0 { db.run("INSERT OR REPLACE INTO playing VALUES(?,?)",[txt(id),Val.Int(n)])? } else { db.run("DELETE FROM playing WHERE asset_id=?",[txt(id)])? }
+}
+/// Once for a catalog from before this was asked, a part at a time. How many things play that weren't known to.
+fn old_plays(mut db: Db,progress: Progress) -> u64 needs { Sqlite,std.sys.Fs } fails { Failed } {
+    let found=0u64
+    let last=db.number("SELECT coalesce((SELECT CAST(value AS INTEGER) FROM meta WHERE key='playing'),0)")?
+    if last<0 { return 0 }
+    while found==0 {
+        progress.check()?
+        let l=db.list("SELECT a.n||' '||a.id FROM assets a WHERE a.n>? AND (a.kind='model' OR a.kind='image' AND (a.variants>2 OR a.formats LIKE '%gif%')) ORDER BY a.n LIMIT 1000",[Val.Int(last)])?
+        let seen: Vec<(str,i64)> = []
+        let read: Vec<(Vec<u8>,i64)> = []
+        for x in l {
+            progress.check()?
+            let id=x.split(" ")[1].clone()
+            let n=plays(mut db,id)?
+            if n==0 && db.first("SELECT b.ext FROM assets a JOIN blobs b ON b.hash=a.primary_hash WHERE a.id=? AND b.animations IS NULL",[txt(id)])?=="gif" {
+                let many=try { let f=asset_file(mut db,id)?; gif(load(f.root,f.path)?,false)?.ends.len().to_i64() } catch { _ => 0i64 }
+                read.push((std.enc.hex_decode_vec(db.first("SELECT hex(primary_hash) FROM assets WHERE id=?",[txt(id)])?) ?? [],many))
+                if many>1 { n=many }
+            }
+            if n>0 { seen.push((id,n)) }
+        }
+        last=if l.is_empty() { -1i64 } else { std.num.parse_i64(l[l.len()-1].split(" ")[0]) ?? -1i64 }
+        db.exec("BEGIN IMMEDIATE")?
+        errdefer { let _=try db.exec("ROLLBACK") }
+        for (hash,n) in read { db.run("UPDATE blobs SET animations=? WHERE hash=?",[Val.Int(n),Val.Blob(hash.clone())])? }
+        for (id,n) in seen { note_plays(mut db,id,n)?; asset_fts(mut db,id,"")? }
+        db.run("INSERT OR REPLACE INTO meta VALUES('playing',?)",[txt("$last")])?
+        db.exec("COMMIT")?
+        found+=seen.len()
+        if last<0 { break }
+    }
+    found
+}
+
+/// The pictures of a thing that plays, from its GIF or from its files. None when it stands still, or when `wanted` isn't `mine` any more.
+pub fn film(mut db: Db,id: str,wanted: std.sync.Atomic<u64>,mine: u64,most: u64=268435456) -> Option<Film> needs { Sqlite,std.sys.Fs,std.sys.Process } fails { Failed } {
+    let f=asset_file(mut db,id)?
+    if f.ext=="gif" {
+        let all=try { gif(load(f.root,f.path)?,true,most)? } catch { _ => return .None }
+        return if all.ends.len()>1 && all.pictures.len()==all.ends.len() { .Some(all) } else { .None }
+    }
+    let l=sequence(mut db,id)?
+    if l.is_empty() { return .None }
+    let inputs=FrameInputs {}
+    let out=Film {}
+    let parts=1u64
+    let n=l.len()
+    for item in mut l {
+        if wanted.load(.SeqCst)!=mine || !review_input(mut inputs,mut item) { return .None }
+        let i=try { decode_image(job_data(item.job)?,item.job.ext,image.Caps { max_pixels:16777216 })? } catch { _ => return .None }
+        if out.pictures.is_empty() { while i.w.to_u64()*i.h.to_u64()*4/(parts*parts)*n>most { parts+=1 } }
+        if parts>1 { i=shrink(i,std.num.max<u32>(1,i.w/parts.to_u32()),std.num.max<u32>(1,i.h/parts.to_u32())) }
+        if out.pictures.is_empty() { out.w=i.w; out.h=i.h } else if i.w!=out.w || i.h!=out.h { return .None }
+        out.pictures.push(i.pixels)
+    }
+    .Some(out)
+}
+
+/// A model ready to play, and its triangles that are drawn, by their place in the file: a floor left in it is not.
+pub fn animated(job: Job,paths: PackPaths) -> (auto.formats.Scene,auto.formats.Animation)
+needs { std.sys.Fs,auto.formats.Reader } fails { Failed,auto.formats.Error } {
+    let (data,refs)=model_data(job,paths)?
+    auto.formats.animate(mesh(job.ext),data,refs,1000000)?
+}

@@ -35,6 +35,12 @@ fn job_data(job: Job) -> Vec<u8> needs { std.sys.Fs } fails { Failed } {
 
 fn geometry(job: Job,paths: PackPaths) -> auto.formats.Scene
 needs { std.sys.Fs,auto.formats.Reader } fails { Failed,auto.formats.Error } {
+    let (data,refs)=model_data(job,paths)?
+    auto.formats.render_scene(mesh(job.ext),data,refs,1000000)?
+}
+/// A model's file and those it needs beside it.
+fn model_data(job: Job,paths: PackPaths) -> (Vec<u8>,Vec<auto.formats.External>)
+needs { std.sys.Fs,auto.formats.Reader } fails { Failed,auto.formats.Error } {
     let data=job_data(job)?
     let codec=mesh(job.ext)
     let refs=try { external(codec,data,job.root,job.path,paths)? } catch {
@@ -44,7 +50,7 @@ needs { std.sys.Fs,auto.formats.Reader } fails { Failed,auto.formats.Error } {
             external(codec,data,job.root,job.path,paths)?
         }
     }
-    auto.formats.render_scene(codec,data,refs,1000000)?
+    (data,refs)
 }
 
 fn picture(job: Job) -> image.Image

@@ -32,6 +32,7 @@ fn asset_fts(mut db: Db, id: str, only: str) needs { Sqlite } fails { Failed } {
     // whoever knows the pack by its folder's name finds its things too
     let old = readable(display(db.first("SELECT root FROM pack_roots WHERE pack_id=? LIMIT 1",[txt(q.get_text(4))])?,""))
     if old != q.get_text(5) && squashed(old) == squashed(q.get_text(5)) { text.push(" ${indexed(old)}") }
+    if db.first("SELECT 1 FROM playing WHERE asset_id=?",[txt(id)])?=="1" { text.push(" animated animation") }
     let notes = note_words(mut db,"a:$id")?
     db.run("DELETE FROM assets_fts WHERE rowid=?",[Val.Int(n)])?
     db.run("INSERT INTO assets_fts(rowid,name,words,tags,description) SELECT n,name,?2,?3,?4 FROM assets WHERE n=?1",[Val.Int(n),txt(text),txt(notes.0),txt(notes.1)])?

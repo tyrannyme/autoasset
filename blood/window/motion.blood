@@ -1,0 +1,192 @@
+// What moves on the stage: the animations of a model, a GIF, and pictures that follow each other.
+namespace autoasset.window
+
+const CLIP: u32 = 155; const RATE: u32 = 156; const MOTION_AT: u32 = 157; const CLIP_BEFORE: u32 = 158; const CLIP_AFTER: u32 = 159; const M_CLIPS: u32 = 243; const M_RATE: u32 = 244
+/// Times as fast, and pictures a second where the files say nothing about time.
+const TIMES: [f64; 5] = [0.1,0.25,0.5,1.0,2.0]
+const RATES: [f64; 9] = [4.0,6.0,8.0,10.0,12.0,15.0,24.0,30.0,60.0]
+/// The line to play with, and the air over it.
+const LINE_TALL: f32 = 38.0
+
+struct Clip { name: str, long: f64 }
+/// What the open thing plays. A model has `clips`, and stands at rest where `clip` is none of them. Else these are pictures:
+/// `ends` is when each of them is over, and empty where they have no time of their own.
+struct Reel { clips: Vec<Clip> = [], clip: u64 = 0, pictures: u64 = 0, ends: Vec<f64> = [], speed: f64 = 1.0, reach: Vec<auto.stage.V3> = [] }
+/// Work for the one that plays.
+enum Act {
+    Show { seq: u64, id: str, kind: Kind }
+    /// Where each triangle that is drawn stands in the file.
+    Order { seq: u64, from: Vec<u32> }
+    Pose { seq: u64, clip: u64, at: f64 }
+}
+
+// ---- in the window
+/// The open thing moves, or could.
+fn Auto.moves(t: Auto) -> bool { t.reel is .Some(_) && t.is_open() }
+fn Auto.turns(t: Auto) -> bool { if t.reel is .Some(r) { r.clips.len() == 0 && r.ends.len() == 0 } else { false } }
+/// "Armature|Walk" is Walk.
+fn clip_name(s: str, n: u64) -> str { let l = s.split("|"); let w = l[l.len()-1].trim(); if w == "" { "Animation ${n+1}" } else { w } }
+/// It can play now, and does, unless the person asked their computer for less motion.
+fn Auto.rolls(mut t: Auto, move r: Reel, goes: bool) {
+    t.reel_was = 0; t.plain_loops = t.time.loops; t.reel = .Some(r.clone()); t.time = auto.time.Time { loops: t.rounds, runs: false, free: true, frame: 1.0/30.0 }
+    if r.clips.len() > 0 {
+        // the one that was chosen on the last model, or the first that lasts
+        let i = r.clips.find_index({ c => c.name == t.liked }) ?? (r.clips.find_index({ c => c.long > 0.05 }) ?? 0); t.show_clip(i)
+    } else { t.timed() }
+    t.time.playing = goes && t.time.long > 0.0
+}
+fn Auto.show_clip(mut t: Auto, i: u64) {
+    let .Some(r) = t.reel else { return }; let long = if i < r.clips.len() { r.clips[i].long } else { 0.0 }
+    t.reel = .Some(Reel { clip: i, reach: [], ..r.clone() }); t.time.long = long; t.time.now = 0.0; t.time.playing = long > 0.0; t.reel_was = 0
+}
+/// How long pictures last, at the speed that is chosen. The one that is seen stays.
+fn Auto.timed(mut t: Auto) {
+    let .Some(r) = t.reel else { return }; let n = r.ends.len()
+    if n > 0 { t.time.long = r.ends[n-1]; return }
+    let was = t.time.long; let at = if was > 0.0 { t.time.now/was } else { 0.0 }; t.time.long = r.pictures.to_f64()/t.own.rate; t.time.frame = 1.0/t.own.rate; t.time.now = at*t.time.long
+}
+/// Which of the pictures is there at this time.
+fn Auto.picture_now(t: Auto) -> u64 {
+    let .Some(r) = t.reel else { return 0 }; if r.pictures == 0 { return 0 }; let at = t.time.now+1.0e-6
+    if r.ends.len() > 0 { return r.ends.find_index({ e => at < e }) ?? r.pictures-1 }
+    std.num.min<u64>(r.pictures-1,(at*t.own.rate).to_u64())
+}
+fn Auto.picture_from(t: Auto, i: u64) -> f64 { let .Some(r) = t.reel else { return 0.0 }; if i == 0 { 0.0 } else if r.ends.len() > 0 { r.ends[i-1] } else { i.to_f64()/t.own.rate } }
+/// One picture back or on.
+fn Auto.step_picture(mut t: Auto, by: i64) {
+    let .Some(r) = t.reel else { return }; t.time.playing = false
+    if r.clips.len() > 0 { t.time.step(by.to_f64()); return }
+    let n = r.pictures.to_i64(); let i = t.picture_now().to_i64()+by; if t.time.loops { i = (i+n)%n } else { i = std.num.clamp(i,0,n-1) }; t.time.now = t.picture_from(i.to_u64())
+}
+/// The time goes on. True while it does.
+fn Auto.rolled(mut t: Auto, now: u64) -> bool {
+    let .Some(r) = t.reel else { return false }; if !t.time.playing { t.reel_was = 0; return false }
+    let was = t.reel_was; t.reel_was = now; if was == 0 || now <= was { return true }
+    let long = t.time.long; let at = t.time.now+std.num.min<f64>(0.25,(now-was).to_f64()/1.0e9)*r.speed
+    if at >= long { if t.time.loops && long > 0.0 { at = at%long } else { at = long; t.time.playing = false } }
+    t.time.now = at; true
+}
+fn Auto.run_reel(mut t: Auto, id: u32) -> bool {
+    let .Some(r) = t.reel else { return false }
+    match id {
+        CLIP_BEFORE => { let n = r.clips.len(); if n > 0 { t.nth_clip(if r.clip == 0 || r.clip >= n { n-1 } else { r.clip-1 }) } }
+        CLIP_AFTER => if r.clips.len() > 0 { t.nth_clip(if r.clip+1 >= r.clips.len() { 0 } else { r.clip+1 }) }
+        _ => if id < TIME { return false } else { match id-TIME {
+            auto.time.PLAY => { if t.time.long <= 0.0 { t.show_clip(0) } else { t.time.play() }; t.reel_was = 0 }
+            auto.time.BACK => t.step_picture(-1), auto.time.ON => t.step_picture(1)
+            auto.time.REPEAT => t.time.loops = !t.time.loops
+            _ => { if !t.time.run(TIME,id) { return false } }
+        } }
+    }
+    true
+}
+fn Auto.nth_clip(mut t: Auto, n: u64) { t.show_clip(n); if t.reel is .Some(r) { t.liked = if n < r.clips.len() { r.clips[n].name.clone() } else { "" } } }
+fn Auto.nth_rate(mut t: Auto, n: u64) { if t.turns() { t.own.rate = RATES[n]; t.dirty = true; t.timed() } else if t.reel is .Some(r) { t.reel = .Some(Reel { speed: TIMES[n], ..r.clone() }) } }
+/// As big as fits: all of its movement, not only how it stands now.
+fn Auto.fits(mut t: Auto, k: auto.look.Look) {
+    let cloud: Vec<auto.stage.V3> = if t.reel is .Some(r) { r.reach.clone() } else { [] }; if cloud.len() == 0 { t.stage.fit(k); return }
+    let b = auto.stage.Bounds { lo: cloud[0], hi: cloud[0] }; for p in cloud { b = b.around(p) }
+    let s = t.stage; t.stage.go(k,auto.stage.fit(cloud,b,s.cam.eye.minus(s.cam.at).unit(),s.w,s.h,s.pads))
+}
+fn Auto.reaches(mut t: Auto, k: auto.look.Look, clip: u64, move cloud: Vec<auto.stage.V3>) {
+    let .Some(r) = t.reel else { return }; if r.clip != clip { return }
+    t.reel = .Some(Reel { reach: move cloud, ..r.clone() }); if !t.turned { t.fits(k); t.lands = .None }
+}
+fn times(x: f64) -> str { if x >= 1.0 { "${x.to_u64()} ×" } else { "${x} ×" } }
+fn Auto.rate_said(t: Auto) -> str { if t.turns() { "${t.own.rate.to_u64()} a second" } else if t.reel is .Some(r) { times(r.speed) } else { "" } }
+fn Auto.reel_commands(t: Auto) -> Vec<auto.look.Command> {
+    let .Some(r) = t.reel else { return [] }; let out: Vec<auto.look.Command> = []; let mine: Vec<u32> = [auto.time.PLAY,auto.time.BACK,auto.time.ON,auto.time.START,auto.time.END,auto.time.REPEAT]
+    for c in t.time.commands(TIME) { if !mine.contains(c.id-TIME) { continue }; let q = c.clone(); if q.id == TIME+auto.time.BACK || q.id == TIME+auto.time.ON { q.key = "Shift ${c.key}"; if r.clips.len() == 0 { q.name = if q.id == TIME+auto.time.BACK { "One picture back" } else { "One picture on" } } }; out.push(q) }
+    let one = r.clips.len() < 2; let none = "It has only one animation."
+    if r.clips.len() > 0 { out.push(auto.look.Command { id: CLIP_BEFORE, name: "Animation before", key: "↑", icon: auto.look.icon.UP, group: "Time", local: true, off: one, first: none.clone() }); out.push(auto.look.Command { id: CLIP_AFTER, name: "Next animation", key: "↓", icon: auto.look.icon.DOWN, group: "Time", local: true, off: one, first: none }) }
+    out
+}
+fn Auto.reel_menu(t: Auto, which: u32) -> Vec<auto.look.Item> {
+    let out: Vec<auto.look.Item> = []; let .Some(r) = t.reel else { return out }
+    if which == M_CLIPS { for i in 0..r.clips.len() { out.push(auto.look.Item { id: CLIP, n: .Some(i), name: clipped(r.clips[i].name,36), key: length(r.clips[i].long), on: r.clip == i }) }; out.push(auto.look.line()); out.push(auto.look.Item { id: CLIP, n: .Some(r.clips.len()), name: "At rest", on: r.clip >= r.clips.len() }); return out }
+    if t.turns() { for i in 0..RATES.len() { out.push(auto.look.Item { id: RATE, n: .Some(i), name: "${RATES[i].to_u64()} a second", on: t.own.rate == RATES[i] }) } } else { for i in 0..TIMES.len() { out.push(auto.look.Item { id: RATE, n: .Some(i), name: times(TIMES[i]), on: r.speed == TIMES[i] }) } }
+    out
+}
+/// The line over the answers: play, where it is, which animation, and how fast.
+fn Auto.motion_line(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
+    let .Some(r) = t.reel else { return }; let free = k.work_wide(t.facts,true); let wide = std.num.min<f32>(560.0,std.num.max<f32>(250.0,free-(if t.above_answers(k) { 40.0 } else { 360.0 })))
+    let fast: f32 = if t.turns() { 100.0 } else { 66.0 }; let name = if r.clips.len() > 0 { std.num.min<f32>(170.0,std.f32.round(wide*0.32)) } else { 0.0 }
+    auto.look.floats(mut v,"motion",.Hug,.Fixed(36.0),auto.look.corner.FLOAT,auto.look.color.rim(),auto.look.color.ground(),auto.look.shade.FLOAT) { mut v =>
+        v.row("r",ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 6.0, pad: ui.Insets.xy(5.0,0.0) }) { mut v =>
+            auto.time.player_line(mut v,k,"line",MOTION_AT,TIME,t.time,wide-fast-name-28.0)
+            if name > 0.0 { auto.look.choice(mut v,k,"clip",if r.clip < r.clips.len() { r.clips[r.clip].name.clone() } else { "At rest" },M_CLIPS,name) }
+            auto.look.choice(mut v,k,"rate",t.rate_said(),M_RATE,fast)
+        }
+    }
+}
+
+// ---- beside the window
+/// Keeps the open model ready and gives its poses, one at a time. What is asked for first and overtaken is left out.
+fn player(home: str, host: u64, gate: std.sync.Atomic<u64>, latest: std.sync.Atomic<u64>, acts: std.sync.Channel<Act>, got: std.sync.Channel<Got>) needs { std.sys.Process, std.sys.Clock, autoasset.Sqlite, std.sys.Fs, auto.formats.Reader, auto.desktop.Wake } {
+    if !through(gate) { return }
+    let db = try { autoasset.catalog(home,false)? } catch { _ => return }; defer { db.close() }
+    let on: Vec<auto.formats.Animation> = [];     // one, or none
+    let rest: Vec<f32> = []; let up: Vec<f32> = []; let from: Vec<u32> = []; let mine: u64 = 0; let seen = std.u64.MAX
+    loop {
+        let a = try { acts.recv()? } catch { _ => break }
+        match move a {
+            .Show { seq, id, kind } => {
+                if on.len() > 0 { on[0].release(); on.clear() }; mine = seq; from = []; seen = std.u64.MAX
+                if latest.load(.SeqCst) != seq { let _ = got.send(.Still { seq }); continue }
+                let g = Got.Still { seq }
+                if kind == .Model {
+                    if try { ready(mut db,id)? } catch { _ => .None } is .Some((scene,x)) {
+                        let clips: Vec<Clip> = []; for i in 0..x.clips.len() { clips.push(Clip { name: clip_name(x.clips[i].name,i), long: x.clips[i].long }) }
+                        up = upright(scene); rest = scene.xyz; on.push(move x); g = .Rolls { seq, clips, film: .None }
+                    }
+                } else if try { autoasset.film(mut db,id,latest,seq)? } catch { _ => .None } is .Some(f) { g = .Rolls { seq, clips: [], film: .Some(staged(f)) } }
+                let _ = got.send(move g); auto.desktop.wake(host)
+            }
+            .Order { seq, from: l } => if seq == mine { from = move l }
+            .Pose { seq, clip, at } => {
+                if seq != mine || latest.load(.SeqCst) != seq { continue }
+                let xyz = rest.clone(); let normals = up.clone(); let cloud: Vec<auto.stage.V3> = []
+                if on.len() > 0 { if clip < on[0].clips.len() {
+                    if !on[0].pose(clip,at,mut xyz,mut normals) { xyz = rest.clone(); normals = up.clone() }
+                    if seen != clip { cloud = reach(mut on[0],clip,rest,from) }
+                } }
+                let _ = got.send(.Posed { seq, xyz: in_order(xyz,from), normals: in_order(normals,from) })
+                if seen != clip { seen = clip; let _ = got.send(.Reach { seq, clip, cloud }) }
+                auto.desktop.wake(host)
+            }
+        }
+    }
+    if on.len() > 0 { on[0].release() }
+}
+/// A model that has animations, read once more by itself: the one that is seen doesn't wait for this.
+fn ready(mut db: autoasset.Db, id: str) -> Option<(auto.formats.Scene,auto.formats.Animation)> needs { autoasset.Sqlite, std.sys.Fs, auto.formats.Reader } fails { autoasset.Failed } {
+    if db.number("SELECT coalesce((SELECT b.animations FROM assets a JOIN blobs b ON b.hash=a.primary_hash WHERE a.id=?),0)",[autoasset.txt(id)])? == 0 { return .None }
+    let f = autoasset.asset_file(mut db,id)?; let job = autoasset.Job { hash: [], root: f.root, path: f.path, ext: f.ext, size: f.size, kind: "", pack: 0, zip: f.zip.clone() }
+    let paths = autoasset.pack_paths(db.list("SELECT path FROM files WHERE source_id=? AND pack_id=?",[.Int(f.source),autoasset.txt(f.pack)])?)
+    let (scene,a) = try { autoasset.animated(job,paths)? } catch { _ => return .None }
+    if a.clips.len() == 0 { a.release(); return .None }
+    .Some((scene,a))
+}
+/// The way each corner looks, out of all that a scene says of it.
+fn upright(s: auto.formats.Scene) -> Vec<f32> { let n = s.xyz.len()/3; let out: Vec<f32> = Vec.with_capacity(n*3); for i in 0..n { for c in 0..3u64 { out.push(s.attributes[i*9+c]) } }; out }
+/// Nine numbers for each triangle that is drawn, as the card has them.
+fn in_order(x: [f32], from: [u32]) -> Vec<f32> { let out: Vec<f32> = Vec.with_capacity(from.len()*9); for t in from { let a = t.to_u64()*9; for i in 0..9u64 { out.push(x[a+i]) } }; out }
+/// Some of the places it comes to, at eight moments.
+fn reach(mut a: auto.formats.Animation, clip: u64, rest: [f32], from: [u32]) -> Vec<auto.stage.V3> needs { auto.formats.Reader } {
+    let out: Vec<auto.stage.V3> = []; let xyz = rest.to_vec(); let n = rest.to_vec(); let step = from.len()/300+1
+    for q in 0..8u64 { if a.pose(clip,a.clips[clip].long*q.to_f64()/8.0,mut xyz,mut n) { let i: u64 = 0; while i < from.len() { for c in 0..3u64 { let p = from[i].to_u64()*9+c*3; out.push(auto.stage.v3(xyz[p],xyz[p+1],xyz[p+2])) }; i += step } } }
+    out
+}
+/// Small ones get larger by whole steps, so that their dots stay sharp. Dark ones get a light ground.
+fn staged(move f: autoasset.Film) -> Reels {
+    let w = f.w.to_u64(); let h = f.h.to_u64(); let big = std.num.max<u64>(w,h); let n: u64 = 1; while big*(n+1) <= 1024 && w*h*(n+1)*(n+1)*4*f.pictures.len() <= 268435456 { n += 1 }
+    let lit = false; if f.pictures.len() > 0 { let i = image.Image { w: f.w, h: f.h, pixels: f.pictures[0].clone() }; let (x0,y0,x1,y1) = filled(i); lit = dark(i,x0,y0,x1,y1) }
+    let out = Reels { w: w*n, h: h*n, real_w: w, real_h: h, ends: f.ends.clone() }
+    for p in f.pictures { let px = larger(p,w,h,n); if lit { under(mut px,w*n,0,0,w*n,h*n) }; out.px.push(px) }
+    out
+}
+struct Reels { w: u64, h: u64, real_w: u64, real_h: u64, ends: Vec<f64>, px: Vec<Vec<u8>> = [] }
+fn larger(p: [u8], w: u64, h: u64, n: u64) -> Vec<u8> {
+    if n == 1 { return p.to_vec() }
+    let px = Vec.filled(w*n*h*n*4,0u8); for y in 0..h*n { for x in 0..w*n { let a = (y*w*n+x)*4; let b = ((y/n)*w+x/n)*4; for c in 0..4u64 { px[a+c] = p[b+c] } } }; px
+}

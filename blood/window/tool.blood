@@ -55,7 +55,7 @@ struct Big { what: str, ids: Vec<str>, to: str, files: u64, bytes: u64, free: u6
 struct Where { what: u32, text: str = "", wrong: bool = false, called: Option<str> = .None, new: bool = false }
 const CALLED: u32 = 145; const COPY_INTO: u32 = 146; const PLACES: u32 = 147; const COPY_PATH: u32 = 148
 // What a letter changes on an open thing as a key, as it was before: it may be the first of a word
-@derive(Copy) struct Views { facts: bool, lines: bool }
+@derive(Copy) struct Views { facts: bool, lines: bool, volume: auto.time.Volume }
 const BROWSE: u32 = 134; const ADD_AROUND: u32 = 135; const ONLY_FOLDERS: u32 = 136; const PICTURES: u32 = 137; const RETRY: u32 = 138
 // Forward opens these again, each by a number that stays its own: see `mark_of`
 const AGAIN_FOUND: u32 = 139; const AGAIN_PACK: u32 = 140; const AGAIN_BOTH: u32 = 141; const AGAIN_THING: u32 = 142
@@ -157,6 +157,12 @@ struct Auto {
     fit_h: f32 = 0.0
     time: auto.time.Time = auto.time.Time {}   // of the sound that is open, or that plays where it hangs
     sound: auto.time.Sound = auto.time.Sound {}
+    reel: Option<Reel> = .None            // what of it moves
+    reel_was: u64 = 0                     // when its time last went on
+    rounds: bool = true                   // animations go round and round; sounds have their own
+    plain_loops: bool = false
+    liked: str = ""                       // the animation that was chosen: the next model plays it, too
+    acts: Vec<Act> = []
     volume: auto.time.Volume = auto.time.Volume { first: VOLUME }
     // saved
     kept: Kept = Kept {}
@@ -253,7 +259,7 @@ fn named(l: Vec<Item>) -> str {
 // ---- what hangs
 fn Auto.ask(mut t: Auto) {
     t.seq += 1; let q = Query { words: t.words.trim(), pack: t.pack.clone(), other: t.other.clone(), license: t.license.clone(), sort: match t.order { .Usual => if t.words.trim() != "" { "relevance" } else { "name" }, .New => "added", .Size => "size", .Name => "name", .Mixed => "random" } }
-    if t.kind is .Some(k) { q.kind = plain(k); q.long = if k == .Music { .Some(true) } else if k == .Sound { .Some(false) } else { .None } }
+    if t.kind is .Some(k) { q.kind = plain(k); q.moving = k == .Moving; q.long = if k == .Music { .Some(true) } else if k == .Sound { .Some(false) } else { .None } }
     t.asks.push(.Find { seq: t.seq, query: q })
 }
 /// How many things of each kind the packs on the wall hold.
@@ -270,8 +276,8 @@ fn Auto.holds(t: Auto, p: PackRow) -> bool {
     if t.license != "" && !(if t.license == "unknown" { p.license == "" } else if t.license == "free" { p.license == "CC0-1.0" || p.license == "Public domain" } else { p.license == t.license }) { return false }
     if t.unseen && t.now-(t.kept.opened.get(p.id) ?? 0) < YEAR { return false }
     let .Some(k) = t.kind else { return true }
-    if k == p.kind { return true }
-    let i: u64 = match k { .Model => 0, .Picture => 1, .Sound | .Music => 2, .Font => 3, .Other => return false }
+    if k == p.kind { return true }; if k == .Moving { return p.plays }
+    let i: u64 = match k { .Model => 0, .Picture => 1, .Sound | .Music => 2, .Font => 3, .Other | .Moving => return false }
     if (k == .Sound && p.kind == .Music) || (k == .Music && p.kind == .Sound) { return false }
     let all = p.counts[0]+p.counts[1]+p.counts[2]+p.counts[3]; all > 0 && k != .Music && p.counts[i]*4 >= all
 }
@@ -282,6 +288,7 @@ fn Auto.pack_tile(t: Auto, i: u64) -> auto.wall.Tile {
 fn about(a: Asset, with_pack: bool) -> str {
     let l: Vec<str> = []
     if a.triangles > 0 { l.push(auto.look.counted(a.triangles,"triangle","triangles")) }; if a.kind == .Picture && a.w > 0 { l.push("${a.w} × ${a.h}") }; if a.seconds > 0.0 { l.push(length(a.seconds)) }
+    if a.plays > 0 { l.push(if a.kind == .Model { auto.look.counted(a.plays,"animation","animations") } else { "${a.plays} pictures that play" }) }
     if with_pack && a.of != "" { l.push(a.of.clone()) }
     std.text.join(l,", ")
 }
@@ -325,7 +332,7 @@ fn Auto.hang(mut t: Auto) {
             turn.sort_by { a, b => (bs[a]+rank(ns[a])).cmp(bs[b]+rank(ns[b])) }
         }
         for i in turn {
-            let tiles: Vec<auto.wall.Tile> = Vec.with_capacity(all[i].len()); for n in all[i] { let a = t.things[n]; tiles.push(auto.wall.Tile { n: a.n, name: a.name.clone(), about: about(a,t.pack == ""), above: if a.by != "" { "Found as “${a.by}”" } else if t.pack == "" { a.of.clone() } else { "" }, news: if a.seconds > 0.0 { length(a.seconds) } else { "" } }) }
+            let tiles: Vec<auto.wall.Tile> = Vec.with_capacity(all[i].len()); for n in all[i] { let a = t.things[n]; tiles.push(auto.wall.Tile { n: a.n, name: a.name.clone(), about: about(a,t.pack == ""), above: if a.by != "" { "Found as “${a.by}”" } else if t.pack == "" { a.of.clone() } else { "" }, news: if a.seconds > 0.0 { length(a.seconds) } else if a.plays > 0 && a.kind == .Model { "${a.plays}" } else { "" }, kind: if a.plays > 0 { auto.look.icon.PLAY } else { auto.look.icon.NONE } }) }
             groups.push(auto.wall.Group { name: if names[i] == "" { "Loose" } else { names[i].clone() }, icon: signs[i], dot: false, tiles })
         }
         if holding.len() > 0 { groups.push(auto.wall.Group { name: "Packs with such things", icon: auto.look.icon.PACK, dot: false, tiles: [t.pack_tile(i) for i in holding] }) }
@@ -401,7 +408,7 @@ fn Auto.hang_packs(t: Auto) -> Vec<auto.wall.Group> {
     if rest.len() <= 24 { let tiles: Vec<auto.wall.Tile> = []; if t.order is .Usual { for kind in kinds { for i in rest { if ps[i].kind == kind { tiles.push(t.pack_tile(i)) } } } } else { for i in rest { tiles.push(t.pack_tile(i)) } }; if tiles.len() > 0 { out.push(auto.wall.Group { name: "Packs", icon: auto.look.icon.PACK, dot: false, tiles }) }; return out }
     for kind in [Kind.Model,Kind.Picture,Kind.Sound,Kind.Music,Kind.Font,Kind.Other] {
         let tiles: Vec<auto.wall.Tile> = []; for i in rest { if ps[i].kind == kind { tiles.push(t.pack_tile(i)) } }
-        if tiles.len() > 0 { out.push(auto.wall.Group { name: match kind { .Model => "3D packs", .Picture => "Picture packs", .Sound => "Sound packs", .Music => "Music packs", .Font => "Font packs", .Other => "Other packs" }, icon: icon_of(kind), dot: false, tiles }) }
+        if tiles.len() > 0 { out.push(auto.wall.Group { name: match kind { .Model => "3D packs", .Picture => "Picture packs", .Sound => "Sound packs", .Music => "Music packs", .Font => "Font packs", .Other | .Moving => "Other packs" }, icon: icon_of(kind), dot: false, tiles }) }
     }
     out
 }
@@ -558,7 +565,7 @@ fn Auto.looked(t: Auto, words: str) -> Vec<u64> {
     if l.len() > 9 { l = l.slice(0,9) }
     l.sort_by { a, b => (fits[a]*10+kind_at(t.look_got[a].kind)).cmp(fits[b]*10+kind_at(t.look_got[b].kind)) }; l
 }
-fn kind_at(k: Kind) -> u64 { match k { .Model => 0, .Picture => 1, .Sound => 2, .Music => 3, .Font => 4, .Other => 5 } }
+fn kind_at(k: Kind) -> u64 { match k { .Model => 0, .Picture => 1, .Sound => 2, .Music => 3, .Font => 4, .Other | .Moving => 5 } }
 fn small_of(a: Asset) -> str { if a.thumb == "" && a.kind == .Font { "font ${a.id}" } else { a.thumb.clone() } }
 /// Each time round: ask for what the words in Ctrl K find, and for the small pictures of what it shows.
 fn Auto.looks(mut t: Auto, k: auto.look.Look) -> bool {
@@ -609,12 +616,12 @@ fn Auto.open_at(mut t: Auto, mut k: auto.look.Look, order: Vec<u64>, at: u64) {
     let .Some(i) = t.row(order[at]) else { return }; let a = t.things[i].clone(); if a.kind == .Other && a.id == a.pack { t.open_pack(mut k,a.pack); return }
     let small = t.key_of(order[at]); if t.open is .None && pictured(a.kind) { let _ = k.fly(t.pictures.get_cloned(small) ?? ui.ImageId.none(),t.wall.spot(wall_id(),order[at]),spot_id()) }
     t.lands = .None; t.quiet(); t.look_seq += 1; t.wall.last = .Some(order[at]); k.hush(); k.let_go()
-    t.jobs.push(.Open { seq: t.look_seq, id: a.id.clone(), kind: a.kind }); t.asks.push(.Detail { id: a.id.clone() })
+    t.jobs.push(.Open { seq: t.look_seq, id: a.id.clone(), kind: a.kind }); t.asks.push(.Detail { id: a.id.clone() }); if pictured(a.kind) { t.acts.push(.Show { seq: t.look_seq, id: a.id.clone(), kind: a.kind }) }
     t.open = .Some(Opened { thing: a, small, order: order.clone(), at, since: k.now })
 }
 fn Auto.close(mut t: Auto) { if t.open is .None { return }; t.open = .None; t.look_seq += 1; t.quiet(); t.dress_at = Seen {} }
 /// Nothing plays any more.
-fn Auto.quiet(mut t: Auto) { t.time = auto.time.Time { loops: t.time.loops }; t.sound = auto.time.Sound {} }
+fn Auto.quiet(mut t: Auto) { if t.reel is .Some(_) { t.rounds = t.time.loops; t.time.loops = t.plain_loops; t.reel = .None }; t.time = auto.time.Time { loops: t.time.loops }; t.sound = auto.time.Sound {} }
 /// A small picture is as wide as the model it shows, and this much round it: see `render`.
 const FILLS: f32 = 0.88
 /// Where the small picture lies right over the model, as that stands now.
@@ -952,8 +959,8 @@ impl auto.look.Tool for Auto {
         if t.solid() && !(d is .Run { id: FIT }) && t.stage.control(mut k,d) is .Some(_) { t.turned = true; return }
         match move d {
             .Run { id } => t.run(mut k,id)
-            .Letter => t.before = .Some(Views { facts: t.facts, lines: t.lines })
-            .Word => if t.before is .Some(w) { t.before = .None; t.facts = w.facts; if t.lines != w.lines { t.run(mut k,WIRE) } }
+            .Letter => t.before = .Some(Views { facts: t.facts, lines: t.lines, volume: t.volume })
+            .Word => if t.before is .Some(w) { t.before = .None; t.facts = w.facts; t.volume = w.volume; if t.lines != w.lines { t.run(mut k,WIRE) } }
             .Nth { id, n } => t.nth(mut k,id,n)
             .Write { id, text } => {
                 // "/" goes to this field, and is no part of a name
@@ -968,8 +975,9 @@ impl auto.look.Tool for Auto {
                 HUNG => t.on_wall(mut k,touch)
                 BIG => if touch.hand is .Down || touch.hand is .Drag { t.wall.size = auto.wall.sized_at(touch.share()) }
                 PLAIN_STAGE => if touch.hand is .Down && touch.right { k.open_at(M_STAGE,touch.left+touch.x,touch.top+touch.y) }
-                STAGE => { let q = k.clone(); if touch.hand is .Down && touch.clicks == 2 { t.stage.fit(q) } else { if touch.hand is .Drag || touch.hand is .Wheel { t.turned = true }; if t.stage.touch(q,touch) is .Menu { left, top, .. } { k.open_at(M_STAGE,left,top) } } }
+                STAGE => { let q = k.clone(); if touch.hand is .Down && touch.clicks == 2 { t.fits(q) } else { if touch.hand is .Drag || touch.hand is .Wheel { t.turned = true }; if t.stage.touch(q,touch) is .Menu { left, top, .. } { k.open_at(M_STAGE,left,top) } } }
                 CUBE => if t.stage.touch_cube(touch) is .Some(s) { let q = k.clone(); t.stage.side(q,s); t.turned = true }
+                MOTION_AT => if t.moves() { t.time.pull_line(mut k,touch) }
                 WAVE => if t.sound.touch(mut t.time,touch) is .Menu { left, top, .. } { k.open_at(M_STAGE,left,top) }
                 _ => ()
             } }
@@ -1039,7 +1047,8 @@ fn Auto.open_one(mut t: Auto, mut k: auto.look.Look, n: u64) {
 }
 fn Auto.nth(mut t: Auto, mut k: auto.look.Look, id: u32, n: u64) {
     match id {
-        KIND => { let l = [Kind.Model,Kind.Picture,Kind.Sound,Kind.Music,Kind.Font]; t.kind = if n >= l.len() || t.kind == .Some(l[n]) { .None } else { .Some(l[n]) }; t.again(mut k) }
+        KIND => { let l = [Kind.Model,Kind.Picture,Kind.Sound,Kind.Music,Kind.Font,Kind.Moving]; t.kind = if n >= l.len() || t.kind == .Some(l[n]) { .None } else { .Some(l[n]) }; t.again(mut k) }
+        CLIP => t.nth_clip(n), RATE => t.nth_rate(n)
         LICENSE => { let l = t.licenses(); let w = if n >= l.len() { "" } else { l[n].0.clone() }; t.license = if t.license == w { "" } else { w }; t.again(mut k) }
         TO_LIST => { let l = t.meant(); t.about_these.clear(); t.put_in(mut k,n,l) }
         COPY_INTO => if t.place_of(n) is .Some(to) { if t.asking is .Some(_) { t.asking = .None; let ids = t.copy_ids.clone(); let name = t.copy_what.clone(); t.take_over(mut k,name,ids,to) } }
@@ -1067,7 +1076,7 @@ fn Auto.licenses(t: Auto) -> Vec<(str,u64)> {
     out.sort_by { a, b => b.1.cmp(a.1) }; if out.len() > 8 { out.truncate(8) }; out
 }
 fn Auto.run(mut t: Auto, mut k: auto.look.Look, id: u32) {
-    if t.wall.run(ZOOM,id) || t.volume.run(id) { return }
+    if t.wall.run(ZOOM,id) || t.volume.run(id) || t.run_reel(id) { return }
     match id {
         LIBRARY => {
             // always every pack; one step out is Back
@@ -1103,7 +1112,7 @@ fn Auto.run(mut t: Auto, mut k: auto.look.Look, id: u32) {
         TAKE_OUT => t.take_out(mut k)
         POINT => if t.lost_one() is .Some(n) { t.points(mut k,n) }
         PLAY => if t.sounds() { t.time.play() } else if t.time.playing { t.quiet() } else if t.picked_sound() is .Some(a) { t.look_seq += 1; t.jobs.push(.Open { seq: t.look_seq, id: a.id, kind: a.kind }) }
-        FIT => { let q = k.clone(); t.turned = false; t.stage.fit(q) }
+        FIT => { let q = k.clone(); t.turned = false; t.fits(q) }
         WIRE => { t.lines = !t.lines; t.stage.look.lines = t.lines; t.stage.changed() }
         FACTS => t.facts = !t.facts
         PANEL => if t.is_open() { t.facts = !t.facts } else { t.panel = !t.panel }

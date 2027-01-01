@@ -123,6 +123,15 @@ fn unfloored(move scene: auto.formats.Scene) -> (auto.formats.Scene,[f32;2]) {
     (move scene,[f.wide,f.deep])
 }
 
+/// Which triangles `unfloored` leaves, in their order.
+fn without_floor(xyz: [f32]) -> Vec<u32> {
+    let n=xyz.len()/9
+    let f=floor_of(xyz)
+    let gone=Set.new<u64>()
+    if f.left_over(n) { for t in f.pieces { gone.insert(t) } }
+    [t.to_u32() for t in 0..n if !gone.contains(t)]
+}
+
 /// A model as its small picture shows it. True when a floor was taken away.
 fn framed(job: Job,paths: PackPaths) -> (auto.formats.Scene,bool)
 needs { std.sys.Fs,auto.formats.Reader } fails { Failed,auto.formats.Error } {
