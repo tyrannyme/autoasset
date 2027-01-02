@@ -122,7 +122,7 @@ key Escape
 wait 900
 see HARBOR PROPS"""
 
-# a first copy asks for the folder and then for the name of its project; the menu over the button has the others by name
+# a first copy asks for the folder, and the name of its project stands there already; the menu over the button has the others by name
 PROJECT = """type barrel
 wait 900
 key Down
@@ -131,18 +131,15 @@ wait 600
 see Your project. Copies go there from now on.
 see Anchor
 type FOLDER
-key Enter
-wait 600
-see Which project is it?
+wait 900
 see It will be made.
 see Your other Auto tools know it by this name.
-type Floppy
 key Enter
 wait 9000
-see In Floppy already
+see In floppy already
 key Right
 wait 300
-see Copies into Floppy
+see Copies into floppy
 tap Change
 wait 600
 see Another folder
@@ -155,8 +152,6 @@ tap Another folder
 wait 300
 file OTHER
 wait 600
-see Which project is it?
-gone It will be made.
 tap Use it
 wait 600
 see Copies into harbor"""
@@ -194,7 +189,7 @@ with tempfile.TemporaryDirectory() as temp:
         for a in (["add", library], ["scan"]): subprocess.run([binary, "--home", home, *a, "--json"], check=True, capture_output=True)
         p = play(home, PROJECT.replace("FOLDER", str(game)).replace("OTHER", str(harbor)), "project"); rows = json.loads(book.read_text(encoding="utf-8"))["projects"]
         own = json.loads((home/"window.json").read_text(encoding="utf-8")) if (home/"window.json").exists() else {"project": ""}; copied = [f for f in game.rglob("*") if f.is_file()] if game.exists() else []
-        right = [(r["name"], [Path(f) for f in r["folders"]]) for r in rows] == [("Anchor", [anchor]), ("Floppy", [game]), ("harbor", [harbor])] and Path(own["project"]) == harbor and copied
+        right = [(r["name"], [Path(f) for f in r["folders"]]) for r in rows] == [("Anchor", [anchor]), ("floppy", [game]), ("harbor", [harbor])] and Path(own["project"]) == harbor and copied
         return "project", p.returncode or int(not right), p.stderr.strip()[-300:] or f"{rows} {own} {copied}", None
     more = {"renamed": renamed, "project": project}
     with ThreadPoolExecutor(4) as pool: done = list(pool.map(lambda n: more[n]() if n in more else walk(n), names or [*WALKS, *more]))
