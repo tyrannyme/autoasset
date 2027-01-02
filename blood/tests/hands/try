@@ -42,8 +42,8 @@ pick() {
     wl-copy "$1"; lit 1200,500; sleep .6   # it stands beside the window
     if [[ -n ${2:-} ]]; then see "$2"; fi; hand ctrl1 k38 ctrl0 w150 ctrl1 k30 k47 ctrl0 w150 k28 w450 hold56 k24 let56 w300
 }
-# the first copy asks for the project in the window itself: paste its folder there, say yes, and yes again to its name
-into() { wl-copy "$1"; sleep .3; hand ctrl1 k47 ctrl0 w200 k28 w400 k28 w300; }
+# the first copy asks for the project in the window itself: paste its folder there and say yes. Its name stands there already
+into() { wl-copy "$1"; sleep .3; hand ctrl1 k47 ctrl0 w400 k28 w300; }
 see() { tools/picture "$OUT/$1.png" >/dev/null; }
 files() { ( if [[ $x11 == x11 ]]; then unset WAYLAND_DISPLAY; export QT_QPA_PLATFORM=xcb; fi; exec dolphin --new-window "$TO" ) >/dev/null 2>&1 & fm=$!; }
 # a feed for an update, there before the window asks

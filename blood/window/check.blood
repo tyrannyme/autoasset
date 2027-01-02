@@ -12,7 +12,7 @@ fn told(c: Counts) -> str { "${c.total}: ${c.models} ${c.pictures} ${c.sounds} $
 fn check(home: str, part: u64, parts: u64) needs { autoasset.Sqlite, std.sys.Fs, std.sys.Stdio } fails { autoasset.Failed } {
     let db = autoasset.catalog(home,false)?; defer { db.close() }
     let t = Auto { ready: true }; let whole: u64 = 0
-    if all_packs(mut db)? is .Packs { all, sources: _, things } { t.packs = all.clone(); whole = things }
+    if all_packs(mut db)? is .Packs { all, things, .. } { t.packs = all.clone(); whole = things }
     let tile: u64 = 0; let wall: u64 = 0; let panel: u64 = 0; let packs: u64 = 0; let things: u64 = 0
     for i in 0..t.packs.len() {
         if i%parts != part { continue }; let p = t.packs[i].clone(); let q = Query { pack: p.id.clone(), sort: "name" }; let c = counted(mut db,q)?

@@ -26,6 +26,8 @@ pub fn Kind.parse(s: str) -> Option<Kind> {
         _ => .None,
     }
 }
+/// The kinds people browse, as they are listed for them.
+pub const BROWSED: str = "model, image, audio (or sound), font, video"
 /// Whether files of this kind become assets to browse.
 pub fn Kind.is_asset(k: Kind) -> bool { k.at() < 5 }
 
@@ -80,8 +82,10 @@ pub fn ext_of(name: str) -> str {
     let i = dot(name)
     if i == 0 || i + 1 == name.len() { "" } else { std.text.ascii_lower_str(name[i + 1..].clone()) }
 }
+/// A name without its extension. Blender's users name their files `barrel.gltf.glb`, and that is a barrel.
 pub fn stem_of(name: str) -> view str {
     let i = dot(name)
+    if i > 5 && name.is_char_boundary(i-5) && std.text.eq_ignore_ascii_case(name[i-5..i],".gltf") && std.text.eq_ignore_ascii_case(name[i..],".glb") { i -= 5 }
     if i == 0 { name[..] } else { name[..i] }
 }
 pub fn kind_of(name: str) -> Kind { kind_of_ext(ext_of(name)) }

@@ -88,7 +88,7 @@ fn frame(data: [u8],ext: str,caps: image.Caps) -> image.Image needs { std.sys.Pr
         let .Some(item)=icon(data,true) else { fail .Malformed }
         if item.2>data.len() || item.3>data.len()-item.2 { fail .Malformed }
         let bytes=data[item.2..item.2+item.3]
-        if std.bytes.starts_with(bytes,b"\x89PNG") { return image.decode(bytes,caps)? }
+        if std.bytes.starts_with(bytes,b"\x89PNG") { return image.decode(bytes[..png_ended(bytes)],caps)? }
     }
     if !(ext is "exr" | "hdr" | "ico") { fail .Unsupported }
     let .Some(size)=header_size(data,ext) else { fail .Malformed }

@@ -1,5 +1,5 @@
 # a folder without a name stays only a folder, until another tool calls it something: the line follows while nobody touches the window
-hand k53 w100; say barrel; hand w900 k108 w200 ctrl1 k46 ctrl0 w500; wl-copy "$TO"; sleep .3; hand ctrl1 k47 ctrl0 w200 k28 w400 k14 w200; see a0
+hand k53 w100; say barrel; hand w900 k108 w200 ctrl1 k46 ctrl0 w500; wl-copy "$TO"; sleep .3; hand ctrl1 k47 ctrl0 w400 k15 w200 ctrl1 k30 ctrl0 k14 w200; see a0
 hand k28 w900 k106 w6000; see a1; ls "$HOME"/projects.json 2>&1 | grep -c "No such"
 build/autoasset project set Floppy >/dev/null; sleep .3
 printf '{"version":1,"projects":[{"id":"p1","name":"Floppy","made":1,"by":"person","folders":["%s"],"aliases":[]}]}' "$TO" > "$HOME/projects.json"; sleep 2; see a2

@@ -118,7 +118,7 @@ needs { Sqlite } fails { Failed } {
     q.int(10,size.to_i64())
     q.text(16,files[primary].rel)
     q.int(17,added)
-    q.text(18,"${ids.lower(p.name)}\x01${ids.lower(g.name)}")
+    q.text(18,"${ids.lower(p.name)}\x01${if kind is .Audio { counted(ids.lower(g.name)) } else { ids.lower(g.name) }}")
     q.run()?
 }
 
@@ -142,6 +142,12 @@ fn finalize(mut db: Db, src: i64, root: str, files: [Entry], p: Pack, now: i64,p
 needs { Sqlite, std.sys.Fs } fails { Failed } {
     let params = [Val.Int(src),txt(p.id)]
     let before = db.list("SELECT DISTINCT asset_id FROM asset_files JOIN files ON files.id=file_id WHERE source_id=? AND pack_id=?",params)?
+    // sounds that were one thing: what stands in a list for all of them has to find the others
+    let held=Map.new<i64,str>()
+    let q=db.query("SELECT af.file_id,a.id FROM files f JOIN asset_files af ON af.file_id=f.id JOIN assets a ON a.id=af.asset_id WHERE f.source_id=? AND f.pack_id=? AND a.kind='audio' AND a.file_count>1",params)?
+    while q.step()? { held.insert(q.get_int(0),q.get_text(1)) }
+    q.done()
+    let parted=Map.new<str,Vec<str>>()
     db.run("DELETE FROM asset_files WHERE file_id IN (SELECT id FROM files WHERE source_id=? AND pack_id=?)",params)?
     let added = db.number("SELECT CASE WHEN state='ready' THEN ? ELSE added_at END FROM packs WHERE id=?",[Val.Int(now),txt(p.id)])?
     let counts = [0u64,0,0,0,0]
@@ -153,6 +159,11 @@ needs { Sqlite, std.sys.Fs } fails { Failed } {
         let first = g.members[0]
         let id = ids.of_asset(files[first].hash)
         asset_row(mut db,files,p,g,id,added)?
+        if files[first].kind is .Audio {
+            if g.place<4 { db.run("DELETE FROM runs WHERE n=(SELECT n FROM assets WHERE id=?)",[txt(id)])? }
+            else { db.run("INSERT OR REPLACE INTO runs SELECT n,?2 FROM assets WHERE id=?1",[txt(id),Val.Int((g.place/4).to_i64())])? }
+        }
+        if held.lookup(files[first].id) is .Some(was) { if was!=id { let l=parted.remove(was) ?? []; if !l.contains(id) { l.push(id.clone()) }; parted.insert(was.clone(),l) } }
         let key = "${files[first].kind.name()}/${g.name}"
         if !names.contains(key) { names.insert(key,id.clone()) }
         if seen.insert(id.clone()) {
@@ -164,9 +175,10 @@ needs { Sqlite, std.sys.Fs } fails { Failed } {
         let key = db.first("SELECT kind||'/'||name FROM assets WHERE id=?1 AND NOT EXISTS (SELECT 1 FROM asset_files WHERE asset_id=?1)",[txt(old)])?
         if names.lookup(key) is .Some(id) && !before.contains(id) { moves(mut db,"a:$old","a:$id")? }
     }
+    for was in parted.keys_view() { db.run("INSERT OR REPLACE INTO meta VALUES('parts/'||?,?)",[txt(was),txt(std.json.encode(parted.get_cloned(was) ?? []))])? }
     let size = 0u64
     for f in p.files { size += files[f].size }
-    let q = db.prepare(r#"UPDATE packs SET name=?2,state='ready',file_count=?3,bytes=?4,license=?11,license_file=?12,license_excerpt=?13,license_inherited=?14,readme_file=?15,origin_url=?16,
+    q = db.prepare(r#"UPDATE packs SET name=?2,state='ready',file_count=?3,bytes=?4,license=?11,license_file=?12,license_excerpt=?13,license_inherited=?14,readme_file=?15,origin_url=?16,
         preview_hash=?17,sample_assets=?18,updated_at=?19 WHERE id=?1"#)?
     q.text(1,p.id)
     q.text(2,p.name)

@@ -11,8 +11,12 @@ fn dispatch(mut db: Db, home: str, r: Request,progress: Progress) -> str needs {
     if r.cmd=="reframe" { return reframe(mut db,home,progress)? }
     if r.cmd=="thumbs" { return thumbs(mut db,home,r,progress)? }
     if r.cmd=="thumb" {
+        if r.arg(0).len()!=64 { let _=target_for(mut db,r.arg(0))? }
         let data=thumb_png(mut db,home,r.arg(0))?
-        if data.is_empty() { fail bad("no thumbnail yet") }
+        if data.is_empty() {
+            let why=db.first("SELECT why FROM unmade u WHERE u.hash IN (SELECT thumb_hash FROM assets WHERE id=?1 UNION ALL SELECT preview_hash FROM packs WHERE id=?1)",[txt(r.arg(0))])?
+            fail bad(if why!="" { "no thumbnail: $why" } else if db.number("SELECT EXISTS(SELECT 1 FROM assets WHERE id=?1 AND thumb_hash IS NULL)",[txt(r.arg(0))])?==1 { "there are no thumbnails for files of this kind" } else { "no thumbnail yet" })
+        }
         let out=output_path(mut db,r.arg(1))?
         try { std.sys.Fs.write(out,data)? } catch { _ => { fail bad("cannot write $out") } }
         return "{\"written\":${std.json.encode(r.arg(1))}}"
@@ -28,13 +32,15 @@ fn dispatch(mut db: Db, home: str, r: Request,progress: Progress) -> str needs {
             let dir = std.sys.Fs.resolve(r.arg(0))?
             if !(std.sys.Fs.stat(dir)?.kind is .Dir) { "" } else { canonical(dir) }
         } catch { _ => "" }
-        if path=="" { fail bad("no such folder: ${r.arg(0)}") }
+        if path=="" { fail bad(if std.sys.Fs.exists(r.arg(0)) ?? false { "${r.arg(0)} is a file. Add the folder it is in" } else { "no such folder: ${r.arg(0)}" }) }
         db.run("INSERT INTO sources(path,exclude,added_at) VALUES(?,?,unixepoch()) ON CONFLICT(path) DO UPDATE SET exclude=excluded.exclude",[txt(path),txt(std.json.encode(r.exclude))])?
         return db.first("SELECT json_object('source',id,'path',path,'exclude',json(exclude)) FROM sources WHERE path=?",[txt(path)])?
     }
     if r.cmd=="remove" {
-        let id=std.num.parse_i64(r.arg(0)) ?? 0i64
-        if id<=0 { fail bad("give a source ID from `autoasset sources`") }
+        // by its path too, also when it isn't there any more
+        let here=try { canonical(std.sys.Fs.resolve(r.arg(0))?) } catch { _ => r.arg(0) }
+        let id=std.num.parse_i64(r.arg(0)) ?? db.number("SELECT coalesce((SELECT id FROM sources WHERE path IN (?,?)),0)",[txt(here),txt(r.arg(0))])?
+        if id<=0 { fail bad("the library has no folder ${r.arg(0)}") }
         remove_source(mut db,id)?
         return "{\"removed\":$id}"
     }
@@ -74,15 +80,19 @@ fn run() -> Said needs { Digest,Sqlite,auto.formats.Reader,std.tasks.Tasks,std.s
     defer { db.close() }
     if r.cmd=="serve" { serve(home,r)?; return Said { text:"" } }
     if r.cmd=="mcp" { mcp(mut db,home)?; return Said { text:"" } }
+    // to read it takes the short one; everything there is to know is for programs
+    let short=r.cmd=="show" && r.get("brief")!="true" && in_words(r)
+    if short { r.opt.insert("brief","true") }
     if r.cmd is "show" | "materialize" && r.get("plan")!="true" { r.args[0]=named(mut db,r.args[0])? }
     if r.cmd=="show" && r.opt.contains("project") { r.opt.insert("to",aim(home,r.get("project"),"")?.folder.clone()) }
     let out=if r.cmd=="ai" { describe(mut db,home,r)? } else if r.cmd=="materialize" { placed(mut db,home,r)? } else { dispatch(mut db,home,r,Progress {})? }
     let code: u8=if r.cmd=="check" && out.starts_with("{\"ok\":false") || r.cmd=="materialize" && halfway(out) { 1 } else { 0 }
-    Said { code,text:shown_as(r,out) }
+    Said { code,text:"${shown_as(r,out)}${if short { "\nAll there is to know: autoasset show ${r.arg(0)} --json" } else { "" }}" }
 }
 /// For a person when they ask for it or look at it themselves, else as JSON.
+fn in_words(r: Request) -> bool needs { std.sys.Stdio } { !r.opt.contains("json") && (r.opt.contains("text") || std.sys.Stdio.is_tty(1)) }
 fn shown_as(r: Request,out: str) -> str needs { std.sys.Stdio } {
-    if !r.opt.contains("json") && (r.opt.contains("text") || std.sys.Stdio.is_tty(1)) { return human(if r.get("brief")=="true" { "brief" } else { r.cmd.clone() },out) ?? out.clone() }
+    if in_words(r) { return human(if r.get("brief")=="true" { "brief" } else { r.cmd.clone() },out) ?? out.clone() }
     std.json.format_pretty(out) ?? out.clone()
 }
 extern service Heap {
@@ -110,7 +120,8 @@ pub fn command() -> u8 needs { Digest,Sqlite,auto.formats.Reader,std.tasks.Tasks
             if auto.command.wants_json(args) { let _ = try std.sys.Stdio.write_out("$told\n") }
             return 2
         }
-        let _ = try std.sys.Stdio.write_out("$told\n")
+        if !args.contains("--json") && (args.contains("--text") || std.sys.Stdio.is_tty(1)) { std.sys.Stdio.eprintln("error: ${e.message}\nNext: $next") }
+        else { let _ = try std.sys.Stdio.write_out("$told\n") }
     }
     1
 }

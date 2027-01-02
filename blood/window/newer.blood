@@ -24,16 +24,35 @@ fn Auto.last_look(t: Auto) -> str {
     match u.last_check { .Never => "This is ${u.installed}. It hasn’t looked yet.", .Failed { why } => "This is ${u.installed}. $why Looked $when.", .Current | .Offered => "${u.installed} is the newest. Looked $when." }
 }
 
-/// The person said yes to a restart, and no copy, scan or change of folders is under way.
-fn Auto.may_go(t: Auto, chored: u64) -> bool { t.news.updates.waiting && !t.copying && !t.scanning && chored == 0 }
+/// The person said yes to a restart, and nothing is under way or still to be answered: no copy, no scan, no change of folders.
+/// `chored` and `doing` count what the threads were given and haven't finished.
+fn Auto.may_go(t: Auto, chored: u64, doing: u64 = 0) -> bool { t.news.updates.waiting && !t.copying && t.later.len() == 0 && !t.scanning && !t.boxed() && chored+doing == 0 && t.jobs.len()+t.chores.len() == 0 }
+
+/// What the new version waits for, after "Restarts when". Never empty: that would tell the kit to go at once.
+fn Auto.waits_for(t: Auto, chored: u64) -> str { if t.copying || t.later.len() > 0 { "the copy is done" } else if t.scanning || chored > 0 { "your folders are read" } else if t.unsaved { "your lists can be saved" } else { "all is saved" } }
+
+/// What can be undone goes along to the new one.
+@derive(std.Json) struct Steps { back: Vec<Step> = [], forth: Vec<Step> = [] }
+fn Auto.keeps_steps(t: Auto) -> bool needs { std.sys.Fs } { (try std.sys.Fs.write_atomic("${t.home}/undo.json",std.json.encode(Steps { back: t.back.clone(), forth: t.forth.clone() }))) is .Ok(_) }
+fn Auto.takes_steps(mut t: Auto, here: bool) needs { std.sys.Fs } {
+    let path = "${t.home}/undo.json"; if !(std.sys.Fs.exists(path) ?? false) { return }
+    // only what the one before this one left: undo is for what was done just now
+    if here { try { let s = std.json.decode<Steps>(std.sys.Fs.read_text(path)?)?; t.back = s.back; t.forth = s.forth } catch { _ => () } }
+    let _ = try std.sys.Fs.remove(path)
+}
 
 /// Only one can be open in a program, so it outlives the window.
 struct Renewal { news: auto.newer.Controller = auto.newer.Controller {}, goes: bool = false, spot: str = "" }
-/// True when the window should close, to come back as the new one. The swap itself waits until all is saved and shut, so
-/// the kit never hears here that it is safe.
-fn Live.renews(l: Live, mut w: auto.look.Opened<Auto>, mut r: Renewal) -> bool needs { auto.update.Transfer, std.sys.Fs, std.sys.Clock } {
+/// True when the window should close, to come back as the new one. Nothing that runs on closing can be relied on then, so
+/// all that someone made is on the disk before. The swap itself waits until all is shut: the kit never hears here that it is safe.
+fn Live.renews(mut l: Live, mut w: auto.look.Opened<Auto>, mut r: Renewal) -> bool needs { auto.update.Transfer, std.sys.Fs, std.sys.Clock } {
     w.app.tool.now = std.sys.Clock.wall().ns/1000000000
-    if w.app.tool.news.tick(mut w.app.look,false,"") is .Draw { w.changed() }
-    if !w.app.tool.may_go(l.chored) { return false }
+    if w.app.tool.news.tick_when(mut w.app.look,w.app.tool.waits_for(l.chored),"") is .Draw { w.changed() }
+    if !w.app.tool.may_go(l.chored,l.doing) { return false }
+    let now = w.app.look.now
+    // what could not be written is tried again, and until then this one stays
+    if w.app.tool.unsaved { if now < l.again_at { w.app.look.again(500); return false }; l.again_at = now+5000000000; l.kept = ""; l.own = ""; w.app.tool.unsaved = false; w.app.tool.dirty = true }
+    if w.app.tool.dirty { l.saved_at = 1; l.save(mut w.app.tool,2); w.app.look.again(0); return false }
+    if !w.app.tool.keeps_steps() { l.again_at = now+5000000000; w.app.tool.unsaved = true; w.app.tool.trouble = "The new version waits: ${w.app.tool.home} can’t be written."; return false }
     let home = w.app.tool.home.clone(); r.goes = true; r.spot = w.app.tool.spot(try { std.sys.Fs.resolve(home)? } catch { _ => home.clone() }); true
 }

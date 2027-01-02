@@ -44,7 +44,7 @@ fn go(args: Vec<str>, mut renewal: Renewal, spot: str, note: str) -> u8 needs { 
     if Kept.read("$home/app.json") is .Some(x) { t.kept = x } else { t.keeps = false; t.trouble = "Your lists can’t be read: $home/app.json is damaged. It is left as it is." }
     t.stage.pads = auto.stage.Pads { top: TOP+16.0, bottom: auto.look.room_under() }; t.asks.push(.Packs)
     let shared = auto.projects.path(); let book = auto.projects.read(shared) ?? auto.projects.Book {}; let known = book.stamp; t.there = autoasset.folders_there(book); t.book = move book
-    t.go_to(spot); if note != "" { t.trouble = note.clone() }
+    t.go_to(spot); if script.len() == 0 { t.takes_steps(spot != "") }; if note != "" { t.trouble = note.clone() }
     // Two threads at once on an empty folder would each make the catalog: `bring` makes it, and the others wait
     let gate = std.sync.Atomic.new(0u64); let seen = autoasset.Progress {}
     if script.len() > 0 { let g = made(home,seen); gate.store(if g is .Brought { why: "", .. } { 1 } else { 2 },.SeqCst); if g is .Brought { why, .. } { if why != "" { t.shut = true; t.trouble = "The catalog can’t be opened: $why." } } }
@@ -89,6 +89,9 @@ fn empty_out(path: str) needs { std.sys.Fs } {
     let _ = try std.sys.Fs.remove(path)
 }
 
+/// Work that is never left out: it writes, or asks before it does.
+fn Job.changes(j: Job) -> bool { match j { .Save { path: _, .. } | .Share { name: _, .. } | .Copy { seq: _, .. } | .Weigh { what: _, .. } | .Uncopy { what: _, .. } => true, _ => false } }
+
 /// What goes on between the window and the threads beside it.
 struct Live {
     off: bool
@@ -97,6 +100,8 @@ struct Live {
     worked: u64 = 0                  // jobs not yet done
     card: Option<bool> = .None       // whether models can be drawn: known once one was asked for
     chored: u64 = 0
+    doing: u64 = 0                   // jobs that change something, or ask before they do
+    again_at: u64 = 0                // when what could not be written is tried again
     scans: u64 = 0
     saved_at: u64 = 0
     kept: str = ""
@@ -122,7 +127,7 @@ fn Live.acts(mut l: Live, mut t: Auto, latest: std.sync.Atomic<u64>, acts: std.s
 }
 fn Live.send(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channel<Ask>, jobs: std.sync.Channel<Job>, chores: std.sync.Channel<Chore>) needs { auto.stage.Card } {
     let q = std.mem.replace(mut w.app.tool.asks,[]); for x in q { l.asked += if x is .Find { seq: _, query: _ } { 2 } else { 1 } }; Vec.drain_with(move q) { move x => let _ = asks.send(move x) }
-    let j = std.mem.replace(mut w.app.tool.jobs,[]); for x in j { l.worked += match x { .Thumbs { all } => all.len(), .Save { path: _, text: _ } | .Reveal { path: _ } | .RevealPack { id: _ } | .RevealThing { id: _ } | .Warm => 0, _ => 1 } }; let model = false; for x in j { if x is .Open { seq: _, id: _, kind } { if kind == .Model { model = true } } }; if model && l.card is .None { let _ = jobs.send(.Warm) }; Vec.drain_with(move j) { move x => let _ = jobs.send(move x) }
+    let j = std.mem.replace(mut w.app.tool.jobs,[]); for x in j { l.worked += match x { .Thumbs { all } => all.len(), .Save { path: _, text: _ } | .Reveal { path: _ } | .RevealPack { id: _ } | .RevealThing { id: _ } | .Warm => 0, _ => 1 }; l.doing += if x.changes() { 1 } else { 0 } }; let model = false; for x in j { if x is .Open { seq: _, id: _, kind } { if kind == .Model { model = true } } }; if model && l.card is .None { let _ = jobs.send(.Warm) }; Vec.drain_with(move j) { move x => let _ = jobs.send(move x) }
     let c = std.mem.replace(mut w.app.tool.chores,[]); l.chored += c.len(); for x in c { if x is .Scan | .Pictures { retry: _ } { l.scans += 1 } }; if c.len() > 0 { w.app.tool.scanning = l.scans > 0; w.changed() }; Vec.drain_with(move c) { move x => let _ = chores.send(move x) }
 }
 /// Whether the old small pictures may be looked through now. Not in the first seconds, and not while a script plays.
@@ -145,10 +150,12 @@ fn Live.waits(mut l: Live, mut w: auto.look.Opened<Auto>, seen: autoasset.Progre
 fn less(mut n: u64) { if n > 0 { n -= 1 } }
 fn Live.hear(mut l: Live, mut w: auto.look.Opened<Auto>, move g: Got) needs { auto.audio.Device, ui.WindowHost, auto.stage.Card, auto.look.Fonts } {
     match g {
-        .Skipped | .There { path: _, there: _ } | .Packs { all: _, sources: _, things: _ } | .Found { seq: _, packs: _, all: _, total: _, note: _ } | .Counted { seq: _, counts: _ } | .Looked { seq: _, all: _ } | .Detail { id: _, value: _ } | .Followed { now: _, .. } | .Pointed { why: _, .. } => less(mut l.asked)
+        .Skipped | .There { path: _, there: _ } | .Packs { things: _, .. } | .Found { seq: _, .. } | .Counted { seq: _, counts: _ } | .Looked { seq: _, all: _ } | .Detail { id: _, value: _ } | .Followed { now: _, .. } | .Pointed { why: _, .. } => less(mut l.asked)
         .Added { why: _, .. } | .Loose { files: _, .. } | .Removed { why: _, .. } => less(mut l.chored)
         .Scanned { why: _, .. } | .Pictured { why: _, .. } => { less(mut l.chored); less(mut l.scans) }
         .Trouble { why: _ } => { l.asked = 0 }
+        .Saved { path: _, done: _ } => less(mut l.doing)
+        .Weighed { big: _ } | .Copied { seq: _, .. } | .Uncopied { what: _, .. } | .Shared { book: _, .. } => { less(mut l.worked); less(mut l.doing) }
         .Brought { why, .. } => { if why != "" { l.asked = 0; l.worked = 0 } }
         .Projects { book: _, there: _ } => ()
         .Posed { seq: _, .. } | .Reach { seq: _, .. } => ()
@@ -295,6 +302,6 @@ fn Live.settle(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channe
 /// The window closes: what changed is still saved, and what is being copied gets there.
 fn Live.leave(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channel<Ask>, jobs: std.sync.Channel<Job>, chores: std.sync.Channel<Chore>, got: std.sync.Channel<Got>) needs { auto.audio.Device, auto.stage.Card, auto.look.Fonts, ui.WindowHost, std.sys.Clock } {
     w.app.tool.asks.clear(); w.app.tool.chores.clear(); if w.app.tool.dirty { l.saved_at = 1; l.save(mut w.app.tool,2) }
-    let keep: Vec<Job> = []; for j in w.app.tool.jobs { match j { .Save { path: _, text: _ } | .Share { name: _, folder: _ } | .Copy { seq: _, what: _, ids: _, to: _ } | .Weigh { what: _, ids: _, to: _ } | .Uncopy { what: _, files: _, to: _ } => keep.push(j.clone()), _ => () } }; w.app.tool.jobs = keep; l.send(mut w,asks,jobs,chores)
+    let keep: Vec<Job> = []; for j in w.app.tool.jobs { if j.changes() { keep.push(j.clone()) } }; w.app.tool.jobs = keep; l.send(mut w,asks,jobs,chores)
     let until = std.perf.now_ns()+10000000000; while w.app.tool.copying && std.perf.now_ns() < until { while got.try_recv() is .Ok(g) { l.hear(mut w,move g) }; std.sys.Clock.sleep(std.time.millis(4)) }
 }

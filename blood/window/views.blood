@@ -30,7 +30,7 @@ fn Auto.docked(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, body: |
 // ---- the wall
 fn Auto.many(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
     let w = k.work_wide(t.panel); let lists = t.place == LISTS
-    if !lists && t.ready && t.packs.len() == 0 { t.first(k,mut v); return }
+    if t.starts() { t.first(k,mut v); return }
     v.col("all",ui.Box { h: .Fill }) { mut v =>
         let hint = if lists { "Find in your lists" } else if t.other != "" { "Find in both packs" } else if t.pack != "" { "Find in this pack" } else { "Find models, pictures, sounds" }
         let found = !lists && t.pack == "" && t.words.trim() != ""     // from all packs: the way back comes with the first letter, behind the field
@@ -66,8 +66,10 @@ fn Auto.says(t: Auto) -> str {
 }
 fn Auto.nothing(t: Auto, k: auto.look.Look) -> (str,auto.look.Few) {
     if t.place == LISTS { if t.words != "" { return ("Nothing in your lists is called that.",auto.look.Few { name: "Show all", does: a(k,CLEAR) }) }; return (if t.kept.shortlists.len() == 0 { "Put things aside for a game: pick them, then Add to list." } else { "This list is empty. Add things to it from the library." },auto.look.Few { name: "To the library", does: a(k,LIBRARY) }) }
-    (if t.words.trim() != "" && t.words.trim().len() < 3 { "Type a little more." } else if t.words.trim() != "" { "Nothing is called “${t.words.trim()}”." } else { "Nothing here fits what the panel asks for." },auto.look.Few { name: "Show everything", does: a(k,CLEAR) })
+    (if t.words.trim() != "" && t.words.trim().len() < 3 { "Type a little more." } else if t.words.trim() != "" { "Nothing is called “${t.words.trim()}”." } else { "Nothing here fits what the panel asks for." },if t.guess != "" && t.words.trim() != "" { auto.look.Few { name: "Look for “${t.guess}”", does: nth(GUESS,0) } } else { auto.look.Few { name: "Show everything", does: a(k,CLEAR) } })
 }
+/// Whether there is nothing to search yet.
+fn Auto.starts(t: Auto) -> bool { t.place != LISTS && t.ready && t.packs.len() == 0 }
 /// Before there is anything: the one thing to do.
 fn Auto.first(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
     let big = auto.look.type.Type { face: 17, size: 18.0, line: 24.0 }
@@ -106,6 +108,8 @@ fn Auto.show_panel(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: 
             } }
             auto.look.section(mut v,"folders","Folders",true) { mut v =>
                 for i in 0..t.sources.len() { auto.look.row(mut v,k,"f ${t.sources[i].path}",auto.look.icon.FOLDER,short(t.sources[i].path),"",false,w,auto.look.opens(M_FOLDER+i.to_u32(),.Below,"")) }
+                let n = t.broken.len(); let some = if t.all_broken || n < 6 { n } else { 5u64 }
+                for i in 0..some { auto.look.row(mut v,k,"z ${t.broken[i]}",auto.look.icon.EYEOFF,last_of(t.broken[i]),"Can’t be opened",false,w,nth(BROKEN,i)) }; if some < n { auto.look.row(mut v,k,"zs",auto.look.icon.NONE,"${n-some} more that can’t be opened","",false,w,nth(ALL_BROKEN,0)) }
                 auto.look.row(mut v,k,"add",auto.look.icon.ADD,"Add a folder","",false,w,a(k,ADD_FOLDER)); auto.look.row(mut v,k,"again",auto.look.icon.TURN,if t.scanning { "Stop looking" } else { "Look for new files" },"",false,w,a(k,if t.scanning { STOP_SCAN } else { SCAN }))
             }
         }

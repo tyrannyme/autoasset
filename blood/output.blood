@@ -17,13 +17,48 @@ fn counts(row: std.json.Cursor) -> str fails { std.json.Bad } {
     std.text.join(words,", ")
 }
 
+/// "3 files" and "1 file"
+fn of(n: u64,one: str,many: str) -> str { "$n ${if n==1 { one } else { many }}" }
+/// An answer of a few plain facts, one on each line.
+fn plain_facts(s: str) -> str fails { std.json.Bad } {
+    let v=std.json.Cursor.new(s)
+    let lines: Vec<str> = []
+    while v.next_field()? is .Some(f) {
+        let value=std.text.from_utf8_lossy(f.value.raw()?)
+        if value.starts_with("{") || value.starts_with("[") { return std.json.format_pretty(s)? }
+        lines.push("${std.text.from_utf8_lossy(f.key_raw).replace("_"," ")}: ${f.value.as_str() ?? value}")
+    }
+    std.text.join(lines,"\n")
+}
+fn made_text(t: std.json.Cursor) -> str fails { std.json.Bad } {
+    let s="Thumbnails: ${count(t,"made")} made, ${count(t,"failed")} failed in ${decimal(t.f64_or("seconds",0.0)?)} s"
+    for r in std.json.decode<Vec<Reason>>(raw(t,"reasons"))? { s.push("\n  ${r.count} because ${r.why}${if r.count==1 { ": " } else { ", such as " }}${r.example}") }
+    s
+}
+
 fn human(cmd: str,s: str) -> str fails { std.json.Bad } {
     let v=std.json.Cursor.new(s)
     let lines: Vec<str> = []
     if cmd=="brief" { return brief_text(v)? }
     if cmd=="check" { return check_text(v)? }
+    if cmd=="thumbs" { return if count(v,"made")+count(v,"failed")==0 { "Every thumbnail is there." } else { made_text(v)? } }
+    if cmd=="counts" {
+        let words: Vec<str> = []
+        for k in ["model","image","audio","music","font","video"] {
+            let n=count(v,k)
+            if n>0 { words.push("$n ${match k { "model"=>"3D","image"=>"2D","audio"=>"sounds","music"=>"music","font"=>"fonts",_=>"video" }}") }
+        }
+        return if words.is_empty() { "Nothing found." } else { "${of(count(v,"total"),"asset","assets")}: ${std.text.join(words,", ")}" }
+    }
     if cmd=="sources" {
         while v.next_elem()? is .Some(r) { lines.push("${count(r,"id")}  ${field(r,"path")}") }
+        if lines.is_empty() { lines.push("No folders yet.\nNext: autoasset add FOLDER") }
+    } else if cmd=="notes" {
+        while v.next_elem()? is .Some(r) { lines.push("${count(r,"note")}  ${field(r,"field")}, by ${if field(r,"author")!="" { field(r,"author") } else { field(r,"origin") }}${if raw(r,"reverted_at")!="null" { ", taken back" } else { "" }}: ${field(r,"value")}") }
+        if lines.is_empty() { lines.push("No notes yet.") }
+    } else if cmd=="annotate" {
+        let all=v.field("written")?
+        while all.next_elem()? is .Some(w) { lines.push("Written: ${field(w,"field")} (note ${count(w,"note")})") }
     } else if cmd=="project" {
         while v.next_elem()? is .Some(r) {
             let folders: Vec<str> = std.json.decode(raw(r,"folders"))?
@@ -35,7 +70,6 @@ fn human(cmd: str,s: str) -> str fails { std.json.Bad } {
     } else if cmd=="add" {
         return "Added ${field(v,"path")} (source ${count(v,"source")}). Run `autoasset scan` to index it."
     } else if cmd=="thumb" { return field(v,"written") }
-    else if cmd=="revert" { return s.clone() }
     else if cmd=="materialize" {
         if v.bool_or("estimate",false)? {
             return "Estimated ${count(v,"files")} files, ${count(v,"bytes")} bytes. ${count(v,"free")} bytes free."
@@ -85,9 +119,15 @@ fn human(cmd: str,s: str) -> str fails { std.json.Bad } {
         if (try v.field("note")) is .Ok(n) { lines.push(n.as_str()?) }
         // the total is counted for the first page only
         let from=count(v,"offset")
-        lines.push("(${if raw(v,"total")=="null" { "${from+1} to ${from+shown}" } else { "$shown of ${count(v,"total")}" }}${if count(v,"next_offset")>0 { ", next: --offset ${count(v,"next_offset")}" } else { "" }})")
+        if raw(v,"total")=="0" {
+            lines.push("Nothing found.")
+            let meant=field(v,"did_you_mean")
+            if meant!="" { lines.push("Did you mean $meant?\nNext: autoasset ${if cmd=="packs" { "list" } else { "search" }} $meant") }
+            else if field(v,"next")!="" { lines=["The library has nothing in it yet.","Next: ${field(v,"next")}"] }
+        } else { lines.push("(${if raw(v,"total")=="null" { "${from+1} to ${from+shown}" } else { "$shown of ${count(v,"total")}" }}${if count(v,"next_offset")>0 { ", next: --offset ${count(v,"next_offset")}" } else { "" }})") }
     } else if cmd=="overview" {
         lines.push("${count(v,"assets")} assets in ${count(v,"packs")} packs (${count(v,"files")} files, ${decimal(count(v,"bytes").to_f64()/1e9)} GB)")
+        if field(v,"next")!="" { lines.push("Next: ${field(v,"next")}"); return std.text.join(lines,"\n") }
         if count(v,"packs_indexing")>0 { lines.push("${count(v,"packs_indexing")} packs still indexing") }
         for key in ["kind","license"] {
             lines.push("\nBy $key:")
@@ -110,10 +150,11 @@ fn human(cmd: str,s: str) -> str fails { std.json.Bad } {
             let sum=0.0f64
             while times.next_field()? is .Some(f) { if !std.text.from_utf8_lossy(f.key_raw).starts_with("worker_") { sum+=f.value.as_f64()? } }
             lines.push("  took ${decimal(sum)} s")
+            for z in std.json.decode<Vec<str>>(raw(a,"broken_zips"))? { lines.push("  ! ${classify.name_of(z).to_owned()} can't be opened. Download it again.") }
         }
         if (try v.field("thumbnails")) is .Ok(t) {
-            lines.push("Thumbnails: ${count(t,"made")} made, ${count(t,"failed")} failed in ${decimal(t.f64_or("seconds",0.0)?)} s")
+            lines.push(made_text(t)?)
         }
-    } else { return std.json.format_pretty(s)? }
+    } else { return plain_facts(s)? }
     std.text.join(lines,"\n")
 }

@@ -64,15 +64,33 @@ fn options(cmd: str) -> str fails { Failed } {
         _=> { fail Failed { code:UNKNOWN,message:"unknown command $cmd${meant(cmd,COMMANDS.split(" "))}" } }
     }
 }
+/// What an option takes, where one can't guess it.
+fn values(cmd: str,k: str) -> str {
+    match k {
+        "kind"=>classify.BROWSED.clone()
+        "sort"=>std.text.join([x.clone() for x in if cmd=="packs" { PACK_SORTS[..] } else { SORTS[..] }],", ")
+        "missing"=>if cmd=="packs" { "description, tags, license" } else { "description, tags" }
+        "license" if cmd is "search" | "packs" | "counts"=>"a name, free (CC0 and public domain) or unknown"
+        "license" if cmd=="annotate"=>"what the license is, such as CC0-1.0"
+        "license" if cmd=="materialize"=>"copy its text along"
+        "format"=>"glb, png, wav and so on"
+        "pack" if cmd!="ai"=>"a pack's ID"
+        _=>""
+    }
+}
 fn usage(cmd: str) -> str fails { Failed } {
     if cmd=="" { return HELP.clone() }
     let positional=match cmd {
-        "add"=>" <PATH>","remove"=>" <SOURCE_ID>","show" | "annotate" | "notes"=>" <ID>","revert"=>" <TARGET>",
+        "add"=>" <PATH>","remove"=>" <FOLDER>, or its number from `autoasset sources`","show" | "annotate" | "notes"=>" <ID>","revert"=>" <TARGET>",
         "search" | "packs" | "counts"=>" [QUERY]...","guide"=>" [list|TOPIC]","thumb"=>" <ID> <OUT>","materialize"=>" <ID>... <DEST>, or --project <NAME> for its folder","project"=>" list | set <NAME> | rename <PROJECT> <NAME>",_=>""
     }
     let text="Usage: autoasset $cmd [OPTIONS]$positional"
     for k in options(cmd)?.split(" ") {
-        if k!="" { text.push("\n  --${k.replace("_","-")}") }
+        if k!="" {
+            text.push("\n  --${k.replace("_","-")}")
+            let what=values(cmd,k)
+            if what!="" { text.push("  $what") }
+        }
     }
     text
 }
@@ -145,6 +163,8 @@ fn validate(r: Request) fails { Failed } {
             if number is .None { fail bad("invalid number for $k") }
         }
     }
+    for k in r.kinds { let _=browsed(k)? }
+    if r.cmd is "search" | "packs" | "counts" { one_of("note",r.get("missing"),["description","tags","license"])? }
     if r.opt.contains("json") && r.opt.contains("text") { fail bad("choose --json or --text") }
     let n=match r.cmd {
         "add" | "remove" | "show" | "annotate" | "notes" | "revert"=>1u64,

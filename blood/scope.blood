@@ -28,14 +28,22 @@ fn pack_scope(r: Request,mut args: Vec<Val>) -> str {
     std.text.join(tests," AND ")
 }
 
+/// The catalog's name of a kind to browse.
+fn browsed(k: str) -> str fails { Failed } {
+    if classify.Kind.parse(k) is .Some(kind) { if kind.is_asset() { return kind.name() } }
+    fail Failed { code:ARGUMENT_ERROR,message:"There is no kind '$k'. The kinds are ${classify.BROWSED}" }
+}
+/// Options that take one of a few words.
+fn one_of(name: str,value: str,all: [str]) fails { Failed } {
+    if value!="" && !all.any({ x => x==value }) { fail Failed { code:ARGUMENT_ERROR,message:"There is no $name '$value'. It is one of ${std.text.join([x.clone() for x in all],", ")}" } }
+}
+
 fn kind_filter(r: Request,packs: bool,mut clauses: Vec<str>,mut args: Vec<Val>) fails { Failed } {
     let k=r.get("kind")
     if k!="" {
-        let name=if classify.Kind.parse(k) is .Some(kind) { kind.name() } else { k.clone() }
-        if packs {
-            if !(name is "image" | "model" | "video" | "font" | "audio") { fail bad("unknown kind $k") }
-            clauses.push(if name=="audio" { "p.audio>0" } else { "p.${name}s>0" })
-        } else { clauses.push("a.kind=?"); args.push(txt(name)) }
+        let name=browsed(k)?
+        if packs { clauses.push(if name=="audio" { "p.audio>0" } else { "p.${name}s>0" }) }
+        else { clauses.push("a.kind=?"); args.push(txt(name)) }
     }
     for side in ["min","max"] {
         let key="${side}_duration"

@@ -60,7 +60,10 @@ fn slug_hash(t: str) -> bool {
     digit && alpha
 }
 
-fn readable(name: str) -> str {
+fn readable(given: str) -> str {
+    let name = given.clone()
+    // what a website hangs on when a file of that name was there already
+    if name.len() > 4 && name.ends_with("_0") { name = name[..name.len()-2].clone() }
     if name.contains(" ") || (!name.contains("-") && !name.contains("_")) { return name.clone() }
     let parts = [p.clone() for p in name.replace("_","-").split("-") if p != ""]
     if parts.len() > 1 && slug_hash(parts[parts.len()-1]) { let _ = try parts.pop() }
@@ -71,8 +74,9 @@ fn readable(name: str) -> str {
         if skip && i == 0 { continue }
         let l = ids.lower(parts[i])
         if l == "amp" { out.push("&") }
+        else if l == "kaykit" { out.push("KayKit") }
         else if keep { out.push(parts[i].clone()) }
-        else if l is "ui" | "gui" | "rpg" | "mmo" | "mmorpg" | "sfx" | "fx" | "vfx" | "hd" | "2d" | "3d" | "fps" | "npc" | "pbr" | "ost" | "bgm" { out.push(std.text.upper(l)) }
+        else if l is "ui" | "gui" | "rpg" | "mmo" | "mmorpg" | "sfx" | "fx" | "vfx" | "hd" | "2d" | "3d" | "fps" | "npc" | "pbr" | "ost" | "bgm" | "cc0" { out.push(std.text.upper(l)) }
         else if (!out.is_empty() && l is "and" | "of" | "the" | "in" | "a" | "an" | "for" | "with" | "to" | "on") ||
                 (l.starts_with("v") && l.len()>1 && version(l[1..])) { out.push(l) }
         else { out.push(title(l)) }

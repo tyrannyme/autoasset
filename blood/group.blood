@@ -4,21 +4,24 @@ const STYLES: [str; 31] = ["regular","bold","italic","oblique","light","medium",
 
 fn style(s: str) -> bool { for t in STYLES { if t == s { return true } }; false }
 fn sep(b: u8) -> bool { b == ' ' || b == '-' || b == '_' || b == '.' }
+/// A name without the number at its end, as in "coin_07" and "coin (7)". All of it when there is none.
+fn numberless(s: str) -> str {
+    let paren = s.ends_with(")")
+    let end = if paren { s.len()-1 } else { s.len() }
+    let i = end
+    while i>0 && classify.is_digit(s.byte(i-1)) { i -= 1 }
+    if i == end || i == 0 { return s.clone() }
+    if paren {
+        if s.byte(i-1) != '(' { return s.clone() }
+        i -= 1
+    }
+    while i>0 && (sep(s.byte(i-1)) || (!paren && s.byte(i-1) == '#')) { i -= 1 }
+    if i>0 { s[..i].clone() } else { s.clone() }
+}
 fn key(kind: classify.Kind, stem: str) -> str {
     let s = ids.lower(stem)
-    if kind is .Image | .Audio | .Video {
-        let paren = s.ends_with(")")
-        let end = if paren { s.len()-1 } else { s.len() }
-        let i = end
-        while i>0 && classify.is_digit(s.byte(i-1)) { i -= 1 }
-        if i == end || i == 0 { return s }
-        if paren {
-            if s.byte(i-1) != '(' { return s }
-            i -= 1
-        }
-        while i>0 && (sep(s.byte(i-1)) || (!paren && s.byte(i-1) == '#')) { i -= 1 }
-        if i>0 { return s[..i].clone() }
-    }
+    // numbered pictures are often the steps of one thing. Numbered sounds are sounds of their own: each has to be heard and taken
+    if kind is .Image | .Video { return numberless(s) }
     if kind is .Font {
         let parts = s.replace("_","-").replace(" ","-").split("-")
         while parts.len()>1 && style(parts[parts.len()-1]) { let _ = try parts.pop() }
@@ -35,7 +38,8 @@ fn key(kind: classify.Kind, stem: str) -> str {
     s
 }
 
-fn group_name(base: str, dir: str) -> str {
+/// `own`: a number at its end tells it from the others, so it stays when the folder gives the name.
+fn group_name(base: str, dir: str, own: bool) -> str {
     let name = pretty(base)
     let folder = classify.name_of(dir).to_owned()
     if folder == "" { return name }
@@ -44,7 +48,9 @@ fn group_name(base: str, dir: str) -> str {
     if ids.lower(base[..n]) is "model" | "mesh" | "scene" | "untitled" | "object" | "export" | "exported" | "asset" | "main" | "file" | "output" | "result" | "final" | "image" | "img" | "sprite" | "sound" | "audio" | "track" | "texture" | "tex" | "default" | "new" {
         let i = 0u64
         while i<folder.len() && (sep(folder.byte(i)) || classify.is_digit(folder.byte(i))) { i += 1 }
-        if i<folder.len() { return pretty(folder[i..]) }
+        let number = base[n..].clone()
+        while number.len()>0 && sep(number.byte(0)) { number = number[1..].clone() }
+        if i<folder.len() { return "${pretty(folder[i..])}${if own && number != "" { " $number" } else { "" }}" }
     } else {
         let letters = 0u64
         for c in name.chars() { if std.text.is_alphabetic(c) { letters += 1 } }
@@ -68,8 +74,23 @@ fn natural(s: str) -> str {
     out
 }
 
+/// For sorting as people count: every number as wide as the others.
+fn counted(s: str) -> str {
+    let out = ""
+    let i = 0u64
+    while i<s.len() {
+        let j = i
+        let number = classify.is_digit(s.byte(i))
+        while i<s.len() && classify.is_digit(s.byte(i)) == number { i += 1 }
+        if number { for _ in std.num.min(8u64,i-j)..8u64 { out.push("0") } }
+        out.push(s[j..i])
+    }
+    out
+}
+
 struct Item { file: u64, group: str, dir: str, stem: str, rank: u64, order: str }
-struct Group { name: str, members: Vec<u64> }
+/// `place`: how many numbered sounds of the same name come before it.
+struct Group { name: str, members: Vec<u64>, place: u64 = 0 }
 
 fn groups(files: [Entry], indices: [u64]) -> Vec<Group> {
     let items: Vec<Item> = []
@@ -85,7 +106,8 @@ fn groups(files: [Entry], indices: [u64]) -> Vec<Group> {
             if part != "" && !classify.is_role_dir(part[..n]) { dirs.push(ids.lower(part)) }
         }
         let dir = std.text.join(dirs,"/")
-        let group = "${kind.at()}\0$dir\0$stem"
+        // "metal 10" comes after "metal 9", and that is also how they are found
+        let group = "${kind.at()}\0$dir\0${if kind is .Audio { natural(stem) } else { "" }}\0$stem"
         items.push(Item { file: f, group, dir, stem, rank: classify.format_rank(files[f].ext), order: natural(ids.lower(name)) })
     }
     items.sort_by { a,b =>
@@ -96,14 +118,19 @@ fn groups(files: [Entry], indices: [u64]) -> Vec<Group> {
     }
     let result: Vec<Group> = []
     let i = 0u64
+    let run = ""
+    let place = 0u64
     while i < items.len() {
         let f = items[i].file
         let members: Vec<u64> = [f]
         let j = i+1
         while j<items.len() && items[j].group == items[i].group { members.push(items[j].file); j += 1 }
-        let base = if members.len()>1 && !(files[f].kind is .Model) { items[i].stem.clone() }
+        let base = if members.len()>1 && !(files[f].kind is .Model | .Audio) { items[i].stem.clone() }
                    else { classify.stem_of(classify.name_of(files[f].rel).to_owned()).to_owned() }
-        result.push(Group { name: group_name(base,items[i].dir), members })
+        let same = if files[f].kind is .Audio { "${items[i].dir}\0${numberless(items[i].stem)}" } else { "" }
+        place = if same != "" && same == run { place+1 } else { 0u64 }
+        run = same
+        result.push(Group { name: group_name(base,items[i].dir,files[f].kind is .Audio), members, place })
         i = j
     }
     result

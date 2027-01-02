@@ -93,8 +93,23 @@ needs { auto.formats.Reader,std.sys.Fs } fails { auto.formats.Error } {
     if !fields.is_empty() { q[11] = Val.Text("{${std.text.join(fields,",")}}") }
 }
 
+/// A PNG ends with its IEND chunk. Some programs write that twice, or a line break after it. Blood's reader takes no byte
+/// more, others don't mind them.
+fn png_ended(data: [u8]) -> u64 {
+    if !std.bytes.starts_with(data,b"\x89PNG\r\n\x1a\n") { return data.len() }
+    let at=8u64
+    while at+12<=data.len() {
+        let n=data[at].to_u64()*16777216+data[at+1].to_u64()*65536+data[at+2].to_u64()*256+data[at+3].to_u64()
+        if n>data.len()-at-12 { break }
+        let end=std.bytes.eq(data[at+4..at+8],b"IEND")
+        at+=n+12
+        if end { return at }
+    }
+    data.len()
+}
+
 // TGA lacks a reliable magic number. Use the catalog extension when known.
 fn decode_image(data: [u8],ext: str,caps: image.Caps) -> image.Image needs { std.sys.Process } fails { image.Error } {
     if ext is "ico" | "hdr" | "exr" { return frame(data,ext,caps)? }
-    if ext=="tga" { image.tga_decode(data,caps)? } else { image.decode(data,caps)? }
+    if ext=="tga" { image.tga_decode(data,caps)? } else { image.decode(data[..png_ended(data)],caps)? }
 }

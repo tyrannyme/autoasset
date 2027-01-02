@@ -3,7 +3,7 @@ namespace autoasset
 struct Entry {
     path: str, size: u64, mtime: i64, ext: str, kind: classify.Kind,
     role: classify.Role = .Other, pack: str = "", rel: str = "",
-    hash: Vec<u8> = [], id: i64 = 0, zip: Member = Member {}, cached: bool = false
+    hash: Vec<u8> = [], id: i64 = 0, zip: Member = Member {}, cached: bool = false, error: str = ""
 }
 
 @derive(std.Json) struct Walk {
@@ -12,7 +12,7 @@ struct Entry {
 }
 @derive(std.Json) struct Report {
     source: str, walk: Walk = Walk {}, zips_listed: u64 = 0, zips_reused: u64 = 0,
-    zip_errors: u64 = 0, entries: u64 = 0, new_files: u64 = 0, changed_files: u64 = 0,
+    zip_errors: u64 = 0, broken_zips: Vec<str> = [], entries: u64 = 0, new_files: u64 = 0, changed_files: u64 = 0,
     deleted_files: u64 = 0, packs: u64 = 0, packs_indexed: u64 = 0, files_read: u64 = 0,
     bytes_read: u64 = 0, read_errors: u64 = 0, assets_total: u64 = 0, stopped: bool = false,
     seconds: Map<str,f64> = Map.new()
@@ -83,6 +83,12 @@ fn walk(root: str, exclude: Vec<str>, mut report: Report,progress: Progress) -> 
 }
 
 
+const NO_ZIP: str = "not a whole ZIP"
+/// The ZIPs of a folder that can't be opened, by their paths in it.
+fn broken_zips(mut db: Db,src: i64) -> Vec<str> needs { Sqlite } fails { Failed } {
+    db.list("SELECT path FROM files WHERE source_id=? AND role='archive' AND error=? ORDER BY path",[Val.Int(src),txt(NO_ZIP)])?
+}
+
 fn archives(mut db: Db,src: i64,root: str, mut files: Vec<Entry>, mut report: Report, previous: Map<str,Known>,progress: Progress)
 needs { Sqlite,std.sys.Fs } fails { Failed } {
     let disk = files.len()
@@ -95,19 +101,24 @@ needs { Sqlite,std.sys.Fs } fails { Failed } {
             // in the (source_id,path) index without scanning other archives.
             let q=db.query("SELECT path,size,mtime FROM files WHERE source_id=? AND path>=? AND path<?",
                 [Val.Int(src),txt("$path!/"),txt("$path!0")])?
+            let held=files.len()
             while q.step()? {
                 let member=entry(q.get_text(0),q.get_int(1).to_u64(),q.get_int(2))
                 member.cached=true
                 files.push(member)
             }
-            report.zips_reused+=1
-            continue
+            // one that gave nothing is looked at again: it may be broken
+            if files.len()>held { report.zips_reused+=1; continue }
         }
         let dir: Option<Vec<Entry>> = try zip_list(disk_path(root,path),path,files[i].size,files[i].mtime,mut report.walk)
         if dir is .Some(members) {
             report.zips_listed+=1
             for member in members { files.push(member.clone()) }
-        } else { report.zip_errors += 1 }
+        } else {
+            files[i].error=NO_ZIP.clone()
+            if previous.get_view(path) is .Some(old) { if old.error==NO_ZIP { continue } }
+            report.zip_errors += 1
+        }
     }
     if files.len()!=disk { files.sort_by { a,b => a.path.cmp(b.path) } }
     report.entries=files.len()

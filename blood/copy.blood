@@ -92,6 +92,39 @@ fn prepare_copy(mut db: Db,root: str,folder: str,mut queue: Vec<Transfer>,overwr
     conflicts
 }
 
+/// The license text of a pack stands beside what was copied from it, in a folder of its own: files keep their places, and
+/// the texts of several packs don't get in each other's way. Says in the answer where it is.
+fn license_beside(mut db: Db,src: i64,pack: str,paths: [str],dest: str,mut json: str) needs { Sqlite,std.sys.Fs } fails { Failed } {
+    let q=db.query(r#"SELECT p.name,s.path,f.path,f.size,f.ext FROM packs p JOIN files f ON f.path=p.license_file JOIN sources s ON s.id=f.source_id
+        WHERE p.id=?1 AND f.source_id IN (SELECT source_id FROM pack_roots WHERE pack_id=?1) ORDER BY f.source_id=?2 DESC LIMIT 1"#,[txt(pack),Val.Int(src)])?
+    if !q.step()? { return }
+    let name=folder_name(q.get_text(0))
+    let root=q.get_text(1)
+    let path=q.get_text(2)
+    let size=q.get_int(3).to_u64()
+    let end=if q.get_text(4)=="" { "" } else { ".${q.get_text(4)}" }
+    q.done()
+    // a whole pack brought it along
+    if paths.any({ x => x==path }) { append_field(mut json,"license_in","true"); return }
+    try {
+        let input=entry(path,size,0)
+        input.cached=true
+        let data=contents(root,input)?
+        for called in [name.clone(),"$name ($pack)"] {
+            let out=output_path(mut db,disk_path(dest,"Licenses/$called$end"))?
+            if std.sys.Fs.exists(out)? {
+                if std.bytes.eq(std.sys.Fs.read(out)?,data) { append_field(mut json,"license_to",std.json.encode(written(out))); return }
+                continue
+            }
+            std.sys.Fs.make_dir_all(std.path.parent_in(std.path.host_flavor(),out) ?? dest.clone())?
+            write_new(out,data)?
+            append_field(mut json,"license_to",std.json.encode(written(out)))
+            append_field(mut json,"license_new","true")
+            return
+        }
+    } catch { _ => append_field(mut json,"license_why",std.json.encode("the license of $name can't be written")) }
+}
+
 /// What broke off, and why.
 @derive(std.Json) struct Broken { from: str, to: str, why: str }
 /// The copy broke off after it had begun to write.

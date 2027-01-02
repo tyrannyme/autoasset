@@ -1,6 +1,6 @@
 namespace autoasset
 
-struct Known { size: u64, time: i64, id: i64, hash: Vec<u8>, pack: str, role: str }
+struct Known { size: u64, time: i64, id: i64, hash: Vec<u8>, pack: str, role: str, error: str }
 fn can_thumb(ext: str) -> bool {
     ext is "png" | "jpg" | "jpeg" | "gif" | "bmp" | "tga" | "webp" | "tif" | "tiff" | "qoi" | "ico" | "hdr" | "exr" |
            "glb" | "gltf" | "fbx" | "obj" | "wav" | "ogg" | "mp3" | "flac"
@@ -69,6 +69,17 @@ fn read_file(root: str,e: Entry,paths: PackPaths,progress: Progress) -> Facts ne
     facts
 }
 
+/// How files make things. Since 3 every sound is a thing of its own, and `barrel.gltf.glb` is the barrel of `barrel.obj`.
+const GROUPING: str = "3"
+/// The packs of an older catalog that this changes. No file is read again for it.
+fn regrouped(mut db: Db,src: i64) -> Set<str> needs { Sqlite } fails { Failed } {
+    let out=Set.new<str>()
+    if db.first("SELECT value FROM meta WHERE key=?",[txt("grouping_version/$src")])?==GROUPING { return out }
+    for id in db.list(r#"SELECT DISTINCT f.pack_id FROM files f WHERE f.source_id=?1 AND f.pack_id NOT NULL AND (f.path LIKE '%.gltf.glb'
+        OR f.kind='audio' AND f.id IN (SELECT m.file_id FROM assets a JOIN asset_files m ON m.asset_id=a.id WHERE a.kind='audio' AND a.file_count>1))"#,[Val.Int(src)])? { out.insert(id.clone()) }
+    out
+}
+
 fn scan(mut db: Db, src: i64, root: str, exclude: Vec<str>, workers: u64,progress: Progress) -> Report
 needs { Digest,Sqlite, auto.formats.Reader,std.sys.Fs,std.sys.Clock,std.tasks.Tasks } fails { Failed } {
     let start = std.sys.Clock.now()
@@ -104,9 +115,10 @@ needs { Digest,Sqlite, auto.formats.Reader,std.sys.Fs,std.sys.Clock,std.tasks.Ta
         i+=1
     }
     same = same && i==files.len()
-    if same && db.first("SELECT value FROM meta WHERE key=?",[txt("grouping_version/$src")])?=="2" &&
+    if same && db.first("SELECT value FROM meta WHERE key=?",[txt("grouping_version/$src")])?==GROUPING &&
         db.number("SELECT count(*) FROM packs WHERE state!='ready'")?==0 {
         rep.zips_reused=reused
+        rep.broken_zips=broken_zips(mut db,src)?
         rep.entries+=members
         db.run("UPDATE sources SET scanned_at=unixepoch() WHERE id=?",source)?
         rep.packs = db.number("SELECT count(*) FROM pack_roots WHERE source_id=?",source)?.to_u64()
@@ -117,14 +129,14 @@ needs { Digest,Sqlite, auto.formats.Reader,std.sys.Fs,std.sys.Clock,std.tasks.Ta
     }
     let repairing=repair_paths(mut db,src)?
     let previous = Map.new<str,Known>()
-    let q = db.query("SELECT path,size,mtime,id,hash,pack_id,role FROM files WHERE source_id=?",source)?
+    let q = db.query("SELECT path,size,mtime,id,hash,pack_id,role,error FROM files WHERE source_id=?",source)?
     while q.step()? {
         previous.insert(q.get_text(0),Known { size: q.get_int(1).to_u64(), time: q.get_int(2), id: q.get_int(3),
-            hash: q.get_blob(4), pack: q.get_text(5), role: q.get_text(6) })
+            hash: q.get_blob(4), pack: q.get_text(5), role: q.get_text(6), error: q.get_text(7) })
     }
     progress.set("listing archives")
     archives(mut db,src,root,mut files,mut rep,previous,progress)?
-    let dirty = Set.new<str>()
+    let dirty = regrouped(mut db,src)?
     progress.set("finding packs")
     let packs = discover(mut files,classify.name_of(root.replace("\\","/")).to_owned())
     progress.check()?
@@ -154,7 +166,7 @@ needs { Digest,Sqlite, auto.formats.Reader,std.sys.Fs,std.sys.Clock,std.tasks.Ta
             e.id = old.id
             if old.time == e.mtime && old.size == e.size {
                 e.hash = old.hash.clone()
-                if old.pack == e.pack && old.role == e.role.name() && (!e.hash.is_empty() || !e.role.is_read()) { continue }
+                if old.pack == e.pack && old.role == e.role.name() && (!(e.role is .Archive) || e.error == old.error) && (!e.hash.is_empty() || !e.role.is_read()) { continue }
             } else { rep.changed_files += 1 }
             dirty.insert(old.pack.clone())
         } else { rep.new_files += 1 }
@@ -225,7 +237,8 @@ needs { Digest,Sqlite, auto.formats.Reader,std.sys.Fs,std.sys.Clock,std.tasks.Ta
         update_packs(mut db,src,root,files,packs,previous,dirty,now,mut rep,progress)?
     }
     db.run("UPDATE sources SET scanned_at=? WHERE id=?",[Val.Int(now),Val.Int(src)])?
-    db.run("INSERT OR REPLACE INTO meta VALUES(?, '2')",[txt("grouping_version/$src")])?
+    db.run("INSERT OR REPLACE INTO meta VALUES(?,?)",[txt("grouping_version/$src"),txt(GROUPING)])?
+    rep.broken_zips=broken_zips(mut db,src)?
     rep.assets_total = db.number("SELECT count(*) FROM assets")?.to_u64()
     rep.seconds.insert("walk",(walked-start).to_f64()/1e9)
     rep.seconds.insert("prepare",(prepared-walked).to_f64()/1e9)
@@ -288,6 +301,7 @@ needs { Sqlite, std.sys.Fs } fails { Failed } {
 fn tidy(mut db: Db) needs { Sqlite } fails { Failed } {
     db.exec(r#"DELETE FROM assets_fts WHERE rowid IN (SELECT n FROM assets WHERE NOT EXISTS (SELECT 1 FROM asset_files WHERE asset_id=assets.id));
         DELETE FROM assets WHERE NOT EXISTS (SELECT 1 FROM asset_files WHERE asset_id=assets.id);
+        DELETE FROM runs WHERE n NOT IN (SELECT n FROM assets);
         DELETE FROM playing WHERE asset_id NOT IN (SELECT id FROM assets);
         DELETE FROM packs_fts WHERE pack_id NOT IN (SELECT pack_id FROM pack_roots);
         DELETE FROM packs WHERE id NOT IN (SELECT pack_id FROM pack_roots);"#)?
@@ -303,7 +317,7 @@ fn save_file(save: Stmt,src: i64,mut e: Entry) needs { Sqlite } fails { Failed }
     save.text(7,e.role.name())
     save.val(8,optional(e.pack))
     if e.hash.is_empty() { save.null(9) } else { save.blob(9,e.hash) }
-    if e.role.is_read() && e.hash.is_empty() { save.text(10,"read failed") } else { save.null(10) }
+    if e.error != "" { save.text(10,e.error) } else if e.role.is_read() && e.hash.is_empty() { save.text(10,"read failed") } else { save.null(10) }
     if save.step()? { e.id = save.get_int(0) }
     save.run()?
 }

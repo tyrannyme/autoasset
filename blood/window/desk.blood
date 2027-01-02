@@ -78,7 +78,7 @@ enum Job {
     Weigh { what: str, ids: Vec<str>, to: str }
     /// Take a copy back: only files that are still as they were copied.
     /// The folders it leaves empty in `to` go too.
-    Uncopy { what: str, files: Vec<(str,u64)>, to: str }
+    Uncopy { what: str, files: Vec<(str,u64)>, to: str, terms: Vec<str> = [] }
     Save { path: str, text: str }
     /// Keep a folder for a project, where all Auto tools look.
     Share { name: str, folder: str }
@@ -99,7 +99,7 @@ enum Job {
     Read { pack: str, path: str, title: str }
 }
 /// A folder of the library, with what is left out of it.
-struct Taken { path: str, exclude: Vec<str> = [] }
+@derive(std.Json) struct Taken { path: str, exclude: Vec<str> = [] }
 /// Whether someone asks for the first time, or goes a step back or on.
 @derive(Copy) enum Asked { New, Undo, Redo }
 enum Chore {
@@ -114,10 +114,11 @@ enum Chore {
 enum Got {
     /// Paths for the clipboard, one on each line. With `big` it would be too much to unpack, and nothing was.
     Paths { text: str, what: str, n: u64, out: u64, lost: u64, big: u64 }
-    Packs { all: Vec<PackRow>, sources: Vec<Source>, things: u64 }
+    /// `broken`: ZIPs that can’t be opened.
+    Packs { all: Vec<PackRow>, sources: Vec<Source>, things: u64, broken: Vec<str> = [] }
     /// A search that a later one overtook.
     Skipped
-    Found { seq: u64, packs: Vec<str>, all: Vec<Asset>, total: u64, note: str }
+    Found { seq: u64, packs: Vec<str>, all: Vec<Asset>, total: u64, note: str, meant: str = "" }
     Counted { seq: u64, counts: Counts }
     Looked { seq: u64, all: Vec<Asset> }
     Detail { id: str, value: std.json.Value }
@@ -136,7 +137,7 @@ enum Got {
     Font { seq: u64, bytes: Vec<u8> }
     /// It can't be shown.
     Shut { seq: u64, why: str }
-    Copied { seq: u64, what: str, ids: Vec<str>, to: str, files: Vec<(str,u64)>, there: u64, missing: u64, failed: u64, why: str, aside: str, stopped: bool, left: u64 = 0 }
+    Copied { seq: u64, what: str, ids: Vec<str>, to: str, files: Vec<(str,u64)>, there: u64, missing: u64, failed: u64, why: str, aside: str, stopped: bool, left: u64 = 0, terms: Terms = Terms {} }
     Weighed { big: Big }
     There { path: str, there: bool }
     /// The projects all tools share, and which of their folders are there.
@@ -157,7 +158,8 @@ enum Got {
     Brought { why: str, old: bool }
     Lacking { missing: u64, failed: u64 }
     Pictured { made: u64, failed: u64, why: str }
-    Uncopied { what: str, taken: u64, kept: u64 }
+    /// `law`: licenses that went, too.
+    Uncopied { what: str, taken: u64, kept: u64, law: u64 = 0 }
     Staged { to: str, paths: Vec<str> }
     Text { title: str, text: str }
     /// `folders` are in now. `left` aren't, because of `why`. `known` were there before.
@@ -167,10 +169,15 @@ enum Got {
     /// `rest`: how many folders the library still has.
     Removed { folders: Vec<Taken>, left: Vec<str>, way: Asked, why: str, rest: u64 }
     /// `gone`: folders that aren't there now, as when a drive is missing.
-    Scanned { why: str, gone: Vec<str> }
+    Scanned { why: str, gone: Vec<str>, broken: Vec<str> = [] }
     /// Something can't be read or written: it stays until someone has read it.
     Trouble { why: str }
+    /// The lists or the settings were written, or could not be.
+    Saved { path: str, done: bool }
 }
+/// The licenses of what was copied. `files`: where their texts are now, `new` of them since this copy. `along`: whole packs
+/// that had theirs in them. `unknown`: packs whose license nobody knows. `bare`: the license of a pack that has no text of it.
+struct Terms { files: Vec<str> = [], new: u64 = 0, along: u64 = 0, unknown: Vec<str> = [], bare: Vec<str> = [] }
 /// A model as the card takes it, made away from the card.
 struct Paint { w: u64, h: u64, px: Vec<u8>, sharp: bool = false }
 struct Part { first: u64, count: u64, r: f32, g: f32, b: f32, cut: bool, paint: Option<u64> }
@@ -248,27 +255,28 @@ fn all_packs(mut db: autoasset.Db) -> Got needs { autoasset.Sqlite } fails { aut
         for v in items { all.push(PackRow.of(v,music)) }
         if items.len() < 5000 { break }
     }
-    let bare = Set.new<str>(); for id in db.list("SELECT id FROM packs p WHERE preview_hash IS NULL AND NOT EXISTS (SELECT 1 FROM json_each(coalesce(p.sample_assets,'[]')) s JOIN assets a ON a.id=s.value WHERE a.thumb_hash NOT NULL OR a.kind='font')",[])? { bare.insert(id.clone()) }
+    let bare = Set.new<str>(); for id in db.list("SELECT id FROM packs p WHERE preview_hash IS NULL AND NOT EXISTS (SELECT 1 FROM json_each(coalesce(p.sample_assets,'[]')) s JOIN assets a ON a.id=s.value WHERE a.thumb_hash NOT NULL OR a.kind='font') AND NOT EXISTS (SELECT 1 FROM assets a WHERE a.pack_id=p.id AND a.thumb_hash NOT NULL)",[])? { bare.insert(id.clone()) }
     let moving = Set.new<str>(); for id in db.list("SELECT DISTINCT m.pack_id FROM playing y JOIN assets a ON a.id=y.asset_id JOIN pack_assets m ON m.asset_n=a.n",[])? { moving.insert(id.clone()) }
     for i in 0..all.len() { all[i].bare = bare.contains(all[i].id); all[i].plays = moving.contains(all[i].id) }
     twins(mut db,mut all)?
     let sources: Vec<Source> = []; let s = db.query("SELECT id,path,coalesce(scanned_at,0) FROM sources ORDER BY id",[])?
     while s.step()? { sources.push(Source { id: s.get_int(0), path: s.get_text(1), scanned: s.get_int(2) }) }
-    .Packs { all, sources, things: db.number("SELECT count(*) FROM assets")?.to_u64() }
+    .Packs { all, sources, things: db.number("SELECT count(*) FROM assets")?.to_u64(), broken: broken_in(mut db)? }
 }
+fn broken_in(mut db: autoasset.Db) -> Vec<str> needs { autoasset.Sqlite } fails { autoasset.Failed } { db.list("SELECT s.path||'/'||f.path FROM files f JOIN sources s ON s.id=f.source_id WHERE f.role='archive' AND f.error NOT NULL ORDER BY 1",[])? }
 fn found(mut db: autoasset.Db, seq: u64, q: Query, most: u64) -> Got needs { autoasset.Sqlite } fails { autoasset.Failed } {
-    let packs: Vec<str> = []; let all: Vec<Asset> = []; let total: u64 = 0; let note = ""
+    let packs: Vec<str> = []; let all: Vec<Asset> = []; let total: u64 = 0; let note = ""; let meant = ""
     if q.words != "" && q.pack == "" { let p = Query { sort: "", ..q.clone() }; for v in rows_of(parsed(autoasset.search(mut db,asked(p,"packs",24,0),false)?),"items") { packs.push(text_of(v,"id")) } }
     if q.other != "" {
         let whole = false; for id in [q.pack.clone(),q.other.clone()] { let one = found(mut db,seq,Query { pack: id.clone(), other: "", ..q.clone() },most)?; if one is .Found { all: l, total: n, note: w, .. } { total += n; if l.len() > 0 { if w == "" { whole = true }; note = w }; for a in l { all.push(a.clone()) } } }
         if whole { note = "" }; return .Found { seq, packs, all, total, note }
     }
     while all.len() < most {
-        let want = std.num.min<u64>(5000,most-all.len()); let page = parsed(autoasset.search(mut db,asked(q,"search",want,all.len()),false)?); if all.len() == 0 { total = count_of(page,"total"); note = text_of(page,"note") }; let items = rows_of(page,"items")
+        let want = std.num.min<u64>(5000,most-all.len()); let page = parsed(autoasset.search(mut db,asked(q,"search",want,all.len()),false)?); if all.len() == 0 { total = count_of(page,"total"); note = text_of(page,"note"); meant = text_of(page,"did_you_mean") }; let items = rows_of(page,"items")
         for v in items { all.push(Asset.of(v)) }
         if items.len() < want { break }
     }
-    .Found { seq, packs, all, total, note }
+    .Found { seq, packs, all, total, note, meant }
 }
 fn looked(mut db: autoasset.Db, seq: u64, words: str) -> Got needs { autoasset.Sqlite } fails { autoasset.Failed } {
     let all: Vec<Asset> = []; for v in rows_of(parsed(autoasset.search(mut db,asked(Query { words: words.clone(), sort: "relevance" },"search",60,0),false)?),"items") { all.push(Asset.of(v)) }
@@ -372,12 +380,13 @@ fn reader(home: str, host: u64, gate: std.sync.Atomic<u64>, signal: autoasset.Pr
                 Got.Pictured { made, failed, why }
             }
             .Scan => {
-                let gone: Vec<str> = []
+                let gone: Vec<str> = []; let broken: Vec<str> = []
                 let why = try {
-                    let db = autoasset.catalog(home,false)?; defer { db.close() }; let v = parsed(autoasset.dispatch(mut db,home,autoasset.Request { cmd: "scan" },signal)?)
+                    let db = autoasset.catalog(home,false)?; defer { db.close() }; let known = broken_in(mut db)?; let v = parsed(autoasset.dispatch(mut db,home,autoasset.Request { cmd: "scan" },signal)?)
+                    for p in broken_in(mut db)? { if !known.contains(p) { broken.push(p.clone()) } }
                     for x in rows_of(v,"scans") { let w = x.get("walk") ?? .Null; if count_of(w,"files_seen") == 0 && count_of(w,"unreadable") > 0 { gone.push(text_of(x,"source")) } }; ""
                 } catch { autoasset.Failed { message, .. } => message }
-                Got.Scanned { why, gone }
+                Got.Scanned { why, gone, broken }
             }
         }
         signal.set("idle"); let _ = got.send(move g); auto.desktop.wake(host)
@@ -424,7 +433,7 @@ fn hand(home: str, shared: str, host: u64, gate: std.sync.Atomic<u64>, copy: aut
             }
             .Sharper { key, id, kind, preview, faces, times, wide } => { let _ = got.send(if (try { sharper(mut db,mut store,key,id,kind,preview,faces,times)? } catch { _ => .None }) is .Some((px,side)) { .Picture { key, px, side, wide } } else { .NoSharper { key } }); auto.desktop.wake(host) }
             .Letters { id } => { let px = try { let f = autoasset.asset_file(mut db,id)?; letters(autoasset.load(f.root,f.path)?,SMALL) } catch { _ => .None }; let _ = got.send(if px is .Some(p) { .Picture { key: "font $id", px: p } } else { .NoPicture { key: "font $id" } }); auto.desktop.wake(host) }
-            .Face { pack, preview, faces } => { let _ = got.send(if face(mut db,mut store,preview,faces,1) is .Some(px) { .Picture { key: "pack $pack", px } } else { .NoPicture { key: "pack $pack", soon: (db.first("SELECT 1 FROM assets a JOIN blobs b ON b.hash=a.thumb_hash WHERE a.pack_id=? AND b.thumb=0 LIMIT 1",[autoasset.txt(pack)]) ?? "") != "" } }); auto.desktop.wake(host) }
+            .Face { pack, preview, faces } => { let _ = got.send(if face(mut db,mut store,pack,preview,faces,1) is .Some(px) { .Picture { key: "pack $pack", px } } else { .NoPicture { key: "pack $pack", soon: (db.first("SELECT 1 FROM assets a JOIN blobs b ON b.hash=a.thumb_hash WHERE a.pack_id=? AND b.thumb=0 LIMIT 1",[autoasset.txt(pack)]) ?? "") != "" } }); auto.desktop.wake(host) }
             .Open { seq, id, kind } => {
                 let g = try { opened(mut db,seq,id,kind)? } catch { autoasset.Failed { message, .. } => Got.Shut { seq, why: message } }
                 if kind == .Model { warm() }; let _ = got.send(move g); auto.desktop.wake(host)
@@ -438,11 +447,11 @@ fn hand(home: str, shared: str, host: u64, gate: std.sync.Atomic<u64>, copy: aut
                 let _ = got.send(.Shared { book: move book, there, was: folder, now, why }); auto.desktop.wake(host)
             }
             .Lacking => { let (missing,failed) = autoasset.lacking(mut db) ?? (0u64,0u64); let _ = got.send(.Lacking { missing, failed }); auto.desktop.wake(host) }
-            .Uncopy { what, files, to } => {
-                let (taken,kept) = uncopied(files,to)
-                let _ = got.send(.Uncopied { what, taken, kept }); auto.desktop.wake(host)
+            .Uncopy { what, files, to, terms } => {
+                let (taken,kept,law) = uncopied(files,to,terms)
+                let _ = got.send(.Uncopied { what, taken, kept, law }); auto.desktop.wake(host)
             }
-            .Save { path, text } => { let bad = (try std.sys.Fs.write_atomic(path,text)) is .Err(_); if bad { let _ = got.send(.Trouble { why: "Your lists can’t be saved: $path can’t be written." }); auto.desktop.wake(host) } }
+            .Save { path, text } => { let _ = got.send(.Saved { path: path.clone(), done: (try std.sys.Fs.write_atomic(path,text)) is .Ok(_) }); auto.desktop.wake(host) }
             .Read { pack, path, title } => {
                 let text = try { let f = db.query("SELECT s.path,f.path FROM files f JOIN sources s ON s.id=f.source_id WHERE f.pack_id=? AND f.path=? LIMIT 1",[autoasset.txt(pack),autoasset.txt(path)])?; if !f.step()? { fail autoasset.bad("") }; let a = f.get_text(0); let b = f.get_text(1); f.done(); plain_text(autoasset.load(a,b)?) } catch { _ => "" }
                 let _ = got.send(if text == "" { .Trouble { why: "This text can’t be read. Is a drive missing?" } } else { .Text { title, text } }); auto.desktop.wake(host)
@@ -546,13 +555,13 @@ fn under(mut px: Vec<u8>, wide: u64, left: u64, top: u64, w: u64, h: u64) {
     let c: [u32; 3] = [0xc8,0xc8,0xcc]
     for y in top..top+h { for x in left..left+w { let p = (y*wide+x)*4; let a = px[p+3].to_u32(); for k in 0..3u64 { px[p+k] = ((px[p+k].to_u32()*a+c[k]*(255-a))/255).to_u8() }; px[p+3] = 255 } }
 }
-fn face(mut db: autoasset.Db, mut store: autoasset.Db, preview: str, faces: Vec<str>, times: u64) -> Option<Vec<u8>> needs { std.sys.Process, autoasset.Sqlite, std.sys.Fs } {
+fn face(mut db: autoasset.Db, mut store: autoasset.Db, pack: str, preview: str, faces: Vec<str>, times: u64) -> Option<Vec<u8>> needs { std.sys.Process, autoasset.Sqlite, std.sys.Fs } {
     // a pack of models is known by its models: neither the strip of colours they share nor a preview as small as one says what it is
-    let side = SMALL*times; let models: Vec<str> = []; for id in faces { if (db.first("SELECT kind FROM assets WHERE id=?",[autoasset.txt(id)]) ?? "") == "model" { models.push(id.clone()) } }
+    let side = SMALL*times; let models: Vec<str> = []; for id in faces { if (db.first("SELECT 1 FROM assets a JOIN blobs b ON b.hash=a.thumb_hash WHERE a.id=? AND a.kind='model' AND b.thumb=1",[autoasset.txt(id)]) ?? "") != "" { models.push(id.clone()) } }
     let faces = if models.len() > 0 { models.clone() } else { faces.clone() }
     if preview != "" { if small(mut store,preview) is .Some(i) { if models.len() == 0 || std.num.max(i.w,i.h) >= 96 { if times > 1 { if source_of(mut db,preview) is .Some(big) { i = big } }; return .Some(squared(i,side,true,times)) } }
     // four together are sharp enough at twice the size
-    if times > 2 { return face(mut db,mut store,"",faces,2) } }
+    if times > 2 { return face(mut db,mut store,pack,"",faces,2) } }
     // a pack of sounds may carry its cover in them, and one of music is known by a single piece of it
     if models.len() == 0 {
         let long: u64 = 0; let first = ""
@@ -571,7 +580,12 @@ fn face(mut db: autoasset.Db, mut store: autoasset.Db, preview: str, faces: Vec<
         if row == "" || row.ends_with(" ") { continue }
         let l = row.split(" "); if small(mut store,l[1]) is .Some(i) { all.push(tinted(i,kind_of(l[0],0.0))); lit.push(l[0] == "image") }
     }
-    if all.len() == 0 { return .None }
+    // none of those that stand for it has a picture, but others in it may
+    if all.len() == 0 {
+        if pack == "" { return .None }
+        let others = db.list("SELECT a.id FROM assets a JOIN blobs b ON b.hash=a.thumb_hash WHERE a.pack_id=? AND b.thumb=1 ORDER BY a.kind='audio',a.sort LIMIT 4",[autoasset.txt(pack)]) ?? []
+        return if others.is_empty() { .None } else { face(mut db,mut store,"","",others,times) }
+    }
     if all.len() < 4 { return .Some(squared(all[0],side,lit[0],times)) }
     let out = Vec.filled(side*side*4,0u8); let gap = 8*times; let half = (side-gap)/2
     for n in 0..4u64 { let (a,b,c,d) = filled(all[n]); laid(mut out,side,(n%2)*(half+gap),(n/2)*(half+gap),half,all[n],a,b,c,d,times); if lit[n] && dark(all[n],a,b,c,d) { under(mut out,side,(n%2)*(half+gap),(n/2)*(half+gap),half,half) } }
@@ -589,7 +603,7 @@ fn source_of(mut db: autoasset.Db, hash: str) -> Option<image.Image> needs { std
 /// One picture for a large tile, and how wide it is.
 fn sharper(mut db: autoasset.Db, mut store: autoasset.Db, key: str, id: str, kind: Kind, preview: str, faces: Vec<str>, times: u64) -> Option<(Vec<u8>,u64)> needs { std.sys.Process, autoasset.Sqlite, std.sys.Fs, auto.formats.Reader } fails { autoasset.Failed, auto.formats.Error } {
     let side = SMALL*times
-    if key.starts_with("pack ") { let .Some(px) = face(mut db,mut store,preview,faces,times) else { return .None }; return .Some((px,if px.len() == SMALL*SMALL*16 { SMALL*2 } else { side })) }
+    if key.starts_with("pack ") { let .Some(px) = face(mut db,mut store,key[5..].clone(),preview,faces,times) else { return .None }; return .Some((px,if px.len() == SMALL*SMALL*16 { SMALL*2 } else { side })) }
     let f = autoasset.asset_file(mut db,id)?
     if key.starts_with("font ") { let .Some(px) = letters(autoasset.load(f.root,f.path)?,side) else { return .None }; return .Some((px,side)) }
     let i = match kind {
@@ -624,7 +638,7 @@ fn opened(mut db: autoasset.Db, seq: u64, id: str, kind: Kind) -> Got needs { st
         }
         .Picture => {
             let data = autoasset.load(job.root,job.path)?
-            let i = try { autoasset.decode_image(data,job.ext,image.Caps { max_pixels: 67108864 })? } catch { _ => fail autoasset.bad("This picture can’t be read") }
+            let i = try { autoasset.decode_image(data,job.ext,image.Caps { max_pixels: 67108864 })? } catch { image.Error.PixelLimit { w, h } => fail autoasset.bad("This picture is too big to show: $w × $h dots. You can still copy it."), image.Error.Unsupported => fail autoasset.bad("This kind of ${std.text.ascii_upper_str(job.ext)} can’t be shown yet. You can still copy it."), _ => fail autoasset.bad("This picture can’t be read: its file is damaged") }
             let w = i.w.to_u64(); let h = i.h.to_u64(); let big = std.num.max<u64>(w,h); let (rw,rh) = (w,h)
             if big > 2048 { i = autoasset.shrink(i,std.num.max<u64>(1,w*2048/big).to_u32(),std.num.max<u64>(1,h*2048/big).to_u32()) }
             // whole steps keep a small one's dots sharp
@@ -679,21 +693,26 @@ fn shaped(scene: auto.formats.Scene, job: autoasset.Job, paths: autoasset.PackPa
 
 // ---- copying into a project
 fn copied(mut db: autoasset.Db, copy: autoasset.Progress, seq: u64, what: str, ids: Vec<str>, to: str) -> Got needs { autoasset.Sqlite, std.sys.Fs } {
-    let files: Vec<(str,u64)> = []; let there: u64 = 0; let missing: u64 = 0; let failed: u64 = 0; let why = ""; let aside = ""; let stopped = false; let left: u64 = 0
+    let files: Vec<(str,u64)> = []; let there: u64 = 0; let missing: u64 = 0; let failed: u64 = 0; let why = ""; let aside = ""; let stopped = false; let left: u64 = 0; let terms = Terms {}
     copy.packs_total.store(ids.len(),.Relaxed); copy.packs_done.store(0,.Relaxed)
     for id in ids {
         let r = autoasset.Request { cmd: "materialize", args: [id.clone(),to.clone()] }
-        let done = try autoasset.materialize(mut db,r,copy)
+        r.opt.insert("license","beside"); let done = try autoasset.materialize(mut db,r,copy)
         if done is .Ok(s) {
             let v = parsed(s); there += rows_of(v,"skipped_existing").len(); missing += rows_of(v,"missing_references").len(); let l = rows_of(v,"copied"); if l.len() > 0 && text_of(v,"redirected_to") != "" { aside = text_of(v,"redirected_to") }
             for f in l { let path = autoasset.canonical(text_of(f,"to")); files.push((path.clone(),stamp(path))) }
+            let text = text_of(v,"license_to"); let law = text_of(v,"license"); let of = db.first("SELECT pack_id FROM assets WHERE id=?",[autoasset.txt(id)]) ?? id.clone()
+            if text != "" { let path = autoasset.canonical(text); if !terms.files.contains(path) { terms.files.push(path.clone()) }; if (v.get("license_new") ?? .Null) is .Bool(_) { terms.new += 1; files.push((path.clone(),stamp(path))) } }
+            else if (v.get("license_in") ?? .Null) is .Bool(_) { terms.along += 1 }
+            else if law == "" { if !terms.unknown.contains(of) { terms.unknown.push(of) } } else if text_of(v,"license_why") == "" && !terms.bare.contains(law) { terms.bare.push(law) }
+            if text_of(v,"license_why") != "" { failed += 1; why = text_of(v,"license_why") }
             // it broke off: what is there can be taken back, and the rest is counted
             let broke = rows_of(v,"failed"); if broke.len() > 0 { failed += 1; left += rows_of(v,"left_out").len()+1; why = text_of(broke[0],"why") }
             if (v.get("stopped") ?? .Null) is .Bool(_) { stopped = true; break }
         } else if done is .Err(e) { failed += 1; why = e.message.clone() }
         copy.packs_done.fetch_add(1,.Relaxed)
     }
-    .Copied { seq, what: what.clone(), ids: ids.clone(), to: to.clone(), files, there, missing, failed, why, aside, stopped, left }
+    .Copied { seq, what: what.clone(), ids: ids.clone(), to: to.clone(), files, there, missing, failed, why, aside, stopped, left, terms }
 }
 /// What a file is now, to see later whether someone changed it. 0 when it isn’t there.
 fn stamp(path: str) -> u64 needs { std.sys.Fs } { try { let m = std.sys.Fs.lstat(path)?; if m.kind is .File { (m.len.wrapping_mul(1000003) ^ std.num.max(0i64,m.modified.ns).to_u64()) | 1 } else { 0u64 } } catch { _ => 0u64 } }
@@ -703,12 +722,12 @@ fn weighed(mut db: autoasset.Db, what: str, ids: Vec<str>, to: str) -> Big needs
     let v = parsed(try { autoasset.materialize(mut db,r)? } catch { _ => "" })
     Big { what: what.clone(), ids: ids.clone(), to: to.clone(), files: count_of(v,"files"), bytes: count_of(v,"bytes"), free: count_of(v,"free") }
 }
-/// Take a copy back: how many files went, and how many changed since and stay.
-fn uncopied(files: Vec<(str,u64)>, to: str) -> (u64,u64) needs { std.sys.Fs } {
-    let taken: u64 = 0; let kept: u64 = 0
-    for (path,was) in files { let same = was != 0 && stamp(path) == was; if same && (try std.sys.Fs.remove(path)) is .Ok(_) { taken += 1 } else { kept += 1 } }
+/// Take a copy back: how many files went, how many changed since and stay, and how many licenses went.
+fn uncopied(files: Vec<(str,u64)>, to: str, terms: Vec<str> = []) -> (u64,u64,u64) needs { std.sys.Fs } {
+    let taken: u64 = 0; let kept: u64 = 0; let law: u64 = 0
+    for (path,was) in files { let same = was != 0 && stamp(path) == was; if same && (try std.sys.Fs.remove(path)) is .Ok(_) { if terms.contains(path) { law += 1 } else { taken += 1 } } else { kept += 1 } }
     // a folder goes only when it is empty
     let below = "${autoasset.native(to).replace("\\","/")}/"
     for (path,_) in files { let up = autoasset.native(path).replace("\\","/"); loop { let cut = up.rfind("/") ?? 0; up = up[0..cut].clone(); if up.len() <= below.len() || !up.starts_with(below) || (try std.sys.Fs.remove(up)) is .Err(_) { break } } }
-    (taken,kept)
+    (taken,kept,law)
 }

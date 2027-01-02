@@ -38,6 +38,8 @@ fn others(word: str) -> Vec<Other> {
         // a ship or a fighter of a pack about space
         if all[0] == "spaceship" { for x in ["ship","fighter"] { out.push(Other { word: x.clone(), find: "(name : \"$x\" AND \"space\")" }) } }
     }
+    // who walks is heard by the steps, but steps don't look for what walks
+    if w == "walk" || w == "walking" { for x in ["footstep","footsteps"] { out.push(Other { word: x.clone(), find: "({name tags} : \"$x\")" }) } }
     out
 }
 /// The word itself, as it stands in a term.
@@ -76,6 +78,8 @@ fn asset_json(q: Stmt, compact: bool) -> str needs { Sqlite } {
     row
 }
 const RANK: str = "bm25(assets_fts,10.0,2.0,6.0,4.0)"
+/// A hundred explosions of one pack would stand before the first of another. So each four of a row count a little less.
+const SPREAD: str = "coalesce((SELECT 1.0/(1.0+0.15*y.four) FROM runs y WHERE y.n=assets_fts.rowid),1.0)"
 const FACTS: str = "a.width,a.height,round(a.duration,2),a.triangles,a.materials,(SELECT y.n FROM playing y WHERE y.asset_id=a.id)"
 fn notes_for(mut db: Db, target: str, mut row: str, detail: bool, compact: bool) needs { Sqlite } fails { Failed } {
     let q = db.query(r#"SELECT field,json_object('value',json(CASE WHEN field='tags' THEN value ELSE json_quote(value) END),
@@ -134,13 +138,52 @@ fn ordering(packs: bool, sort: str, ranked: bool) -> str {
         }
     }
     match sort {
-        "relevance" if ranked => RANK,
+        "relevance" if ranked => "$RANK*$SPREAD",
         "added" => "a.added_at DESC,a.n DESC", "size" => "a.bytes DESC",
         "triangles" => "a.triangles DESC", "duration" => "a.duration DESC", _ => "a.sort"
     }
 }
+/// What someone may have meant by words that nothing has: the same question, with those of them that the library knows
+/// nothing of changed to the nearest that it has in a name. "" when there is none.
+fn guessed(mut db: Db,q: str,tokens: [str],packs: bool) -> str needs { Sqlite } fails { Failed } {
+    let table=if packs { "packs_fts" } else { "assets_fts" }
+    let now=ids.lower(q).trim()
+    let found=false
+    let names: Vec<str> = []
+    for t in tokens {
+        let word=bare(t)
+        if word.len()<4 || db.first("SELECT 1 FROM $table WHERE $table MATCH ? LIMIT 1",[txt(t)])?!="" { continue }
+        if names.is_empty() {
+            // the common ones first: of two that are as near, one of them is meant
+            let many=Map.new<str,u64>()
+            for name in db.list(if packs { "SELECT name FROM packs" } else { "SELECT DISTINCT name FROM assets UNION ALL SELECT name FROM packs" },[])? {
+                for w in ids.lower(name).split(" ") { if w.len()>2 && !classify.all_digits(w) { many.insert(w.clone(),(many.get(w) ?? 0)+1) } }
+            }
+            let all: Vec<(u64,str)> = []
+            for w in many.keys_view() { all.push((many.get(w) ?? 0,w.clone())) }
+            all.sort_by { a,b => if a.0!=b.0 { b.0.cmp(a.0) } else { a.1.cmp(b.1) } }
+            names=[w.1.clone() for w in all]
+        }
+        let .Some(near)=auto.command.nearest(word,names) else { continue }
+        // two letters off is too far for a short word
+        if word.len()<6 && std.text.damerau_levenshtein(word,near,1) is .None { continue }
+        now=now.replace(word,near)
+        found=true
+    }
+    if found { now } else { "" }
+}
+/// The first thing to do in a library that has nothing yet.
+fn begins_with(mut db: Db,remote: bool) -> str needs { Sqlite } fails { Failed } {
+    if db.number("SELECT EXISTS(SELECT 1 FROM assets)")?==1 { return "" }
+    if db.number("SELECT count(*) FROM sources")?==0 { return "${hand(remote,"add FOLDER")}, then ${if remote { "" } else { "autoasset " }}scan" }
+    if db.number("SELECT EXISTS(SELECT 1 FROM sources WHERE scanned_at IS NULL)")?==1 { hand(remote,"scan") } else { "" }
+}
+const SORTS: [str; 7] = ["relevance","name","added","size","triangles","duration","random"]
+const PACK_SORTS: [str; 6] = ["relevance","name","added","size","assets","random"]
+
 fn search(mut db: Db, r: Request, compact: bool) -> str needs { Sqlite } fails { Failed } {
     let packs = r.cmd=="packs"
+    if packs { one_of("order",r.get("sort"),PACK_SORTS)? } else { one_of("order",r.get("sort"),SORTS)? }
     let tokens = terms(r.get("q"))
     let limit = std.num.clamp(std.num.parse_i64(r.get("limit")) ?? 50i64,1,5000)
     let offset = std.num.max(0i64,std.num.parse_i64(r.get("offset")) ?? 0i64)
@@ -205,7 +248,7 @@ fn search(mut db: Db, r: Request, compact: bool) -> str needs { Sqlite } fails {
         let l: Vec<str> = []; for n in by.keys_view() { l.push(n.clone()) }
         with="WITH own AS MATERIALIZED (SELECT rowid n,$RANK s FROM assets_fts WHERE assets_fts MATCH ?),pair AS MATERIALIZED (SELECT CAST(value AS INTEGER) n FROM json_each(?)) "
         from="$from LEFT JOIN own ON own.n=assets_fts.rowid LEFT JOIN pair ON pair.n=assets_fts.rowid"
-        let after="pair.n IS NOT NULL DESC,${order.replace(RANK,"CASE WHEN pair.n IS NULL THEN own.s END,$RANK")}"
+        let after="pair.n IS NOT NULL DESC,${order.replace("$RANK*$SPREAD","CASE WHEN pair.n IS NULL THEN own.s*$SPREAD END,$RANK*$SPREAD")}"
         order=if full.is_empty() { after } else { "assets_fts.rowid IN (SELECT CAST(value AS INTEGER) FROM json_each(?)) DESC,$after" }
         let first: Vec<Val> = [txt(std.text.join(tokens," OR ")),txt(std.json.encode(l))]; for a in args { first.push(a.clone()) }; args=move first
     }
@@ -233,6 +276,12 @@ fn search(mut db: Db, r: Request, compact: bool) -> str needs { Sqlite } fails {
     let key = if compact && packs { "packs" } else { "items" }
     stmt.done()
     let said = if note=="" || rows.is_empty() { "" } else { ",\"note\":${std.json.encode(note)}" }
+    if total=="0" {
+        let meant=if ranked { guessed(mut db,r.get("q"),tokens,packs)? } else { "" }
+        if meant!="" { said.push(",\"did_you_mean\":${std.json.encode(meant)}") }
+        let first=begins_with(mut db,compact)?
+        if first!="" { said.push(",\"next\":${std.json.encode(first)}") }
+    }
     "{\"total\":$total$said,\"offset\":$offset$next,\"${key}\":${array(rows)}}"
 }
 

@@ -25,6 +25,11 @@ pub fn successor(mut db: Db, id: str, pack: bool) -> str needs { Sqlite } fails 
     ""
 }
 
+/// The sounds that were one thing with this one until each became its own.
+pub fn parts_of_old(mut db: Db, id: str) -> Vec<str> needs { Sqlite } fails { Failed } {
+    std.json.decode(db.first("SELECT value FROM meta WHERE key='parts/'||?",[txt(id)])?) ?? []
+}
+
 /// All that a pack is, but for its name: each file's path in it, its size and what is in it.
 fn likeness(mut l: Vec<(str,str)>) -> str {
     l.sort_by { a,b=>a.0.cmp(b.0) }

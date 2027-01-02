@@ -25,12 +25,12 @@ fn waveform(samples: [f32]) -> image.Image fails { Failed } {
 struct Job { hash: Vec<u8>, path: str, root: str, kind: str, ext: str, pack: u64, size: u64, triangles: u64=0, zip: Member = Member {}, heavy: bool=false, length: f64=0.0 }
 /// `cover` is the key of the cover a sound carries. Music shows it itself, so there it is the sound's own. A short sound
 /// keeps its wave, and `front` holds the cover for its pack.
-struct Thumbnail { w: u32=0,h: u32=0, data: Vec<u8> =[], seconds: f64=0.0, cover: Vec<u8> =[], front: Vec<u8> =[], front_w: u32=0, front_h: u32=0 }
+struct Thumbnail { w: u32=0,h: u32=0, data: Vec<u8> =[], seconds: f64=0.0, cover: Vec<u8> =[], front: Vec<u8> =[], front_w: u32=0, front_h: u32=0, why: str="" }
 
 fn job_data(job: Job) -> Vec<u8> needs { std.sys.Fs } fails { Failed } {
     let input=entry(job.path,job.size,0)
     input.zip=job.zip.clone()
-    try { contents(job.root,input)? } catch { _ => { fail bad("cannot read thumbnail input") } }
+    try { contents(job.root,input)? } catch { _ => { fail bad("the file can't be read") } }
 }
 
 fn geometry(job: Job,paths: PackPaths) -> auto.formats.Scene
@@ -87,7 +87,8 @@ needs { std.sys.Process,std.sys.Fs,auto.formats.Reader } fails { Failed,image.Er
     t
 }
 
-struct Prepared { mesh: Option<auto.formats.Scene>, elapsed: u64 }
+struct Prepared { mesh: Option<auto.formats.Scene>, elapsed: u64, why: str="" }
+const DAMAGED: str = "the file is damaged, or of a kind that can't be read yet"
 fn make(job: Job,paths: PackPaths,images: Images,model: Prepared) -> Thumbnail
 needs { std.sys.Clock,std.sys.Process,std.sys.Fs,auto.formats.Reader } {
     let start=std.sys.Clock.now()
@@ -95,12 +96,19 @@ needs { std.sys.Clock,std.sys.Process,std.sys.Fs,auto.formats.Reader } {
         let img=if model.mesh is .Some(scene) {
             let mats=surfaces(scene,job,paths,images,mesh(job.ext) is .Gltf)
             render(scene,mats,images)?
-        } else if job.kind=="model" { return Thumbnail {} }
+        } else if job.kind=="model" { return Thumbnail { why:if model.why!="" { model.why.clone() } else { DAMAGED.clone() } } }
         else if job.kind=="audio" { let t=sound_thumb(job)?; t.seconds=(std.sys.Clock.now()-start).to_f64()/1e9; return t }
         else { picture(job)? }
         let data=image.webp_encode(img)?
         Thumbnail { w:img.w,h:img.h,data,seconds:(std.sys.Clock.now()-start+model.elapsed).to_f64()/1e9 }
-    } catch { _ => Thumbnail {} }
+    } catch {
+        image.Error.Malformed => Thumbnail { why:"the picture is damaged" }
+        image.Error.Unsupported => Thumbnail { why:"this kind of ${std.text.ascii_upper_str(job.ext)} can't be read yet" }
+        image.Error.PixelLimit { w,h } => Thumbnail { why:"it is too big: $w×$h pixels" }
+        auto.formats.Error.Limit => Thumbnail { why:"it is too big to be drawn" }
+        Failed { message,.. } => Thumbnail { why:message }
+        _ => Thumbnail { why:DAMAGED.clone() }
+    }
 }
 
 /// A model as its small picture shows it, larger.
@@ -110,8 +118,10 @@ fn model_picture(job: Job,paths: PackPaths,side: u64) -> image.Image needs { std
 }
 
 struct ThumbReport {
-    made: u64=0, failed: u64=0, by_kind: Map<str,(u64,f64)> = Map.new(), bytes_written: u64=0, seconds: f64=0.0
+    made: u64=0, failed: u64=0, by_kind: Map<str,(u64,f64)> = Map.new(), bytes_written: u64=0, seconds: f64=0.0, reasons: Vec<Reason> = []
 }
+/// So many files gave no picture for one and the same reason, this one among them.
+@derive(std.Json) struct Reason { why: str, count: u64, example: str }
 
 fn make_batch(jobs: Vec<Job>,paths: Vec<PackPaths>,base: u64,workers: u64,progress: Progress) -> Vec<Thumbnail>
 needs { std.sys.Process,std.tasks.Tasks,std.sys.Fs,std.sys.Clock,auto.formats.Reader } {
@@ -139,8 +149,14 @@ needs { std.sys.Process,std.tasks.Tasks,std.sys.Fs,std.sys.Clock,auto.formats.Re
     }
     let scenes=std.tasks.for_n_bounded(n,lanes) { i =>
         let begin=std.sys.Clock.now()
-        let scene: Option<auto.formats.Scene> = if progress.cancelled() { .None } else { try { framed(jobs[base+i],paths[jobs[base+i].pack])?.0 } }
-        Prepared { mesh:scene,elapsed:std.sys.Clock.now()-begin }
+        let why=""
+        let scene: Option<auto.formats.Scene> = if progress.cancelled() { .None } else { try { .Some(framed(jobs[base+i],paths[jobs[base+i].pack])?.0) } catch {
+            auto.formats.Error.Limit => { why="it is too big to be drawn"; .None }
+            auto.formats.Error.Missing => { why="a file it needs is missing"; .None }
+            Failed { message,.. } => { why=message; .None }
+            _ => { why=DAMAGED.clone(); .None }
+        } }
+        Prepared { mesh:scene,elapsed:std.sys.Clock.now()-begin,why }
     }
     if progress.cancelled() { return [] }
     let images=shared_images(jobs,paths,base,scenes,progress)
@@ -163,6 +179,16 @@ fn refresh_light(mut db: Db) needs { Sqlite } fails { Failed } {
         db.exec(r#"UPDATE blobs SET thumb=0 WHERE kind='model' AND thumb=1;
             INSERT OR REPLACE INTO meta VALUES('model_light','studio-1')"#)?
     }
+    db.exec("COMMIT")?
+}
+
+/// Those that failed get another try once, with what this version can read, and then say why.
+const READER: str = "1"
+fn refresh_failed(mut db: Db) needs { Sqlite } fails { Failed } {
+    if db.first("SELECT value FROM meta WHERE key='picture_reader'",[])?==READER { return }
+    db.exec("BEGIN IMMEDIATE")?
+    errdefer { let _=try db.exec("ROLLBACK") }
+    db.exec("UPDATE blobs SET thumb=0 WHERE thumb=2; INSERT OR REPLACE INTO meta VALUES('picture_reader','$READER')")?
     db.exec("COMMIT")?
 }
 
@@ -193,6 +219,7 @@ needs { std.sys.Process,Sqlite,std.tasks.Tasks,std.sys.Fs,std.sys.Clock,auto.for
     let start=std.sys.Clock.now()
     // Those that failed get another try, as when a newer version can read more.
     if r.get("retry")=="true" { db.exec("UPDATE blobs SET thumb=0 WHERE thumb=2")? }
+    refresh_failed(mut db)?
     let offline=offline_sources(mut db,scans)?
     let q=db.prepare(r#"WITH wanted(hash,pri) AS (
         SELECT preview_hash,0 FROM packs WHERE preview_hash IS NOT NULL UNION ALL
@@ -209,8 +236,7 @@ needs { std.sys.Process,Sqlite,std.tasks.Tasks,std.sys.Fs,std.sys.Clock,auto.for
     let heavy: Vec<Job> = []
     let kinds: Vec<str> = []
     for k in r.kinds {
-        if classify.Kind.parse(k) is .Some(kind) { kinds.push(kind.name()) }
-        else { fail bad("unknown kind $k") }
+        kinds.push(browsed(k)?)
     }
     if kinds.is_empty() || kinds.contains("model") { refresh_light(mut db)? }
     errdefer { q.done() }
@@ -291,7 +317,7 @@ needs { std.sys.Process,Sqlite,std.tasks.Tasks,std.sys.Fs,std.sys.Clock,auto.for
     for k in ["audio","image","model"] {
         if report.by_kind.lookup(k) is .Some(pair) { summary.push("\"$k\":[${pair.0},${std.json.encode(pair.1)}]") }
     }
-    "{\"made\":${report.made},\"failed\":${report.failed},\"by_kind\":{${std.text.join(summary,",")}},\"bytes_written\":${report.bytes_written},\"seconds\":${std.json.encode(report.seconds)}}"
+    "{\"made\":${report.made},\"failed\":${report.failed},\"by_kind\":{${std.text.join(summary,",")}},\"reasons\":${std.json.encode(report.reasons)},\"bytes_written\":${report.bytes_written},\"seconds\":${std.json.encode(report.seconds)}}"
 }
 fn write_batch(mut db: Db,mut store: Db,jobs: Vec<Job>,base: u64,batch: Vec<Thumbnail>,mut report: ThumbReport)
 needs { Sqlite } fails { Failed } {
@@ -301,7 +327,13 @@ needs { Sqlite } fails { Failed } {
     for i in 0..n {
         let kind=jobs[base+i].kind.clone()
         let pair=report.by_kind.get(kind) ?? (0u64,0.0)
-        if batch[i].data.is_empty() { report.failed+=1 }
+        if batch[i].data.is_empty() {
+            report.failed+=1
+            let why=batch[i].why.clone()
+            let at=report.reasons.find_index({ x => x.why==why }) ?? report.reasons.len()
+            if at==report.reasons.len() { report.reasons.push(Reason { why,count:0,example:written("${jobs[base+i].root}/${jobs[base+i].path}") }) }
+            report.reasons[at].count+=1
+        }
         else {
             report.made+=1
             report.bytes_written+=batch[i].data.len()
@@ -326,6 +358,8 @@ needs { Sqlite } fails { Failed } {
         mark.int(1,if batch[i].data.is_empty() { 2 } else { 1 })
         mark.blob(2,jobs[base+i].hash)
         mark.run()?
+        if batch[i].data.is_empty() { db.run("INSERT OR REPLACE INTO unmade VALUES(?,?)",[Val.Blob(jobs[base+i].hash.clone()),txt(batch[i].why)])? }
+        else { db.run("DELETE FROM unmade WHERE hash=?",[Val.Blob(jobs[base+i].hash.clone())])? }
     }
     db.exec("COMMIT")?
     if jobs[base].heavy || (jobs[base].kind=="model" && base/2048!=(base+n)/2048) {

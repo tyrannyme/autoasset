@@ -42,6 +42,8 @@ fn brief(mut db: Db,r: Request,to: str,remote: bool) -> str needs { Sqlite,std.s
     append_field(mut row,"pack",db.first("SELECT json_object('id',id,'name',name) FROM packs WHERE id=?",[txt(pack)])?)
     append_field(mut row,"license",db.first("SELECT $EVIDENCE FROM packs WHERE id=?",[txt(pack)])?)
     if found is .Err(e) { append_field(mut row,"problem",std.json.encode(e.message)) }
+    let why=db.first("SELECT why FROM unmade u JOIN assets a ON a.thumb_hash=u.hash WHERE a.id=?",[txt(id)])?
+    if why!="" { append_field(mut row,"no_picture",std.json.encode(why)) }
     if found is .Ok(.Some(s)) {
         let base=base_of(s)?
         let from=if base=="" { 0u64 } else { base.len()+1 }
@@ -92,13 +94,14 @@ fn check(mut db: Db,remote: bool) -> str needs { Sqlite,std.sys.Fs } fails { Fai
     if fresh.len()>0 { all.push(Trouble { code:"not_scanned",message:"Folders nobody has looked through yet",blocks:true,count:fresh.len(),places:fresh,next:hand(remote,"scan") }) }
     for (code,message,blocks,from,name,next) in [
         ("unfinished","Packs that aren't read to the end",true,"packs WHERE state!='ready'","name",hand(remote,"scan"))
-        ("unreadable","Files that can't be read",false,"files f JOIN sources s ON s.id=f.source_id WHERE error NOT NULL","s.path||'/'||f.path||': '||error",hand(remote,"scan"))
+        ("broken_zip","ZIP files that can't be opened",false,"files f JOIN sources s ON s.id=f.source_id WHERE f.role='archive' AND error NOT NULL","s.path||'/'||f.path","Download it again, then ${hand(remote,"scan")}")
+        ("unreadable","Files that can't be read",false,"files f JOIN sources s ON s.id=f.source_id WHERE f.role!='archive' AND error NOT NULL","s.path||'/'||f.path||': '||error",hand(remote,"scan"))
         ("no_picture","Pictures not made yet",false,"$WANTED AND b.thumb=0","s.path||'/'||f.path",hand(remote,"thumbs"))
-        ("failed_picture","Files that gave no picture",false,"$WANTED AND b.thumb=2","s.path||'/'||f.path",hand(remote,"thumbs --retry"))
+        ("failed_picture","Files that gave no picture",false,"$WANTED AND b.thumb=2","s.path||'/'||f.path||coalesce(': '||(SELECT why FROM unmade u WHERE u.hash=b.hash),'')",hand(remote,"thumbs --retry"))
         ("no_license","Packs without a known license",false,"packs WHERE asset_count>0 AND coalesce(license_note,license) IS NULL","id||'  '||name",way(remote,"annotate PACK_ID --license NAME",r#"annotate {"id":"PACK_ID","license":"NAME"}"#))
     ] {
         let n=db.number("SELECT count(*) FROM $from")?.to_u64()
-        if n>0 { all.push(Trouble { code:code.clone(),message:message.clone(),blocks,count:n,places:[if code is "unreadable" | "no_picture" | "failed_picture" { written(p) } else { p.clone() } for p in db.list("SELECT $name FROM $from ORDER BY 1 LIMIT 5",[])?],next:next.clone() }) }
+        if n>0 { all.push(Trouble { code:code.clone(),message:message.clone(),blocks,count:n,places:[if code is "broken_zip" | "unreadable" | "no_picture" | "failed_picture" { written(p) } else { p.clone() } for p in db.list("SELECT $name FROM $from ORDER BY 1 LIMIT 5",[])?],next:next.clone() }) }
     }
     let ok=true
     for t in all { if t.blocks { ok=false } }
@@ -127,6 +130,7 @@ fn brief_text(v: std.json.Cursor) -> str fails { std.json.Bad } {
     if field(v,"file")!="" { out.push("File: ${field(v,"file")}") }
     if raw(v,"locations")!="" { let at: Vec<str> = std.json.decode(raw(v,"locations"))?; for p in at { out.push("Folder: $p") } }
     if field(v,"problem")!="" { out.push("Problem: ${field(v,"problem")}") }
+    if field(v,"no_picture")!="" { out.push("No picture: ${field(v,"no_picture")}") }
     if raw(v,"needs")!="" {
         let needs: Vec<str> = std.json.decode(raw(v,"needs"))?
         let missing: Vec<str> = std.json.decode(raw(v,"missing_references"))?

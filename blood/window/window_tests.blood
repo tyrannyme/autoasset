@@ -100,7 +100,7 @@ test "a pack that was opened from a list leads back to that list" {
     t.open_pack(mut k,"a"); t.run(mut k,LIBRARY); assert t.at_rest() && tabs_on(t) == [LIBRARY]; t.open_pack(mut k,"a"); t.step_back(mut k); assert t.place == LIBRARY && t.at_rest()
 }
 test "a folder that isn't there is said, a path is no name, and the first copy offers the projects that are known" {
-    let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; two_hang(mut t); t.wall.chosen = [1]; t.run(mut k,COPY); t.on(mut k,.Write { id: PATH, text: "/games/mnie" }); t.run(mut k,PATHED)
+    let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; two_hang(mut t); t.wall.chosen = [1]; t.run(mut k,COPY); t.on(mut k,.Write { id: PATH, text: "/games/mnie" })
     assert t.asks.len() > 0; if t.asks[t.asks.len()-1] is .There { path } { assert path == "/games/mnie" } else { assert false }
     t.take(mut k,.There { path: "/games/other", there: false }); if t.asking is .Some(w) { assert !w.new } else { assert false }
     t.take(mut k,.There { path: "/games/mnie", there: false }); if t.asking is .Some(w) { assert w.new && w.called == .Some("mnie") } else { assert false }
@@ -201,8 +201,8 @@ test "undoing a copy leaves what the person put beside it" {
         let files: Vec<(str,u64)> = [("$at/Pack/a/b/1.txt",stamp("$at/Pack/a/b/1.txt")),("$at/Pack/a/2.txt",stamp("$at/Pack/a/2.txt")),("$at/Pack/c/3.txt",stamp("$at/Pack/c/3.txt"))]
         // changed since, and just as long as before
         provide { std.sys.Clock.Live } { std.sys.Clock.sleep(std.time.millis(20)) }; let _ = try std.sys.Fs.write("$at/Pack/a/2.txt",std.bytes.of_str("TWO"))
-        let (taken,kept) = uncopied(files,at)
-        assert taken == 2 && kept == 1
+        let (taken,kept,law) = uncopied(files,at)
+        assert taken == 2 && kept == 1 && law == 0
         assert !(std.sys.Fs.exists("$at/Pack/a/b") ?? true) && (std.sys.Fs.exists("$at/Pack/a/2.txt") ?? false) && (std.sys.Fs.exists("$at/Pack/c/mine.txt") ?? false)
         empty_out(at); assert !(std.sys.Fs.exists(at) ?? true)
     }
@@ -265,8 +265,8 @@ test "the first copy asks for the folder, with none filled in" {
     assert t.jobs.is_empty() && t.choose == 0; if t.asking is .Some(w) { assert w.text == "" } else { assert false }
     t.run(mut k,PATHED); assert t.asking is .Some(_) && t.jobs.is_empty()
     t.on(mut k,.Write { id: PATH, text: "archer" }); t.run(mut k,PATHED); assert t.jobs.is_empty() && t.own.project == ""; if t.asking is .Some(w) { assert w.wrong } else { assert false }
-    t.on(mut k,.Write { id: PATH, text: "C:\\Games\\mine" }); t.run(mut k,PATHED)
-    // then what the project in it is called, once, with the folder's name to begin with
+    t.on(mut k,.Write { id: PATH, text: "C:\\Games\\mine" })
+    // in the same box, what the project in it is called, with the folder's name to begin with, as long as nobody wrote another
     if t.asking is .Some(w) { assert w.called == .Some("mine") } else { assert false }; assert t.jobs.is_empty() && t.own.project == ""
     t.on(mut k,.Write { id: CALLED, text: "Harbor" }); t.run(mut k,PATHED); assert t.asking is .None && t.jobs.len() == 2 && t.own.project == "C:\\Games\\mine"
     if t.jobs[0] is .Share { name, folder } { assert name == "Harbor" && folder == "C:\\Games\\mine" } else { assert false }
@@ -427,8 +427,11 @@ test "a large tile gets a sharper picture once the wall stands, and it counts fo
 }
 test "an update waits for a copy, a scan and a change of folders, and the new one comes back to the same place" {
     let t = Auto { words: "crate", place: LISTS }; assert !t.may_go(0)
-    t.news.updates.waiting = true; assert t.may_go(0) && !t.may_go(1)
-    t.copying = true; assert !t.may_go(0); t.copying = false; t.scanning = true; assert !t.may_go(0)
+    t.news.updates.waiting = true; assert t.may_go(0) && !t.may_go(1) && !t.may_go(0,1)
+    t.copying = true; assert !t.may_go(0); t.copying = false; t.scanning = true; assert !t.may_go(0); t.scanning = false
+    // what is asked about, waits its turn or was only just asked for, too
+    t.later = [.Copy { seq: 0, what: "Barrel", ids: ["1"], to: "/p" }]; assert !t.may_go(0); t.jobs = t.later.clone(); t.later = []; assert !t.may_go(0); t.jobs = []
+    t.sure = .Some(Big { what: "Pack", ids: ["p"], to: "/p", files: 3000, bytes: 1, free: 0 }); assert !t.may_go(0); t.sure = .None; assert t.may_go(0)
     let s = t.spot("/a library"); let n = Auto {}; n.go_to(s); assert n.words == "crate" && n.place == LISTS && home_at(s) == "/a library"
     for _ in 0..10u64 { t.words = "${t.words} ${t.words}" }; let far = t.spot("/a library"); assert home_at(far) == "/a library" && far.len() < 200
     t.news.updates.waiting = false; t.news.updates.status = .Available; t.news.updates.version = "9.0.0"; let b = t.bar(scrolled(0.0)); assert b.news.contains("9.0.0")
@@ -491,4 +494,56 @@ test "pictures follow each other by their own times, or as many a second as chos
     t = plays_pictures([]); assert t.turns() && std.f64.abs(t.time.long-0.4) < 1.0e-9; for i in 0..4u64 { assert t.picture_now() == i; t.run(mut k,TIME+auto.time.ON) }; assert t.picture_now() == 0
     // another speed keeps the picture that is seen, and stays for the next time
     t.run(mut k,TIME+auto.time.ON); t.run(mut k,TIME+auto.time.ON); t.on(mut k,.Nth { id: RATE, n: 6 }); assert t.own.rate == 24.0 && t.picture_now() == 2 && t.dirty
+}
+test "what can be undone goes along to the new version, and to no other start" {
+    provide { std.sys.MemFs() } {
+        let _ = try std.sys.Fs.make_dir_all("/home")
+        let t = Auto { home: "/home", back: [Step.Copy { what: "copying Barrel", ids: ["1"], to: "/p", files: [("/p/barrel.glb",7u64)], terms: ["/p/Licenses/Harbor.txt"] },Step.Lists { what: "the list A", was: [], now: [List { name: "A" }] }], forth: [Step.Folders { folders: [Taken { path: "/packs" }], into: true }] }
+        assert t.keeps_steps(); let n = Auto { home: "/home" }; n.takes_steps(true); assert n.back.len() == 2 && n.forth.len() == 1 && !(std.sys.Fs.exists("/home/undo.json") ?? true)
+        if n.back[0] is .Copy { files, terms, .. } { assert files.len() == 1 && files[0].0 == "/p/barrel.glb" && files[0].1 == 7 && terms.len() == 1 } else { assert false }
+        if n.back[1] is .Lists { now, .. } { assert now.len() == 1 && now[0].name == "A" } else { assert false }
+        assert t.keeps_steps(); let plain = Auto { home: "/home" }; plain.takes_steps(false); assert plain.back.is_empty() && !(std.sys.Fs.exists("/home/undo.json") ?? true)
+    }
+}
+fn said_of(t: Auto, ids: Vec<str>, files: Vec<(str,u64)>, there: u64, x: Terms) -> str {
+    let q = t.clone(); let k = auto.look.Look { w: 960.0, h: 600.0 }; q.take(mut k,.Copied { seq: 0, what: "**Barrel**", ids: ids.clone(), to: "/work/mine", files: files.clone(), there, missing: 0, failed: 0, why: "", aside: "", stopped: false, terms: x.clone() }); if k.news() is .Some(l) { l.text.clone() } else { "" }
+}
+test "a copy says how many files went over and what came of the license" {
+    let t = sample(); let two: Vec<(str,u64)> = [("/work/mine/a.glb",1u64),("/work/mine/a.png",2u64)]; let more = two.clone(); more.push(("/work/mine/Licenses/Harbor.txt",3u64)); let law = Terms { files: ["/work/mine/Licenses/Harbor.txt"], new: 1 }
+    assert said_of(t,["1"],more,0,law) == "**Barrel** copied to **work/mine**: 2 files, with its license."
+    assert said_of(t,["1","2"],more,0,law) == "**Barrel** copied to **work/mine**: 2 files, with their license."
+    assert said_of(t,["1"],two,0,Terms { unknown: ["a"] }) == "**Barrel** copied to **work/mine**: 2 files. Its license isn’t known."
+    assert said_of(t,["1","2"],two,0,Terms { unknown: ["a"] }) == "**Barrel** copied to **work/mine**: 2 files. The license of **${t.pack_name("a")}** isn’t known."
+    assert said_of(t,["1"],two,0,Terms { bare: ["CC-BY-4.0"] }) == "**Barrel** copied to **work/mine**: 2 files. Its license is CC-BY-4.0, but the pack has no text of it."
+    assert said_of(t,["1"],[more[2].clone()],2,law) == "**Barrel** is in **work/mine** already. Its license is there now, too."
+    assert said_of(t,["1"],[],2,Terms { files: law.files.clone() }) == "**Barrel** is in **work/mine** already."
+}
+test "a license that two copies share goes with the last of them" {
+    let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; let law = "/p/Licenses/Harbor.txt"
+    t.back = [Step.Copy { what: "copying A", ids: ["1"], to: "/p", files: [("/p/a.glb",1u64),(law.clone(),9u64)], terms: [law.clone()] },Step.Copy { what: "copying B", ids: ["2"], to: "/p", files: [("/p/b.glb",2u64)], terms: [law.clone()] }]
+    t.jobs.clear(); t.unstep(mut k,true,.Some(0)); if t.jobs[0] is .Uncopy { files, .. } { assert files.len() == 1 && files[0].0 == "/p/a.glb" } else { assert false }
+    t.jobs.clear(); t.unstep(mut k,true); if t.jobs[0] is .Uncopy { files, terms, .. } { assert files.len() == 2 && terms.len() == 1 } else { assert false }
+}
+test "a ZIP that can't be opened is named, with what to do" {
+    let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; t.take(mut k,.Scanned { why: "", gone: [], broken: ["/packs/Harbor.zip"] }); assert t.trouble == "**Harbor.zip** can’t be opened. Download it again."
+    t.trouble = ""; t.take(mut k,.Scanned { why: "", gone: [], broken: ["/packs/Harbor.zip","/packs/b.zip","/packs/c.zip"] }); assert t.trouble == "**Harbor.zip** and 2 other ZIPs can’t be opened. Download them again."
+}
+test "a word that finds nothing offers the one that was meant, and nothing is typed before there is something to search" {
+    let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; t.words = "barel"; t.again(mut k); t.take(mut k,.Found { seq: t.seq, packs: [], all: [], total: 0, note: "", meant: "barrel" })
+    k.commands = all_commands(t); let (_,clear) = t.nothing(k); assert clear.name == "Look for “barrel”"; t.nth(mut k,GUESS,0); assert t.words == "barrel"
+    t = Auto { ready: true }; assert t.bar(k).types_in == 0; t.place = LISTS; assert t.bar(k).types_in == WORDS
+}
+test "the name of a project follows its folder until someone writes one" {
+    let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; two_hang(mut t); t.wall.chosen = [1]; t.run(mut k,COPY)
+    for (path,name) in [("/",""),("/games/one","one"),("\"/games/two/assets\"","two"),("file:///games/three","three")] { t.on(mut k,.Write { id: PATH, text: path.clone() }); if t.asking is .Some(w) { assert (w.called ?? "") == name } else { assert false } }
+    t.on(mut k,.Write { id: CALLED, text: "Harbor" }); t.on(mut k,.Write { id: PATH, text: "/games/four" }); if t.asking is .Some(w) { assert w.called == .Some("Harbor") } else { assert false }
+    // one that is known needs no name
+    t.takes_book(book_of([("Floppy",["/work/floppy"])]),["/work/floppy"]); t.on(mut k,.Write { id: PATH, text: "/work/floppy/art" }); if t.asking is .Some(w) { assert w.called is .None } else { assert false }
+}
+test "a sound that stood in a list for all of its number brings the others along, once, in its place" {
+    let one = Item { asset: "m1", name: "Metal", pack: "a", kind: "audio" }; let crate = Item { asset: "c", name: "Crate", pack: "a", kind: "model" }
+    let now: Vec<(str,Item)> = [("m1",Item { name: "Metal 01", ..one.clone() }),("m1",Item { asset: "m2", name: "Metal 02", ..one.clone() }),("m1",Item { asset: "m3", name: "Metal 03", ..one.clone() })]
+    let l = swapped([List { name: "Mine", items: [one.clone(),crate.clone()] },List { name: "Other", items: [crate.clone()] }],now)
+    assert std.text.join([x.name.clone() for x in l[0].items],", ") == "Metal 01, Metal 02, Metal 03, Crate" && l[1].items.len() == 1
+    let again = swapped(l,now); assert again[0].items.len() == 4
 }

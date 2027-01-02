@@ -59,7 +59,10 @@ fn overview(mut db: Db, compact: bool) -> str needs { Sqlite } fails { Failed } 
          (target LIKE 'p:%' AND EXISTS (SELECT 1 FROM packs WHERE id=substr(target,3))))"#,[])?
     let assets = db.number("SELECT count(*) FROM assets")?
     let packs = db.number("SELECT count(*) FROM packs")?
-    if compact { return "{\"assets\":$assets,\"packs\":$packs,\"by_kind\":$kinds,\"by_license\":$licenses,\"described\":$described}" }
+    if compact {
+        let next=begins_with(mut db,true)?
+        return "{\"assets\":$assets,\"packs\":$packs,\"by_kind\":$kinds,\"by_license\":$licenses,\"described\":$described${if next!="" { ",\"next\":${std.json.encode(next)}" } else { "" }}}"
+    }
     let sources = db.list("SELECT json_object('id',id,'path',path,'scanned_at',scanned_at) FROM sources ORDER BY id",[])?
     let row = db.first(r#"SELECT json_object('sources',json(?),'packs',count(*),'packs_indexing',coalesce(sum(state!='ready'),0),
         'assets',?,'assets_with_copies',(SELECT count(*) FROM assets WHERE copies>1),'files',coalesce(sum(file_count),0),
@@ -72,5 +75,7 @@ fn overview(mut db: Db, compact: bool) -> str needs { Sqlite } fails { Failed } 
         FROM packs WHERE asset_count>0"#
     append_field(mut row,"largest_packs",array(db.list("$summary ORDER BY asset_count DESC LIMIT 10",[])?))
     append_field(mut row,"recent_packs",array(db.list("$summary ORDER BY added_at DESC,lower(name) LIMIT 10",[])?))
+    let next=begins_with(mut db,false)?
+    if next!="" { append_field(mut row,"next",std.json.encode(next)) }
     row
 }

@@ -9,7 +9,7 @@ fn one_item(mut db: autoasset.Db, id: str, pack: bool) -> Item needs { autoasset
 }
 /// Which of these have another ID or another name now, and which are nowhere to be found.
 fn followed(mut db: autoasset.Db, items: Vec<Item>, opened: Vec<str>) -> Got needs { autoasset.Sqlite } fails { autoasset.Failed } {
-    let now: Vec<(str,Item)> = []; let lost: Vec<str> = []; let packs: Vec<(str,str)> = []; let seen = Set.new<str>()
+    let now: Vec<(str,Item)> = []; let lost: Vec<str> = []; let packs: Vec<(str,str)> = []; let more: Vec<(str,Item)> = []; let seen = Set.new<str>()
     for x in items {
         if !seen.insert(x.asset.clone()) { continue }
         let pack = x.kind == "pack"; let id = autoasset.successor(mut db,x.asset,pack)?
@@ -17,9 +17,12 @@ fn followed(mut db: autoasset.Db, items: Vec<Item>, opened: Vec<str>) -> Got nee
         else {
             // it can keep its ID and be called something else, like a folder whose name only changed its case, or be in a pack with another ID
             let y = one_item(mut db,id,pack)?; let home = pack || db.first("SELECT 1 FROM packs WHERE id=?",[autoasset.txt(x.pack)])? != ""
+            if y.name != x.name && x.kind == "audio" { for other in autoasset.parts_of_old(mut db,id)? { if autoasset.successor(mut db,other,false)? == other { more.push((x.asset.clone(),one_item(mut db,other,false)?)) } } }
             if id != x.asset { now.push((x.asset.clone(),y)) } else if y.name != x.name || !home { now.push((id.clone(),Item { name: y.name.clone(), pack: if home { x.pack.clone() } else { y.pack.clone() }, ..x.clone() })) }
         }
     }
+    // a sound that stood there for all of its number brings the others along, behind it
+    for x in more { now.push(x.clone()) }
     for id in opened { let to = autoasset.successor(mut db,id,true)?; if to != "" && to != id { packs.push((id.clone(),to)) } }
     .Followed { now, lost, packs }
 }
@@ -38,7 +41,7 @@ fn swapped(lists: Vec<List>, now: Vec<(str,Item)>) -> Vec<List> {
     let out: Vec<List> = []
     for l in lists {
         let items: Vec<Item> = []; let has = Set.new<str>()
-        for x in l.items { let y = x.clone(); for (id,to) in now { if id == x.asset { y = to.clone(); break } }; if has.insert(y.asset.clone()) { items.push(y) } }
+        for x in l.items { let is: Vec<Item> = []; for (id,to) in now { if id == x.asset { is.push(to.clone()) } }; if is.len() == 0 { is.push(x.clone()) }; for y in is { if has.insert(y.asset.clone()) { items.push(y.clone()) } } }
         out.push(List { items, ..l.clone() })
     }
     out
