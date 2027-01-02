@@ -27,6 +27,7 @@ pub extern service Desktop {
     fn trash(files: [u8]) -> i32 = "studio_trash"
     fn trashed(mut out: [u8]) -> i32 = "studio_trashed"
     fn put_back(files: [u8], places: [u8]) -> i32 = "studio_put_back"
+    fn put_back_why() -> i32 = "studio_put_back_why"
     /// 1 move, 2 bottom-right resize, 3 minimize, 4 maximize/restore, 6 fullscreen.
     /// 10..17 resize left/right/top/bottom/top-left/top-right/bottom-left/bottom-right.
     /// 20 reads maximized state. Other requests return 1 if dispatched, 0 if unavailable.
@@ -111,7 +112,7 @@ pub fn trash(paths: [str]) -> Option<Trashed> needs { Desktop } {
     .Some(Trashed { files: move files, places: move places })
 }
 /// Everything back to its old place, out of the trash. False when it can't: something has that name again, or the trash was
-/// emptied. Then nothing moved.
+/// emptied. Then nothing moved, and `not_back` says why.
 pub fn put_back(t: Trashed) -> bool needs { Desktop } { Desktop.put_back(t.files.view_of(),t.places.view_of()) == 1 }
 
 pub enum Choice { Waiting, Cancelled, Path(str), Failed }
@@ -180,6 +181,15 @@ pub fn focused(sh: ui.Window) -> bool needs { Desktop } {
 
 /// Local calendar days since 1970-01-01, from Unix milliseconds.
 pub fn day_of(ms: i64) -> i64 needs { Desktop } { Desktop.day_of(ms) }
+/// Why the last `put_back` moved nothing, in a sentence for the person. Ask right after it.
+pub fn not_back() -> str needs { Desktop } {
+    match Desktop.put_back_why() {
+        0 => ""
+        1 => "Something with the same name is there again."
+        2 => "It isn’t in the trash any more."
+        _ => "This computer doesn’t let it out of the trash. Open the trash and take it out there."
+    }
+}
 /// As one line, for your own file.
 pub fn Trashed.written(t: Trashed) -> str {
     let out = std.bytes.Bytes.with_capacity(256)

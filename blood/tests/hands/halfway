@@ -1,13 +1,14 @@
 # A restart for an update in the middle of a copy: the copy gets there whole, and only then the new one starts. Undo goes along.
-# APP and FEED as for `update`; the library is one pack of many pictures, as from tests/window_library.py --many 30000
+# APP and FEED as for `update`; the library is one pack of many pictures, as from tests/window_library.py --many 50000
+# and CATALOG is made before, since tools/hidden ends after 32 seconds: autoasset --home CATALOG add LIBRARY, then scan
 there() { find "$TO" -type f | wc -l; }
 news() { for p in /proc/[0-9]*; do if tr '\0' '\n' < "$p/environ" 2>/dev/null | grep -qx "APPIMAGE=$APP" && [[ $(readlink "$p/exe") == */window ]]; then tr '\0' '\n' < "$p/environ" | grep -c '^AUTO_REOPEN=' || true; fi; done; }
-all=$(find "$HOME/library" -type f | wc -l)
-hand 856,82 w200 down w60 up w400; see h0; hand k28 w2500 k1 w300                         # it is fetched, and the question closed
-hand 110,240 w200 down w60 up w900 990,130 w200 down w60 up w600 860,${WHOLE:-297} w200 down w60 up w600; into "$TO"; sleep .4
-see h1; hand k28 w500                                                                     # so many files are asked about
-hand 856,82 w100 down w40 up w250; see h2; hand k28 w200; see h3                         # "Restart", while it copies
-echo "when it was asked for: $(there) of $all files there, started anew: $(news)"
+all=$(find "$library" -type f | wc -l)
+hand 856,82 w200 down w60 up w400; see h0; hand k28 w1800 k1 w200                         # it is fetched, and the question closed
+hand 110,240 w200 down w60 up w900 990,130 w200 down w60 up w600 860,${WHOLE:-326} w200 down w60 up w600; into "$TO"; sleep 1
+see h1; hand k28 w200                                                                     # so many files are asked about
+hand 856,82 w60 down w40 up w250 k28 w100; see h3                                 # "Restart", while it copies
+n=$(there); echo "when it was asked for: $n of $all files there, started anew: $(news)"; [[ $n -lt $all ]]
 for _ in {1..300}; do if [[ $(news) == 1 ]]; then break; fi; sleep .2; done; n=$(there); echo "when the new one started: $n of $all files there"; [[ $n -ge $all ]]
-sleep 2.5; see h4; hand ctrl1 k44 ctrl0 w3000; see h5; echo "after Undo: $(there) files"; [[ $(there) == 0 ]]
+lit 200,80; sleep 1; see h4; hand ${BACK:-338,82} w200 down w60 up w300; for _ in {1..30}; do if [[ $(there) == 0 ]]; then break; fi; sleep .2; done; see h5; echo "after Undo: $(there) files"; [[ $(there) == 0 ]]
 ls "$AT" | grep -c undo.json || true

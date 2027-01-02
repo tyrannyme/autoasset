@@ -3,7 +3,7 @@
 set -eu
 platform=$1 into=$2
 if [[ $platform == linux ]]; then
-    series=(wayland x11 key-up vulkan light-letters reader clipboard letters atlas travel)
+    series=(wayland x11 key-up vulkan light-letters reader clipboard letters atlas travel emoji)
     if [[ ${3:-} == stage ]]; then series+=(shared-device); fi
 else
     series=(files-and-frame glyph-memory fonts-from-memory travel)

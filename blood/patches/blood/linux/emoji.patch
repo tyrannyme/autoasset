@@ -1,0 +1,50 @@
+--- a/pkg/ui/linux/fc_linux.h
++++ b/pkg/ui/linux/fc_linux.h
+@@ -3,6 +3,8 @@
+ #ifndef BLOOD_UI_FC_LINUX_H
+ #define BLOOD_UI_FC_LINUX_H
+ 
++#include <ft2build.h>
++#include FT_FREETYPE_H
+ #include <fontconfig/fontconfig.h>
+ #include <stdbool.h>
+ #include <stddef.h>
+@@ -118,6 +120,29 @@
+ #endif
+ }
+ 
++// FreeType can't draw every kind of colour font. From one in COLR version 1, as Fedora has it, every emoji comes out empty.
++// Without a colour font an emoji is drawn in plain outlines, or as a mark that something is missing.
++static inline bool ui_fc_draws_emoji(const char *path, int index) {
++    static const FT_ULong some[] = { 0x1F600, 0x1F642, 0x2764 };
++    FT_Library ft;
++    FT_Face face;
++    if (FT_Init_FreeType(&ft)) return false;
++    bool draws = false, knows = false;
++    if (!FT_New_Face(ft, path, index, &face)) {
++        if (FT_IS_SCALABLE(face) ? !FT_Set_Pixel_Sizes(face, 0, 32) : !FT_Select_Size(face, 0)) {
++            for (unsigned i = 0; i < sizeof some / sizeof *some && !draws; i++) {
++                FT_UInt gid = FT_Get_Char_Index(face, some[i]);
++                if (!gid) continue;
++                knows = true;
++                draws = !FT_Load_Glyph(face, gid, FT_LOAD_COLOR | FT_LOAD_RENDER) && face->glyph->bitmap.width;
++            }
++        }
++        FT_Done_Face(face);
++    }
++    FT_Done_FreeType(ft);
++    return draws || !knows;
++}
++
+ static inline bool ui_fc_find_color_family(
+     const char *name, bool exact, char *path, size_t cap, int *index_out, size_t *len_out
+ ) {
+@@ -139,7 +164,7 @@
+ #ifdef FC_COLOR
+               ui_fc_is_color(m) &&
+ #endif
+-              ui_fc_copy_file(m, path, cap, index_out, len_out);
++              ui_fc_copy_file(m, path, cap, index_out, len_out) && ui_fc_draws_emoji(path, *index_out);
+     if (m) FcPatternDestroy(m);
+     FcPatternDestroy(pat);
+     return ok;

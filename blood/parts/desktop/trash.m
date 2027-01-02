@@ -10,7 +10,7 @@ int studio_trash_exists(const char *path) {
 }
 int studio_trash_about(const char *path, long long *when, long long *size) {
     struct stat s;
-    if (lstat(path, &s)) return 0;
+    if (lstat(path, &s)) return errno == EPERM || errno == EACCES ? -1 : 0;
     *when = s.st_mtime;
     *size = S_ISDIR(s.st_mode) ? 0 : s.st_size;
     return 1;

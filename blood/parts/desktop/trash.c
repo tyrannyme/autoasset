@@ -18,7 +18,9 @@ int studio_trash_move(const char *from, const char *to);
 // Forget what the trash noted about one that has returned.
 void studio_trash_forget(const char *place);
 int studio_trash_exists(const char *path);
-// When it was changed, and how large a file is. 0 if it isn't there.
+// Whether a program may take something out of its folder, as far as that can be told beforehand.
+int studio_trash_may(const char *path);
+// When it was changed, and how large a file is. 1 said, 0 it isn't there, -1 the system doesn't let us look.
 int studio_trash_about(const char *path, long long *changed, long long *size);
 // What AUTO_TRASH_FOLDER says, for the caller to free, or NULL.
 char *studio_trash_stand_in(void);
@@ -44,19 +46,23 @@ static const char **split(const char *list, size_t n) {
 }
 
 // Every place is written as CHANGED.SIZE:PATH. Somebody may come back another day, and by then something else can have that name in
-// the trash.
-static char *marked(const char *place) {
-    long long when = 0, size = 0;
-    char *text = studio_trash_about(place, &when, &size) ? malloc(strlen(place)+64) : NULL;
-    if (text) sprintf(text, "%lld.%lld:%s", when, size, place);
+// the trash. What is noted is taken before it goes: a Mac can forbid a program to look at what it has just put there.
+typedef struct { long long when, size; } About;
+static char *marked(const char *place, About a) {
+    char *text = malloc(strlen(place)+64);
+    if (text) sprintf(text, "%lld.%lld:%s", a.when, a.size, place);
     return text;
 }
 static const char *unmarked(const char *text) {
     const char *at = strchr(text, ':');
     return at ? at+1 : "";
 }
+// Where nobody may look, moving it will show.
 static int still_there(const char *text) {
-    char *now = marked(unmarked(text));
+    About a;
+    int told = studio_trash_about(unmarked(text), &a.when, &a.size);
+    if (told <= 0) return told < 0;
+    char *now = marked(unmarked(text), a);
     int same = now && !strcmp(now, text);
     free(now);
     return same;
@@ -72,21 +78,26 @@ int studio_trash(const char *list, size_t n) {
     size_t all = count(list, n);
     const char **paths = split(list, n);
     char **went = paths ? calloc(all, sizeof *went) : NULL;
+    About *about = paths ? calloc(all, sizeof *about) : NULL;
     char *folder = studio_trash_stand_in();
     size_t done = 0;
-    if (went && (folder || !studio_scripted()))
-        for (; done < all; done++) {
-            char *place = studio_trash_one(paths[done], folder);
-            if (!place) break;
-            went[done] = marked(place);
-            if (!went[done]) {
-                if (studio_trash_move(place, paths[done])) studio_trash_forget(place);
-                free(place);
-                break;
-            }
+    int ready = went && about && (folder || !studio_scripted());
+    // Anything that can be seen to fail is found before the first one goes.
+    for (size_t i = 0; ready && i < all; i++) ready = studio_trash_about(paths[i], &about[i].when, &about[i].size) == 1 && studio_trash_may(paths[i]);
+    for (; ready && done < all; done++) {
+        // Again, for a folder changes when something in it goes before it.
+        if (studio_trash_about(paths[done], &about[done].when, &about[done].size) != 1) break;
+        char *place = studio_trash_one(paths[done], folder);
+        if (!place) break;
+        went[done] = marked(place, about[done]);
+        if (!went[done]) {
+            if (studio_trash_move(place, paths[done])) studio_trash_forget(place);
             free(place);
-            length += strlen(went[done])+1;
+            break;
         }
+        free(place);
+        length += strlen(went[done])+1;
+    }
     places = done && done == all && length < INT32_MAX ? malloc(length) : NULL;
     if (places) {
         char *p = places;
@@ -100,6 +111,7 @@ int studio_trash(const char *list, size_t n) {
             if (studio_trash_move(unmarked(went[i]), paths[i])) studio_trash_forget(unmarked(went[i]));
     }
     free(folder);
+    free(about);
     for (size_t i = 0; i < done; i++) free(went[i]);
     free(went);
     free(paths);
@@ -110,17 +122,26 @@ int studio_trashed(char *out, size_t cap) {
     memcpy(out, places, length);
     return (int)length;
 }
+// Why the last studio_put_back moved nothing: 1 something has that name again, 2 it isn't in the trash any more, 3 the system refuses.
+static _Thread_local int refusal;
+int studio_put_back_why(void) { return refusal; }
 // The last one first: a folder that went after something in it is there again before that returns.
 int studio_put_back(const char *from, size_t n, const char *at, size_t m) {
     size_t all = count(from, n);
     const char **paths = split(from, n), **went = split(at, m);
     int ok = paths && went && all == count(at, m);
-    for (size_t i = 0; ok && i < all; i++) ok = !studio_trash_exists(paths[i]) && still_there(went[i]);
+    refusal = 2;
+    for (size_t i = 0; ok && i < all; i++) {
+        if (studio_trash_exists(paths[i])) ok = 0, refusal = 1;
+        else ok = still_there(went[i]);
+    }
+    if (ok) refusal = 3;
     size_t left = all;
     while (ok && left) {
         ok = studio_trash_move(unmarked(went[left-1]), paths[left-1]);
         left -= ok;
     }
+    if (ok) refusal = 0;
     if (ok) for (size_t i = 0; i < all; i++) studio_trash_forget(unmarked(went[i]));
     else if (paths && went && left < all) for (size_t i = left; i < all; i++) studio_trash_move(paths[i], unmarked(went[i]));
     free(paths);
@@ -128,7 +149,18 @@ int studio_put_back(const char *from, size_t n, const char *at, size_t m) {
     return ok;
 }
 
-#ifndef _WIN32
+#ifdef _WIN32
+int studio_trash_may(const char *path) { (void)path; return 1; }
+#else
+#include <errno.h>
+#include <unistd.h>
+int studio_trash_may(const char *path) {
+    char *dir = strdup(path), *slash = dir ? strrchr(dir, '/') : NULL;
+    if (slash) slash[slash == dir] = 0;
+    int ok = slash && !access(dir, W_OK | X_OK);
+    free(dir);
+    return ok;
+}
 char *studio_trash_stand_in(void) {
     const char *folder = getenv("AUTO_TRASH_FOLDER");
     return folder && *folder ? strdup(folder) : NULL;
@@ -183,8 +215,9 @@ int studio_trash_about(const char *path, long long *when, long long *size) {
     WIN32_FILE_ATTRIBUTE_DATA d;
     WCHAR *w = wide(path);
     int ok = w && GetFileAttributesExW(w, GetFileExInfoStandard, &d);
+    DWORD why = GetLastError();
     free(w);
-    if (!ok) return 0;
+    if (!ok) return why == ERROR_ACCESS_DENIED || why == ERROR_SHARING_VIOLATION ? -1 : 0;
     *when = (long long)d.ftLastWriteTime.dwHighDateTime << 32 | d.ftLastWriteTime.dwLowDateTime;
     *size = d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY ? 0 : (long long)d.nFileSizeHigh << 32 | d.nFileSizeLow;
     return 1;
@@ -328,7 +361,7 @@ int studio_trash_exists(const char *path) {
 }
 int studio_trash_about(const char *path, long long *when, long long *size) {
     struct stat s;
-    if (lstat(path, &s)) return 0;
+    if (lstat(path, &s)) return errno == EPERM || errno == EACCES ? -1 : 0;
     *when = s.st_mtime;
     *size = S_ISDIR(s.st_mode) ? 0 : s.st_size;
     return 1;

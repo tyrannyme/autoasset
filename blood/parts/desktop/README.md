@@ -58,12 +58,13 @@ pub fn main() -> u8 {
         let .Some(t) = auto.desktop.trash(std.os.args()) else { std.sys.Stdio.eprintln("Nothing was moved. There may be no trash on that disk."); return 1 }
         let line = t.written()         // keep this with your own undo: it works another day too
         let .Some(again) = auto.desktop.trashed(line) else { return 1 }
-        if auto.desktop.put_back(again) { 0 } else { std.sys.Stdio.eprintln("They stay in the trash: something has that name again, or the trash was emptied."); 1 }
+        if auto.desktop.put_back(again) { 0 } else { std.sys.Stdio.eprintln(auto.desktop.not_back()); 1 }
     }
 }
 ```
 
   Nothing is ever deleted for good. On a disk or a network folder without a trash you get `.None` and everything stays. Tell the person then, and leave the files where they are.
+  The way back can fail on any day: the trash was emptied, or the system guards it, as a Mac may. `not_back()` says which. Where Undo has to work, keep a copy of your own.
   Give whole paths, and name a folder without the files in it. Both calls take their time with many files: a song's ten are fine on the window's thread.
   In tests set `AUTO_TRASH_FOLDER` to a folder of your own, which then stands in for the trash. A window script without it moves nothing, and prints `@shown PATH` instead of opening a folder.
 
