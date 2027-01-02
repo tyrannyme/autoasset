@@ -823,7 +823,9 @@ fn Auto.finish_naming(mut t: Auto, mut k: auto.look.Look) {
 // ---- what arrives
 fn Auto.take(mut t: Auto, mut k: auto.look.Look, move g: Got) {
     match move g {
-        .Packs { all, sources, things, broken } => {
+        .Packs { all, sources, things, broken, older } => {
+            // once in each start, until it is done: reading everything again can take long, so the person says when
+            if older && !t.ready && !t.scanning && all.len() > 0 { k.tell("New in this version: every sound by itself.","Look through your folders",SCAN) }
             t.broken = broken; if t.broken.len() < 6 { t.all_broken = false }
             t.packs = move all; t.numbers(); t.sources = move sources; t.total = things; t.ready = true
             if t.pack != "" && t.pack_at(t.pack) is .None { t.pack = ""; t.other = ""; t.close() }

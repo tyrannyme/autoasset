@@ -82,6 +82,7 @@ The main job: find the thing I own, see or hear it, get it into my project.
 - Copy a whole pack with its folders (About this pack). See how far a long copy is, and stop it.
 - A folder in the panel: show it, or take it out of the library.
 - Undo a copy, also a stopped one, a change of a list, and a folder taken out. Rename and delete a list.
+- After an update that puts things together in another way, a line offers to look through the folders once. Nothing is done before the person says so.
 - See which ZIPs can’t be opened, and where they are: Kinds and folders > Folders.
 - Look for the word that was meant, when a search finds nothing.
 - Take back one copy that isn’t the last: open or pick the thing, and press “Take back” over the answers.

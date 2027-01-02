@@ -547,3 +547,9 @@ test "a sound that stood in a list for all of its number brings the others along
     assert std.text.join([x.name.clone() for x in l[0].items],", ") == "Metal 01, Metal 02, Metal 03, Crate" && l[1].items.len() == 1
     let again = swapped(l,now); assert again[0].items.len() == 4
 }
+test "a library that an older version read is offered to be looked through, once" {
+    let t = Auto { home: "/nowhere" }; let all = sample().packs.clone(); let k = auto.look.Look { w: 960.0, h: 600.0 }
+    t.take(mut k,.Packs { all: all.clone(), sources: [], things: 3 }); assert k.news() is .None
+    t = Auto { home: "/nowhere" }; t.take(mut k,.Packs { all: all.clone(), sources: [], things: 3, older: true }); if k.news() is .Some(l) { assert l.id == SCAN } else { assert false }
+    k.hush(); t.take(mut k,.Packs { all, sources: [], things: 3, older: true }); assert k.news() is .None
+}

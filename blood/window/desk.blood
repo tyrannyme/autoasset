@@ -114,8 +114,8 @@ enum Chore {
 enum Got {
     /// Paths for the clipboard, one on each line. With `big` it would be too much to unpack, and nothing was.
     Paths { text: str, what: str, n: u64, out: u64, lost: u64, big: u64 }
-    /// `broken`: ZIPs that can’t be opened.
-    Packs { all: Vec<PackRow>, sources: Vec<Source>, things: u64, broken: Vec<str> = [] }
+    /// `broken`: ZIPs that can’t be opened. `older`: a version before this one read the folders, and put things together as it did.
+    Packs { all: Vec<PackRow>, sources: Vec<Source>, things: u64, broken: Vec<str> = [], older: bool = false }
     /// A search that a later one overtook.
     Skipped
     Found { seq: u64, packs: Vec<str>, all: Vec<Asset>, total: u64, note: str, meant: str = "" }
@@ -262,7 +262,7 @@ fn all_packs(mut db: autoasset.Db) -> Got needs { autoasset.Sqlite } fails { aut
     twins(mut db,mut all)?
     let sources: Vec<Source> = []; let s = db.query("SELECT id,path,coalesce(scanned_at,0) FROM sources ORDER BY id",[])?
     while s.step()? { sources.push(Source { id: s.get_int(0), path: s.get_text(1), scanned: s.get_int(2) }) }
-    .Packs { all, sources, things: db.number("SELECT count(*) FROM assets")?.to_u64(), broken: broken_in(mut db)? }
+    .Packs { all, sources, things: db.number("SELECT count(*) FROM assets")?.to_u64(), broken: broken_in(mut db)?, older: db.number("SELECT EXISTS(SELECT 1 FROM meta WHERE key LIKE 'grouping_version/%' AND value!='${autoasset.GROUPING}')")? == 1 }
 }
 fn broken_in(mut db: autoasset.Db) -> Vec<str> needs { autoasset.Sqlite } fails { autoasset.Failed } { db.list("SELECT s.path||'/'||f.path FROM files f JOIN sources s ON s.id=f.source_id WHERE f.role='archive' AND f.error NOT NULL ORDER BY 1",[])? }
 fn found(mut db: autoasset.Db, seq: u64, q: Query, most: u64) -> Got needs { autoasset.Sqlite } fails { autoasset.Failed } {
