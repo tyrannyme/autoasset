@@ -3,12 +3,16 @@ kinds that don't exist. `trust.py NEW [OLD]`; with OLD, a program that still fol
 import json
 import os
 from pathlib import Path
-import pty
 import struct
 import subprocess
 import sys
 import tempfile
 import zipfile
+
+try:
+    import pty
+except ImportError:
+    pty = None  # Windows: what a terminal shows is tried by hand there
 
 from catalog import cli
 from fixtures import png
@@ -95,14 +99,14 @@ def test(binary, old=None):
         said = cli(binary, home, "scan", "-j4")
         broken = [b for s in said["scans"] for b in s["broken_zips"]]
         assert len(broken) == 1 and "Half.zip" in json.dumps(broken), broken
-        assert "Download it again" in terminal(binary, home, "scan")[1]+terminal(binary, home, "check")[1]
+        assert not pty or "Download it again" in terminal(binary, home, "scan")[1]+terminal(binary, home, "check")[1]
         assert "Half.zip" in json.dumps(cli(binary, home, "check"))
         check(binary, home, root)
 
         # every one of the pictures with something after their end is there; the one that is cut short says why
         again = cli(binary, home, "thumbs", "--retry")
         assert again["failed"] == 1 and again["reasons"][0]["count"] == 1 and again["reasons"][0]["why"], again
-        assert again["reasons"][0]["why"] in terminal(binary, home, "thumbs", "--retry")[1]
+        assert not pty or again["reasons"][0]["why"] in terminal(binary, home, "thumbs", "--retry")[1]
 
         # a ZIP that was downloaded again is read, and no longer named
         (root/"Half.zip").write_bytes((root/"Whole.zip").read_bytes())
@@ -120,12 +124,12 @@ def test(binary, old=None):
         assert cli(binary, home, "search", "barel")["did_you_mean"] == "barrel"
         assert cli(binary, home, "search", "metl")["did_you_mean"] == "metal"
         assert "did_you_mean" not in cli(binary, home, "search", "submarine")
-        assert "Did you mean" in terminal(binary, home, "search", "barel")[1]
+        assert not pty or "Did you mean" in terminal(binary, home, "search", "barel")[1]
 
         # words in a terminal, JSON when something else reads it
         one = cli(binary, home, "search", "barrel")["items"][0]["id"]
         pack = cli(binary, home, "packs", "iron")["items"][0]["id"]
-        for args in (["overview"], ["sources"], ["counts"], ["search", "metal"], ["packs"], ["show", one], ["show", pack], ["check"],
+        for args in () if not pty else (["overview"], ["sources"], ["counts"], ["search", "metal"], ["packs"], ["show", one], ["show", pack], ["check"],
                      ["scan"], ["thumbs"], ["notes", pack], ["search", "--kind=spaceship"], ["show", "nothing"]):
             code, text = terminal(binary, home, *args)
             assert text.strip() and not text.lstrip().startswith(("{", "[")), (args, text[:200])

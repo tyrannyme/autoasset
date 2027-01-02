@@ -51,7 +51,7 @@ fn human(cmd: str,s: str) -> str fails { std.json.Bad } {
         return if words.is_empty() { "Nothing found." } else { "${of(count(v,"total"),"asset","assets")}: ${std.text.join(words,", ")}" }
     }
     if cmd=="sources" {
-        while v.next_elem()? is .Some(r) { lines.push("${count(r,"id")}  ${field(r,"path")}") }
+        while v.next_elem()? is .Some(r) { lines.push("${count(r,"id")}  ${native(field(r,"path"))}") }
         if lines.is_empty() { lines.push("No folders yet.\nNext: autoasset add FOLDER") }
     } else if cmd=="notes" {
         while v.next_elem()? is .Some(r) { lines.push("${count(r,"note")}  ${field(r,"field")}, by ${if field(r,"author")!="" { field(r,"author") } else { field(r,"origin") }}${if raw(r,"reverted_at")!="null" { ", taken back" } else { "" }}: ${field(r,"value")}") }
@@ -68,7 +68,7 @@ fn human(cmd: str,s: str) -> str fails { std.json.Bad } {
     } else if cmd=="remove" {
         return "Removed source ${count(v,"removed")} from the catalog."
     } else if cmd=="add" {
-        return "Added ${field(v,"path")} (source ${count(v,"source")}). Run `autoasset scan` to index it."
+        return "Added ${native(field(v,"path"))} (source ${count(v,"source")}). Run `autoasset scan` to index it."
     } else if cmd=="thumb" { return field(v,"written") }
     else if cmd=="materialize" {
         if v.bool_or("estimate",false)? {
@@ -83,7 +83,7 @@ fn human(cmd: str,s: str) -> str fails { std.json.Bad } {
         let copied=v.field("copied")?
         while copied.next_elem()? is .Some(f) {
             let symbol=if f.bool_or("dependency",false)? { "+" } else { "●" }
-            lines.push("  $symbol ${field(f,"to")}")
+            lines.push("  $symbol ${native(field(f,"to"))}")
         }
         let missing: Vec<str> = std.json.decode(raw(v,"missing_references"))?
         for m in missing { lines.push("  ! missing reference: $m") }
@@ -136,7 +136,7 @@ fn human(cmd: str,s: str) -> str fails { std.json.Bad } {
                 let name=std.text.from_utf8_lossy(f.key_raw)
                 let assets=pad("${count(f.value,"assets")}",8,true)
                 if key=="kind" { lines.push("  ${pad(name,8,false)} $assets") }
-                else { lines.push("  ${pad(name,34,false)} ${pad("${count(f.value,"packs")}",5,true)} packs $assets assets") }
+                else { lines.push("  ${pad(name,34,false)} ${pad("${count(f.value,"packs")}",5,true)} ${if count(f.value,"packs") == 1 { "pack " } else { "packs" }} $assets assets") }
             }
         }
         lines.push("\nLargest packs:")
@@ -145,7 +145,7 @@ fn human(cmd: str,s: str) -> str fails { std.json.Bad } {
     } else if cmd=="scan" {
         let scans=v.field("scans")?
         while scans.next_elem()? is .Some(a) {
-            lines.push("${field(a,"source")}: ${count(a,"entries")} files listed, ${count(a,"new_files")} new, ${count(a,"changed_files")} changed, ${count(a,"deleted_files")} gone; ${count(a,"packs")} packs (${count(a,"packs_indexed")} indexed); ${count(a,"files_read")} files read; ${count(a,"assets_total")} assets in catalog")
+            lines.push("${native(field(a,"source"))}: ${count(a,"entries")} files listed, ${count(a,"new_files")} new, ${count(a,"changed_files")} changed, ${count(a,"deleted_files")} gone; ${count(a,"packs")} packs (${count(a,"packs_indexed")} indexed); ${count(a,"files_read")} files read; ${count(a,"assets_total")} assets in catalog")
             let times=a.field("seconds")?
             let sum=0.0f64
             while times.next_field()? is .Some(f) { if !std.text.from_utf8_lossy(f.key_raw).starts_with("worker_") { sum+=f.value.as_f64()? } }
