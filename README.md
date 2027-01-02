@@ -37,7 +37,7 @@ Download it from [GitHub Releases](https://github.com/tyrannyme/autoasset/releas
 |---|---|---|
 | Windows | `Autoasset-Setup.exe` | Windows warns about a program it doesn't know. Choose **More info**, then **Run anyway**. |
 | Linux, from Ubuntu 22.04 on | `Autoasset-x86_64.AppImage` | Make it executable and run it. Keep it in a folder you can write to, so it can update itself. |
-| Mac with Apple silicon, macOS 15 or newer | the `.dmg` | Drag Autoasset to Applications and open it. When macOS says it wasn't opened, choose **Done**, then **Open Anyway** under System Settings → Privacy & Security. |
+| Mac with Apple silicon, macOS 15 or newer | `Autoasset-arm64.dmg` | Drag Autoasset to Applications and open it. When macOS says it wasn't opened, choose **Done**, then **Open Anyway** under System Settings → Privacy & Security. |
 
 On Windows and Linux that also gives your terminal the `autoasset` command. On a Mac the command is `/Applications/Autoasset.app/Contents/MacOS/window`.
 

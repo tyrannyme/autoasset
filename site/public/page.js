@@ -1,4 +1,4 @@
-// The page works without this file. This adds the turning, the copy buttons and the newest downloads.
+// The page works without this file. This adds the turning, the copy buttons and this computer's own download.
 import { steps } from "./steps.js";
 import { look } from "./thing.js";
 
@@ -21,7 +21,7 @@ for (const b of document.querySelectorAll(".how button"))
     setTimeout(() => (b.textContent = "Copy"), 1500);
   };
 
-// The big button gives this computer's own file. Only the Mac's has its version in the name, so its link is looked up.
+// The big button gives this computer's own file.
 const agent = navigator.userAgent,
   os = /Windows/.test(agent)
     ? "windows"
@@ -30,17 +30,7 @@ const agent = navigator.userAgent,
       : /Linux/.test(agent) && !/Android/.test(agent)
         ? "linux"
         : "";
-const offer = () => {
-  if (os) $(".download").href = $(`[data-os=${os}]`).href;
-};
-offer();
-async function newest() {
-  const r = await fetch("https://api.github.com/repos/tyrannyme/autoasset/releases/latest");
-  if (!r.ok) return;
-  const found = (await r.json()).assets.find((a) => a.name.endsWith(".dmg"));
-  if (found) $("[data-os=mac]").href = found.browser_download_url;
-  offer();
-}
+if (os) $(".download").href = $(`[data-os=${os}]`).href;
 
 const el = $(".hold");
 const FACTS =
@@ -163,10 +153,3 @@ async function live() {
 }
 if (card()) live().catch(plain);
 else plain();
-// Ask for the newest release once somebody is really here.
-const signs = ["pointermove", "pointerdown", "keydown", "scroll"],
-  ask = () => {
-    for (const s of signs) removeEventListener(s, ask);
-    newest().catch(() => {});
-  };
-for (const s of signs) addEventListener(s, ask, { passive: true });

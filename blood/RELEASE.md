@@ -7,7 +7,7 @@
 5. **Check the parts**: `tools/whole kit.lock --archives FOLDER`, where FOLDER holds the archive `kit.lock` names. If it doesn't end with 0, nothing goes out.
 6. **Pack it by hand**, as below, for all three systems.
 7. **Try the update** before anyone gets it, as below.
-8. **Put it up**: push the tag `vVERSION`, before `main`. A tag starts nothing on GitHub. Put the seven files up together as a draft, which nobody else sees, with `gh release create vVERSION FILE… --draft --verify-tag --title "Autoasset VERSION" --notes-file ../docs/releases/VERSION.md`.
+8. **Put it up**: push the tag `vVERSION`, before `main`. A tag starts nothing on GitHub. The disk image goes up as `Autoasset-arm64.dmg`, because the site links to that name. Put the seven files up together as a draft, which nobody else sees, with `gh release create vVERSION FILE… --draft --verify-tag --title "Autoasset VERSION" --notes-file ../docs/releases/VERSION.md`.
 9. **Publish**: download the draft's files, look into them as below, and compare the programs with the `sha512` and sizes in the three `latest` files: an installed program finds an update through those. Then `gh release edit vVERSION --draft=false --latest`. Push `main` once the release is there, because the site's links lead to the newest one. Last, install the published files over the version before.
 
 **Look into every finished file** before it goes anywhere: `tools/check-package --names NAMES FILE…` reads all of it, programs and libraries too, for paths of a home folder, mail addresses and the words in NAMES. That list is yours and stays out of the repository, and so does what `--report` writes.

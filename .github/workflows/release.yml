@@ -173,6 +173,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           version="${GITHUB_REF_NAME#v}"
+          # without a version in its name, so that a link can always lead to the newest one
+          mv "dist/Autoasset-$version-arm64.dmg" dist/Autoasset-arm64.dmg
           # an installed Autoasset finds an update through the three small files, so all of them or none
-          diff <(ls dist) <(printf '%s\n' "Autoasset-$version-arm64.dmg" "Autoasset-$version-arm64.zip" Autoasset-Setup.exe Autoasset-x86_64.AppImage latest-linux.yml latest-mac.yml latest.yml | LC_ALL=C sort)
+          diff <(ls dist) <(printf '%s\n' Autoasset-arm64.dmg "Autoasset-$version-arm64.zip" Autoasset-Setup.exe Autoasset-x86_64.AppImage latest-linux.yml latest-mac.yml latest.yml | LC_ALL=C sort)
           gh release create "$GITHUB_REF_NAME" dist/* --draft --repo "$GITHUB_REPOSITORY" --verify-tag --title "Autoasset $version" --notes-file "docs/releases/$version.md"
