@@ -85,7 +85,7 @@ It opens on all your packs, sorted by kind. Type what you need, and packs and th
 - **Turn a model around.** Drag to turn it and scroll to zoom. `1`, `3` and `7` look from the front, the right and the top, as in Blender. `Z` shows the wireframe.
 - **Listen to sounds.** A click opens one and plays it. The arrow keys go to the next. Click anywhere on the wave to play from there.
 - **Watch what moves.** Models play their animations, and GIFs and numbered sprites play too. Under **Kind**, **Animated** shows only those.
-- **Copy to project** puts what you picked in your game, with its textures. Undo takes it back. You can also drag things into Godot, Unity, Blender or a file manager. They get copies.
+- **Copy to project** puts what you picked in your game, with its textures. Undo takes it back. Autoasset always copies the license text to your project’s `Licenses` folder when you use the window, puts it beside the copied files when you use `--license` at the command line, and tells you if the license is unknown. You can also drag things into Godot, Unity, Blender or a file manager. They get copies.
 - **Keep a list for each game.** Put things or whole packs in it, and copy the whole list at once.
 
 ## What it does
@@ -108,7 +108,7 @@ An asset's ID comes from the contents of its main file. Move it, rename it or sc
 - **Licenses.** Autoasset reads license files and readmes and looks for links back to the source. It recognizes CC0, CC-BY, OFL, MIT, the Unity Asset Store EULA and others. A pack can inherit its collection's license.
 - **Measurements.** It records image dimensions, triangle and material counts for models, and how long sounds last. It makes thumbnails for images, glTF/GLB, OBJ and FBX models, and waveforms for audio.
 - **Rescans.** Run `autoasset scan` again after adding files. It checks paths, sizes and modification times, reads new and changed files and resumes interrupted scans.
-- **Notes.** You or an agent can add descriptions, tags and a reading of the license. Each note says who wrote it. You can replace or revert a note without changing what the scan found.
+- **Notes.** The window shows a pack’s description and license notes and lets you search for tags without displaying them, but for now you add all three with `autoasset annotate` or ask your agent to do it over MCP. Each note says who wrote it. You can replace or revert a note without changing what the scan found.
 
 **Not read yet.** Autoasset lists `.unitypackage`, RAR, 7z and ZIPs inside ZIPs but doesn't open them. It reads the Blender version from a `.blend` file but doesn't read the meshes or make a thumbnail.
 
