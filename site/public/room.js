@@ -29,13 +29,13 @@ export async function upper() {
     kind: 3,
     label: shipping(),
   };
-  return { thing: await solid("/art/v1/crate.bin", "/art/v1/crate-ao.webp"), label };
+  return { thing: await solid("/art/v2/crate.bin", "/art/v2/crate-ao.webp"), label };
 }
 // And on the lower one
 export async function made() {
   const [thing, others] = await Promise.all([
-    solid("/art/v1/crate.bin", "/art/v1/crate-ao.webp"),
-    solid("/art/v1/crates.bin", "/art/v1/crates-ao.webp"),
+    solid("/art/v2/crate.bin", "/art/v2/crate-ao.webp"),
+    solid("/art/v2/crates.bin", "/art/v2/crates-ao.webp"),
   ]);
   return { thing, others };
 }
@@ -105,7 +105,7 @@ export async function hero(el, { signal, onside, tired }) {
   const root = $(".hero"),
     canvas = $(".room", root),
     h1 = $("h1");
-  const [parts, name] = await Promise.all([upper(), read("/art/v1/name.bin")]);
+  const [parts, name] = await Promise.all([upper(), read("/art/v2/name.bin")]);
   if (signal.aborted) return null;
   const s = build(canvas, {
     ...parts,

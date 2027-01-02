@@ -164,9 +164,10 @@ const DROP_VS =
   ROT +
   `layout(location=0) in vec3 aP; layout(location=2) in vec4 aC; uniform vec4 uQ, uArea; uniform vec3 uAt; uniform float uSize, uFloor; out float h; out vec3 c;
 void main(){vec3 p=rot(uQ,aP*uSize)+uAt; h=max(0.,p.y-uFloor); c=pow(aC.rgb,vec3(2.2)); gl_Position=vec4((p.xz-uArea.xy)/uArea.zw,clamp(h*.3,0.,1.)*2.-1.,1.);}`;
+// From above an upright side is a sliver, and some drivers give wild numbers there, so both stay in bounds
 const DROP_FS =
   head +
-  "in float h; in vec3 c; out vec4 o; void main(){float a=exp(-h*3.4); o=vec4(c*exp(-h*1.5),a);}";
+  "in float h; in vec3 c; out vec4 o; void main(){float d=clamp(h,0.,9.); o=vec4(clamp(c,0.,1.)*exp(-d*1.5),exp(-d*3.4));}";
 const BLUR =
   head +
   "in vec2 u; out vec4 o; uniform sampler2D uT; uniform vec2 uD; void main(){vec4 s=vec4(0.);float w=0.; for(int i=-12;i<=12;i++){float g=exp(-float(i*i)/50.); s+=g*texture(uT,u+uD*float(i)); w+=g;} o=s/w;}";

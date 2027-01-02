@@ -43,7 +43,7 @@ export function shipping() {
   row(326, "Pack", "Cube World, Aug 2023");
   row(402, "Formats", "glTF, FBX, OBJ, Blend");
   row(478, "Triangles", "324");
-  row(554, "Licence", "CC0");
+  row(554, "License", "CC0");
   g.fillStyle = "#44464d";
   g.fillRect(L, 596, W - 2 * L, 5);
   row(674, "2 copies", "GameAssets/Cube World");

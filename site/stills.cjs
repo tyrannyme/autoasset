@@ -1,13 +1,13 @@
-// Draws the pictures in public/art/v1/ that stand in for the live room: the two sides of the thing, the turn between
+// Draws the pictures in public/art/v2/ that stand in for the live room: the two sides of the thing, the turn between
 // them, the deck below, and the plate you turn it with. Serve public/ somewhere, then:
 //   PLAYWRIGHT=<path to playwright> node stills.cjs http://127.0.0.1:8000
-// public/art/v1/ is cached for a year. When a file in it changes, start a v2 folder, here and in the page.
+// public/art/v2/ is cached for a year. When a file in it changes, start a v3 folder, here and in the page. v1/share.jpg stays where posts know it.
 const fs = require("node:fs");
 const path = require("node:path");
 const { chromium } = require(process.env.PLAYWRIGHT || "playwright");
 
 const url = process.argv[2];
-const out = path.join(__dirname, "public/art/v1");
+const out = path.join(__dirname, "public/art/v2");
 const STEPS = 18;
 // How much of the room each picture shows, in widths of the square around the thing: left, right, up, down
 const views = {
