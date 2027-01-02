@@ -1,7 +1,7 @@
 Package {
     name: "auto.formats"
     caps: []
-    deps: [Dep { name: "flac", source: .Blood }, Dep { name: "audio", source: .Blood }]
+    deps: [Dep { name: "audio", source: .Blood }]
     ffi: .Some { value: Ffi {
         symbols: ["studio_*"]
         links: [

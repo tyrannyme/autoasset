@@ -24,7 +24,7 @@ for shell in "$dir"/native/p*/win/shell_win.c; do
     bash "$patches/apply" windows "$(dirname "$(dirname "$shell")")"
 done
 libs="-ldcomp -ld3d12 -ldxgi -ldwrite -ldwmapi -luiautomationcore -limm32 -lole32 -loleaut32 -ldxguid -luser32 -lgdi32 -lshell32 -luuid -lwinmm -lcomctl32 -lcomdlg32"
-if grep -qE "^native-src: native/[^/]+/transfer\.c " "$dir/MANIFEST.txt"; then libs="$libs -lwinhttp -lcrypt32"; fi
+if grep -qE "^native-src: native/[^/]+/(transfer|fetch)\.c " "$dir/MANIFEST.txt"; then libs="$libs -lwinhttp -lcrypt32"; fi
 dll=
 # auto.stage draws with wgpu-native: Blood has it in its cache, and the program needs its DLL beside it.
 if grep -qE '^native-src: native/[^/]+/stage\.c ' "$dir/MANIFEST.txt"; then

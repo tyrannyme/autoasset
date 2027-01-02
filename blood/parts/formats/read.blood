@@ -25,7 +25,7 @@ pub fn decode(codec: Audio, src: [u8], mut samples: [i16]) -> u64 needs { Reader
     if src.is_empty() || samples.is_empty() { return 0 }
     if codec is .Wav { return 0 }
     if codec is .Flac {
-        let clip = try { flac.decode(src,samples.len()*2)? } catch { _ => {return 0} }
+        let clip = try { auto.formats.lossless.decode(src,samples.len()*2)? } catch { _ => {return 0} }
         if clip.format.sample_rate!=48000 || clip.format.channels!=1 || clip.format.bits_per_sample!=16 { return 0 }
         let count = clip.pcm_le.len()/2
         if count>samples.len() { return 0 }

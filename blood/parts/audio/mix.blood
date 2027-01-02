@@ -1,0 +1,75 @@
+namespace auto.audio
+
+/// Workers can prepare a recording while the window and device run.
+pub shareable extern service Sources {
+    fn copy_take(pcm: [i16]) -> u64 = "studio_prepare"
+    fn map_take(path: [u8], stamp: [u8], frames: u64) -> u64 = "studio_prepare_file"
+    fn discard(key: u64) = "studio_discard"
+}
+/// Pass once to attach or replace. Release it instead if the job was cancelled.
+pub struct Source { key: u64, pub frames: u64 }
+fn prepared(key: u64, frames: u64) -> Option<Source> {
+    if key == 0 { return .None }
+    .Some(Source { key, frames })
+}
+pub fn prepare(pcm: [i16]) -> Option<Source> needs { Sources } {
+    prepared(Sources.copy_take(pcm),pcm.len()/2)
+}
+pub fn prepare_file(path: [u8], stamp: [u8], frames: u64) -> Option<Source> needs { Sources } {
+    prepared(Sources.map_take(path,stamp,frames),frames)
+}
+pub fn Source.release(mut s: Source) needs { Sources } { Sources.discard(s.key); s.key = 0 }
+
+/// One mix per device. Start with exact. All frame positions count stereo pairs at 48 kHz.
+pub struct Mix { pub player: Player = Player {}, frames: u64 = 0 }
+/// Hand back to the exact rendering at the current frame. Keep the parts for the next edit.
+pub fn Mix.replace(mut m: Mix, move s: Source) -> bool needs { Device } {
+    if Device.attach_mix(std.u64.MAX,s.key) != 1 { return false }
+    m.frames = s.frames
+    true
+}
+pub fn Mix.exact(mut m: Mix, pcm: [i16]) -> bool needs { Device } {
+    m.replace(Source { key: Device.copy_take(pcm), frames: pcm.len()/2 })
+}
+pub fn Mix.exact_file(mut m: Mix, path: [u8], stamp: [u8], frames: u64) -> bool needs { Device } {
+    m.replace(Source { key: Device.map_take(path,stamp,frames), frames })
+}
+/// The first take plays at unity. Replacing it keeps the part's gains.
+pub fn Mix.attach(mut m: Mix, index: u32, move s: Source) -> bool needs { Device } {
+    Device.attach_mix(index.to_u64(),s.key) == 1
+}
+pub fn Mix.part(mut m: Mix, index: u32, pcm: [i16]) -> bool needs { Device } {
+    m.attach(index,Source { key: Device.copy_take(pcm), frames: pcm.len()/2 })
+}
+pub fn Mix.part_file(mut m: Mix, index: u32, path: [u8], stamp: [u8], frames: u64) -> bool needs { Device } {
+    m.attach(index,Source { key: Device.map_take(path,stamp,frames), frames })
+}
+/// Replace one part with a contiguous range starting at first. The exact
+/// recording fills any frames outside the overlap of all attached parts.
+pub fn Mix.attach_at(mut m: Mix, index: u32, first: u64, move s: Source) -> bool needs { Device } {
+    Device.attach_at(index,s.key,first) == 1
+}
+pub fn Mix.part_at(mut m: Mix, index: u32, first: u64, pcm: [i16]) -> bool needs { Device } {
+    m.attach_at(index,first,Source { key: Device.copy_take(pcm), frames: pcm.len()/2 })
+}
+pub fn Mix.part_file_at(mut m: Mix, index: u32, first: u64, path: [u8], stamp: [u8], frames: u64) -> bool needs { Device } {
+    m.attach_at(index,first,Source { key: Device.map_take(path,stamp,frames), frames })
+}
+pub fn Mix.gain(m: Mix, index: u32, left: f32, right: f32) -> bool needs { Device } {
+    m.frames > 0 && Device.gain(index,left,right) == 1
+}
+pub fn Mix.live(m: Mix, on: bool) -> bool needs { Device } {
+    m.frames > 0 && Device.live(if on { 1 } else { 0 }) == 1
+}
+pub fn Mix.follow(mut m: Mix, mut now: f64, mut playing: bool, loops: bool, pulled: bool, clock: u64) -> Follows needs { Device } {
+    m.player.round([],[],[],m.frames,2,48000,mut now,mut playing,loops,pulled,clock,true)
+}
+/// While stopped, render a block before master volume and device fades. Restart after a seek.
+pub fn Mix.capture(m: Mix, mut samples: [i16], at: u64, restart: bool) -> bool needs { Device } {
+    m.frames > 0 && Device.capture(mut samples,at,if restart { 1 } else { 0 }) == 1
+}
+pub fn Mix.stop(mut m: Mix) needs { Device } { m.player.stop() }
+pub fn Mix.release(mut m: Mix) needs { Device } {
+    m.stop()
+    if m.frames > 0 { Device.release_mix(); m.frames = 0 }
+}

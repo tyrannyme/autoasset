@@ -10,7 +10,7 @@ if ! test -f "$prefix/lib/libwgpu_native.so"; then
     if [[ ! -f $cache/lib/libwgpu_native.so || ! -d $cache/include ]]; then
         cache=$(mktemp -d build/wgpu-download.XXXXXXXX)
         trap 'rm -rf -- "$cache"' EXIT
-        curl -fsSL https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip -o "$cache/w.zip" || {
+        curl -fsSL --retry 5 --retry-all-errors https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip -o "$cache/w.zip" || {
             echo "Couldn't fetch the library that draws 3D. The first build needs the internet, for github.com." >&2; exit 1; }
         echo "$hash  $cache/w.zip" | sha256sum -c --quiet
         unzip -oq "$cache/w.zip" -d "$cache"

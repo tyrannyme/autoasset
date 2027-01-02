@@ -7,7 +7,7 @@ pub struct Project { pub n: u64, pub name: str, pub cover: ui.ImageId = ui.Image
     /// It has nothing of yours, as when another tool made it: it isn't in the list, but "Move to project" offers it.
     pub elsewhere: bool = false }
 /// Where one is.
-@derive(Copy, Eq) pub enum At { All, Waits, Loose, In { n: u64 } }
+@derive(Copy, Eq) pub enum At { All, Waits, Approved, Loose, In { n: u64 } }
 /// What the person asked for. The list has said it already and offers Undo; the tool does it. `all` are the numbers of tiles.
 pub enum Wish {
     /// It was for the list alone.
@@ -29,6 +29,10 @@ pub struct Projects {
     pub loose: u64 = 0                       // how many of them are in no project
     pub waits: u64 = 0                       // how many wait for the person. With none, the row isn't there
     pub at: At = .All
+    /// A count, even zero, puts To review and Approved above the projects and No project below them.
+    pub approved: Option<u64> = .None
+    pub preview: Option<ui.Size> = .None
+    pub loose_cover: ui.ImageId = ui.ImageId.none()
     /// The words someone is looking for, if your search goes through all projects: then one isn't in any.
     pub words: str = ""
     /// Keep these two with your settings. In a small window it's closed until someone asks for it, whatever `open` says.
@@ -83,20 +87,22 @@ const M_HERE: u32 = 4
 /// All of it in one menu, for the big one, after View: `auto.look.Item { name: "Projects", sub: first+auto.wall.ALL_OF_IT }`.
 pub const ALL_OF_IT: u32 = 5
 /// How many numbers the list takes from its first one on, for commands and for menus.
-pub const PROJECTS: u32 = 20
+pub const PROJECTS: u32 = 21
+const APPROVED: u32 = 20
 
 const ROW: f32 = 30.0
 const NARROW: f32 = 640.0    // from here down it lies over the wall
-fn Projects.wide(p: Projects, w: f32) -> f32 { let _ = p; if w <= NARROW { 198.0 } else if w <= 900.0 { 190.0 } else { 224.0 } }
+fn Projects.wide(p: Projects, w: f32) -> f32 { if p.review() { std.f32.min(w,auto.look.size.PAGE_SIDE) } else if w <= NARROW { 198.0 } else if w <= 900.0 { 190.0 } else { 224.0 } }
 fn Projects.shown(p: Projects) -> bool { p.any() && (if p.w > 0.0 && p.w <= NARROW { p.lies } else { p.open }) }
-/// Whether there is a list at all: before the first project there is only the wall.
-pub fn Projects.any(p: Projects) -> bool { p.waits > 0 || p.here().len() > 0 }
+fn Projects.review(p: Projects) -> bool { p.approved is .Some(_) }
+/// The list is there if it has projects or review filters.
+pub fn Projects.any(p: Projects) -> bool { p.review() || p.waits > 0 || p.here().len() > 0 }
 // The ones in the list. One that someone is in stays there.
 fn Projects.here(p: Projects) -> Vec<Project> { let l: Vec<Project> = []; for q in p.all { if !q.elsewhere || p.at == (At.In { n: q.n }) { l.push(q.clone()) } }; l }
 /// Where one is, for `Wall.place`: the wall finds every project as it was left.
-pub fn Projects.place(p: Projects) -> str { match p.at { .All => "all", .Waits => "waits", .Loose => "loose", .In { n } => "project $n" } }
+pub fn Projects.place(p: Projects) -> str { match p.at { .All => "all", .Waits => "waits", .Approved => "approved", .Loose => "loose", .In { n } => "project $n" } }
 pub fn Projects.name(p: Projects, at: At) -> str {
-    match at { .All => "All ${p.many}", .Waits => "Waiting for you", .Loose => "No project", .In { n } => { for q in p.all { if q.n == n { return q.name.clone() } }; "" } }
+    match at { .All => "All ${p.many}", .Waits => if p.review() { "To review" } else { "Waiting for you" }, .Approved => "Approved", .Loose => "No project", .In { n } => { for q in p.all { if q.n == n { return q.name.clone() } }; "" } }
 }
 fn Projects.find(p: Projects, n: u64) -> Option<Project> { for q in p.all { if q.n == n { return .Some(q.clone()) } }; .None }
 fn Projects.things(p: Projects, n: u64) -> str { if n == 1 { "1 ${p.one}" } else { "${auto.look.thousands(n)} ${p.many}" } }
@@ -104,10 +110,10 @@ fn Projects.things(p: Projects, n: u64) -> str { if n == 1 { "1 ${p.one}" } else
 /// Its commands. Add them to yours. `chosen` is how many things are picked on the wall.
 pub fn Projects.commands(p: Projects, first: u32, chosen: u64) -> Vec<auto.look.Command> {
     let here = p.at is .In { n: _ }; let g = "Projects"; let none = "Open a project first."; let i = auto.look.icon.FOLDER
-    [
+    let out: Vec<auto.look.Command> = [
         auto.look.Command { id: first+LIST, name: "Projects", tip: "Show or hide the list", icon: auto.look.icon.SIDE, group: g.clone(), toggle: true, on: p.shown(), off: !p.any(), first: "There are no projects yet." }
         auto.look.Command { id: first+HOME, name: p.name(.All), icon: auto.look.icon.MODELS, group: g.clone(), on: p.at == .All }
-        auto.look.Command { id: first+WAITING, name: p.name(.Waits), icon: auto.look.icon.RING, group: g.clone(), on: p.at == .Waits, off: p.waits == 0, first: "Nothing waits for you." }
+        auto.look.Command { id: first+WAITING, name: p.name(.Waits), icon: auto.look.icon.RING, group: g.clone(), on: p.at == .Waits, off: p.waits == 0 && !p.review(), first: "Nothing waits for you." }
         auto.look.Command { id: first+LOOSE, name: p.name(.Loose), icon: auto.look.icon.PICTURE, group: g.clone(), on: p.at == .Loose }
         auto.look.Command { id: first+MOVE, name: "Move to project", tip: "Or carry them onto its name", icon: auto.look.icon.INTO, group: g.clone(), off: chosen == 0, first: "Pick something first." }
         auto.look.Command { id: first+NEW_PROJECT, name: if chosen == 1 { "New project from this" } else if chosen > 1 { "New project from these" } else { "New project" }, icon: auto.look.icon.ADD, group: g.clone() }
@@ -117,6 +123,8 @@ pub fn Projects.commands(p: Projects, first: u32, chosen: u64) -> Vec<auto.look.
         auto.look.Command { id: first+RECENT, name: "Projects by last change", group: g.clone(), on: !p.by_name }
         auto.look.Command { id: first+BY_NAME, name: "Projects by name", group: g.clone(), on: p.by_name }
     ]
+    if p.review() { out.push(auto.look.Command { id: first+APPROVED, name: p.name(.Approved), icon: auto.look.icon.CHECK, group: g.clone(), on: p.at == .Approved }) }
+    out
 }
 /// The command that opens and closes the list, for the button before the search.
 pub fn Projects.button(p: Projects, first: u32) -> u32 { if p.any() { first+LIST } else { 0 } }
@@ -130,7 +138,11 @@ pub fn Projects.menu(p: Projects, k: auto.look.Look, first: u32, which: u32) -> 
     let words = k.menu_words().trim(); let l: Vec<auto.look.Item> = []
     match which-first {
         M_SORT => { l.push(auto.look.Item { id: first+RECENT, name: "Recent", on: !p.by_name }); l.push(auto.look.Item { id: first+BY_NAME, name: "A–Z", on: p.by_name }) }
-        ALL_OF_IT => l = [k.item(first+LIST),auto.look.line(),k.item(first+HOME),k.item(first+WAITING),k.item(first+LOOSE),auto.look.line(),k.item(first+MOVE),k.item(first+NEW_PROJECT),auto.look.line(),k.item(first+RENAME),k.item(first+MERGE),k.item(first+APART),auto.look.line(),k.item(first+RECENT),k.item(first+BY_NAME)]
+        ALL_OF_IT => {
+            l = [k.item(first+LIST),auto.look.line(),k.item(first+HOME),k.item(first+WAITING)]
+            if p.review() { l.push(k.item(first+APPROVED)) }
+            for item in [k.item(first+LOOSE),auto.look.line(),k.item(first+MOVE),k.item(first+NEW_PROJECT),auto.look.line(),k.item(first+RENAME),k.item(first+MERGE),k.item(first+APART),auto.look.line(),k.item(first+RECENT),k.item(first+BY_NAME)] { l.push(item.clone()) }
+        }
         M_ONE | M_HERE => {
             let n = if which == first+M_ONE { p.of } else if p.at is .In { n } { n } else { 0 }
             l.push(auto.look.Item { id: first+RENAME, name: "Rename", n: .Some(n), icon: auto.look.icon.DRAW })
@@ -174,6 +186,7 @@ pub fn Projects.hears(mut p: Projects, mut k: auto.look.Look, first: u32, chosen
         BY_NAME => p.by_name = true
         HOME => return p.goes(k,.All)
         WAITING => return p.goes(k,.Waits)
+        APPROVED => if p.review() { return p.goes(k,.Approved) } else { return .None }
         LOOSE => return p.goes(k,.Loose)
         GO => return p.goes(k,.In { n: one })
         ABOUT => { p.of = one; let (x,y) = k.pointer(); k.open_at(first+M_ONE,x,y) }
@@ -207,6 +220,7 @@ fn Projects.makes(mut p: Projects, mut k: auto.look.Look, name: str) -> Option<W
 fn Projects.wrong(p: Projects) -> str {
     let s = low(p.text.trim()); if s == "" { return "It needs a name." }
     for q in p.all { if low(q.name) == s && !(p.asks == .Rename && q.n == p.of) { return "There is a project with that name already." } }
+    if p.review() && low(p.name(.Approved)) == s { return "The list uses that name itself." }
     for a in [At.All,.Waits,.Loose] { if low(p.name(a)) == s { return "The list uses that name itself." } }; ""
 }
 fn Projects.answers(mut p: Projects, mut k: auto.look.Look) -> Option<Wish> {
@@ -248,9 +262,16 @@ fn Projects.list(p: Projects, me: ui.Id) -> ui.Id { let _ = p; me.child("side at
 /// The wall's place in `projects`, when that is `at`: `in_projects(auto.look.id("all")).child("wall")`.
 pub fn in_projects(at: ui.Id) -> ui.Id { at.child("rest").child("work") }
 fn Projects.fixed(p: Projects) -> u64 { if p.waits > 0 { 3 } else { 2 } }
-fn Projects.top(p: Projects) -> f32 { 12.0+p.fixed().to_f32()*ROW+1.0+auto.look.size.HEAD }        // where its rows begin
-// The rows end with the window: each is a little higher or lower, so that none is cut through.
-fn Projects.tall(p: Projects, h: f32) -> f32 { let _ = p; if h < ROW*2.0 { ROW } else { (h-8.0)/std.f32.round((h-8.0)/ROW) } }
+fn Projects.top(p: Projects) -> f32 {
+    if p.review() { auto.look.size.PAGE_EDGE+3.0*auto.look.size.PAGE_ROW+8.0+70.0 }
+    else { 12.0+p.fixed().to_f32()*ROW+1.0+auto.look.size.HEAD }
+}
+fn Projects.picture(p: Projects) -> ui.Size {
+    let size = p.preview ?? ui.Size { w: 22.0, h: 22.0 }
+    ui.Size { w: std.f32.clamp(size.w,1.0,84.0), h: std.f32.clamp(size.h,1.0,84.0) }
+}
+// Previews need a fixed height. Compact rows share the available height so the last one is whole.
+fn Projects.tall(p: Projects, h: f32) -> f32 { if p.review() || p.preview is .Some(_) { std.f32.max(ROW,p.picture().h+18.0) } else if h < ROW*2.0 { ROW } else { (h-8.0)/std.f32.round((h-8.0)/ROW) } }
 /// Once each time round, with `w.place(me)`. `me` is the part's own id. True: draw again.
 pub fn Projects.tick(mut p: Projects, mut k: auto.look.Look, me: ui.Id, at: Option<ui.Rect>) -> bool {
     let again = false
@@ -270,7 +291,13 @@ pub fn Projects.tick(mut p: Projects, mut k: auto.look.Look, me: ui.Id, at: Opti
         if on && y > from-14.0 { let by: f32 = if y < from+28.0 { -10.0 } else if y > r.y+r.h-28.0 { 10.0 } else { 0.0 }; if by != 0.0 { k.scroll_to(list,off+by); k.again(16); again = true } }
         // only what can be seen takes something
         let z = p.tall(h); let ids: Vec<ui.Id> = []; p.spots = []
-        if p.at != .Loose { ids.push(me.child("side at").child("side").child("top").child("loose")); p.spots.push(.Loose) }
+        if p.at != .Loose {
+            let a = 4.0+(p.order.len().to_f32()+0.5)*z-off
+            if !p.review() || (a > 0.0 && a < h) {
+                ids.push(if p.review() { list.child("last").child("loose") } else { me.child("side at").child("side").child("top").child("loose") })
+                p.spots.push(.Loose)
+            }
+        }
         for i in 0..p.order.len() { let n = p.order[i]; let a = 4.0+i.to_f32()*z-off; if a+z*0.5 > 0.0 && a+z*0.5 < h && p.at != (At.In { n }) { ids.push(list.child("l$n").child("p$n")); p.spots.push(.In { n }) } }
         k.carry_to(ids)
     }
@@ -293,27 +320,48 @@ pub fn projects(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, first
     }
 }
 fn Projects.side(p: Projects, mut v: ui.View<auto.look.Do>, k: auto.look.Look, first: u32, w: f32, h: f32, tight: bool) {
-    let ground = auto.look.color.ground(); let line = auto.look.color.line(); let st = v.style(ui.Style { bg: .Some(ground) }); let me = v.scope_id().child("side"); let list = me.child("rows").child("list"); let W = w-1.0
+    let ground = if p.review() { auto.look.color.page() } else { auto.look.color.ground() }; let line = auto.look.color.line(); let st = v.style(ui.Style { bg: .Some(ground) }); let me = v.scope_id().child("side"); let list = me.child("rows").child("list"); let W = w-1.0
     v.col("side",ui.Box { w: .Fixed(w), h: .Fixed(h), style: st }) { mut v =>
-        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(W,0.0,1.0,h), fill: line })
-        v.col("top",ui.Box { w: .Fixed(W), h: .Fixed(12.0+p.fixed().to_f32()*ROW), pad: ui.Insets.all(6.0) }) { mut v =>
-            p.lane(mut v,k,"all",.All,p.name(.All),p.total,auto.look.icon.MODELS,ui.ImageId.none(),W-12.0,ROW,tight,auto.look.does(k,first+HOME))
-            if p.waits > 0 { p.lane(mut v,k,"waits",.Waits,p.name(.Waits),p.waits,auto.look.icon.RING,ui.ImageId.none(),W-12.0,ROW,tight,auto.look.does(k,first+WAITING)) }
-            p.lane(mut v,k,"loose",.Loose,p.name(.Loose),p.loose,auto.look.icon.PICTURE,ui.ImageId.none(),W-12.0,ROW,tight,auto.look.does(k,first+LOOSE))
+        if p.approved is .Some(done) {
+            let edge = auto.look.size.PAGE_EDGE; let bar = auto.look.size.PAGE_ROW; let width = w-edge*2.0
+            v.col("top",ui.Box { w: .Fixed(w), h: .Fixed(p.top()-70.0), pad: ui.Insets { left: edge, top: edge }, gap: 4.0 }) { mut v =>
+                p.lane(mut v,k,"all",.All,p.name(.All),p.total,auto.look.icon.MODELS,ui.ImageId.none(),width,bar,false,auto.look.does(k,first+HOME))
+                p.lane(mut v,k,"waits",.Waits,p.name(.Waits),p.waits,auto.look.icon.RING,ui.ImageId.none(),width,bar,false,auto.look.does(k,first+WAITING))
+                p.lane(mut v,k,"approved",.Approved,p.name(.Approved),done,auto.look.icon.CHECK,ui.ImageId.none(),width,bar,false,auto.look.does(k,first+APPROVED))
+            }
+            v.row("head",ui.Box { w: .Fixed(w), h: .Fixed(70.0), pad: ui.Insets { left: edge+8.0, right: edge+4.0, top: 24.0 }, align: .Center }) { mut v =>
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(edge+8.0,18.0,width-16.0,1.0), fill: auto.look.color.page_lit() })
+                auto.look.words(mut v,"n","Projects",auto.look.type.ANSWER,auto.look.color.text()); v.space()
+                auto.look.small(mut v,k,"new",auto.look.icon.PLUS,auto.look.size.ICON,ground,auto.look.does(k,first+NEW_PROJECT))
+            }
+        } else {
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(W,0.0,1.0,h), fill: line })
+            v.col("top",ui.Box { w: .Fixed(W), h: .Fixed(12.0+p.fixed().to_f32()*ROW), pad: ui.Insets.all(6.0) }) { mut v =>
+                p.lane(mut v,k,"all",.All,p.name(.All),p.total,auto.look.icon.MODELS,ui.ImageId.none(),W-12.0,ROW,tight,auto.look.does(k,first+HOME))
+                if p.waits > 0 { p.lane(mut v,k,"waits",.Waits,p.name(.Waits),p.waits,auto.look.icon.RING,ui.ImageId.none(),W-12.0,ROW,tight,auto.look.does(k,first+WAITING)) }
+                p.lane(mut v,k,"loose",.Loose,p.name(.Loose),p.loose,auto.look.icon.PICTURE,ui.ImageId.none(),W-12.0,ROW,tight,auto.look.does(k,first+LOOSE))
+            }
+            let st = v.style(ui.Style { bg: .Some(auto.look.color.head()) }); let faint = auto.look.color.soft()
+            v.row("head",ui.Box { w: .Fixed(W), h: .Fixed(auto.look.size.HEAD+1.0), align: .Center, gap: 8.0, style: st, pad: ui.Insets { left: 10.0, right: 6.0 } }) { mut v =>
+                for y in [0.0f32,auto.look.size.HEAD] { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,y,W,1.0), fill: line }) }
+                auto.look.words(mut v,"n","Projects",auto.look.type.STRONG,auto.look.color.text()); auto.look.words(mut v,"c",auto.look.thousands(p.order.len()),auto.look.type.CAPTION,faint); v.space()
+                opener(mut v,k,"sort",if p.by_name { "A–Z" } else { "Recent" },auto.look.opens(first+M_SORT,.Below,"Sort the projects"))
+            }
         }
-        let st = v.style(ui.Style { bg: .Some(auto.look.color.head()) }); let faint = auto.look.color.soft()
-        v.row("head",ui.Box { w: .Fixed(W), h: .Fixed(auto.look.size.HEAD+1.0), align: .Center, gap: 8.0, style: st, pad: ui.Insets { left: 10.0, right: 6.0 } }) { mut v =>
-            for y in [0.0f32,auto.look.size.HEAD] { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,y,W,1.0), fill: line }) }
-            auto.look.words(mut v,"n","Projects",auto.look.type.STRONG,auto.look.color.text()); auto.look.words(mut v,"c",auto.look.thousands(p.order.len()),auto.look.type.CAPTION,faint); v.space()
-            opener(mut v,k,"sort",if p.by_name { "A–Z" } else { "Recent" },auto.look.opens(first+M_SORT,.Below,"Sort the projects"))
-        }
+        let left: f32 = if p.review() { auto.look.size.PAGE_EDGE } else { 6.0 }
+        let width = if p.review() { w-left*2.0 } else { W-auto.look.size.WAY-left }
         let tall = h-p.top(); let z = p.tall(tall)
         auto.look.list(mut v,k,"rows") { mut v =>
             v.spacer("start",.Fixed(1.0),.Fixed(4.0))
             auto.look.many(mut v,k,list,4.0,p.order.len(),z) { mut v, i =>
                 let n = p.order[i]; let q = p.find(n) ?? Project { n, name: "" }
-                v.row("l$n",ui.Box { w: .Fixed(W-auto.look.size.WAY), h: .Fixed(z), pad: ui.Insets { left: 6.0 } }) { mut v =>
-                    p.lane(mut v,k,"p$n",.In { n },q.name,q.count,auto.look.icon.FOLDER,q.cover,W-auto.look.size.WAY-6.0,z,tight,auto.look.Does { what: .Nth { id: first+GO, n }, other: .Some(.Nth { id: first+ABOUT, n }) })
+                v.row("l$n",ui.Box { w: .Fixed(width+left), h: .Fixed(z), pad: ui.Insets { left } }) { mut v =>
+                    p.lane(mut v,k,"p$n",.In { n },q.name,q.count,auto.look.icon.FOLDER,q.cover,width,z,tight,auto.look.Does { what: .Nth { id: first+GO, n }, other: .Some(.Nth { id: first+ABOUT, n }) })
+                }
+            }
+            if p.review() {
+                v.row("last",ui.Box { w: .Fixed(width+left), h: .Fixed(z), pad: ui.Insets { left } }) { mut v =>
+                    p.lane(mut v,k,"loose",.Loose,p.name(.Loose),p.loose,auto.look.icon.PICTURE,p.loose_cover,width,z,false,auto.look.does(k,first+LOOSE))
                 }
             }
             v.spacer("end",.Fixed(1.0),.Fixed(8.0))
@@ -322,17 +370,23 @@ fn Projects.side(p: Projects, mut v: ui.View<auto.look.Do>, k: auto.look.Look, f
 }
 // One row: a small picture or a sign, the name in up to two lines, and how many.
 fn Projects.lane(p: Projects, mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, to: At, name: str, n: u64, i: auto.look.icon.Icon, cover: ui.ImageId, w: f32, h: f32, tight: bool, d: auto.look.Does) {
-    let on = p.at == to && p.words.trim() == ""; let onto = k.onto(v.scope_id().child(key)); let ground = auto.look.color.ground(); let text = auto.look.color.text(); let edge: f32 = if tight { 6.0 } else { 8.0 }; let gap: f32 = if tight { 5.0 } else { 8.0 }
-    let lit = auto.look.color.part(ground,ui.Color.from_rgb(0xffffff,1.0),0.125)
+    let page = p.review(); let on = p.at == to && p.words.trim() == ""; let onto = k.onto(v.scope_id().child(key)); let ground = if page { auto.look.color.page() } else { auto.look.color.ground() }
+    let text = if page && !on && !onto && !(to is .In { n: _ }) { auto.look.color.page_hint() } else { auto.look.color.text() }
+    let edge: f32 = if tight && !page { 6.0 } else { 8.0 }; let gap: f32 = if tight && !page { 5.0 } else { 8.0 }
+    let lit = if page { auto.look.color.page_lit() } else { auto.look.color.part(ground,ui.Color.from_rgb(0xffffff,1.0),0.125) }
+    let size = if to is .In { n: _ } || (page && to == .Loose) { p.picture() } else { ui.Size { w: 22.0, h: 22.0 } }
     let f = auto.look.Face { ground: if onto { .Some(auto.look.color.picked()) } else if on { .Some(lit) } else { .None }, over: if on { .Some(lit) } else { .Some(auto.look.color.over(ground)) }, radii: auto.look.round(auto.look.corner.TOOL), line: if onto { .Some(auto.look.color.answer()) } else { .None }, slides: true, list: if on { .Chosen } else { .Row } }
     auto.look.press(mut v,k,key,ui.Box { w: .Fixed(w), h: .Fixed(h), gap, pad: ui.Insets.xy(edge,0.0) },f,d) { mut v =>
-        v.row("m",ui.Box { w: .Fixed(22.0), h: .Fixed(22.0), align: .Center, justify: .Center }) { mut v =>
-            if cover.is_none() { auto.look.icon(mut v,"i",i,auto.look.size.ICON,text) } else { let round = v.style(ui.Style { radius: auto.look.corner.KEY }); v.image_styled("p",ui.Size { w: 22.0, h: 22.0 },cover,round) }
+        v.row("m",ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), align: .Center, justify: .Center }) { mut v =>
+            if page && to == .Waits { let st = v.style(ui.Style { bg: .Some(auto.look.color.review()), radius: 4.0 }); v.rect("dot",ui.Box { w: .Fixed(7.0), h: .Fixed(7.0), style: st }) }
+            else if cover.is_none() { auto.look.icon(mut v,"i",i,auto.look.size.ICON,text) } else { let round = v.style(ui.Style { radius: auto.look.corner.KEY }); v.image_styled("p",size,cover,round) }
         }
-        let count = auto.look.thousands(n); let small = auto.look.type.CAPTION; let wide = v.measure_text(count,auto.look.font(small)); let body = if on { if tight { auto.look.type.STRONG_SMALL } else { auto.look.type.STRONG } } else if tight { small } else { auto.look.type.BODY }
-        let (one,two) = auto.look.two(mut v,name,body,w-edge*2.0-22.0-gap*2.0-wide)
-        v.col("t",ui.Box { w: .Fill, h: .Hug }) { mut v => auto.look.words(mut v,"a",one,auto.look.type.Type { line: 14.0, ..body },text); if two.len() > 0 { auto.look.words(mut v,"b",two,auto.look.type.Type { line: 14.0, ..body },text) } }
-        auto.look.words(mut v,"c",count,small,if on || onto { text } else { auto.look.color.soft() })
+        let count = auto.look.thousands(n); let small = if page { auto.look.type.COUNT } else { auto.look.type.CAPTION }; let wide = v.measure_text(count,auto.look.font(small)); let body = if page { if on { auto.look.type.ANSWER } else { auto.look.type.PAGE_ROW } } else if on { if tight { auto.look.type.STRONG_SMALL } else { auto.look.type.STRONG } } else if tight { small } else { auto.look.type.BODY }
+        let room = std.f32.max(1.0,w-edge*2.0-size.w-gap*2.0-wide)
+        let (one,two) = if page { (auto.look.cut(mut v,name,body,room),"") } else { auto.look.two(mut v,name,body,room) }
+        let body = if page { body } else { auto.look.type.Type { line: 14.0, ..body } }
+        v.col("t",ui.Box { w: .Fill, h: .Hug }) { mut v => auto.look.words(mut v,"a",one,body,text); if two.len() > 0 { auto.look.words(mut v,"b",two,body,text) } }
+        auto.look.words(mut v,"c",count,small,if page { auto.look.color.page_count() } else if on || onto { text } else { auto.look.color.soft() })
     }
     if k.reader { v.describe_label("$name, ${p.things(n)}"); if on { v.describe(ui.SELECTABLE | ui.SELECTED,"") } }
 }

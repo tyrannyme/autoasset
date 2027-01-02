@@ -10,6 +10,7 @@ Package {
         ]
         links: [
             Link { c_sources: ["stage.c"], c_flags: ["-std=gnu23"] }
+            Link { c_sources: ["lane.c"] }
             Link {
                 target: "macos"
                 libs: ["wgpu_native"]

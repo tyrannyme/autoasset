@@ -18,11 +18,11 @@ static const uint8_t room[] = {
 static const uint8_t fresnel[] = {
 #embed "dfg.rg16f"
 };
-enum { SHADOW = 1024, CRISP = 4096, MESHES = 4096, TEXTURES = 4096, BIG = 2048, SMALL = 512, LAMP = 176, RING = 3, VIEW = 1536, ITEM = 144, LOOK = 112, SKIN = 128, CORNER = 48, SPARK = 36, EYE = 1536, SHEETS = 24, WAYS = 16, WAY = 1024 }; // SHEETS: shadow maps of lamps. WAYS: ways to the sky, each with a map
+enum { SHADOW = 1024, CRISP = 4096, MESHES = 4096, TEXTURES = 4096, BIG = 2048, SMALL = 512, LAMP = 176, RING = 3, SLOTS = 32, VIEW = 1536, ITEM = 144, LOOK = 112, SKIN = 128, CORNER = 48, SPARK = 36, EYE = 1536, SHEETS = 24, WAYS = 16, WAY = 1024 }; // SHEETS: shadow maps of lamps. WAYS: ways to the sky, each with a map
 enum { P_BODY, P_BODY_BOTH, P_CLEAR, P_CAST, P_CAST_BACK, P_CUT, P_CAST_FLOOR, P_DOWN, P_ACROSS, P_BACK, P_FLOOR, P_GRID, P_FILL, P_LINE, P_HALF, P_HALF_PLAIN, P_OVER, P_MASK, P_OUTLINE, P_FIRST, P_FIRST_BOTH, P_FINE, P_FINE_BOTH, P_FINE_CLEAR, P_FINE_FLOOR, P_FINE_CAST, P_FINE_FRONT, P_FINE_CUT, P_CLEAR_IN, P_FINE_CLEAR_IN, P_TINT, P_TINT_IN, P_GLASS, P_GLASS_IN, P_FINE_GLASS, P_FINE_GLASS_IN, P_POOL, P_STUDIO, P_STUDIO_BOTH, P_SKY, P_PALE, P_FIRST_CUT, P_SPARK, P_SPARK_ADD, P_ROUND, P_ROUND_ADD, P_COUNT }; // _IN: the far side of what is see-through
 typedef struct { uint32_t first, count, flags; WGPUBindGroup skin; WGPUBuffer params; float look[28], mid[3], wide; uint32_t maps[5]; } Part;
 typedef struct { WGPUBuffer corners, order, lines; uint32_t count; uint32_t parts, room; Part *part; uint64_t born; uint32_t points, trees, *named, *leafs; float *at, mid[3], wide; struct Node *tree; } Mesh; // named, at: order and places, kept for trace.h
-typedef struct { WGPUBuffer buf; uint32_t w, h; atomic_int state; } Slot; // 0 free, 1 on its way, 2 ready, 3 failed
+typedef struct { WGPUBuffer buf; size_t bytes; uint32_t w, h; WGPUSubmissionIndex sent; atomic_int state; } Slot; // 0 free, 1 on its way, 2 ready, 3 failed, 4 read by a lane, 5 given back by it
 static struct {
     WGPUInstance inst; WGPUAdapter adapter; WGPUDevice dev; WGPUQueue q; WGPUShaderModule mod, lit_mod;
     WGPUBindGroupLayout l_view, l_shadow, l_skin, l_down, l_across, l_half, l_none, l_fine; WGPURenderPipeline p[P_COUNT], lit[P_COUNT]; int light; // lit: those that keep light, for a scene; light: whether they are in use
@@ -31,7 +31,7 @@ static struct {
     WGPUTexture lamp_t, pool_t, pool_ms_t, pool_z_t; WGPUTextureView lamp, pool, pool_ms, pool_z; WGPUBuffer pool_view; uint32_t sheets, sheet; WGPUTexture way_t; WGPUTextureView way; int ways; // the lamps' shadows; what water mirrors
     WGPUTexture depth_t, soft_t, pass_t; WGPUTextureView depth, soft, pass, room, fres; WGPUTexture crisp_t; WGPUTextureView crisp;
     WGPUTexture color_t, ms_t, z_t, mask_t, mask_ms_t; WGPUTextureView color, ms, z, mask, mask_ms; uint32_t w, h;
-    WGPUTexture tex[TEXTURES]; WGPUTextureView tv[TEXTURES]; Mesh *mesh[MESHES]; Slot ring[RING]; uint32_t next, taken;
+    WGPUTexture tex[TEXTURES]; WGPUTextureView tv[TEXTURES]; Mesh *mesh[MESHES]; Slot ring[SLOTS]; uint32_t next, taken;
     WGPUTexture big_t, small_t; uint32_t suns, lamps; // a fine picture's shadows, kept until an ordinary one is drawn
     char name[128]; int slow, can_trace, posed; uint64_t most, born; atomic_int broken;
 } S;
@@ -306,7 +306,7 @@ static WGPURenderPassEncoder depth_pass(WGPUCommandEncoder e, WGPUTextureView c,
 static WGPURenderPassEncoder pass(WGPUCommandEncoder e, WGPUTextureView c, WGPUTextureView resolve, WGPUTextureView z) {
     return depth_pass(e, c, resolve, z, NormalDepth);
 }
-static void submit(WGPUCommandEncoder e) { WGPUCommandBuffer c = wgpuCommandEncoderFinish(e, NULL); wgpuQueueSubmit(S.q, 1, &c); wgpuCommandBufferRelease(c); wgpuCommandEncoderRelease(e); }
+static WGPUSubmissionIndex submit(WGPUCommandEncoder e) { WGPUCommandBuffer c = wgpuCommandEncoderFinish(e, NULL); WGPUSubmissionIndex n = wgpuQueueSubmitForIndex(S.q, 1, &c); wgpuCommandBufferRelease(c); wgpuCommandEncoderRelease(e); return n; }
 #include "finish.h"
 // color: 1 for paint and glow, 0 for roughness and bumps
 int32_t stage_texture(const uint8_t *px, size_t n, uint32_t w, uint32_t h, uint32_t color) {
@@ -390,9 +390,11 @@ void stage_drop_mesh(uint32_t id) {
     for (uint32_t i = 0; i < m->parts; i++) { wgpuBindGroupRelease(m->part[i].skin); wgpuBufferRelease(m->part[i].params); }
     wgpuBufferRelease(m->corners); wgpuBufferRelease(m->order); if (m->lines) wgpuBufferRelease(m->lines); free(m->part); free(m->at); free(m->named); free(m->leafs); free(m->tree); free(m); S.mesh[id] = NULL;
 }
+static int video_size(uint32_t w, uint32_t h);
 static int target(uint32_t w, uint32_t h, int drawn) { // drawn: with four samples and depth, not only the picture itself
+    if (!video_size(w,h)) return 0;
     if (S.w != w || S.h != h) { F.reusable = 0; gone(&S.color_t, &S.color); gone(&S.ms_t, &S.ms); gone(&S.z_t, &S.z); gone(&S.pool_t, &S.pool); gone(&S.pool_ms_t, &S.pool_ms); gone(&S.pool_z_t, &S.pool_z); if (S.mask) wgpuBindGroupRelease(S.g_mask); gone(&S.mask_t, &S.mask); gone(&S.mask_ms_t, &S.mask_ms); S.w = w; S.h = h; }
-    const WGPUTextureUsage out = WGPUTextureUsage_RenderAttachment; make(&S.color_t, &S.color, w, h, WGPUTextureFormat_RGBA8Unorm, out | WGPUTextureUsage_CopySrc, 1);
+    const WGPUTextureUsage out = WGPUTextureUsage_RenderAttachment; make(&S.color_t, &S.color, w, h, WGPUTextureFormat_RGBA8Unorm, out | WGPUTextureUsage_CopySrc | WGPUTextureUsage_TextureBinding, 1);
     if (drawn) make(&S.z_t, &S.z, w, h, WGPUTextureFormat_Depth32Float, out, 4);
     return S.color && (!drawn || S.z);
 }
@@ -645,23 +647,38 @@ static void look_around(WGPUCommandEncoder e, Scene s, int without, float near, 
     wgpuBindGroupRelease(g);
     free(all); free(rest); wgpuBufferRelease(eyes);
 }
-static WGPUBuffer slot_for(Slot *s, uint32_t w, uint32_t h) {
-    if (s->w != w || s->h != h || !s->buf) { if (s->buf) wgpuBufferRelease(s->buf); s->buf = buffer((uint64_t)((w * 4 + 255) & ~255u) * h, WGPUBufferUsage_MapRead, NULL); s->w = w; s->h = h; }
-    return s->buf;
-}
-static int hand_over(Slot *s, WGPUCommandEncoder e, uint32_t w, uint32_t h) { // the picture is on its way back: take finds it
-    WGPUTexelCopyTextureInfo from = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT; from.texture = S.color_t; WGPUTexelCopyBufferInfo to = WGPU_TEXEL_COPY_BUFFER_INFO_INIT; to.buffer = slot_for(s, w, h); to.layout.bytesPerRow = (w * 4 + 255) & ~255u; to.layout.rowsPerImage = h; WGPUExtent3D ex = {w, h, 1};
-    wgpuCommandEncoderCopyTextureToBuffer(e, &from, &to, &ex); submit(e); atomic_store(&s->state, 1); WGPUBufferMapCallbackInfo mi = WGPU_BUFFER_MAP_CALLBACK_INFO_INIT; mi.mode = WGPUCallbackMode_AllowSpontaneous; mi.callback = mapped; mi.userdata1 = s;
-    wgpuBufferMapAsync(s->buf, WGPUMapMode_Read, 0, (size_t)((s->w * 4 + 255) & ~255u) * s->h, mi); S.next++; return atomic_load(&S.broken) ? 0 : 1;
+#include "video.h"
+static uint32_t most(void) { return video.bytes > 8 << 20 ? 10 : video.bytes ? SLOTS : RING; } // a film keeps the card busy, a window keeps close to the hand
+static int video_size(uint32_t w, uint32_t h) { return !video.bytes || (video.w == w && video.h == h); }
+static int hand_over(Slot *s, WGPUCommandEncoder e, uint32_t w, uint32_t h) {
+    uint32_t row = (w * 4 + 255) & ~255u;
+    size_t bytes = video.bytes ? video.bytes : (size_t)row*h;
+    if (!s->buf || s->bytes != bytes) {
+        if (s->buf) wgpuBufferRelease(s->buf);
+        s->buf = buffer(bytes,WGPUBufferUsage_MapRead,NULL);
+        if (!s->buf) { wgpuCommandEncoderRelease(e); return 0; }
+    }
+    s->bytes = bytes; s->w = w; s->h = h;
+    if (video.bytes) {
+        convert_video(e,s->buf);
+    } else {
+        WGPUTexelCopyTextureInfo from = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT; from.texture = S.color_t;
+        WGPUTexelCopyBufferInfo to = WGPU_TEXEL_COPY_BUFFER_INFO_INIT;
+        to.buffer = s->buf; to.layout.bytesPerRow = row; to.layout.rowsPerImage = h;
+        WGPUExtent3D ex = {w, h, 1};
+        wgpuCommandEncoderCopyTextureToBuffer(e, &from, &to, &ex);
+    }
+    s->sent = submit(e); atomic_store(&s->state, 1); WGPUBufferMapCallbackInfo mi = WGPU_BUFFER_MAP_CALLBACK_INFO_INIT; mi.mode = WGPUCallbackMode_AllowSpontaneous; mi.callback = mapped; mi.userdata1 = s;
+    wgpuBufferMapAsync(s->buf, WGPUMapMode_Read, 0, bytes, mi); S.next++; return atomic_load(&S.broken) ? 0 : 1;
 }
 int32_t stage_paint(uint32_t w, uint32_t h, StagePaint paint, void *context) {
     if (!S.dev || atomic_load(&S.broken) || !paint || !w || !h || w>8192 || h>8192) return 0;
-    if (S.next-S.taken >= RING) return -1;
+    if (S.next-S.taken >= most()) return -1;
     if (!target(w,h,0)) return 0;
     WGPUCommandEncoder e = wgpuDeviceCreateCommandEncoder(S.dev,NULL);
     if (!e) return 0;
     if (!paint(S.dev,S.q,e,S.color,w,h,context)) { wgpuCommandEncoderRelease(e); return 0; }
-    return hand_over(&S.ring[S.next%RING],e,w,h);
+    return hand_over(&S.ring[S.next % SLOTS],e,w,h);
 }
 static void trace_free(void);
 static void room_for(size_t items) { if (items > S.item_cap || !S.items) { if (S.items) wgpuBufferRelease(S.items); S.item_cap = items < 64 ? 64 : (uint32_t)items * 2; S.items = buffer((uint64_t)S.item_cap * ITEM, WGPUBufferUsage_Storage, NULL); S.sky = NULL; } }
@@ -695,7 +712,8 @@ static uint64_t work_key(const float *items, const uint32_t *which, size_t n, ui
 // The items come in three groups: the work, then outlines, then handles. Neighbours with the same mesh are drawn in one go.
 int32_t stage_draw(const float *told, size_t nv, const float *items, size_t ni, const uint32_t *which, size_t all, uint32_t picked, uint32_t over, uint32_t w, uint32_t h, uint32_t what, const float *lamp, size_t nl, uint32_t suns, const float *corners, size_t nc, const uint32_t *batch, size_t nb) {
     if (!S.dev || atomic_load(&S.broken) || nv * 4 != VIEW || ni != all * (ITEM / 4) || (uint64_t)picked + over > all || !w || !h || w > 8192 || h > 8192 || nl % (LAMP / 4) || nl / (LAMP / 4) > 128 || (nl && (!suns || suns > nl / (LAMP / 4))) || !target(w, h, 1)) return 0;
-    Slot *s = &S.ring[S.next % RING]; if (atomic_load(&s->state) == 1) return -1; // the card is still busy
+    if (S.next-S.taken >= most()) return -1;
+    Slot *s = &S.ring[S.next % SLOTS];
     float view[VIEW / 4]; memcpy(view, told, VIEW); int shades = what & 1; Sparks fx; if (!sparks_in(&fx, corners, nc, batch, nb)) return 0;
     size_t n = all - picked - over; const int crisp = (what & 16) != 0, step = what & 64 ? (int)view[142] : 0;
     const int marks = (what & 128) != 0;
@@ -786,14 +804,56 @@ int32_t stage_draw(const float *told, size_t nv, const float *items, size_t ni, 
 }
 #include "trace.h"
 // Copies the oldest finished picture. 1 copied, 0 nothing finished yet, -1 trouble. wait: sit until it is there.
-int32_t stage_take(uint8_t *out, size_t n, uint32_t *w, uint32_t *h, uint32_t wait) {
+static int32_t take_frame(uint8_t *out, size_t n, uint32_t *w, uint32_t *h, uint32_t wait) {
     if (S.taken == S.next) return 0;
-    Slot *s = &S.ring[S.taken % RING]; wgpuDevicePoll(S.dev, wait != 0, NULL);
+    Slot *s = &S.ring[S.taken % SLOTS]; wgpuDevicePoll(S.dev, wait != 0, wait ? &s->sent : NULL); // only for this one: those behind it go on meanwhile
     int st = atomic_load(&s->state); if (st == 1) return 0; S.taken++;
     if (st != 2) { atomic_store(&s->state, 0); return -1; }
-    int ok = n >= (size_t)s->w * s->h * 4; uint32_t row = (s->w * 4 + 255) & ~255u;
-    if (ok) { const uint8_t *px = wgpuBufferGetConstMappedRange(s->buf, 0, (size_t)row * s->h); if (row == s->w * 4) memcpy(out, px, (size_t)row * s->h); else for (uint32_t y = 0; y < s->h; y++) memcpy(out + (size_t)y * s->w * 4, px + (size_t)y * row, s->w * 4); }
+    int ok = n >= (video.bytes ? video.bytes : (size_t)s->w * s->h * 4); uint32_t row = (s->w * 4 + 255) & ~255u;
+    if (ok) {
+        const uint8_t *px = wgpuBufferGetConstMappedRange(s->buf,0,s->bytes);
+        if (!px) ok = 0;
+        else if (video.bytes || row == s->w * 4) memcpy(out,px,s->bytes);
+        else for (uint32_t y = 0; y < s->h; y++) memcpy(out + (size_t)y * s->w * 4, px + (size_t)y * row, s->w * 4);
+    }
     *w = s->w; *h = s->h; wgpuBufferUnmap(s->buf); atomic_store(&s->state, 0); return ok ? 1 : -1;
+}
+int32_t stage_take(uint8_t *out, size_t n, uint32_t *w, uint32_t *h, uint32_t wait) {
+    return video.bytes ? -1 : take_frame(out,n,w,h,wait);
+}
+// For lane.c. See there.
+int32_t stage_slot_take(uint32_t wait, const uint8_t **px, uint32_t *slot) {
+    if (!video.bytes || S.taken == S.next) return -1;
+    Slot *s = &S.ring[S.taken % SLOTS];
+    wgpuDevicePoll(S.dev, wait != 0, wait ? &s->sent : NULL);
+    int st = atomic_load(&s->state);
+    if (st == 1) return 0;
+    *slot = S.taken % SLOTS; S.taken++;
+    *px = st == 2 ? wgpuBufferGetConstMappedRange(s->buf, 0, s->bytes) : NULL;
+    if (*px) { atomic_store(&s->state, 4); return 1; }
+    if (st == 2) wgpuBufferUnmap(s->buf);
+    atomic_store(&s->state, 0);
+    return -1;
+}
+void stage_slot_back(uint32_t slot) { atomic_store(&S.ring[slot].state, 5); }
+// Whether the next picture has a slot. The card's owner takes back here what the lanes have read.
+int32_t stage_slot_free(void) {
+    for (int i = 0; i < SLOTS; i++) if (atomic_load(&S.ring[i].state) == 5) { wgpuBufferUnmap(S.ring[i].buf); atomic_store(&S.ring[i].state, 0); }
+    uint32_t held = 0; for (int i = 0; i < SLOTS; i++) held += atomic_load(&S.ring[i].state) != 0;
+    return held < most() && !atomic_load(&S.ring[S.next % SLOTS].state);
+}
+int32_t stage_take_video(uint8_t *out, size_t n, uint32_t wait) {
+    uint32_t w,h;
+    return video.bytes ? take_frame(out,n,&w,&h,wait) : -1;
+}
+void stage_end_video(void) {
+    if (!video.bytes) return;
+    while (S.next != S.taken) stage_take_video(NULL,0,1);
+    // The lanes have ended by now, perhaps without reading everything.
+    for (int i = 0; i < SLOTS; i++) if (atomic_load(&S.ring[i].state) >= 4) stage_slot_back(i);
+    stage_slot_free();
+    wgpuBindGroupRelease(video.group); wgpuBufferRelease(video.packed);
+    video.bytes = 0;
 }
 uint32_t stage_waiting(void) { return S.next - S.taken; }
 

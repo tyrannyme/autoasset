@@ -84,7 +84,7 @@ The main job: find the thing I own, see or hear it, get it into my project.
 - Undo a copy, also a stopped one, a change of a list, and a folder taken out. Rename and delete a list.
 - Take back one copy that isn’t the last: open or pick the thing, and press “Take back” over the answers.
 
-- A newer Autoasset: the title bar says it is out. Show tells what is new, Download fetches it, Restart waits for what is being copied or read and comes back to the same place. Menu > Update Autoasset opens the same.
+- A newer Autoasset: the title bar says it is out. Show tells what is new, Download fetches it, Restart waits for what is being copied or read and comes back to the same place. Menu > Update Autoasset opens the same. With nothing new, that row says the version, when it last looked, and why a look failed.
 - A library of 0.1.1 comes along by itself at the first start, with its lists. A copy of the catalog from before stays beside it.
 - Opening Autoasset again brings the open window to the front.
 

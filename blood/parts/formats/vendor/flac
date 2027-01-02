@@ -1,0 +1,23 @@
+#!/bin/bash
+# Refresh the decode-only subset from Blood v0.0.30. Run at the workspace root.
+set -eu
+rev=c28f09053cb2fdabfd3bd6ee6aa8222ad3614309
+d=$(mktemp -d)
+trap 'rm -rf "$d"' EXIT
+for file in flac stream bits header decode predict subframe; do
+    curl -fsSL --max-time 30 "https://raw.githubusercontent.com/anomalyco/blood/$rev/pkg/flac/$file.blood" -o "$d/$file.blood"
+done
+curl -fsSL --max-time 30 "https://raw.githubusercontent.com/anomalyco/blood/$rev/LICENSE" -o "$d/LICENSE"
+patch -s --fuzz=0 -p1 -d "$d" <patches/blood/flac/first-partition.patch
+{
+    echo '// Blood 0.0.30, pkg/flac. See vendor/flac and vendor/FLAC-LICENSE.'
+    echo 'namespace auto.formats.lossless'
+    sed -n '4,51p;125,$p' "$d/flac.blood"
+    sed -n '2,/^priv struct Writer/{ /^priv struct Writer/!p; }' "$d/stream.blood"
+    sed -n '2,94p;133,$p' "$d/bits.blood"
+    sed -n '2,97p;113,$p' "$d/header.blood"
+    sed -n '2,15p' "$d/predict.blood"
+    sed '1d' "$d/subframe.blood"
+    sed -n '2,410p;454,$p' "$d/decode.blood"
+} >pkg/formats/flac.blood
+cp "$d/LICENSE" pkg/formats/vendor/FLAC-LICENSE

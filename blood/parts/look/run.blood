@@ -200,7 +200,7 @@ fn based<T: Tool>(mut a: Both<T>, move act: Act) {
         .Window { what } => a.look.want.push(.Window { what })
         .Find { text } => { a.look.finds_new(text); a.finds_on() }
         .Narrow { text } => { a.look.menu_text = text; let n = a.look.menus.len(); if n > 0 { a.look.menus[n-1].at = .Some(0) } }
-        .Mark { hit } => if a.look.typed_x != a.look.x || a.look.typed_y != a.look.y { a.look.finds.lit = .Some(hit); a.look.finds.gone = false; a.finds_lit() }       // a mouse that lies still picks nothing
+        .Mark { hit } => if a.look.typed_x != a.look.x || a.look.typed_y != a.look.y { a.look.finds.lit = .Some(hit); a.look.finds.gone = false; a.look.finds.meant = true; a.finds_lit() }       // a mouse that lies still picks nothing
         .Focus { id } => a.look.asked = .Some(id)
         .Empty { id, words } => { a.look.asked = .Some(words); a.tool.on(mut a.look,.Write { id, text: "" }) }
         .Take { hit } => { a.look.finds.lit = .Some(hit); take(mut a) }
@@ -224,8 +224,10 @@ fn based<T: Tool>(mut a: Both<T>, move act: Act) {
         .Slide { id, y } => { a.look.want.push(.Top { id, y }); if a.look.finding { a.look.asked = .Some(find_field()) } }     // the words you search with keep the keyboard
         .Into { id, words, touch, original } => {      // pulling a number changes it; a click goes into its field
             let touch = held_now(a.look,touch)
-            if touch.hand is .Down && !touch.right && !touch.middle { a.look.value = .Some(ValueDrag { id, restore: Touch { hand: .Drag, x: original, ..touch }, start: touch.x, at: touch.x, last: touch.x }) }
-            if touch.hand is .Up && a.look.value is .None && !touch.right && !touch.middle { return }
+            // only the left button pulls. The others never change a value, nor does what is left of a pull that ended otherwise
+            if touch.right || touch.middle || (touch.hand is .Drag && a.look.value is .None) { return }
+            if touch.hand is .Down { a.look.value = .Some(ValueDrag { id, restore: Touch { hand: .Drag, x: original, ..touch }, start: touch.x, at: touch.x, last: touch.x }) }
+            if touch.hand is .Up && a.look.value is .None { return }
             if a.look.value is .Some(prev) && prev.id == id && (touch.hand is .Drag || touch.hand is .Up) {
                 let v = prev; touch.x = v.follow(touch.x,touch.shift)
                 if touch.hand is .Up {

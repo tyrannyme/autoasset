@@ -16,7 +16,7 @@ trap 'rm -rf "$tmp"' EXIT
 while read -r digest path; do
     file="$cache/${path##*/}"
     if [[ ! -f $file ]]; then
-        curl -fsSL --max-time 45 --retry 2 "https://archive.ubuntu.com/ubuntu/$path" -o "$tmp/download"
+        curl -fsSL --max-time 45 --retry 5 --retry-all-errors "https://archive.ubuntu.com/ubuntu/$path" -o "$tmp/download"
         echo "$digest  $tmp/download" | sha256sum -c --quiet
         mv "$tmp/download" "$file"
     fi

@@ -293,3 +293,17 @@ test "picks that a search hides stay picked, and go along" {
     let h = s.touch(mut k,me,auto.look.Touch { hand: .Up, x: 250.0, y: HEAD+90.0 }); if h is .Drop { all } { assert all == [6u64,1,2] } else { assert false }
     s.groups = all.clone(); s.tidy(); assert s.all_chosen() == [1u64,2,6]; s.choose_none(); assert s.all_chosen().len() == 0
 }
+test "review filters remain even when empty and leave the unfiled items separate" {
+    let p = Projects { many: "pieces" }; let k = auto.look.Look { w: 1200.0, h: 760.0 }; let none: Vec<u64> = []
+    assert !p.any() && p.name(.Waits) == "Waiting for you"
+    assert p.hears(mut k,100,none.clone(),.Run { id: 100+APPROVED }) is .None
+    p.approved = .Some(0); p.preview = .Some(ui.Size { w: 61.0, h: 42.0 })
+    assert p.any() && p.name(.All) == "All pieces" && p.name(.Waits) == "To review"
+    assert p.wide(1200.0) == 268.0 && p.tall(540.0) == 60.0 && p.picture().w == 61.0
+    for (id,at,place) in [(WAITING,At.Waits,"waits"),(APPROVED,At.Approved,"approved"),(LOOSE,At.Loose,"loose")] {
+        let .Some(.Go { to }) = p.hears(mut k,100,none.clone(),.Run { id: 100+id }) else { assert false; return }
+        assert to == at && p.place() == place
+        let on = p.commands(100,0).filter { c => c.id == 100+id && c.on && !c.off }; assert on.len() == 1
+    }
+    for name in ["approved"," To review ","All pieces","no project"] { p.text = name.clone(); assert p.wrong() != "" }
+}

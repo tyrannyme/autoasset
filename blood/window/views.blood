@@ -52,7 +52,9 @@ fn Auto.many(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
 /// What the wall is narrowed to, in two or three words.
 fn Auto.narrowed(t: Auto) -> str {
     if t.place == LISTS { return if t.only_list is .Some(i) { t.kept.shortlists[i].name.clone() } else { "All" } }
-    let l: Vec<str> = []; if t.kind is .Some(x) { l.push(name_of(x)) }; if t.license != "" { l.push(license_name(t.license)) }; if t.unseen { l.push("Forgotten") }
+    let l: Vec<str> = []; if t.kind is .Some(x) { l.push(name_of(x)) }
+    // the license and how long ago sort out packs, so inside one they say nothing
+    if t.pack == "" { if t.license != "" { l.push(license_name(t.license)) }; if t.unseen { l.push("Forgotten") } }
     if l.len() == 0 { if t.other != "" { "Both packs" } else if t.pack != "" { "This pack" } else { "Everything" } } else if l.len() == 1 { l[0].clone() } else { "${l[0]} +${l.len()-1}" }
 }
 fn license_name(l: str) -> str { if l == "unknown" { "Not known" } else { l.clone() } }
@@ -215,7 +217,7 @@ fn Auto.letters(t: Auto, k: auto.look.Look, mut v: ui.View<auto.look.Do>, w: f32
     let _ = t; let _ = h
     v.stack("stage",ui.Box { h: .Fill }) { mut v =>
         ground(mut v); let clip = v.style(ui.Style { clip_children: true })
-        v.col("all",ui.Box { h: .Fill, style: clip, gap: 10.0, pad: ui.Insets { left: EDGE, right: EDGE, top: 28.0, bottom: UNDER } }) { mut v =>
+        v.col("all",ui.Box { h: .Fill, style: clip, gap: 10.0, pad: ui.Insets { left: EDGE, right: EDGE, top: 48.0, bottom: UNDER } }) { mut v =>
             let ink = auto.look.color.text(); let i: u64 = 0
             for (text,size) in [("Aa Bb Cc 123",64.0f32),("The quick brown fox jumps over the lazy dog",32.0),("ABCDEFGHIJKLMNOPQRSTUVWXYZ",24.0),("abcdefghijklmnopqrstuvwxyz",24.0),("0123456789 ! ? & % @ # ( ) + =",24.0),("Press start to play. Coins 250, lives 3.",16.0)] {
                 let f = auto.look.type.Type { face: FACE, size, line: std.f32.round(size*1.35) }; let s = auto.look.cut(mut v,text,f,w-EDGE*2.0); i += 1; auto.look.words(mut v,"l$i",s,f,ink)

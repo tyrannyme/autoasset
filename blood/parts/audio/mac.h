@@ -11,6 +11,11 @@ static void refill(void *unused, AudioQueueRef q, AudioQueueBufferRef buf) {
     return;
   size_t frames = buf->mAudioDataBytesCapacity / (channels * sizeof(short));
   frames = fill(buf->mAudioData, frames);
+  // A stretch or loop was taken back right at the end. The queue refuses an empty buffer.
+  if (!frames) {
+    atomic_store(&tail, base + submitted);
+    return;
+  }
   buf->mAudioDataByteSize = frames * channels * sizeof(short);
   submitted += frames;
   OSStatus err = AudioQueueEnqueueBuffer(q, buf, 0, NULL);
@@ -34,6 +39,7 @@ void studio_stop(void) {
     AudioQueueDispose(queue, true);
     queue = NULL;
   }
+  mixing = ranged = 0;
   release_pcm(pcm);
   pcm = NULL;
   atomic_store(&reason, SOUND_OK);
@@ -56,6 +62,7 @@ static int start(uint32_t rate) {
   }
   return !atomic_load(&failed) && !AudioQueueStart(queue, NULL);
 }
+static int finished(void) { return queue && studio_clock() >= atomic_load(&tail); }
 uint64_t studio_clock(void) {
   if (!queue || atomic_load(&failed))
     return UINT64_MAX;

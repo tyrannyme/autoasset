@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Make an AppImage, a setup.exe and the two files an updater reads, from a folder with both builds. See docs/packaging.md."""
+"""Make an AppImage, a setup.exe and the two files an updater reads, from a folder with both builds, or one of them for a
+trial. See docs/packaging.md."""
 import argparse, base64, hashlib, json, os, re, shutil, subprocess, sys, tempfile, uuid
 from pathlib import Path
 sys.dont_write_bytecode = True     # an app's copy of the kit stays as it came
@@ -72,10 +73,17 @@ def main():
     out.mkdir(exist_ok=True, parents=True)
     if src == out or src in out.parents:
         raise SystemExit('Output must be outside staging')
+    # A release needs both, or the other half never hears of it. A trial may do with one.
+    systems = [p for p in ('linux','windows') if (src/p).is_dir()]
+    if not systems:
+        raise SystemExit('Supply linux, windows or both')
     with tempfile.TemporaryDirectory(dir=out) as tmp:
         t = Path(tmp)
         root = t/'AppDir'
+        root.mkdir()
+        made = []
         for platform, target, binary in [('linux',root/'usr/bin','window'), ('windows',t/'windows','window.exe')]:
+            if platform not in systems: continue
             shutil.copytree(src/platform,target)
             if platform == 'linux':
                 if subprocess.run([here/'linux/verify-glibc',target]).returncode:
@@ -87,79 +95,83 @@ def main():
         icons.linux(src,root/'icons')
         shutil.copyfile(root/'icons/256.png',root/(cmd+'.png'))
         icons.windows(src,root/'icons/256.png',t/'icon.ico')
-        icons.into_program(t/'windows/window.exe',t/'icon.ico')
-        (root/'.DirIcon').symlink_to(cmd+'.png')
-        types = [f'application/x-{cmd}-{x}' for x in exts]
-        mime = 'MimeType='+';'.join(types)+';\n' if types else ''
-        (root/(cmd+'.desktop')).write_text(f'[Desktop Entry]\nName={name}\nType=Application\nExec={cmd} %F\nIcon={cmd}\nTerminal=false\nCategories=Graphics;AudioVideo;\n{mime}')
-        (root/(cmd+'.xml')).write_text('<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">'+
-              ''.join(f'<mime-type type="{mime}"><glob pattern="*.{x}"/></mime-type>' for x,mime in zip(exts,types))+'</mime-info>')
-        (root/'AppRun').write_text((here/'linux/AppRun').read_text().replace('@COMMAND@',cmd).replace('@ALIASES@',' '.join(dict.fromkeys([cmd,alias]))))
-        shutil.copyfile(here/'linux/cli',root/'cli')
-        (root/'AppRun').chmod(0o755)
-        (root/'usr/bin/window').chmod(0o755)
-        # SquashFS preserves permissions, including a builder's private umask.
-        for path in [root, *root.rglob('*')]:
-            if not path.is_symlink():
-                path.chmod(0o755 if path.is_dir() or path.stat().st_mode & 0o111 else 0o644)
-        tools = tool('APPIMAGE_TOOLS','appimage@1.0.3/appimage-tools-runtime-20251108-*/')
-        runtime = tools/'runtimes/runtime-x64'
-        image = t/(f'{files}-{v}.AppImage' if spec.get('versioned',False) else f'{files}-x86_64.AppImage')
-        shutil.copyfile(runtime,image)
-        run(tools/'linux/x64/mksquashfs',root,image,'-offset',str(runtime.stat().st_size),'-noappend',
-            '-all-root','-no-progress','-processors','4','-comp','gzip',stdout=subprocess.DEVNULL)
-        with image.open("r+b") as image_file:
-            image_file.write(runtime.read_bytes())
-        image.chmod(0o755)
-        nsis = tool('NSIS_DIR','nsis-3.0.4.1/nsis-3.0.4.1-*/')
-        definitions = dict(NAME=name,COMMAND=cmd,LEGACY=old,GUID=guid,VER=v,ENV='Environment')
-        if 'updater' in spec:
-            if (t/'windows/finish-migration.exe').exists():
-                raise SystemExit('finish-migration.exe is reserved for Windows setup')
-            definitions['UPDATER'] = spec['updater']
-        if cmd != alias:
-            definitions['ALIAS'] = alias
-        if spec.get('legacyCli'):
-            if alias==cmd:
-                raise SystemExit('legacyCli needs a separate old command name')
-            definitions['BRIDGE']='1'
-            (t/'bridge.cmd').write_bytes(('@echo off\r\n"%~dp0..\\..\\'+alias+'.exe" %*\r\nexit /b %errorlevel%\r\n').encode())
-            (t/'bridge.mjs').write_text(
-                'import {spawnSync} from "node:child_process"\n'
-                'import {fileURLToPath} from "node:url"\n'
-                'const exe=fileURLToPath(new URL("../../'+alias+'.exe",import.meta.url))\n'
-                'const child=spawnSync(exe,process.argv.slice(2),{stdio:"inherit",windowsHide:true})\n'
-                'process.exitCode=child.status ?? 1\n')
-        if args.test_feed:
-            definitions.update(ID=ident,LAB='1',ENV='Software\\'+ident+'\\TestEnvironment')
-        (t/'recipe.nsh').write_text(''.join(f'!define {k} "{s}"\n' for k,s in definitions.items())+associations(exts,ident,cmd,args.test_feed))
         if len(json.dumps(dict(version=v,id=ident,base=base)))>=2048 or len(base)>1500:
             raise SystemExit('Channel exceeds updater limits')
-        shutil.copyfile(here/'windows/setup.nsi',t/'setup.nsi')
-        (t/'icon.rc').write_text('1 ICON "icon.ico"\n')
-        run('llvm-windres','icon.rc','-O','coff','-o','icon.o',cwd=t)
-        mingw = Path('/usr/x86_64-w64-mingw32/sys-root/mingw')
-        include = Path(os.environ.get('MINGW_INCLUDE',mingw/'include')).resolve()
-        programs=[('launch',['icon.o']),('path',['-ladvapi32','-lshell32'])]
-        if 'UPDATER' in definitions:
-            flags = ['-lshell32', '-DUPDATER=L"'+definitions['UPDATER']+'"']
+        if 'linux' in systems:
+            (root/'.DirIcon').symlink_to(cmd+'.png')
+            types = [f'application/x-{cmd}-{x}' for x in exts]
+            mime = 'MimeType='+';'.join(types)+';\n' if types else ''
+            (root/(cmd+'.desktop')).write_text(f'[Desktop Entry]\nName={name}\nType=Application\nExec={cmd} %F\nIcon={cmd}\nTerminal=false\nCategories=Graphics;AudioVideo;\n{mime}')
+            (root/(cmd+'.xml')).write_text('<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">'+
+                  ''.join(f'<mime-type type="{mime}"><glob pattern="*.{x}"/></mime-type>' for x,mime in zip(exts,types))+'</mime-info>')
+            (root/'AppRun').write_text((here/'linux/AppRun').read_text().replace('@COMMAND@',cmd).replace('@ALIASES@',' '.join(dict.fromkeys([cmd,alias]))))
+            shutil.copyfile(here/'linux/cli',root/'cli')
+            (root/'AppRun').chmod(0o755)
+            (root/'usr/bin/window').chmod(0o755)
+            # SquashFS preserves permissions, including a builder's private umask.
+            for path in [root, *root.rglob('*')]:
+                if not path.is_symlink():
+                    path.chmod(0o755 if path.is_dir() or path.stat().st_mode & 0o111 else 0o644)
+            tools = tool('APPIMAGE_TOOLS','appimage@1.0.3/appimage-tools-runtime-20251108-*/')
+            runtime = tools/'runtimes/runtime-x64'
+            image = t/(f'{files}-{v}.AppImage' if spec.get('versioned',False) else f'{files}-x86_64.AppImage')
+            shutil.copyfile(runtime,image)
+            run(tools/'linux/x64/mksquashfs',root,image,'-offset',str(runtime.stat().st_size),'-noappend',
+                '-all-root','-no-progress','-processors','4','-comp','gzip',stdout=subprocess.DEVNULL)
+            with image.open("r+b") as image_file:
+                image_file.write(runtime.read_bytes())
+            image.chmod(0o755)
+            made.append((image,'latest-linux.yml'))
+        if 'windows' in systems:
+            icons.into_program(t/'windows/window.exe',t/'icon.ico')
+            nsis = tool('NSIS_DIR','nsis-3.0.4.1/nsis-3.0.4.1-*/')
+            definitions = dict(NAME=name,COMMAND=cmd,LEGACY=old,GUID=guid,VER=v,ENV='Environment')
+            if 'updater' in spec:
+                if (t/'windows/finish-migration.exe').exists():
+                    raise SystemExit('finish-migration.exe is reserved for Windows setup')
+                definitions['UPDATER'] = spec['updater']
+            if cmd != alias:
+                definitions['ALIAS'] = alias
+            if spec.get('legacyCli'):
+                if alias==cmd:
+                    raise SystemExit('legacyCli needs a separate old command name')
+                definitions['BRIDGE']='1'
+                (t/'bridge.cmd').write_bytes(('@echo off\r\n"%~dp0..\\..\\'+alias+'.exe" %*\r\nexit /b %errorlevel%\r\n').encode())
+                (t/'bridge.mjs').write_text(
+                    'import {spawnSync} from "node:child_process"\n'
+                    'import {fileURLToPath} from "node:url"\n'
+                    'const exe=fileURLToPath(new URL("../../'+alias+'.exe",import.meta.url))\n'
+                    'const child=spawnSync(exe,process.argv.slice(2),{stdio:"inherit",windowsHide:true})\n'
+                    'process.exitCode=child.status ?? 1\n')
             if args.test_feed:
-                flags.append('-DLAB')
-            programs.append(('finish-migration', flags))
-        if 'BRIDGE' in definitions:
-            programs.append(('bridge',['-ladvapi32','-lshell32',f'-DINSTALL_KEY=L"Software\\\\{guid}"',
-                                       f'-DCOMMAND=L"{cmd}"',f'-DALIAS=L"{alias}"']))
-        for name_c,extra in programs:
+                definitions.update(ID=ident,LAB='1',ENV='Software\\'+ident+'\\TestEnvironment')
+            (t/'recipe.nsh').write_text(''.join(f'!define {k} "{s}"\n' for k,s in definitions.items())+associations(exts,ident,cmd,args.test_feed))
+            shutil.copyfile(here/'windows/setup.nsi',t/'setup.nsi')
+            (t/'icon.rc').write_text('1 ICON "icon.ico"\n')
+            run('llvm-windres','icon.rc','-O','coff','-o','icon.o',cwd=t)
+            mingw = Path('/usr/x86_64-w64-mingw32/sys-root/mingw')
+            include = Path(os.environ.get('MINGW_INCLUDE',mingw/'include')).resolve()
+            programs=[('launch',['icon.o']),('path',['-ladvapi32','-lshell32'])]
+            if 'UPDATER' in definitions:
+                flags = ['-lshell32', '-DUPDATER=L"'+definitions['UPDATER']+'"']
+                if args.test_feed:
+                    flags.append('-DLAB')
+                programs.append(('finish-migration', flags))
+            if 'BRIDGE' in definitions:
+                programs.append(('bridge',['-ladvapi32','-lshell32',f'-DINSTALL_KEY=L"Software\\\\{guid}"',
+                                           f'-DCOMMAND=L"{cmd}"',f'-DALIAS=L"{alias}"']))
+            for name_c,extra in programs:
+                run('clang','--target=x86_64-w64-windows-gnu','-fuse-ld=lld','-nostdlib','-Os','-isystem',include,
+                    '-L'+str(mingw/'lib'),'-Wl,-e,entry','-mwindows','-o',name_c+'.exe',here/'windows'/(name_c+'.c'),*extra,'-lkernel32',cwd=t)
+            # cmd.exe resolves .com first and waits for this console subsystem
+            # image. The GUI shortcut points explicitly to .exe.
             run('clang','--target=x86_64-w64-windows-gnu','-fuse-ld=lld','-nostdlib','-Os','-isystem',include,
-                '-L'+str(mingw/'lib'),'-Wl,-e,entry','-mwindows','-o',name_c+'.exe',here/'windows'/(name_c+'.c'),*extra,'-lkernel32',cwd=t)
-        # cmd.exe resolves .com first and waits for this console subsystem
-        # image. The GUI shortcut points explicitly to .exe.
-        run('clang','--target=x86_64-w64-windows-gnu','-fuse-ld=lld','-nostdlib','-Os','-isystem',include,
-            '-L'+str(mingw/'lib'),'-Wl,-e,entry','-mconsole','-DCONSOLE_ENTRY','-o','launch.com',here/'windows/launch.c','-lkernel32',cwd=t)
-        run(nsis/'linux/makensis','-V2','-WX','setup.nsi',cwd=t,env=dict(os.environ,NSISDIR=str(nsis)))
-        setup = t/(f'{files}-{v}-Setup.exe' if spec.get('versioned',False) else f'{files}-Setup.exe')
-        (t/'payload.exe').rename(setup)
-        for artifact, manifest in [(image,'latest-linux.yml'),(setup,'latest.yml')]:
+                '-L'+str(mingw/'lib'),'-Wl,-e,entry','-mconsole','-DCONSOLE_ENTRY','-o','launch.com',here/'windows/launch.c','-lkernel32',cwd=t)
+            run(nsis/'linux/makensis','-V2','-WX','setup.nsi',cwd=t,env=dict(os.environ,NSISDIR=str(nsis)))
+            setup = t/(f'{files}-{v}-Setup.exe' if spec.get('versioned',False) else f'{files}-Setup.exe')
+            (t/'payload.exe').rename(setup)
+            made.append((setup,'latest.yml'))
+        for artifact, manifest in made:
             info = dict(url=artifact.name,sha512=digest(artifact),size=artifact.stat().st_size)
             # JSON is a subset of YAML. Include both modern and legacy keys.
             meta = dict(version=v,id=ident,files=[info],path=info['url'],sha512=info['sha512'],releaseNotes=spec.get('notes',''))

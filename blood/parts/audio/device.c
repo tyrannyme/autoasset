@@ -36,7 +36,10 @@ static float level_at(uint64_t frame) {
   if (frame - changed >= transition) return target;
   return initial + (target - initial) * ((float)(frame - changed) / transition);
 }
+#include "layers.h"
+#include "range.h"
 static size_t fill(short *dst, size_t frames) {
+  if (mixing) blend_block(submitted);
   float next = atomic_load(&volume);
   if (next != target) {
     initial = level_at(submitted);
@@ -44,15 +47,31 @@ static size_t fill(short *dst, size_t frames) {
     target = next;
   }
   int release = ramp && atomic_load(&stopping);
+  // Once it fades out nothing moves its end any more.
+  if (ranged && !releasing) plan_range(submitted, frames > ramp ? frames : ramp);
+  releasing = release;
   if (release && end - submitted > ramp)
     end = submitted + ramp;
   if (frames > end - submitted) frames = end - submitted;
+  if (ranged) {
+    fill_range(dst, frames, release);
+    return frames;
+  }
   for (size_t i = 0; i < frames; i++) {
     uint64_t t = submitted + i;
     uint32_t gain = base && t < ramp ? (uint32_t)t : ramp;
     if (release && end - t - 1 < gain)
       gain = (uint32_t)(end - t - 1);
     float level = level_at(t);
+    if (mixing) {
+      if (previewing) {
+        gain = t < ramp ? (uint32_t)t : ramp;
+        if (end - t - 1 < gain) gain = (uint32_t)(end - t - 1);
+      }
+      blend_pair(dst + 2*i, t, (base + t) % current->parts[0].take->frames,
+                 (double)level * gain / ramp);
+      continue;
+    }
     const short *src = pcm + (t % length) * channels;
     for (unsigned c = 0; c < channels; c++) {
       int sample = src[c];
@@ -79,6 +98,23 @@ static int begin_output(uint32_t rate) {
   return 0;
 }
 
+int studio_mix_play(uint64_t offset, uint64_t limit, int single) {
+  if (!score || offset >= limit || limit > score->parts[0].take->frames) return 0;
+  studio_stop();
+  restart_blend();
+  mixing = 1;
+  previewing = single == 2;
+  base = latest = offset;
+  once = single;
+  length = once ? limit - offset : limit;
+  end = once ? length : UINT64_MAX;
+  submitted = 0;
+  channels = 2;
+  ramp = FADE;
+  atomic_store(&stopping, 0);
+  return begin_output(48000);
+}
+
 // First 64 bytes identify the exact score. Only the audio owner replaces pcm.
 int studio_stream(const uint8_t *path,size_t n,const uint8_t *stamp,size_t bytes,
                   uint64_t frames,uint64_t offset,int check) {
@@ -98,6 +134,49 @@ int studio_stream(const uint8_t *path,size_t n,const uint8_t *stamp,size_t bytes
     channels=2; once=1; ramp=240;
     atomic_store(&stopping,0);
     return begin_output(48000);
+}
+
+// The whole recording stays at hand, so that a stretch can begin anywhere in it. studio_between says where it jumps.
+static int follow(uint64_t frames, uint64_t offset, uint32_t rate) {
+  begin_range(frames, offset);
+  base = latest = offset;
+  once = 0;
+  end = UINT64_MAX;
+  submitted = 0;
+  ramp = rate >= 200 ? rate / 200 : 1;
+  atomic_store(&stopping, 0);
+  return begin_output(rate);
+}
+int studio_follow(const short *src, size_t n, uint32_t ch, uint64_t offset, uint32_t rate) {
+  studio_stop();
+  atomic_store(&reason, SOUND_ERROR);
+  if (!src || (ch != 1 && ch != 2) || n % ch || offset >= n / ch || n > SIZE_MAX / sizeof(short) ||
+      !rate || rate > UINT32_MAX / (2 * ch) || !(pcm = malloc(n * sizeof(short)))) return 0;
+  memcpy(pcm, src, n * sizeof(short));
+  channels = ch;
+  return follow(n / ch, offset, rate);
+}
+int studio_follow_file(const uint8_t *path, size_t n, const uint8_t *stamp, size_t bytes, uint64_t frames, uint64_t offset) {
+  if (bytes != 64 || frames > 43200000 || offset >= frames) return 0;
+  size_t size = 64 + frames * 4;
+  void *p = map_mix(path, n, size);
+  if (!p) return 0;
+  if (memcmp(p, stamp, 64)) { unmap_mix(p, size); return 0; }
+  studio_stop();
+  mapped = p;
+  mapped_size = size;
+  pcm = (short *)((uint8_t *)p + 64);
+  channels = 2;
+  return follow(frames, offset, 48000);
+}
+int studio_follow_mix(uint64_t offset) {
+  if (!score || offset >= score->parts[0].take->frames) return 0;
+  studio_stop();
+  restart_blend();
+  mixing = 1;
+  previewing = 0;
+  channels = 2;
+  return follow(score->parts[0].take->frames, offset, 48000);
 }
 
 static int play(const short *src, size_t n, uint32_t ch, uint64_t offset,
@@ -232,6 +311,7 @@ void studio_stop(void) {
   prepared = 0;
   free(buffers);
   buffers = NULL;
+  mixing = ranged = 0;
   release_pcm(pcm);
   pcm = NULL;
   atomic_store(&reason, SOUND_OK);
@@ -264,6 +344,7 @@ static int start(uint32_t rate) {
   worker = CreateThread(NULL, 0, stream, NULL, 0, NULL);
   return worker != NULL;
 }
+static int finished(void) { return device && atomic_load(&done) > 0; }
 uint64_t studio_clock(void) {
   if (!device)
     return UINT64_MAX;
@@ -379,6 +460,7 @@ void studio_stop(void) {
     snd_pcm_close(device);
     device = NULL;
   }
+  mixing = ranged = 0;
   release_pcm(pcm);
   pcm = NULL;
   atomic_store(&reason, SOUND_OK);
@@ -398,6 +480,7 @@ static int start(uint32_t rate) {
   }
   return 1;
 }
+static int finished(void) { return atomic_load(&state) == ENDED; }
 uint64_t studio_clock(void) {
   pthread_mutex_lock(&lock);
   int s = atomic_load(&state);
@@ -410,7 +493,8 @@ uint64_t studio_clock(void) {
     if (now > latest)
       latest = now;
   }
-  uint64_t sample = s == ENDED     ? base + length
+  if (ranged && s == ENDED) latest = base + end;
+  uint64_t sample = s == ENDED     ? (ranged ? latest : base + length)
                     : s == PLAYING ? latest
                                    : UINT64_MAX;
   pthread_mutex_unlock(&lock);
@@ -418,5 +502,6 @@ uint64_t studio_clock(void) {
 }
 #endif
 int studio_ended(void) {
-  return pcm && once && studio_clock() == base + length;
+  if (ranged) return (pcm || mixing) && finished();
+  return (pcm || mixing) && once && studio_clock() == base + length;
 }

@@ -57,7 +57,9 @@ Pass the latest bookmark when the work finishes. No second click is needed.
 
 ## Good to know
 
-- Nothing is downloaded before `download()`, and a failed look stays quiet.
+- Nothing is downloaded before `download()`, and a failed look stays quiet on the screen.
+- `u.last_check` says how the last finished look ended: `.Never`, `.Current`, `.Offered` or `.Failed { why }`, with a sentence for a person, such as “The server answered 404.”
+  `u.checked_at` is when that was, in seconds since 1970. Show both where people look for the version, and test them: an app that can never find an update looks just like one that is up to date.
 - Retry with `download()` after a lost connection. While the app stays open, it keeps one partial download.
   A retry resumes only for the same URL, byte count and digest, and only when the server confirms the exact remaining range.
   A full response starts over. Cancel during download to discard the partial file.

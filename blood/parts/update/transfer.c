@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -33,6 +34,8 @@ extern int au_bundle_install(const char *, const char *, const char *, const cha
 #include <limits.h>
 #include <pthread.h>
 #include <unistd.h>
+// Older curls may not start twice at once. auto.fetch has the same lock, and the linker makes them one.
+__attribute__((weak)) pthread_mutex_t auto_curl_start = PTHREAD_MUTEX_INITIALIZER;
 static char image[PATH_MAX], part[PATH_MAX], folder[PATH_MAX];
 static struct stat original;
 #define discard() unlink(part)
@@ -40,6 +43,8 @@ static struct stat original;
 #endif
 
 static atomic_int state, stopped;
+// What the last server said: an HTTP status, 0 without an answer, or -1 when this computer has no libcurl.
+static atomic_int reply;
 static atomic_uint_fast64_t received;
 static uint64_t size;
 static char url[2048], digest[89];
@@ -261,6 +266,7 @@ static int get(void) {
         ok=WinHttpQueryHeaders(req,WINHTTP_QUERY_CONTENT_RANGE,NULL,header,&cap,NULL) &&
            WideCharToMultiByte(CP_UTF8,0,header,-1,range,sizeof range,NULL,NULL);
     }
+    atomic_store(&reply,(int)code);
     accepted=ok=ok && response(code,range);
     while (ok) {
         unsigned char data[32768];
@@ -308,7 +314,7 @@ static int get(void) {
     // even commands using stderr never get a loader warning at startup.
     static void *lib;
     if (!lib) lib=dlopen("libcurl.so.4",RTLD_NOW|RTLD_LOCAL);
-    if (!lib) return 0;
+    if (!lib) { atomic_store(&reply,-1); return 0; }
 #define LOAD(name) __typeof__(&name) name=dlsym(lib,#name); if (!name) return 0
     LOAD(curl_easy_init);
     LOAD(curl_easy_setopt);
@@ -317,7 +323,9 @@ static int get(void) {
     LOAD(curl_easy_cleanup);
 #undef LOAD
 #endif
+    pthread_mutex_lock(&auto_curl_start);
     CURL *c=curl_easy_init();
+    pthread_mutex_unlock(&auto_curl_start);
     if (!c) return 0;
     curl_easy_setopt(c,CURLOPT_URL,url);
     curl_easy_setopt(c,CURLOPT_USERAGENT,"AutoParts/1");
@@ -330,7 +338,11 @@ static int get(void) {
 #endif
     curl_easy_setopt(c,CURLOPT_NOSIGNAL,1L);
     curl_easy_setopt(c,CURLOPT_CONNECTTIMEOUT,5L);
-    curl_easy_setopt(c,CURLOPT_TIMEOUT,size ? 900L : 20L);
+    // A release can be large and a line slow, so a download only ends after half a minute of silence.
+    if (size) {
+        curl_easy_setopt(c,CURLOPT_LOW_SPEED_LIMIT,1L);
+        curl_easy_setopt(c,CURLOPT_LOW_SPEED_TIME,30L);
+    } else curl_easy_setopt(c,CURLOPT_TIMEOUT,20L);
     char range[40];
     if (prefix && size) {
         snprintf(range,sizeof range,"%llu-",(unsigned long long)prefix);
@@ -344,6 +356,7 @@ static int get(void) {
     long status=0;
     CURLcode result=curl_easy_perform(c);
     curl_easy_getinfo(c,CURLINFO_RESPONSE_CODE,&status);
+    atomic_store(&reply,(int)status);
     curl_easy_cleanup(c);
     return result==CURLE_OK && accepted && (status==200 || status==206);
 }
@@ -411,6 +424,7 @@ int32_t au_start(const uint8_t *s,size_t n,uint64_t expected,const uint8_t *hash
     if (expected) memcpy(digest,hash,88);
     size=expected;
     atomic_store(&received,0);
+    atomic_store(&reply,0);
     atomic_store(&stopped,0);
     atomic_store(&state,3);
 #ifdef _WIN32
@@ -424,6 +438,8 @@ int32_t au_start(const uint8_t *s,size_t n,uint64_t expected,const uint8_t *hash
     return 0;
 }
 int32_t au_poll(void) { return atomic_load(&state); }
+int32_t au_reply(void) { return atomic_load(&reply); }
+uint64_t au_time(void) { return (uint64_t)time(NULL); }
 uint64_t au_bytes(void) { return atomic_load(&received); }
 int32_t au_info(uint8_t *p,size_t cap) {
     if (au_poll()!=1 || au_bytes()>cap) return 0;

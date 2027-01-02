@@ -64,7 +64,7 @@ for shell in "$stage"/native/p*/linux/shell_linux.c; do
 done
 # Keep command-only programs independent of the window libraries.
 libs="-Wl,--as-needed -lwgpu_native -lwayland-client -lxcb -lxcb-randr -lxkbcommon -lfreetype -lharfbuzz -lfontconfig -lX11 -lgio-2.0 -lglib-2.0 -lgobject-2.0 -lasound -ldl -lpthread"
-if grep -qE "^native-src: native/[^/]+/transfer\.c " "$stage/MANIFEST.txt"; then
+if grep -qE "^native-src: native/[^/]+/(transfer|fetch)\.c " "$stage/MANIFEST.txt"; then
     libs="$libs -lcrypto"
 fi
 grep -q ' -lm$' "$stage/bootstrap.sh" || { echo "Unknown Blood linker command" >&2; exit 1; }

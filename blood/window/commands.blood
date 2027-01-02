@@ -48,14 +48,14 @@ fn all_commands(t: Auto) -> Vec<auto.look.Command> {
         auto.look.Command { id: BY_NAME, name: "By name", icon: auto.look.icon.NAMES, group: "Order", away: kind.clone(), on: t.order is .Name }
         auto.look.Command { id: BEST, name: if t.words.trim() != "" { "Best match" } else if t.by_name() { "By name" } else { "Newest first" }, icon: if t.words.trim() != "" { auto.look.icon.SPOT } else if t.by_name() { auto.look.icon.NAMES } else { auto.look.icon.CLOCK }, group: "Order", away: kind.clone(), on: t.order is .Usual }
         auto.look.Command { id: SHUFFLE, name: "Shuffle", tip: "To stumble on what you forgot", icon: auto.look.icon.SHUFFLE, group: "Order", away: kind.clone(), on: t.order is .Mixed }
-        auto.look.Command { id: UNSEEN, name: "Not opened for a year", icon: auto.look.icon.EYEOFF, group: "Order", away: kind, on: t.unseen }
+        auto.look.Command { id: UNSEEN, name: "Not opened for a year", icon: auto.look.icon.EYEOFF, group: "Order", away: there(!lists && !one && t.pack == "","outside a pack"), on: t.unseen }
         auto.look.Command { id: ADD_FOLDER, name: "Add a folder", key: "Ctrl O", tip: "Your files stay as they are", icon: auto.look.icon.FOLDER, group: "Folders" }
         auto.look.Command { id: SCAN, name: "Look for new files", key: "F5", tip: "Looks through your folders again", group: "Folders", off: !folders || t.scanning, first: if t.scanning { "That is going on now." } else { none } }
         auto.look.Command { id: PICTURES, name: "Make missing pictures", tip: "The small ones on the wall", group: "Folders", off: t.lack == 0 || t.scanning, first: if t.scanning { "That is going on now." } else { "None is missing." } }
         auto.look.Command { id: RETRY, name: "Try failed pictures again", tip: "For files that gave none", group: "Folders", off: t.broke == 0 || t.scanning, first: if t.scanning { "That is going on now." } else { "None failed." } }
         auto.look.Command { id: STOP_SCAN, name: "Stop looking", group: "Folders", off: !t.scanning, first: "Nothing is going on." }
         auto.look.Command { id: auto.look.SEARCH, name: "Search", key: "Ctrl K", also: "Ctrl F", tip: "Every command, pack and thing", icon: auto.look.icon.SEARCH, group: "Help" }
-        auto.look.Command { id: NEWS, name: "Update Autoasset…", tip: "This is ${autoasset.VERSION}", group: "Help", away: there(t.news.notice() != "","when a new version is out") }
+        auto.look.Command { id: NEWS, name: "Update Autoasset…", tip: if t.news.notice() == "" { t.last_look() } else { "" }, group: "Help", aliases: "version" }
         auto.look.Command { id: UNDO, name: "Undo", key: "Ctrl Z", tip: if t.back.len() > 0 { said(t.back[t.back.len()-1]) } else { "" }, icon: auto.look.icon.UNDO, group: "Edit", off: t.back.len() == 0, first: "Nothing to undo." }
         auto.look.Command { id: TAKE_BACK, name: "Take back its copy", tip: "Deletes what was copied into your project", group: "Use", off: t.its_copy() is .None, first: "It wasn’t copied since the start." }
         auto.look.Command { id: REDO, name: "Redo", key: "Ctrl Shift Z", also: "Ctrl Y", icon: auto.look.icon.REDO, group: "Edit", off: t.forth.len() == 0, first: "Nothing to redo." }

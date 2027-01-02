@@ -25,6 +25,17 @@ pub extern service Card {
     fn trace_finish(view: [f32], items: [f32], which: [u32], corners: [f32], batches: [u32]) -> i32 = "stage_trace_finish"
     fn trace_drop() = "stage_trace_drop"
     fn take(mut out: [u8], mut w: u32, mut h: u32, wait: u32) -> i32 = "stage_take"
+    fn begin_video(w: u32, h: u32) -> i32 = "stage_begin_video"
+    fn take_video(mut out: [u8], wait: u32) -> i32 = "stage_take_video"
+    // For auto.film: a named way from here to an encoder, with a thread of its own. See lane.c.
+    fn lane_sound(path: [u8], pcm: [f32]) -> i32 = "stage_lane_sound"
+    fn lane(lane: u32, frame: u64, mut name: [u8]) -> i32 = "stage_lane"
+    fn lane_queue(lane: u32) -> i32 = "stage_lane_queue"
+    fn lane_free(lane: u32, ms: u32) -> i32 = "stage_lane_free"
+    fn lane_take(lane: u32, wait: u32) -> i32 = "stage_lane_take"
+    fn lane_end(lane: u32) -> i32 = "stage_lane_end"
+    fn lane_shut(lane: u32) = "stage_lane_shut"
+    fn end_video() = "stage_end_video"
     fn waiting() -> u32 = "stage_waiting"
 }
 /// Loaded textures: 0 is plain white, 1 is a flat bump map.

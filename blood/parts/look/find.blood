@@ -11,8 +11,8 @@ fn Hit.is(a: Hit, b: Hit) -> bool { a.id == b.id && a.n == b.n && a.own == b.own
 const COMMANDS: u64 = 9         // so many of each at first
 const THINGS: u64 = 14
 // `order`: the rows as they stood last, while the words stay. `gone`: the lit one went away, so nothing is until someone picks again.
-// `more`: they asked for more than names.
-struct Finds { order: Vec<Hit> = [], lit: Option<Hit> = .None, gone: bool = false, more: bool = false, at: u64 = 0, y: f32 = 0.0 }
+// `more`: they asked for more than names. `meant`: they wrote or picked a row. Before that the first is lit, whichever it is.
+struct Finds { order: Vec<Hit> = [], lit: Option<Hit> = .None, gone: bool = false, more: bool = false, meant: bool = false, at: u64 = 0, y: f32 = 0.0 }
 
 fn Line.tall(l: Line) -> f32 { match l { .Head { name: _ } => 27.0, .Row { c: _ } | .More { c: _ } => 24.0, .Thing { f: _, framed } => if framed { auto.look.size.PICTURE_ROW } else { auto.look.size.ROW }, .None { words: _ } => 40.0 } }
 fn Line.hit(l: Line) -> Option<Hit> {
@@ -99,8 +99,8 @@ fn Finds.keeps(mut s: Finds, all: Vec<Line>) -> f32 {
         y += l.tall()
     }
     if at is .Some((n,y)) { s.at = n; s.y = y; return y-was_y }
-    if s.lit is .Some(_) { s.lit = .None; s.gone = true }
-    else if !s.gone { if fresh is .Some((h,n,y)) { s.lit = .Some(h.clone()); s.at = n; s.y = y } }
+    if s.lit is .Some(_) { s.lit = .None; s.gone = s.meant }
+    if !s.gone { if fresh is .Some((h,n,y)) { s.lit = .Some(h.clone()); s.at = n; s.y = y } }
     0.0
 }
 // Ask the tool again, and keep what someone looks at where it is.
@@ -110,7 +110,7 @@ fn Both.finds_on<T: Tool>(mut a: Both<T>) {
 }
 // Another one is lit now. The list stays where it is.
 fn Both.finds_lit<T: Tool>(mut a: Both<T>) { let _ = a.look.finds.keeps(hits(a.tool,a.look)) }
-fn Look.finds_new(mut k: Look, text: str) { k.text = text.clone(); k.finds = Finds {}; k.typed_x = k.x; k.typed_y = k.y; k.want.push(.Top { id: find_list(), y: 0.0 }) }
+fn Look.finds_new(mut k: Look, text: str) { k.text = text.clone(); k.finds = Finds { meant: text != "" }; k.typed_x = k.x; k.typed_y = k.y; k.want.push(.Top { id: find_list(), y: 0.0 }) }
 fn find_list() -> ui.Id { ui.key("window").child("find at").child("find").child("in").child("rows").child("list") }
 fn find_field() -> ui.Id { ui.key("window").child("find at").child("find").child("in").child("look at").child("box").child("look") }
 // Open what is lit.
@@ -140,7 +140,7 @@ pub fn around(text: str, words: str) -> str {
 fn Finds.step(mut s: Finds, down: bool) {
     let n = s.order.len(); if n == 0 { return }
     let to = if s.lit is .None { std.num.min<u64>(s.at,n-1) } else if down { (s.at+1)%n } else { (s.at+n-1)%n }
-    s.at = to; s.lit = .Some(s.order[to].clone()); s.gone = false
+    s.at = to; s.lit = .Some(s.order[to].clone()); s.gone = false; s.meant = true
 }
 fn find<T: Tool>(mut v: ui.View<Do>, k: Look, t: T, room: f32) {
     let all = hits(t,k); let ground = auto.look.color.ground(); let W = auto.look.size.FIND; let H: f32 = 6.0; let first = true

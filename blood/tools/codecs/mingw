@@ -1,0 +1,43 @@
+#!/bin/bash
+# tools/codecs/mingw DESTINATION: Ubuntu 24.04's GCC for Windows, from mingw.lock. Nothing is installed and no package
+# scripts run. It needs a Linux with glibc 2.38 or newer.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+out=${1:?Usage: mingw DESTINATION}
+cache=${AUTO_DEB_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/auto-parts/noble}
+if [[ -e $out ]]; then
+    if cmp -s "$here/mingw.lock" "$out/mingw.lock"; then exit 0; fi
+    echo "Choose a fresh folder. $out does not match mingw.lock." >&2
+    exit 1
+fi
+mkdir -p "$cache" "$(dirname "$out")"
+tmp=$(mktemp -d "$out.tmp.XXXXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+while read -r digest path; do
+    file="$cache/${path##*/}"
+    if [[ ! -f $file ]]; then
+        curl -fsSL --max-time 100 --retry 5 --retry-all-errors "https://archive.ubuntu.com/ubuntu/$path" -o "$tmp/download"
+        echo "$digest  $tmp/download" | sha256sum -c --quiet
+        mv "$tmp/download" "$file"
+    fi
+    echo "$digest  $file" | sha256sum -c --quiet
+    data=$(ar t "$file" | grep -E '^data.tar.(xz|zst|gz)$')
+    ar p "$file" "$data" >"$tmp/$data"
+    tar xf "$tmp/$data" -C "$tmp" --no-same-owner
+    rm "$tmp/$data"
+done <"$here/mingw.lock"
+# The compilers find their own parts beside them. Their libraries are this folder's too.
+mkdir "$tmp/bin"
+for tool in gcc g++ cpp ar nm ranlib strip ld as dlltool windres objdump objcopy strings; do
+    real=usr/bin/x86_64-w64-mingw32-$tool
+    if [[ -e $tmp/$real-win32 ]]; then real+=-win32; fi
+    [[ -e $tmp/$real ]] || { echo "No $tool in the packages" >&2; exit 1; }
+    cat >"$tmp/bin/x86_64-w64-mingw32-$tool" <<WRAP
+#!/bin/bash
+root=\$(cd "\$(dirname "\$(readlink -f "\$0")")/.." && pwd)
+LD_LIBRARY_PATH=\$root/usr/lib/x86_64-linux-gnu:\$root/lib/x86_64-linux-gnu exec "\$root/$real" "\$@"
+WRAP
+    chmod +x "$tmp/bin/x86_64-w64-mingw32-$tool"
+done
+cp "$here/mingw.lock" "$tmp/"
+mv -T "$tmp" "$out" || cmp -s "$here/mingw.lock" "$out/mingw.lock"

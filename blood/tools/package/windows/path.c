@@ -77,7 +77,40 @@ static void launcher(const WCHAR *fresh, const WCHAR *file) {
     SHChangeNotify(SHCNE_UPDATEITEM,SHCNF_PATHW,file,NULL);
     SHChangeNotify(SHCNE_ASSOCCHANGED,SHCNF_IDLIST,NULL,NULL);
 }
+static WCHAR from[32768], to[32768];
+// Bring back every file that is missing or isn't as it was packed, one at a
+// time, so that stopping half-way leaves nothing worse than before.
+static int mend(int a, int b) {
+    WIN32_FIND_DATAW item;
+    if (a>31000 || b>31000) return 0;
+    CreateDirectoryW(to,NULL);
+    lstrcpyW(from+a,L"\\*");
+    HANDLE h=FindFirstFileW(from,&item);
+    if (h==INVALID_HANDLE_VALUE) return 0;
+    int ok=1;
+    do {
+        if (!lstrcmpW(item.cFileName,L".") || !lstrcmpW(item.cFileName,L"..")) continue;
+        from[a]=to[b]=L'\\';
+        lstrcpyW(from+a+1,item.cFileName);
+        lstrcpyW(to+b+1,item.cFileName);
+        if (item.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            if (!mend(lstrlenW(from),lstrlenW(to))) ok=0;
+        } else {
+            launcher(from,to);
+            if (!same(from,to)) ok=0;
+        }
+    } while (FindNextFileW(h,&item));
+    if (GetLastError()!=ERROR_NO_MORE_FILES) ok=0;
+    FindClose(h);
+    return ok;
+}
 static DWORD change(int argc, WCHAR **argv) {
+    if (argc==4 && !lstrcmpW(argv[1],L"mend")) {
+        if (lstrlenW(argv[2])>31000 || lstrlenW(argv[3])>31000) return 8;
+        lstrcpyW(from,argv[2]);
+        lstrcpyW(to,argv[3]);
+        return mend(lstrlenW(from),lstrlenW(to)) ? 0 : 8;
+    }
     if (argc==4 && !lstrcmpW(argv[1],L"launcher")) { launcher(argv[2],argv[3]); return 0; }
     if (argc==3 && !lstrcmpW(argv[1],L"sync")) {
         lstrcpyW(value,argv[2]);

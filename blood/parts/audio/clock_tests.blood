@@ -68,3 +68,114 @@ test "a looping preview waits for the full recording and resumes without another
         assert p.follow_file([1u8],[],96000,mut now,mut on,true,false,5250000000) is .Goes && now == 1.25 && on
     }
 }
+
+test "live stereo follows the current frame and hands back to the new exact recording" {
+    provide { Device, Sources } {
+        let m = Mix {}; defer m.release()
+        let pcm = Vec.filled(1000,2400i16); let block = Vec.filled(482,0i16)
+        assert !m.part(7,pcm) && !m.exact([1i16]) && m.exact(pcm)
+        assert !m.live(true) && !m.part(7,[1i16,2i16])
+        assert m.capture(mut block,0,true) && block[0] == 2400
+        if prepare(pcm) is .Some(take) { assert m.attach(7,move take) } else { assert false }
+        assert m.gain(7,0.0,2.0) && m.live(true)
+        assert m.capture(mut block,241,false)
+        assert block[0] == 2400 && block[240] == 1200 && block[241] == 3600 && block[480] == 0 && block[481] == 4800
+        pcm[444] = -1100
+        assert m.exact(pcm)
+        assert m.capture(mut block,482,false)
+        assert block[0] == 0 && block[1] == 4800 && block[480] == -1100 && block[481] == 2400
+        assert m.live(true) && m.capture(mut block,0,true) && block[0] == 0 && block[1] == 4800
+        assert !m.gain(7,-1.0,1.0) && !m.gain(99,1.0,1.0)
+        m.release()
+        assert m.exact([1i16,2i16]) && !m.live(true) && !m.gain(7,1.0,1.0)
+    }
+}
+
+test "a long part list accepts sparse indices and clips only its final sum" {
+    provide { Device, Sources } {
+        let m = Mix {}; defer m.release()
+        assert m.exact([0i16,0i16])
+        for i in 0..513u32 { assert m.part(i,[100i16,-100i16]) }
+        assert m.part(std.u32.MAX,[-30000i16,30000i16]) && m.live(true)
+        let pair = [0i16,0i16]
+        assert m.capture(mut pair,0,true) && pair[0] == 21300 && pair[1] == -21300
+        assert m.gain(std.u32.MAX,0.0,0.0)
+        assert m.capture(mut pair,0,true) && pair[0] == 32767 && pair[1] == -32768
+        if prepare([5i16,6i16]) is .Some(take) {
+            let cancelled = take; cancelled.release()
+            assert !m.attach(2,move cancelled)
+        } else { assert false }
+    }
+}
+test "the mix uses the same silent opening and paused clock as a player" {
+    provide { Device } {
+        let m = Mix { player: Player { mute: true, opening: true } }; defer m.release()
+        assert m.exact(Vec.filled(96000,0i16))
+        let now = 0.5f64; let on = true
+        assert m.follow(mut now,mut on,true,false,0) is .Goes
+        assert m.follow(mut now,mut on,true,false,600000000) is .Goes && on && now == 1.0
+        m.stop()
+        assert m.follow(mut now,mut on,true,false,800000000) is .Still && now == 1.0
+    }
+}
+
+test "partial parts use the exact recording until every part covers a frame" {
+    provide { Device, Sources } {
+        let m = Mix {}; defer m.release()
+        let pair = [0i16,0i16]
+        let base = Vec.filled(4800,1000i16)
+        let part = Vec.filled(2000,2400i16)
+        assert m.exact(base) && m.part_at(1,300,part)
+        part[680] = 4000
+        if prepare(part) is .Some(s) { assert m.attach_at(2,400,move s) } else { assert false }
+        assert !m.part_at(2,1401,part) && !m.part_at(2,std.u64.MAX,part)
+        assert m.gain(1,0.5,0.0) && m.live(true)
+        // [400,1300) is common. Inside the span, both parts have their own local frame.
+        for (at,want) in [(300u64,1000i16),(400,1000),(520,2300),(640,3600),(740,5200),(1059,3600),(1179,2300),(1299,1000),(1300,1000)] {
+            assert m.capture(mut pair,at,true) && pair[0] == want
+        }
+        assert m.capture(mut pair,740,true) && pair[1] == 2400
+        assert m.part_at(2,1400,part) && m.capture(mut pair,740,true) && pair[0] == 1000
+        assert m.part_at(1,1400,part) && m.capture(mut pair,1700,true) && pair[0] == 3600
+        let longer = Vec.filled(4800,2400i16)
+        assert m.part(1,longer) && m.part(2,longer)
+        let out = Vec.filled(482,0i16)
+        assert m.capture(mut out,0,false) && out[0] == 1000 && out[240] == 2300 && out[480] == 3600
+        assert m.capture(mut pair,2399,true) && pair[0] == 3600
+    }
+}
+
+test "a stretch goes round without the rest, and can be changed while it plays" {
+    provide { Device } {
+        let pcm: Vec<i16> = Vec.filled(40000,0i16); let p = Player { mute: true, between: .Some((8.0,16.0)) }; let now = 7.0f64; let on = true; let t: u64 = 5000000000
+        let near: fn(f64,f64) -> bool = { a, b => std.f64.abs(a-b) < 1.0e-9 }
+        // 20 seconds. From before it into it, and round, also more than once between two looks
+        let _ = p.follow(pcm,2,1000,mut now,mut on,true,false,t); t += 2000000000
+        let _ = p.follow(pcm,2,1000,mut now,mut on,true,false,t); assert near(now,9.0); t += 8000000000
+        let _ = p.follow(pcm,2,1000,mut now,mut on,true,false,t); assert near(now,9.0) && on; t += 23500000000
+        let _ = p.follow(pcm,2,1000,mut now,mut on,true,false,t); assert near(now,8.5)
+        // another one at once: what has passed until now still belongs to the one before
+        p.between = .Some((2.0,10.0)); t += 1000000000
+        let _ = p.follow(pcm,2,1000,mut now,mut on,true,false,t); assert near(now,9.5); t += 1000000000
+        let _ = p.follow(pcm,2,1000,mut now,mut on,true,false,t); assert near(now,2.5)
+        // a click behind it plays on, to the end, and from the beginning into it
+        now = 19.0; let _ = p.follow(pcm,2,1000,mut now,mut on,true,false,t); t += 2000000000
+        let _ = p.follow(pcm,2,1000,mut now,mut on,true,false,t); assert near(now,1.0) && on; t += 9500000000
+        let _ = p.follow(pcm,2,1000,mut now,mut on,true,false,t); assert near(now,2.5)
+        // without loops it is not used, and with it taken back the whole goes round
+        let _ = p.follow(pcm,2,1000,mut now,mut on,false,false,t); t += 10000000000
+        let _ = p.follow(pcm,2,1000,mut now,mut on,false,false,t); assert near(now,12.5)
+        p.between = .None; let _ = p.follow(pcm,2,1000,mut now,mut on,true,false,t); t += 8000000000
+        let _ = p.follow(pcm,2,1000,mut now,mut on,true,false,t); assert near(now,0.5) && on
+    }
+}
+test "a stretch has to lie in what is there" {
+    let whole = ring(.Some((8.0,16.0)),true,false,960000,48000)
+    assert whole.first == 384000 && whole.limit == 768000 && whole.around
+    assert ring(.Some((8.0,16.0)),false,false,960000,48000).limit == 0 && ring(.None,true,false,960000,48000).limit == 0
+    // the last bar says a little more than the song has. Of a beginning nobody knows yet
+    assert ring(.Some((18.0,20.1)),true,false,960000,48000).limit == 960000 && ring(.Some((18.0,20.1)),true,true,960000,48000).limit == 0
+    let opening = ring(.Some((8.0,16.0)),true,true,960000,48000); assert opening.limit == 768000 && !opening.around
+    for (a,b) in [(16.0f64,8.0f64),(8.0,8.0),(8.0,8.005),(20.0,24.0),(-4.0,-2.0)] { assert ring(.Some((a,b)),true,false,960000,48000).limit == 0 }
+    assert ring(.Some((-1.0,2.0)),true,false,960000,48000).first == 0
+}

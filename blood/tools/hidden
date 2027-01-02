@@ -46,5 +46,5 @@ chmod +x "$root/session"
 # Let the start watchdog finish its per-child stack dumps before teardown.
 limit=(timeout -k 2 32)
 if [[ ${1:-} -ef tests/desktop/test-window-start ]]; then limit=(); fi
-"${limit[@]}" dbus-run-session -- kwin_wayland --virtual --width 1840 --height 980 --no-lockscreen --no-global-shortcuts --no-kactivities --xwayland --exit-with-session "$root/session" 2>"${KWIN_LOG:-build/kwin.log}"
+"${limit[@]}" dbus-run-session -- kwin_wayland --virtual --width 1840 --height "${AUTO_HIDDEN_HEIGHT:-980}" --no-lockscreen --no-global-shortcuts --no-kactivities --xwayland --exit-with-session "$root/session" 2>"${KWIN_LOG:-build/kwin.log}"
 exit "$(cat "$root/status")"

@@ -179,3 +179,57 @@ test "a mesh on bones stands where its bones are" {
         assert xyz[0]==0.0 && xyz[1]==2.0 && xyz[2]==0.0 && xyz[3]==1.0 && xyz[4]==2.0 && xyz[7]==4.0
     }
 }
+
+test "FLAC with no residuals in the first partition keeps both channels and its checks" {
+    // 16 frames, 8 partitions, predictor order 2. The left channel counts
+    // from 1 to 16. The right channel stays at -7.
+    let data: Vec<u8> = [
+        102,76,97,67,128,0,0,34,0,16,0,16,0,0,
+        0,0,0,0,11,184,2,240,0,0,0,16,223,174,
+        188,213,171,205,51,35,191,60,41,211,87,242,197,27,
+        255,248,106,24,0,15,168,20,0,1,0,2,12,3,
+        12,48,195,12,48,15,255,144,209,192,
+    ]
+    provide { Reader } {
+        let pair = stereo(.Flac,data,16)?
+        assert pair.sample_rate==48000 && pair.samples.len()==32
+        for i in 0..16 {
+            assert pair.samples[i*2]==(i+1).to_f32()/32768.0
+            assert pair.samples[i*2+1]==-7.0/32768.0
+        }
+        assert try { let _=stereo(.Flac,data,15)?; false } catch { e => e is .Limit }
+        let last = data.len()-1
+        for at in [26u64,last] {
+            data[at] ^= 1
+            assert try { let _=stereo(.Flac,data,16)?; false } catch { e => e is .Invalid }
+            data[at] ^= 1
+        }
+    }
+}
+
+fn four(mut to: Vec<u8>, n: u64) { for i in 0..4u64 { to.push(((n>>(i*8))&255).to_u8()) } }
+// Stereo in 16 bits, cut after so many bytes. An open one doesn't say its length.
+fn cut_wav(bytes: u64, open: bool) -> Vec<u8> {
+    let pcm=[0u8,64u8,0u8,192u8, 0u8,32u8,0u8,224u8, 0u8,0u8,0u8,64u8]
+    let pad=if open { 0u64 } else { bytes%2 }
+    let out: Vec<u8> = []
+    out.push_bytes(b"RIFF"); four(mut out,if open { 4294967295 } else { 36+bytes+pad }); out.push_bytes(b"WAVEfmt "); four(mut out,16)
+    out.push_bytes([1u8,0u8,2u8,0u8]); four(mut out,48000); four(mut out,192000); out.push_bytes([4u8,0u8,16u8,0u8])
+    out.push_bytes(b"data"); four(mut out,if open { 4294967295 } else { bytes }); out.push_bytes(pcm[0..bytes])
+    if pad==1 { out.push(0u8) }
+    move out
+}
+test "a WAV that ends in the middle of a frame plays its whole frames" {
+    provide { Reader } {
+        for open in [false,true] {
+            for bytes in 1..13u64 {
+                let src=cut_wav(bytes,open)
+                assert probe(.Wav,src)?.frames==bytes/4
+                if bytes<4 { continue }
+                let both=stereo(.Wav,src,8)?
+                assert both.samples.len()==bytes/4*2 && both.samples[0]==0.5 && both.samples[1]== -0.5
+                assert waveform(.Wav,src,8)?.len()==bytes/4
+            }
+        }
+    }
+}

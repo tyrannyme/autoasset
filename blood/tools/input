@@ -2,7 +2,8 @@
 set -eu
 mkdir -p build
 if [[ ! -f build/fake.xml ]]; then
-    curl -fsSL https://raw.githubusercontent.com/KDE/plasma-wayland-protocols/81f22d75443d225e50d797f3888e2a6a3c308331/src/protocols/fake-input.xml -o build/fake.xml
+    curl -fsSL --retry 5 --retry-all-errors https://raw.githubusercontent.com/KDE/plasma-wayland-protocols/81f22d75443d225e50d797f3888e2a6a3c308331/src/protocols/fake-input.xml -o build/fake.xml.tmp
+    mv build/fake.xml.tmp build/fake.xml
 fi
 wayland-scanner client-header build/fake.xml build/fake.h
 wayland-scanner private-code build/fake.xml build/fake.c

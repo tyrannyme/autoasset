@@ -5,6 +5,8 @@ pub extern service Transfer {
     fn open(mut config: [u8]) -> i32 = "au_open"
     fn start(url: [u8], size: u64, hash: [u8]) -> i32 = "au_start"
     fn poll() -> i32 = "au_poll"
+    fn reply() -> i32 = "au_reply"
+    fn time() -> u64 = "au_time"
     fn bytes() -> u64 = "au_bytes"
     fn info(mut out: [u8]) -> i32 = "au_info"
     fn stop() = "au_stop"
@@ -26,6 +28,8 @@ struct Release {
 }
 pub enum Status { None, Available, Downloading, Ready, Failed }
 pub enum Issue { None, InstalledSync, InstalledRestart }
+/// How the last finished look for a new version ended. `why` is a sentence for a person.
+pub enum Check { Never, Current, Offered, Failed { why: str } }
 pub struct Updates {
     pub issue: Issue = .None
     pub waiting: bool = false
@@ -34,6 +38,9 @@ pub struct Updates {
     pub notes: str = ""
     pub progress: u64 = 0
     pub installed: str = ""
+    pub last_check: Check = .Never
+    /// When that was, in seconds since 1970. 0 for never.
+    pub checked_at: u64 = 0
     id: str = ""
     base: str = ""
     url: str = ""
@@ -68,15 +75,17 @@ fn accepts(name: str, windows: bool, mac: bool) -> bool {
     if mac { name.ends_with(".zip") } else if windows { name.ends_with(".exe") } else { name.ends_with(".AppImage") }
 }
 
-fn offer(mut u: Updates, text: str, windows: bool, mac: bool) {
-    let r = try { std.json.decode<Release>(text)? } catch { _ => return }
-    if r.id!=u.id || r.files.len()!=1 || number(r.version)==0 { return }
+// A refused release leaves an earlier offer as it was.
+fn offer(mut u: Updates, text: str, windows: bool, mac: bool) -> Check {
+    let r = try { std.json.decode<Release>(text)? } catch { _ => return .Failed { why: "The release can't be read." } }
+    if r.id!=u.id { return .Failed { why: "The release is for another app." } }
+    if r.files.len()!=1 || number(r.version)==0 { return .Failed { why: "The release can't be read." } }
     let f = r.files[0]
     if !accepts(f.url,windows,mac) || f.url!=r.path || f.sha512!=r.sha512 || f.sha512.len()!=88 ||
-        f.size==0 || f.size>2147483648 { return }
+        f.size==0 || f.size>2147483648 { return .Failed { why: "The release has no file for this computer." } }
     if number(r.version)<=number(u.installed) {
         u.status = .None; u.version = ""; u.notes = ""
-        return
+        return .Current
     }
     if !(u.status is .Failed) || (u.version!="" && u.version!=r.version) { u.status = .Available }
     u.url = "${u.base}/download/v${r.version}/${f.url}"
@@ -85,6 +94,19 @@ fn offer(mut u: Updates, text: str, windows: bool, mac: bool) {
     u.notes = r.releaseNotes
     u.version = r.version
     u.progress = 0
+    .Offered
+}
+fn no_release(reply: i32) -> str {
+    match reply {
+        -1 => "Updates need libcurl. Install the package libcurl4, or libcurl on Fedora."
+        0 => "No answer from the server."
+        200 => "The release can't be read."
+        _ => "The server answered $reply."
+    }
+}
+fn Updates.finish_check(mut u: Updates, move c: Check) needs { Transfer } {
+    u.last_check = c
+    u.checked_at = Transfer.time()
 }
 
 fn bytes(s: str) -> Vec<u8> { [s.byte(i) for i in 0..s.len()] }
@@ -123,18 +145,21 @@ pub fn Updates.tick(mut u: Updates, ns: u64) needs { Transfer } {
         let done = Transfer.poll()
         if done==3 { return }
         u.checking = false
+        let found: Check = .Failed { why: no_release(Transfer.reply()) }
         if done==1 {
             let data = Vec.filled(65536u64,0u8)
             let n = Transfer.info(mut data)
             if n>0 {
-                let text = try { std.bytes.to_str(data[0..n.to_u64()])? } catch { _ => return }
-                offer(mut u,text,std.os.windows(),std.os.macos())
+                let text = try { std.bytes.to_str(data[0..n.to_u64()])? } catch { _ => "" }
+                found = offer(mut u,text,std.os.windows(),std.os.macos())
             }
         }
+        u.finish_check(move found)
     } else if ns>=u.next {
         u.next = ns+3600000000000
         let file = if std.os.macos() { "latest-mac.yml" } else if std.os.windows() { "latest.yml" } else { "latest-linux.yml" }
         u.checking = Transfer.start(bytes("${u.base}/latest/download/${file}"),0,[])==1
+        if !u.checking { u.finish_check(.Failed { why: "The look for a new version couldn't start." }) }
     }
 }
 

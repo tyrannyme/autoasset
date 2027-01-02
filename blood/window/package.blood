@@ -1,6 +1,6 @@
 Package {
     name: "autoasset.window"
-    version: "0.2.1"
+    version: "0.2.2"
     entry: "autoasset.window.main"
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }

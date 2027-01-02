@@ -1,0 +1,13 @@
+649a5ee5f74f0aa1e1b9c4f169eabbae56a79aa5aac51ef733eb9e18700bd8fc pool/main/g/gmp/libgmp10_6.3.0+dfsg-2ubuntu6_amd64.deb
+24b1aa0e1772080fd23df7bed10aadcbbe16b3181b77d3a013c14dfaf9848541 pool/main/i/isl/libisl23_0.26-3build1_amd64.deb
+4dcc3ba9606a5837a55248d08162a5b426dd621f75c0eb24d86409e0d0e71d52 pool/main/libz/libzstd/libzstd1_1.5.5+dfsg2-2build1_amd64.deb
+34af1193734f40723c7fc03d855d98c107d8b62bd2fa17dae8b09d2369cdd45e pool/main/m/mpclib3/libmpc3_1.3.1-1build1_amd64.deb
+a25c2f5f123829ab144f31ddb22f4363b7206eb21bf821bfbecca5753ccfc6be pool/main/m/mpfr4/libmpfr6_4.2.1-1build1_amd64.deb
+0b93d16d7498f092fa3070fbbad28cdbc6b3d640f1a7681b96fc37f20d1219f1 pool/main/z/zlib/zlib1g_1.3.dfsg-3.1ubuntu2_amd64.deb
+28bfabbf64a68813a56360bca056072af9ff71ef4090a4b8a8a085afcda3e4dd pool/universe/b/binutils-mingw-w64/binutils-mingw-w64-x86-64_2.41.90.20240122-1ubuntu1+11.4_amd64.deb
+a30c07e807e9874ea93909448c5d6d37f9569ebe60ad32de8e490aad198538a3 pool/universe/g/gcc-mingw-w64/gcc-mingw-w64-base_13.2.0-6ubuntu1+26.1_amd64.deb
+80e1430303e1a619fc9cfc66225893d81486e52801e1916b712d8111d100ae38 pool/universe/g/gcc-mingw-w64/gcc-mingw-w64-x86-64-win32_13.2.0-6ubuntu1+26.1_amd64.deb
+7ac09bc7f283f1148c8e1697373db069c1d4364a9f5fa58bb66c8a93760b8b65 pool/universe/g/gcc-mingw-w64/gcc-mingw-w64-x86-64-win32-runtime_13.2.0-6ubuntu1+26.1_amd64.deb
+82ff9a2137f31c16c8cc8dd63b39c1a14416e1246033c7246b8070b7383d189a pool/universe/g/gcc-mingw-w64/g++-mingw-w64-x86-64-win32_13.2.0-6ubuntu1+26.1_amd64.deb
+4a42fd30fbc3838c58c929d8a4882682fc12408bb7a0e6cafa913c0f0a57c187 pool/universe/m/mingw-w64/mingw-w64-common_11.0.1-3build1_all.deb
+018480a62907fcca19c6bf2975ae01f5c92c23dee8c3cf7a8355c10bf7d42c6f pool/universe/m/mingw-w64/mingw-w64-x86-64-dev_11.0.1-3build1_all.deb

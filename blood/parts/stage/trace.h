@@ -164,7 +164,7 @@ int32_t stage_trace(const float *view, size_t nv, const float *items, size_t ni,
     if (T.active || !S.dev || atomic_load(&S.broken) || nv * 4 != VIEW || ni != n * (ITEM / 4) || !w || !h || w > 8192 || h > 8192 || turns > 65536) return 0;
     F.rested = -1;
     if (!trace_ready() || (uint64_t)w * h * 48 > S.most) return atomic_load(&S.broken) ? 0 : -2;
-    Slot *s = &S.ring[S.next % RING]; if (atomic_load(&s->state) == 1) return -1;
+    if (S.next-S.taken >= most()) return -1;
     uint32_t *root = calloc(MESHES, 4), *order = malloc((n + 1) * 4); Box *box = malloc((n + 1) * sizeof *box); float *mine = malloc((n + 1) * ITEM); Node *top = malloc((2 * n + 2) * sizeof *top); int got = 0;
     if (!root || !order || !box || !mine || !top) goto out;
     if (T.room < n) T.key = 0;
@@ -224,7 +224,7 @@ int32_t stage_trace_step(void) {
 int32_t stage_trace_finish(const float *view, size_t nv, const float *items, size_t ni, const uint32_t *which, size_t n, const float *corners, size_t nc, const uint32_t *batch, size_t nb) {
     if (!T.active || T.sample != T.turns + 2 || nv * 4 != VIEW || ni != n * (ITEM / 4)) return 0;
     Sparks fx; if (!sparks_in(&fx, corners, nc, batch, nb)) return 0;
-    Slot *s = &S.ring[S.next % RING];
+    Slot *s = &S.ring[S.next % SLOTS];
     const uint32_t w = T.w, h = T.h;
     Shot shot = {.tree = T.node_n, .w = w, .h = h, .turn = T.turns, .level = (T.turns + 1) / 2};
     WGPUBindGroup g = group(T.l_hand, (Thing[]){{.t = F.light}}, 1, 0); run(T_HAND, T.active, g, w, h, shot); wgpuBindGroupRelease(g);

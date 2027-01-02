@@ -49,3 +49,17 @@ test "Enter accepts an offer but never interrupts work" {
     let only = answers(k,20,"",HIDE)
     assert only.len() == 1 && only[0].0 == "Close"
 }
+
+test "the offer shows words while callers retain the original release notes" {
+    let raw = "**Coming from 0.1?** Read [the guide](https://example.org/a_(b)).\r\n\n## New\n- **Open** a file\n* [Café](a) and [茶](b)\n1. Use `Save`"
+    let c = Controller { updates: auto.update.Updates { status: .Available, notes: raw.clone() } }
+    assert question(c).0 == "Coming from 0.1? Read the guide.\nNew\nOpen a file\nCafé and 茶\nUse Save"
+    assert c.updates.notes == raw
+}
+
+test "plain notes keep numbers, punctuation and unfinished links" {
+    assert plain_notes("  #42 in 0.2.0\n-5 frames\n[Unfinished](url\n\n",10) == "#42 in 0.2.0\n-5 frames\n[Unfinished](url"
+    assert plain_notes("file__name",10) == "file__name"
+    assert plain_notes("1) __One__\n+ Two\n- Three\n- Four",2) == "One\nTwo\nThree"
+    assert plain_notes("",10) == ""
+}

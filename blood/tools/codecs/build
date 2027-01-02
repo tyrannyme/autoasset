@@ -1,0 +1,263 @@
+#!/usr/bin/env bash
+# tools/codecs/build linux|windows|mac [film|all] [FOLDER]: one FFmpeg that runs without installing anything, to
+# FOLDER/SYSTEM-SET (build/codecs), and the archives to ship. film has what auto.film and an MP3 need. all adds reading
+# and writing the other usual kinds, and makes an ffprobe to test with. docs/encoder.md says what's in each.
+# linux and windows are built on x86-64 Linux, mac on a Mac with Apple silicon.
+# It began as Automedia's command/build-codecs at 52aa84d1cf1c449a23accb16c46a8d40296bac4e, https://github.com/tyrannyme/automedia.
+set -euo pipefail
+# Raise it with every change to what comes out. The archives carry it, and a name never stands for two things.
+revision=2
+umask 022
+target=${1:?linux, windows or mac}
+set=${2:-film}
+[[ $set == film || $set == all ]] || { echo "Choose film or all" >&2; exit 2; }
+here=$(cd "$(dirname "$0")" && pwd)
+base=${3:-build/codecs}; mkdir -p "$base"; base=$(cd "$base" && pwd)
+src=$base/sources
+work=$base/build-$target-$set
+# The libraries and FFmpeg keep their folder's name and how they were configured. So they are told of a folder that is the
+# same everywhere, and nothing says where they were built.
+prefix=/opt/auto-codecs
+root=$work/stage
+real=$root$prefix
+dist=$base/$target-$set
+mkdir -p "$src" "$real/include" "$real/lib/pkgconfig" "$dist/notices"
+jobs=${JOBS:-4}
+host=()
+cross=
+alike=()
+gone=-Wl,--gc-sections
+ff=()
+vpx=x86_64-linux-gcc
+suffix=
+hardware=(nv-codec-headers)
+export AUTO_SYSROOT=${AUTO_SYSROOT:-}
+case $target in
+  linux)
+    system=linux
+    # Runs from glibc 2.35 on: the computer's GCC with the headers and libraries of Ubuntu 22.04.
+    source "$here/../package/linux/environment"
+    mkdir -p "$work/bin"
+    cat >"$work/bin/gcc" <<'GCC'
+#!/bin/bash
+s=$AUTO_SYSROOT; a=x86_64-linux-gnu
+exec /usr/bin/gcc --sysroot="$s" -B"$s/usr/lib/$a/" -isystem "$s/usr/include/$a" -L"$s/usr/lib/$a" -L"$s/lib/$a" -static-libgcc "$@"
+GCC
+    chmod +x "$work/bin/gcc"
+    PATH=$work/bin:$PATH
+    hardware+=(libva)
+    encoders=h264_nvenc,h264_vaapi
+    ff=(--enable-ffnvcodec --enable-nvenc --enable-vaapi) ;;
+  windows)
+    system=win64
+    parts=${XDG_CACHE_HOME:-$HOME/.cache}/auto-parts
+    lock=$(sha256sum "$here/mingw.lock")
+    "$here/mingw" "$parts/mingw-${lock:0:16}"
+    PATH=$parts/mingw-${lock:0:16}/bin:$PATH
+    cross=x86_64-w64-mingw32-
+    host=(--host=x86_64-w64-mingw32)
+    hardware+=(amf libvpl)
+    encoders=h264_nvenc,h264_amf,h264_qsv
+    ff=(--enable-cross-compile --target-os=mingw32 --arch=x86_64 --cross-prefix="$cross" --extra-ldflags=-static --enable-w32threads
+        --enable-ffnvcodec --enable-nvenc --enable-amf --enable-libvpl)
+    vpx=x86_64-win64-gcc
+    suffix=.exe ;;
+  mac)
+    system=mac-arm64
+    # These packages are older than Apple silicon and don't guess it.
+    alike=(--build=aarch64-apple-darwin)
+    gone=-Wl,-dead_strip
+    vpx=arm64-darwin23-gcc
+    hardware=()
+    encoders=h264_videotoolbox
+    ff=(--enable-videotoolbox)
+    export MACOSX_DEPLOYMENT_TARGET=15.0 ;;
+  *) exit 2 ;;
+esac
+export PATH PKG_CONFIG_LIBDIR=$real/lib/pkgconfig PKG_CONFIG_SYSROOT_DIR=$root
+export CFLAGS="-Os -std=gnu17 -ffunction-sections -fdata-sections -ffile-prefix-map=$work=."
+export CXXFLAGS="-Os -ffunction-sections -fdata-sections -ffile-prefix-map=$work=."
+export CPPFLAGS="-I$real/include"
+export LDFLAGS="-L$real/lib $gone"
+export SOURCE_DATE_EPOCH=1757462400
+export LC_ALL=C TZ=UTC
+
+if [[ $set == film ]]; then
+  libraries=(lame x264)
+  options=(--disable-ffprobe --enable-encoder="$encoders",aac,libmp3lame,libx264,pcm_f32le,pcm_s16le
+    --enable-decoder=flac,pcm_f32le,pcm_s16le,pcm_s24le,pcm_s32le,rawvideo --enable-parser=flac
+    --enable-demuxer=concat,flac,mov,pcm_f32le,rawvideo,wav --enable-muxer=mp3,mp4,wav --enable-bsf=h264_mp4toannexb
+    --enable-filter=aformat,anull,aresample,format,hwupload,null,scale,setparams)
+else
+  libraries=(zlib libogg libvorbis opus lame libwebp x264 libvpx)
+  options=(--enable-zlib --enable-libopus --enable-libvorbis --enable-libvpx --enable-libwebp
+    --enable-encoder="$encoders",aac,gif,libmp3lame,libopus,libvorbis,libvpx_vp9,libwebp,libx264,pcm_f32le,pcm_s16le,png,rawvideo,wrapped_avframe
+    --enable-decoder=aac,aac_latm,alac,flac,h264,hevc,mjpeg,mp3,mp3float,opus,pcm_f32le,pcm_s16le,pcm_s24le,pcm_s32le,pcm_u8,png,rawvideo,vorbis,vp8,vp9,webp,gif,av1
+    --enable-parser=aac,aac_latm,av1,flac,h264,hevc,mjpeg,mpegaudio,opus,png,vorbis,vp8,vp9
+    --enable-demuxer=aac,concat,flac,gif,image2,image2pipe,jpeg_pipe,matroska,mov,mp3,ogg,pcm_f32le,png_pipe,rawvideo,wav,webp_pipe
+    --enable-muxer=gif,image2,image2pipe,mp3,mp4,null,ogg,pcm_f32le,pcm_s16le,rawvideo,wav,webm,webp
+    --enable-filter=adelay,aformat,amix,anull,apad,aresample,asetpts,atrim,atempo,colorspace,format,fps,hwupload,null,palettegen,paletteuse,scale,setparams,setpts,split,trim,volume)
+fi
+
+inputs=()
+while read -r digest url only; do
+  if [[ $only == all && $set != all ]]; then continue; fi
+  archive=$src/${url##*/}
+  inputs+=("build/codecs/sources/${url##*/}")
+  if [[ ! -s $archive ]]; then
+    curl -fsSL --retry 5 --retry-all-errors "$url" -o "$archive.tmp"
+    mv "$archive.tmp" "$archive"
+  fi
+  echo "$digest  $archive" | if command -v sha256sum >/dev/null; then sha256sum -c - >/dev/null; else shasum -a 256 -c - >/dev/null; fi
+done <"$here/sources.sha256"
+archive() {
+  case $1 in
+    nv-codec-headers) echo "$src/$1"-*.tar.gz ;;
+    amf) echo "$src"/AMF-headers-*.tar.gz ;;
+    *) echo "$src/$1"_*.orig.tar.* ;;
+  esac
+}
+# The licence these two carry is the comment at the top of each header.
+header_notice() { sed -n '1,/\*\//p' "$1" >"$dist/notices/$package/LICENSE"; grep -q 'Permission is hereby granted' "$dist/notices/$package/LICENSE"; }
+
+build() (
+  package=$1
+  dir=$work/$package
+  if [[ -f $dir/.done ]]; then return; fi
+  echo "== $package"
+  mkdir -p "$dir" "$dist/notices/$package"
+  cd "$dir"
+  if [[ ! -f .unpacked ]]; then
+    tar xf "$(archive "$package")" --strip-components=1
+    touch .unpacked
+  fi
+  find . -maxdepth 1 -type f \( -iname 'COPYING*' -o -iname 'LICENSE*' -o -name PATENTS -o -name AUTHORS -o -name 'third-party-programs.txt' \) -exec cp {} "$dist/notices/$package/" \;
+  case $package in
+    nv-codec-headers)
+      make install PREFIX="$prefix" DESTDIR="$root"
+      header_notice include/ffnvcodec/nvEncodeAPI.h
+      touch .done; return ;;
+    amf)
+      cp -R AMF "$real/include/"
+      header_notice AMF/core/Version.h
+      touch .done; return ;;
+    libva)
+      mkdir -p "$real/include/va"
+      cp va/*.h va/drm/va_drm.h "$real/include/va/"
+      version=$(sed -n 's/^libva-\(.*\)$/\1/p' <<<"$(tar tf "$(archive libva)" | sed -n '1s|/.*||p')")
+      IFS=. read -r major minor micro <<<"$version"
+      # libva 2 speaks version 1 of the interface.
+      sed -e "s/@VA_API_MAJOR_VERSION@/$((major-1))/" -e "s/@VA_API_MINOR_VERSION@/$minor/" -e "s/@VA_API_MICRO_VERSION@/$micro/" \
+        -e "s/@VA_API_VERSION@/$((major-1)).$minor.$micro/" va/va_version.h.in >"$real/include/va/va_version.h"
+      if grep -q '@VA_' "$real/include/va/va_version.h"; then echo "va_version.h has a field left" >&2; exit 1; fi
+      gcc $CFLAGS -c "$here/vaapi.c" -o vaapi.o
+      rm -f "$real/lib/libva-late.a"
+      ar rcs "$real/lib/libva-late.a" vaapi.o
+      for name in libva libva-drm; do
+        printf 'prefix=%s\nName: %s\nDescription: libva, loaded when used\nVersion: %s\nCflags: -I${prefix}/include\nLibs: -L${prefix}/lib -lva-late -ldl\n' \
+          "$prefix" "$name" "$((major-1)).$minor.$micro" >"$real/lib/pkgconfig/$name.pc"
+      done
+      touch .done; return ;;
+    libvpl)
+      cmake -S . -B out -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=x86_64 -DCMAKE_C_COMPILER="${cross}gcc" -DCMAKE_CXX_COMPILER="${cross}g++" \
+        -DCMAKE_RC_COMPILER="${cross}windres" -DCMAKE_BUILD_TYPE=None -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_INSTALL_LIBDIR=lib \
+        -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTS=OFF -DBUILD_EXAMPLES=OFF -DINSTALL_EXAMPLES=OFF -DBUILD_EXPERIMENTAL=OFF
+      cmake --build out -j "$jobs"
+      DESTDIR=$root cmake --install out
+      # It's C++, and FFmpeg links as C.
+      sed 's/^Libs: .*/& -lstdc++/' "$real/lib/pkgconfig/vpl.pc" >vpl.pc && mv vpl.pc "$real/lib/pkgconfig/vpl.pc"
+      touch .done; return ;;
+    zlib)
+      CC=${CC:-${cross}gcc} AR=${cross}ar RANLIB=${cross}ranlib ./configure --static --prefix="$prefix" ;;
+    libvpx)
+      CROSS=$cross ./configure --target="$vpx" --prefix="$prefix" --as=nasm --disable-examples --disable-tools --disable-docs --disable-unit-tests --disable-vp8 --disable-vp9-decoder --disable-avx512 --disable-webm-io --disable-libyuv --enable-small ;;
+    x264)
+      if [[ $target == mac ]]; then set -- --host=aarch64-apple-darwin; else set -- ${host[@]+"${host[@]}"}; fi
+      ./configure --prefix="$prefix" "$@" --cross-prefix="$cross" --enable-static --disable-cli --disable-opencl --bit-depth=8 --chroma-format=420 ;;
+    ffmpeg)
+      ./configure ${ff[@]+"${ff[@]}"} --prefix="$prefix" --disable-autodetect --disable-everything --disable-doc --disable-debug --disable-ffplay --disable-network --disable-avdevice --enable-small --enable-static --disable-shared \
+        --extra-cflags="-I../stage$prefix/include -ffunction-sections -fdata-sections" --extra-ldflags="-L../stage$prefix/lib $gone" --pkg-config=pkg-config --pkg-config-flags=--static \
+        --enable-gpl --enable-libmp3lame --enable-libx264 --enable-protocol=file,pipe "${options[@]}" || { tail -30 ffbuild/config.log; exit 1; }
+      # configure leaves out what it can't find. A missing way to encode would only show on somebody's computer.
+      want=(AAC_ENCODER LIBMP3LAME_ENCODER LIBX264_ENCODER)
+      for name in ${encoders//,/ }; do want+=("$(tr a-z A-Z <<<"$name")_ENCODER"); done
+      for name in "${want[@]}"; do grep -q "#define CONFIG_$name 1" config_components.h || { echo "FFmpeg left out $name" >&2; exit 1; }; done
+      if [[ $target == linux ]]; then grep -q '#define HAVE_VAAPI_DRM 1' config.h || { echo "FFmpeg can't open a VAAPI device" >&2; exit 1; }; fi
+      programs=(ffmpeg)
+      if [[ $set == all ]]; then programs+=(ffprobe); fi
+      for program in "${programs[@]}"; do
+        make -j"$jobs" "$program$suffix"
+        if grep -aqF -e "$base" -e "$HOME/" "$program$suffix"; then echo "$program$suffix says where it was built" >&2; exit 1; fi
+        "${cross}strip" "$program$suffix"
+        # A running encoder may still map the previous binary.
+        for out in "$dist" "$base/test-$target"; do
+          if [[ $set == film && $out != "$dist" ]] || [[ $program == ffprobe && $out == "$dist" ]]; then continue; fi
+          mkdir -p "$out"; install -m755 "$program$suffix" "$out/.new"; mv -f "$out/.new" "$out/$program$suffix"
+        done
+      done
+      cp config_components.h "$dist/notices/ffmpeg/"
+      touch .done
+      return ;;
+    *)
+      opts=()
+      case $package in
+        libwebp) opts=(--disable-libwebpmux --disable-libwebpdemux --disable-sdl --disable-png --disable-jpeg --disable-tiff --disable-gif --disable-wic) ;;
+        lame) opts=(--disable-frontend --disable-decoder --disable-gtktest --disable-nasm) ;;
+        opus) opts=(--disable-doc --disable-extra-programs) ;;
+        libvorbis) opts=(--disable-docs --disable-examples --disable-oggtest) ;;
+      esac
+      # A switch of its own for old Macs, which Apple's linker no longer knows.
+      if [[ $target == mac && $package == libvorbis ]]; then sed -i.old 's/-force_cpusubtype_ALL//g' configure; fi
+      ./configure --prefix="$prefix" ${host[@]+"${host[@]}"} ${alike[@]+"${alike[@]}"} --disable-shared --enable-static ${opts[@]+"${opts[@]}"} ;;
+  esac
+  make -j"$jobs"
+  make install DESTDIR="$root"
+  # These name the folder above, where nothing is.
+  rm -f "$real"/lib/*.la
+  touch .done
+)
+# The assembler runs here, so it is made for this computer.
+if [[ $target != mac ]] && ! command -v nasm >/dev/null; then
+  tool=$base/nasm
+  if [[ ! -x $tool/nasm ]]; then
+    mkdir -p "$tool"
+    tar xf "$(archive nasm)" -C "$tool" --strip-components=1
+    (cd "$tool" && env -u CPPFLAGS -u LDFLAGS CC=/usr/bin/gcc CFLAGS="-O2 -std=gnu17" ./configure && make -j"$jobs" nasm)
+  fi
+  export PATH=$tool:$PATH
+fi
+for part in ${hardware[@]+"${hardware[@]}"} "${libraries[@]}" ffmpeg; do build "$part"; done
+if [[ $target == windows ]]; then
+  # Parts of these are inside the program.
+  for name in gcc-mingw-w64-base mingw-w64-common; do
+    mkdir -p "$dist/notices/$name"; cp "$parts/mingw-${lock:0:16}/usr/share/doc/$name/copyright" "$dist/notices/$name/"
+  done
+fi
+version=$(archive ffmpeg); version=${version##*/ffmpeg_}; version=${version%.orig.tar.*}-r$revision
+label=auto-ffmpeg-$set-$system-$version
+source=auto-ffmpeg-$set-source-$version
+cat >"$dist/notices/README" <<NOTICE
+FFmpeg ${version%-r*} with x264 and LAME, built by Auto Blood's tools/codecs/build. The program is under the GNU General Public
+License, version 2 or later: see ffmpeg/COPYING.GPLv2. The other folders hold the notices of what is inside it.
+Its complete source, with the recipe, is $source.tar.gz. Offer it wherever you offer the program.
+NOTICE
+# The same bytes for the same files, whoever packs them and where.
+if tar --version | grep -q GNU; then nobody=(--owner=0 --group=0 --numeric-owner); else nobody=(--uid 0 --gid 0 --numeric-owner); fi
+pack() {
+  chmod -R u=rwX,go=rX "$work/pack/$1"
+  find "$work/pack/$1" -exec touch -h -t 202501010000 {} +
+  (cd "$work/pack" && find "$1" -type f | LC_ALL=C sort | tar cf - "${nobody[@]}" -T -) | gzip -n >"$base/$1.tar.gz"
+  (cd "$base" && if command -v sha256sum >/dev/null; then sha256sum "$1.tar.gz"; else shasum -a 256 "$1.tar.gz"; fi >"$1.tar.gz.sha256" && cat "$1.tar.gz.sha256")
+}
+rm -rf "$work/pack"; mkdir -p "$work/pack/$label" "$work/pack/$source/build/codecs/sources" "$work/pack/$source/tools/package"
+cp -R "$dist/." "$work/pack/$label/"
+pack "$label"
+# The exact, unmodified inputs and this recipe. Unpack it anywhere and run tools/codecs/build again.
+cp -R "$here" "$work/pack/$source/tools/codecs"
+mkdir "$work/pack/$source/tools/package/linux"
+for file in environment sysroot jammy.lock cc; do cp "$here/../package/linux/$file" "$work/pack/$source/tools/package/linux/"; done
+cp "$here/../../LICENSE" "$work/pack/$source/"
+for input in "${inputs[@]}"; do cp "$src/${input##*/}" "$work/pack/$source/$input"; done
+pack "$source"
+rm -rf "$work/pack"
+ls -l "$dist/ffmpeg$suffix"

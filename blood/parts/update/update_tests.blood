@@ -20,37 +20,34 @@ fn manifest(id: str, version: str, file: str) -> str {
 test "only a matching newer artifact is offered and withdrawal clears it" {
     let u = Updates { installed: "1.2.3", id: "test.app", base: "https://github.com/test/app/releases" }
     for s in ["", "{}", manifest("test.other","2.0.0","test.exe"),manifest("test.app","2.0.0","test.AppImage")] {
-        offer(mut u,s,true,false)
-        assert u.version==""
+        assert offer(mut u,s,true,false) is .Failed { .. } && u.version==""
     }
-    offer(mut u,manifest("test.app","1.3.0","test.exe"),true,false)
+    assert offer(mut u,manifest("test.app","1.3.0","test.exe"),true,false) is .Offered
     assert u.notes=="hello" && u.url=="https://github.com/test/app/releases/download/v1.3.0/test.exe"
-    offer(mut u,"server error",true,false)
-    assert u.version=="1.3.0"
-    offer(mut u,manifest("test.app","1.2.3","test.exe"),true,false)
-    assert u.version==""
+    assert offer(mut u,"server error",true,false) is .Failed { .. } && u.version=="1.3.0" && u.can_download()
+    assert offer(mut u,manifest("test.app","1.2.3","test.exe"),true,false) is .Current && u.version==""
 }
 
 test "macOS takes a single update archive and never a disk image" {
     let u = Updates { installed: "1.2.3", id: "test.app", base: "https://github.com/test/app/releases" }
     for name in ["App.dmg","App.exe","App.AppImage","../App.zip","App.zip?next"] {
-        offer(mut u,manifest("test.app","1.3.0",name),false,true)
+        let _ = offer(mut u,manifest("test.app","1.3.0",name),false,true)
         assert u.version==""
     }
-    offer(mut u,manifest("test.app","1.3.0","App-arm64.zip"),false,true)
+    let _ = offer(mut u,manifest("test.app","1.3.0","App-arm64.zip"),false,true)
     assert u.url=="https://github.com/test/app/releases/download/v1.3.0/App-arm64.zip"
 }
 
 test "an installer failure survives the first check and the offer supplies a retry" {
     let u = Updates { installed: "1.2.3", id: "test.app", base: "https://github.com/test/app/releases", status: .Failed }
-    offer(mut u,manifest("test.app","1.3.0","test.exe"),true,false)
+    let _ = offer(mut u,manifest("test.app","1.3.0","test.exe"),true,false)
     assert u.status is .Failed
     assert u.version=="1.3.0" && u.size==88 && u.url.ends_with("/test.exe")
-    offer(mut u,manifest("test.app","1.3.0","test.exe"),true,false)
+    let _ = offer(mut u,manifest("test.app","1.3.0","test.exe"),true,false)
     assert u.status is .Failed
-    offer(mut u,manifest("test.app","1.4.0","test.exe"),true,false)
+    let _ = offer(mut u,manifest("test.app","1.4.0","test.exe"),true,false)
     assert u.status is .Available
-    offer(mut u,manifest("test.app","1.2.3","test.exe"),true,false)
+    let _ = offer(mut u,manifest("test.app","1.2.3","test.exe"),true,false)
     assert u.status is .None
 }
 
@@ -85,4 +82,13 @@ test "idle, in flight and finished updates schedule only the wake they need" {
     assert u.wake_in(1) == .Some(100)
     u.status = .Ready
     assert u.wake_in(1) is .None
+}
+
+test "a look that can't work says what went wrong" {
+    assert no_release(404)=="The server answered 404." && no_release(0)=="No answer from the server."
+    let u = Updates { installed: "1.2.3", id: "test.app", base: "https://github.com/test/app/releases" }
+    let .Failed { why } = offer(mut u,manifest("test.other","2.0.0","test.exe"),true,false) else { assert false; return }
+    assert why=="The release is for another app."
+    let .Failed { why: none } = offer(mut u,manifest("test.app","2.0.0","test.AppImage"),true,false) else { assert false; return }
+    assert none=="The release has no file for this computer."
 }

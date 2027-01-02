@@ -179,7 +179,7 @@ pub fn player_row(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, fir
 pub fn player_line(mut v: ui.View<auto.look.Do>, k: auto.look.Look, key: str, id: u32, first: u32, t: Time, w: f32) {
     v.row(key,ui.Box { w: .Hug, h: .Fixed(26.0), align: .Center, gap: 4.0 }) { mut v =>
         auto.look.small(mut v,k,"play",if t.playing { auto.look.icon.PAUSE } else { auto.look.icon.PLAY },auto.look.size.ICON,auto.look.color.ground(),auto.look.does(k,first+PLAY))
-        v.row("time",ui.Box { w: .Fixed(w-32.0), h: .Hug }) { mut v => auto.look.slider(mut v,k,"s",id,"",if t.long > 0.0 { (t.now/t.long).to_f32() } else { 0.0 },if t.long < 10.0 { places(t.now,2) } else { clock(t.now) },w-32.0,0.0) }
+        v.row("time",ui.Box { w: .Fixed(w-32.0), h: .Hug }) { mut v => auto.look.slider(mut v,k,"s",id,"",if t.long > 0.0 { (t.now/t.long).to_f32() } else { 0.0 },if t.long < 10.0 { places(t.now,2) } else { clock(t.now) },w-32.0,0.0,t.playing) }
     }
 }
 /// The hand on the needle of a `line`. It stops there, and the arrow keys go on stepping frames.

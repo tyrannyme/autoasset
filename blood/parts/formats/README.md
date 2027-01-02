@@ -48,7 +48,12 @@ In your package: `Dep { name: "auto.formats", allow_ffi: true }`
 `probe` says how long a sound is, `waveform` gives one track of it, and `stereo` gives left and right. All three keep the file's own
 rate. `max_frames` is your limit. More than two channels are refused, so nothing goes missing unseen.
 
+A WAV may end in the middle of a frame. Its whole frames play, and the rest of the last one is left out.
+
+FLAC files from some encoders have no prediction errors in the first part of a block. These open directly. You can keep the original file.
+The reader still checks frame sizes, frame checksums, and the decoded sample count and audio checksum when the file supplies them.
+
 ## On each system
 
 The same everywhere, also on many threads at once. The readers are [cgltf, ufbx, dr_mp3 and stb_vorbis](vendor/LICENSE), built with your
-program, and Blood's own FLAC and WAV.
+program, plus Blood’s WAV reader and its [FLAC decoder](flac.blood) with [one compatibility change](../../patches/blood/flac/first-partition.patch). See the [FLAC license](vendor/FLAC-LICENSE).

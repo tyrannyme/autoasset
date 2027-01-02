@@ -5,6 +5,7 @@ const SHOW: u32 = 0
 const HIDE: u32 = 1
 const ACCEPT: u32 = 2
 const STOP: u32 = 3
+const NOTE_LINES: u64 = 10
 pub struct Controller {
     pub updates: auto.update.Updates = auto.update.Updates {}
     pub asking: bool = false
@@ -68,6 +69,7 @@ fn Controller.advance(mut c: Controller, mut k: auto.look.Look, safe: bool, why:
     let before = c.notice()
     if c.updates.waiting && c.reason != why { c.reason = why.clone() }
     let can = c.updates.can_download()
+    let checked = c.updates.checked_at
     if c.pending == ACCEPT { let _ = c.updates.download() }
     if c.pending == STOP { c.updates.cancel(); c.stopping = true }
     c.pending = 0
@@ -80,7 +82,7 @@ fn Controller.advance(mut c: Controller, mut k: auto.look.Look, safe: bool, why:
     if c.updates.wake_in(ns) is .Some(ms) { c.due = ns + ms*1000000; k.again(ms) } else { c.due = std.u64.MAX }
     let after = c.notice()
     if after == "" { c.asking = false }
-    if before != after || can != c.updates.can_download() { return .Draw }
+    if before != after || can != c.updates.can_download() || checked != c.updates.checked_at { return .Draw }
     .Same
 }
 fn question(c: Controller) -> (str,str,u32) {
@@ -93,7 +95,7 @@ fn question(c: Controller) -> (str,str,u32) {
     if u.issue is .InstalledSync { return ("The update is installed, but the folder change could not be saved.","",HIDE) }
     match u.status {
         .None => ("","",HIDE)
-        .Available => (u.notes.clone(),if u.can_download() { "Download" } else { "" },ACCEPT)
+        .Available => (plain_notes(u.notes,NOTE_LINES),if u.can_download() { "Download" } else { "" },ACCEPT)
         .Downloading => ("You can keep working while the update downloads.",if c.stopping { "" } else { "Stop download" },STOP)
         .Ready => ("Restart to use version ${u.version}.","Restart",ACCEPT)
         .Failed => ("The update could not be completed.",if u.can_download() { "Try again" } else { "" },ACCEPT)
@@ -107,7 +109,7 @@ pub fn Controller.ask(c: Controller, k: auto.look.Look, first: u32, mut v: ui.Vi
     auto.look.dialog(mut v,k,title,close) { mut v =>
         if text != "" {
             let w = std.num.min<f32>(auto.look.size.DIALOG,k.w-16.0)-32.0
-            let _ = auto.look.lines(mut v,"about",text,auto.look.type.NOTE,auto.look.color.text(),w,10)
+            let _ = auto.look.lines(mut v,"about",text,auto.look.type.NOTE,auto.look.color.text(),w,NOTE_LINES)
         }
         auto.look.dialog_foot(mut v,k,answers(k,first,label,action))
     }

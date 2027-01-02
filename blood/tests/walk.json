@@ -1,0 +1,29 @@
+{
+  "name": "Autoasset",
+  "run": ["build/autoasset", "--home", "/mnt/library", "--script", "{script}"],
+  "make": [["python3", "tests/window_library.py", "/mnt/packs", "--moving", "--font", "parts/look/fonts/text-500.ttf"],
+           ["build/autoasset", "--home", "/mnt/library", "add", "/mnt/packs"],
+           ["build/autoasset", "--home", "/mnt/library", "scan", "-j", "4"],
+           ["bash", "-c", "printf '%s\\n' 'size 1280 800' 'wait 800' 'key Ctrl K' 'type crate 01' 'wait 300' 'key Enter' 'wait 900' 'key Ctrl L' 'wait 300' 'type my game' 'key Enter' 'wait 900' > /mnt/lists; build/autoasset --home /mnt/library --script /mnt/lists"]],
+  "env": {"AUTO_PROJECTS_FILE": "/mnt/home/projects.json"},
+  "own": ["/drag/"],
+  "own_keys": {"app\\.json$": ["opened"]},
+  "home": ["key Esc", "key Esc", "key Esc", "key Esc", "key F1", "size 1280 800", "wait 100", "move 1262 80", "press", "release", "wait 100", "key Ctrl \\", "move 600 3", "wait 100"],
+  "leave": ["pulling the button at 1160 783", "Facts", "the command Facts", "the command Mute", "the command Pick all"],
+  "known": "^there is “10 packs”.*missing is “6 things”",
+  "first": ["library", "the panel", "lists"],
+  "places": {
+    "library": [],
+    "a search": ["type barrel", "wait 600"],
+    "the panel": ["key Ctrl \\", "wait 300"],
+    "a pack": ["key Ctrl K", "type Harbor Props", "wait 300", "key Enter", "wait 400"],
+    "a model": ["key Ctrl K", "type Barrel 01", "wait 300", "key Enter", "wait 500"],
+    "a model that moves": ["key Ctrl K", "type figure", "wait 300", "key Enter", "wait 500"],
+    "a picture": ["key Ctrl K", "type flag 1", "wait 300", "key Enter", "wait 500"],
+    "a sound": ["key Ctrl K", "type knock", "wait 300", "key Enter", "wait 400", "key Space", "key Home", "wait 100"],
+    "music": ["key Ctrl K", "type lanterns", "wait 300", "key Enter", "wait 400", "key Space", "key Home", "wait 100"],
+    "a font": ["key Ctrl K", "type text 500", "wait 300", "key Enter", "wait 500"],
+    "lists": ["key F2", "wait 400"],
+    "a thing in a list": ["key F2", "wait 400", "move 90 200", "press", "release", "wait 600"]
+  }
+}

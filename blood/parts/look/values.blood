@@ -19,6 +19,14 @@ pub fn thing() -> ui.Color { hex(0x3b3b3e) }       // something in time, under t
 pub fn thing_over() -> ui.Color { hex(0x48484b) }
 pub fn wave() -> ui.Color { hex(0xc4c4c8) }        // how loud it is
 pub fn tip() -> ui.Color { hex(0x0d0d0e) }
+// On a page with a large search field and a project list
+pub fn page() -> ui.Color { hex(0x15151c) }
+pub fn page_field() -> ui.Color { hex(0x212127) }
+pub fn page_edge() -> ui.Color { hex(0x38383f) }
+pub fn page_lit() -> ui.Color { hex(0x303038) }
+pub fn page_hint() -> ui.Color { hex(0xb3b3c1) }
+pub fn page_count() -> ui.Color { hex(0x9696a7) }
+pub fn review() -> ui.Color { hex(0xffd276) }
 // Lines between grounds
 pub fn line() -> ui.Color { hex(0x0b0b0c) }        // the dark one, 1 px
 pub fn tip_line() -> ui.Color { hex(0x4a4a4d) }
@@ -90,6 +98,9 @@ pub fn tool(name: str) -> ui.Color {
 /// Sizes, in points.
 namespace auto.look.size
 // The window
+pub const PAGE_ROW: f32 = 40.0
+pub const PAGE_SIDE: f32 = 268.0
+pub const PAGE_EDGE: f32 = 22.0
 pub const WAY: f32 = 10.0        // where the bar to scroll with stands
 pub const BAR: f32 = 44.0
 pub const LOGO: f32 = 20.0
@@ -173,6 +184,7 @@ pub const NOTE: f32 = 12.0
 /// Type: Instrument Sans in three weights, and one more for large words. A size always comes with its line.
 namespace auto.look.type
 @derive(Copy) pub struct Type { face: u8, size: f32, line: f32 }
+pub const PAGE_ROW: Type = Type { face: 16, size: 15.0, line: 20.0 }
 pub const BODY: Type = Type { face: 16, size: 12.0, line: 16.0 }
 pub const SMALL: Type = Type { face: 16, size: 11.0, line: 14.0 }     // the second line of a thing
 pub const KEY: Type = Type { face: 16, size: 11.0, line: 16.0 }       // a shortcut

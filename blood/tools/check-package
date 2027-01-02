@@ -4,13 +4,19 @@ import argparse
 from hashlib import sha256
 from pathlib import Path
 from io import BytesIO
+import json
+import lzma
 import re
+import struct
+import tempfile
+import zipfile
 import shutil
 import subprocess
 import sys
 
 
 parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--recordings', action='store_true', help='ZIP metadata, audio tags and other files, excluding audio samples and XZ weights')
 parser.add_argument('--names', required=True, type=Path, help='private names, one per line in a local file')
 parser.add_argument('--report', type=Path, help='new PRIVATE file for inspecting matches')
 parser.add_argument('--reviewed', type=Path, help='local list of accepted context hashes, one per line')
@@ -84,13 +90,93 @@ def unpack(path, hits):
                 raise SystemExit(f'Could not unpack {label} of package {i}')
 
 
+
+def extras(raw, hits):
+    # The central directory can omit fields present in the local header.
+    scan(BytesIO(raw), 'ZIP metadata', hits)
+    while raw:
+        if len(raw) < 4:
+            raise ValueError
+        kind, length = struct.unpack_from('<HH', raw)
+        if length > len(raw) - 4:
+            raise ValueError
+        if kind in (0x000d, 0x5855, 0x7855, 0x7875, 0x756e):
+            raise SystemExit(f'Package {i} includes ZIP ownership fields')
+        raw = raw[4 + length:]
+
+
+def recording_zip(path, hits):
+    if path.suffix.lower() != '.zip':
+        raise SystemExit('Recording checks require ZIP files')
+    formats = {'.wav': 'wav', '.mp3': 'mp3', '.ogg': 'ogg', '.flac': 'flac'}
+    try:
+        with zipfile.ZipFile(path) as z, path.open('rb') as raw, tempfile.TemporaryDirectory() as work:
+            scan(BytesIO(z.comment), 'ZIP comment', hits)
+            if not z.infolist() or min(m.header_offset for m in z.infolist()) != 0:
+                raise ValueError
+            for number, m in enumerate(z.infolist(), 1):
+                if m.orig_filename != m.filename or m.flag_bits & 1:
+                    raise ValueError
+                scan(BytesIO(m.filename.encode()), 'member names', hits)
+                scan(BytesIO(m.comment), 'ZIP comment', hits)
+                extras(m.extra, hits)
+                raw.seek(m.header_offset)
+                header = raw.read(30)
+                if not header.startswith(b'PK\x03\x04'):
+                    raise ValueError
+                name_size, extra_size = struct.unpack_from('<HH', header, 26)
+                scan(BytesIO(raw.read(name_size)), 'member names', hits)
+                extras(raw.read(extra_size), hits)
+                suffix = Path(m.filename).suffix.lower()
+                with z.open(m) as member:
+                    if suffix == '.xz':
+                        # XZ streams have no owner or name fields. Verify the
+                        # container and CRC without interpreting model weights.
+                        with lzma.LZMAFile(member) as weights:
+                            while weights.read(1024 * 1024):
+                                pass
+                    elif suffix in formats:
+                        # A seekable file lets the demuxer read trailing tags.
+                        temp = Path(work) / ('sample' + suffix)
+                        with temp.open('wb') as target:
+                            shutil.copyfileobj(member, target)
+                        result = subprocess.run(['ffprobe', '-v', 'error', '-protocol_whitelist', 'file',
+                            '-f', formats[suffix], '-show_entries', 'format_tags:stream_tags:chapter_tags:program_tags',
+                            '-of', 'json', str(temp)], capture_output=True, timeout=60)
+                        temp.unlink()
+                        if result.returncode or result.stderr:
+                            raise SystemExit(f'Could not read tags of member {number} in package {i}')
+                        metadata = json.loads(result.stdout)
+                        for text in strings(metadata):
+                            scan(BytesIO(text.encode()), 'audio tags', hits)
+                    else:
+                        scan(member, 'contents', hits)
+    except (OSError, RuntimeError, ValueError, EOFError, struct.error, lzma.LZMAError,
+            zipfile.BadZipFile, subprocess.TimeoutExpired):
+        raise SystemExit(f'Could not check recording ZIP {i} with ffprobe')
+
+
+def strings(data):
+    if isinstance(data, str):
+        yield data
+    elif isinstance(data, dict):
+        yield from data.keys()
+        yield from strings(list(data.values()))
+    elif isinstance(data, list):
+        for x in data:
+            yield from strings(x)
+
+
 failed = False
 for i, package in enumerate(args.packages, 1):
     hits = {}
     scan(BytesIO(package.name.encode()), 'filename', hits)
-    with package.open('rb') as src:
-        scan(src, 'container', hits)
-    unpack(package.resolve(), hits)
+    if args.recordings:
+        recording_zip(package, hits)
+    else:
+        with package.open('rb') as src:
+            scan(src, 'container', hits)
+        unpack(package.resolve(), hits)
     for label, kind in sorted(set(hits.values())):
         print(f'Package {i} ({label}) contains a possible {kind}', file=sys.stderr)
     failed |= bool(hits)

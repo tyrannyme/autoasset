@@ -953,6 +953,8 @@ impl auto.look.Tool for Auto {
         }
     }
     fn on(mut t: Auto, mut k: auto.look.Look, move d: auto.look.Do) {
+        // with nothing new it says which version this is
+        if d is .Run { id: NEWS } && t.news.notice() == "" { k.tell(t.last_look(),"",0); return }
         if t.news.hears(NEWS,d) { return }
         if d is .Edit { id: WORDS, edit } { if edit is .Put { text } { t.begins(mut k,text) }; return }
         // Blender's keys on an open model. Fit is ours: it leaves room for the bars, also when the window changes.

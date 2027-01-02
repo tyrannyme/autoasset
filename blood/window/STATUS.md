@@ -41,6 +41,8 @@ EMPTY=1 tools/hidden tests/hands/try tests/hands/walk /tmp/library /tmp/pictures
 tools/hidden tests/hands/try tests/hands/lists /tmp/library /tmp/pictures            # all others
 ```
 
+`tools/walk tests/walk.json` opens everything in every place of `tests/walk.json`, leaves it every way and compares, without a desktop. `--escape` tries only the way out, and `--part 1/8` does an eighth.
+
 `tests/hands/measure.py` and `tests/hands/windows.py` measure it, or any other program, the same way.
 
 ## Compared with the window of 0.1.1

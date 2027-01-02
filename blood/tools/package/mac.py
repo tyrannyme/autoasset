@@ -122,7 +122,8 @@ def build(src, out, feed):
         permissions(app, programs, verify=True)
         stem = f'{files}-{version}-arm64'
         archive = tmp / (stem + '.zip')
-        with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as z:
+        # Files from an archive made to be repeatable are often dated 1970. A ZIP begins in 1980.
+        with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED, strict_timestamps=False) as z:
             for path in [app, *sorted(app.rglob('*'))]:
                 z.write(path, path.relative_to(volume))
         digest = hashlib.sha512()

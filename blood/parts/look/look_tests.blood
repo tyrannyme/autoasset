@@ -258,6 +258,9 @@ test "what is lit in the search is one thing, wherever it stands" {
     let _ = s.keeps(things([3,1])); assert s.lit is .None && s.gone; let _ = s.keeps(things([3,1,2])); assert s.lit is .None
     s.step(true); let .Some(m) = s.lit else { assert false; return }; assert m.n == 2
 }
+test "nothing was written or picked yet: the first row of the search is lit, also when the one before it goes" {
+    let s = Finds {}; let _ = s.keeps(things([1,2])); let _ = s.keeps(things([2,3])); let .Some(l) = s.lit else { assert false; return }; assert l.n == 2 && s.at == 0 && !s.gone
+}
 fn stands_as(l: Vec<u64>, was: Vec<u64>, most: u64) -> str { let o: Vec<Hit> = []; for n in was { o.push(Hit { id: 5, n }) }; let s = ""; let at = settled_in(l,o,most) { n => Hit { id: 5, n } }; for i in at { s = "$s${l[i]}" }; s }
 test "newcomers of a search come after what stands there" {
     assert stands_as([3,2,1],[1,2],14) == "123" && stands_as([3,2,1],[],2) == "32" && stands_as([3,2],[1,2],1) == "23"
@@ -355,6 +358,18 @@ test "the arrows go to what stands there" {
 test "where one found thing has a picture, all names of its group begin at one place" {
     let l: Vec<Line> = [.Thing { f: found("Boat",1), framed: true },.Thing { f: found("Boat 2",2), framed: true },.Thing { f: found("Red",3), framed: false }]
     assert l[0].tall() == auto.look.size.PICTURE_ROW && l[1].tall() == l[0].tall() && l[2].tall() == auto.look.size.ROW
+}
+
+test "the saved stacks keep every step and resume in the same order" {
+    let s = Steps<u64> { unlimited: true }; let short = Steps<u64> {}
+    for i in 0..751u64 { s.did("change $i",i); short.did("change",i) }
+    assert short.back.len() == 251 && s.back.len() == 751 && s.back[0].was == 0
+    assert s.undo(751) == .Some(("change 750",750u64))
+    assert s.undo(750) == .Some(("change 749",749u64))
+    let saved = Steps<u64> { unlimited: true, back: s.back.clone(), forth: s.forth.clone() }
+    assert saved.redo(749) == .Some(("change 749",750u64))
+    assert saved.redo(750) == .Some(("change 750",751u64))
+    assert saved.undo(751) == .Some(("change 750",750u64))
 }
 test "the next poll cannot take a window back before a letter typed on a future display tick" {
     let k = Look { w: 960.0, h: 600.0, now: 1000000000 }

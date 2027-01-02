@@ -1,0 +1,973 @@
+#!/usr/bin/env python3
+"""tools/walk APP.json [PLACE ...]: go everywhere in a tool, open everything, leave it every way, and see what is left behind.
+
+  --part N/M    only this share of it, to split it between computers
+  --wander N    N random steps instead, from --seed S. It prints the seed, and a failure as the shortest steps that repeat it
+  --marks       only the places where a click leaves a mark: whether it is drawn where one clicked, and again when one comes back
+  --escape      only whether Escape leads from every place to the first page, and then does nothing
+  --pictures F  a picture of every place to the folder F, and nothing else
+  --report F    every finding as JSON to the file F, with pictures beside it
+  --steps F     the steps in the file F, once; a shot goes beside it
+  --jobs N      windows at the same time (3). Every walk on a computer shares four places, as a window takes a part of the graphics card
+
+Nothing opens on a screen. Each window has a copy of a library that APP.json makes, and can't write anywhere else, reach the
+network or the desktop. This needs Linux and bubblewrap. docs/testing.md says what stands in APP.json.
+"""
+import argparse
+import concurrent.futures
+import contextlib
+import fcntl
+import hashlib
+import json
+import os
+import random
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+try:
+    from PIL import Image, ImageChops
+except ImportError:
+    Image = None      # then pictures are only the same or not
+
+WORLD = '/mnt'      # where a window finds its copy, so that paths in a library stay right
+SIZE, SMALL = 'size 1280 800', 'size 1000 640'
+AWAY = 'move 600 3'      # the mouse rests here whenever something is compared
+FAST = '/dev/shm' if os.path.isdir('/dev/shm') else None
+LOG = bool(os.environ.get('WALK_LOG'))
+LETTERS = re.compile('[A-Za-z]')
+MARK = (255, 215, 26)     # the yellow of a remark, and nothing else has it
+
+
+# ---- one window
+
+def line_for(app, world, command, script):
+    env = dict(PATH='/usr/bin', LANG='C.UTF-8', HOME=f'{WORLD}/home', XDG_RUNTIME_DIR=f'{WORLD}/run', **app.get('env', {}))
+    for d in ('home', 'run'):
+        (world / d).mkdir(exist_ok=True)
+    line = ['nice', '-n', '10', 'bwrap', '--ro-bind', '/', '/', '--dev-bind', '/dev', '/dev', '--proc', '/proc', '--tmpfs', '/run', '--tmpfs', '/tmp',
+            *[w for p in app.get('see', []) for w in ('--ro-bind', p, p)], '--bind', str(world), WORLD, '--unshare-net', '--unshare-pid', '--die-with-parent', '--clearenv']
+    for k, v in env.items():
+        line += ['--setenv', k, v]
+    (world / 'script').write_text('\n'.join(script) + '\n', encoding='utf8')
+    return line + [w.replace('{script}', f'{WORLD}/script') for w in command]
+
+
+def frames(text):
+    seen = []
+    for line in text.splitlines():
+        w = line.split(' ')
+        if w[0] == '@frame':
+            seen.append(dict(menus=int(w[2]), shown=w[3] == 'true', over=w[4], words=[], hands=[], lists=[], tiles=[], notice='', busy=False, focus='0', writing=False, finding=False, asking='0'))
+            continue
+        if not seen or not line.startswith('@'):
+            continue
+        f = seen[-1]
+        if w[0] == '@busy':
+            f['busy'] = True
+        elif w[0] == '@notice':
+            f['notice'] = ' '.join(w[2:])
+        elif w[0] == '@focus':
+            f.update(focus=w[1], writing=w[3] == 'true', finding=w[4] == 'true', asking=w[5])
+        elif w[0] == '@word':
+            f['words'].append((w[1], tuple(map(int, w[2:6])), ' '.join(w[7:])))
+        elif w[0] == '@hand':
+            f['hands'].append((w[1], tuple(map(int, w[2:6])), w[6], w[8]))
+        elif w[0] == '@list':
+            f['lists'].append((w[1], tuple(map(int, w[2:6])), int(w[6]), int(w[7])))
+        elif w[0] == '@tile':
+            f['tiles'].append((int(w[1]), int(w[2]), w[3] == 'true', ' '.join(w[4:])))
+    return seen
+
+
+class Window:
+    """Steps with looks between them. Each look is a probe, and a picture when asked."""
+    def __init__(self, app):
+        self.app, self.steps, self.looks = app, list(app.get('begin', [SIZE, 'wait 800'])), []
+
+    def do(self, *steps):
+        for s in steps:
+            self.steps.extend(s if isinstance(s, (list, tuple)) else [s])
+        return self
+
+    def look(self, picture=False):
+        n = len(self.looks)
+        self.looks.append((len(self.steps), picture))
+        self.steps.append('probe')
+        if picture:
+            self.steps.append(f'shot {WORLD}/shots/{n}.png')
+        return n
+
+    def go(self, keep=None):
+        """Back come the looks, the files that changed, and what went wrong or ''. A full graphics card is no fault of the tool: then again."""
+        for wait in (2, 5, 10, 20, 30, 0):
+            with contextlib.nullcontext() if 'VK_DRIVER_FILES' in self.app.get('env', {}) else seat():      # with a driver of its own it doesn’t take from the card
+                seen, now, wrong, full = self.once(keep)
+            if not full:
+                break
+            time.sleep(wait)
+        return seen, now, wrong
+
+    def once(self, keep):
+        began = time.time()
+        with tempfile.TemporaryDirectory(prefix='walk-', dir=FAST) as tmp:
+            world = Path(tmp, 'w')
+            shutil.copytree(self.app['world'], world, symlinks=True)
+            (world / 'shots').mkdir()
+            wanted = [n for n, (_, picture) in enumerate(self.looks) if picture]
+            for n in wanted:
+                os.mkfifo(world / f'shots/{n}.png')
+            said = Path(tmp, 'said')
+            pictures, library, late = {}, {}, False
+            with said.open('wb') as to:
+                p = subprocess.Popen(line_for(self.app, world, self.app['run'], self.steps), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=to)
+            limit = 20 + .06 * len(self.steps) + 3 * sum(int(s[5:]) for s in self.steps if s.startswith('wait ')) / 1000
+            # a picture goes through a pipe: the window waits at each until it has been taken, and meanwhile the library is looked at
+            for n in wanted:
+                body = take(world / f'shots/{n}.png', p, max(60, limit))
+                if body is None:
+                    late = p.poll() is None
+                    break
+                pictures[n], library[n] = body, files(self.app, world)
+            try:
+                code = p.wait(1 if late else limit)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.wait()
+                code = 'late'
+            text = said.read_text(encoding='utf8', errors='replace')
+            seen = frames(text)
+            for n, f in enumerate(seen):
+                f['picture'], f['library'] = pictures.get(n), library.get(n)
+            words = [l for l in text.splitlines() if l.strip() and not l.startswith('@')]
+            wrong = ''
+            if code != 0 or len(seen) != len(self.looks):
+                wrong = ('It hangs' if code == 'late' else f'It ends with {code}') + f' after “{self.steps[self.looks[len(seen) - 1][0]:][1:6] if seen else self.steps[:3]}”: {" ".join(words)[-300:]}'
+            if LOG:
+                print(f'{time.time() - began:5.1f} s, {len(self.steps)} steps, {len(seen)} of {len(self.looks)} looks {wrong[:300]}', file=sys.stderr, flush=True)
+            if keep:
+                shutil.copytree(world / self.app.get('library', 'library'), keep, dirs_exist_ok=True)
+            return seen, files(self.app, world), wrong, bool(wrong and re.search('[Nn]ot enough memory|[Oo]ut of memory|no device|OutOfMemory', ' '.join(words)))
+
+
+@contextlib.contextmanager
+def seat():
+    """One of four places for a window, for all walks on this computer together."""
+    while True:
+        for n in range(4):
+            f = open(Path(FAST or tempfile.gettempdir(), f'walk-seat-{n}'), 'a')
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                f.close()
+                continue
+            try:
+                yield
+            finally:
+                f.close()
+            return
+        time.sleep(.1)
+
+
+def take(pipe, p, seconds):
+    """What comes through the pipe, or None when the window ended or says nothing for so long."""
+    f = os.open(pipe, os.O_RDONLY | os.O_NONBLOCK)
+    body, end = b'', time.time() + seconds
+    try:
+        while time.time() < end:
+            try:
+                more = os.read(f, 1 << 20)
+            except BlockingIOError:
+                time.sleep(.001)
+                continue
+            if more:
+                body += more
+            elif body:
+                return body
+            elif p.poll() is not None:
+                return None
+            else:
+                time.sleep(.004)
+        return None
+    finally:
+        os.close(f)
+
+
+KNOWN, SWITCHES = {}, {}
+
+
+def files(app, world):
+    """What is in the library, without what a tool keeps about its own window."""
+    own = [re.compile(p) for p in app.get('own', [])] + [re.compile(r'(^|/)(window\.json|[^/]*\.(lock|log)|\.lock)$')]
+    out = {}
+    for p in sorted((world / app.get('library', 'library')).rglob('*')):
+        name = str(p.relative_to(world))
+        if not p.is_file() or p.is_symlink() or any(o.search(name) for o in own) or p.name.endswith(('-wal', '-shm')):
+            continue
+        at = p.stat()
+        mark = (str(p), at.st_size, at.st_mtime_ns, at.st_ino)
+        if mark in KNOWN:
+            out[name] = KNOWN[mark]
+            continue
+        keys = next((k for n, k in app.get('own_keys', {}).items() if re.search(n, name)), None)
+        if keys is not None:
+            try:
+                body = {k: v for k, v in json.loads(p.read_bytes()).items() if k not in keys and v}
+                if not body:
+                    continue
+                body = json.dumps(body).encode()
+            except ValueError:
+                body = p.read_bytes()
+        elif p.suffix == '.sqlite':
+            try:
+                db = sqlite3.connect(p)
+                body = '\n'.join(db.iterdump()).encode(errors='replace')
+                db.close()
+            except sqlite3.Error:
+                body = p.read_bytes()
+        else:
+            body = p.read_bytes()
+        out[name] = KNOWN[mark] = hashlib.sha256(body).hexdigest()
+    return out
+
+
+def changed(a, b):
+    return sorted([f'{n} is gone' for n in a if n not in b] + [f'{n} is new' for n in b if n not in a] + [f'{n} changed' for n in a if n in b and a[n] != b[n]])
+
+
+# ---- what stands there
+
+def plain(f, quiet=frozenset()):
+    """All that can be told apart without the picture, and without news that goes by itself."""
+    words = {(at, t) for _, at, t in f['words'] if LETTERS.search(t) and t not in f['notice'] and f['notice'] not in (t,) and (at[:2], 0) not in quiet and t not in quiet}
+    return dict(words=words, menus=f['menus'], search=f['finding'], question=f['asking'] != '0', lists={(at, off) for _, at, off, most in f['lists'] if most}, chosen={t[3] for t in f['tiles'] if t[2]})
+
+
+def unlike(a, b, quiet=frozenset()):
+    """How b differs from a, in words, or ''."""
+    x, y = plain(a, quiet), plain(b, quiet)
+    out = []
+    for k, what in (('menus', 'menus open'), ('search', 'search open'), ('question', 'a question open')):
+        if x[k] != y[k]:
+            out.append(f'{what}: {y[k]} instead of {x[k]}')
+    more, less = [t for _, t in sorted(y['words'] - x['words'], key=lambda w: (w[0][1], w[0][0]))], [t for _, t in sorted(x['words'] - y['words'], key=lambda w: (w[0][1], w[0][0]))]
+    more, less = [t for t in more if t not in a['notice']], [t for t in less if t not in b['notice']]       # a notice says it, so it was left out there
+    moved = [t for t in more if t in less]
+    more, less = [t for t in more if t not in moved], [t for t in less if t not in moved]
+    cut = lambda l: ', '.join(f'“{t[:40]}”' for t in l[:5]) + (f' and {len(l) - 5} more' if len(l) > 5 else '')
+    if more:
+        out.append('there is ' + cut(more))
+    if less:
+        out.append('missing is ' + cut(less))
+    if moved and not more and not less:
+        out.append('elsewhere is ' + cut(moved))
+    if x['chosen'] != y['chosen']:
+        out.append(f'picked: {cut(sorted(y["chosen"])) or "nothing"} instead of {cut(sorted(x["chosen"])) or "nothing"}')
+    if not out and x['lists'] != y['lists']:
+        out.append('a list stands elsewhere')
+    return '; '.join(out)
+
+
+def frames_of(f):
+    """The edges of the tiles: the one that was open last has a line, and that is right."""
+    out = []
+    for x, y, *_ in f['tiles']:
+        side = min([b - x for b, c, *_ in f['tiles'] if c == y and b > x] or [0]) or 181
+        down = min([c - y for b, c, *_ in f['tiles'] if b == x and c > y] or [0]) or side
+        out += [(x - 2, y - 2, x + side + 2, y + 2), *((x - 2, y + tall - 3, x + side + 2, y + tall + 2) for tall in {down, side}), (x - 2, y - 2, x + 2, y + down + 2), (x + side - 3, y - 2, x + side + 2, y + down + 2)]
+    return out
+
+
+def paint(a, b, mask=()):
+    """Where two pictures differ, as a box, or None. mask is a list of boxes that may differ."""
+    if a is None or b is None or a == b:
+        return None
+    if Image is None:
+        return (0, 0, 0, 0)
+    import io
+    p, q = (Image.open(io.BytesIO(x)).convert('RGB') for x in (a, b))
+    if p.size != q.size:
+        return (0, 0, *q.size)
+    d = ImageChops.difference(p, q).convert('L').point(lambda v: 255 if v > 12 else 0)
+    for m in mask:
+        d.paste(0, tuple(int(v) for v in m))
+    at = d.getbbox()
+    return at if at and sum(d.histogram()[1:]) > 20 else None
+
+
+def inside(at, x, y, edge=0):
+    return at[0] - edge <= x < at[0] + at[2] + edge and at[1] - edge <= y < at[1] + at[3] + edge
+
+
+def name_of(f, at):
+    return next((t for _, r, t in f['words'] if inside(at, r[0] + r[2] / 2, r[1] + r[3] / 2) and LETTERS.search(t)), '')
+
+
+def hit(x, y, other=''):
+    """As from a hand: there, down, up, with pictures between."""
+    return [f'move {x} {y}', 'wait 32', f'press{other}', 'wait 32', f'release{other}', 'wait 50']
+
+
+# ---- a place
+
+class Place:
+    def __init__(self, app, name):
+        self.app, self.name, self.route = app, name, [*app['home'], *app['places'][name], AWAY, 'wait 50']
+
+
+def rows_of(f):
+    """The names in the box of Ctrl K, without the headings: those stand closer to what is under them than to what is over them."""
+    field = next((r for _, r, t in f['words'] if t.startswith('Search ') and r[1] < 120 and r[0] > 300), None)
+    if not f['finding'] or not field:
+        return []
+    left = field[0] - 23
+    col = sorted((r[1], t) for _, r, t in f['words'] if abs(r[0] - left) < 2 and r[1] > field[1] + 20)
+    return [t for i, (y, t) in enumerate(col) if LETTERS.search(t) and not (i + 1 < len(col) and col[i + 1][0] - y == 23 and (i == 0 or y - col[i - 1][0] != 24))]
+
+
+def learn(place):
+    """What stands in a place, where every way out of it leads, and what can be opened there."""
+    app = place.app
+    w = Window(app).do(place.route)
+    w.look()
+    w.do(place.route)
+    w.look(True)
+    w.do('key Ctrl K', 'wait 50')
+    w.look()
+    for _ in range(12):
+        w.do('move 620 400', 'wheel 300', 'wait 16')
+        w.look()
+    w.do('key Esc', place.route)
+    w.look(True)
+    seen, place.files, wrong = w.go()
+    if wrong:
+        raise SystemExit(f'{app["name"]}, {place.name}: can’t be reached. {wrong}')
+    place.at = seen[1]
+    place.quiet = frozenset(t for _, t in plain(seen[1])['words'] ^ plain(seen[-1])['words'])
+    at = paint(seen[1]['picture'], seen[-1]['picture'])
+    place.mask = [at] if at else []
+    place.drift = unlike(seen[0], seen[1])
+    place.commands = []
+    for f in seen[2:-1]:
+        for c in rows_of(f):
+            if c not in place.commands:
+                place.commands.append(c)
+    # ---- ways out
+    f = place.at
+    ways = {'Escape': ['key Esc'], 'the back button': ['back'], 'Ctrl K': ['key Ctrl K']}
+    for _, r, kind, _ in f['hands']:
+        if kind == 'press' and r[1] < 44 and r[3] < 40 and name_of(f, r):
+            ways[f'a click on {name_of(f, r)}'] = ('hit', r[0] + r[2] // 2, r[1] + r[3] // 2)
+    ways.update(app.get('ways', {}))
+    for x, y, on, n in f['tiles']:
+        if 100 < y < 740:
+            ways[f'a click on {n}'] = ('hit', x + 30, y + 40)
+            if sum('a click on' in k for k in ways) > 6:
+                break
+    place.ways = ways
+    if LOG:
+        print(place.name, 'commands:', ', '.join(place.commands), file=sys.stderr, flush=True)
+    place.soft = {'losing the focus': ['blur'], 'another size': [SMALL]}
+    w = Window(app)
+    order = []
+    for n, steps in {**ways, **place.soft}.items():
+        for again in range(2):
+            w.do(place.route, steps if isinstance(steps, list) else hit(*steps[1:]), AWAY, 'wait 50')
+            order.append((n, again, w.look(True)))
+    seen, _, wrong = w.go()
+    if wrong:
+        raise SystemExit(f'{app["name"]}, {place.name}: a way out doesn’t work. {wrong}')
+    place.ends = {}
+    for n, again, i in order:
+        place.ends.setdefault(n, []).append(seen[i])
+    return place
+
+
+def openers(place):
+    """(name, steps, where the mouse is then) for everything that can be used here."""
+    f, out, kinds = place.at, [], {}
+    tiles = [(x, y) for x, y, *_ in f['tiles']]
+    for i, r, kind, into in f['hands']:
+        x, y, name = r[0] + r[2] // 2, r[1] + r[3] // 2, name_of(f, r)
+        if r[1] < 44 and r[0] > 1140:
+            continue            # the window's own three
+        if r[2] > 700 and r[3] > 300 or r[3] < 3 or r[2] < 13:
+            continue            # the ground, and what scrolls a list
+        sort = (kind, into, r[0], r[2]) if into != '-' else (kind, r)
+        kinds[sort] = kinds.get(sort, 0) + 1
+        if kinds[sort] > 2:
+            continue            # rows of a list are alike
+        name = name or f'the button at {x} {y}'
+        if kind == 'field':
+            out.append((f'writing in {name}', hit(x, y) + ['type zq', 'wait 200'], (x, y)))
+        elif kind == 'drag':
+            out.append((f'pulling {name}', [f'move {x} {y}', 'wait 32', 'press', 'wait 60', f'move {x + 9} {y + 3}', 'wait 32', f'move {x + 40} {y + 14}', 'wait 60'], (x + 40, y + 14)))
+        else:
+            out.append((name, hit(x, y), (x, y)))
+        out.append((f'the right button on {name}', hit(x, y, ' right'), (x, y)))
+        out.append((f'resting on {name}', [f'move {x} {y}', 'wait 550'], (x, y)))
+    for n, (x, y, _, name) in enumerate(f['tiles'][:2]):
+        out.append((f'the tile {name}', hit(x + 30, y + 40), (x + 30, y + 40)))
+        out.append((f'the right button on the tile {name}', hit(x + 30, y + 40, ' right'), (x + 30, y + 40)))
+        out.append((f'pulling the tile {name}', [f'move {x + 30} {y + 40}', 'wait 32', 'press', 'wait 60', f'move {x + 39} {y + 43}', 'wait 32', f'move {x + 90} {y + 80}', 'wait 100'], (x + 90, y + 80)))
+    for x, y in ((640, 700), (1240, 760), (640, 420)):
+        if not any(a <= x < a + 181 and b <= y < b + 181 for a, b in tiles):
+            out.append((f'the right button on the ground at {x} {y}', hit(x, y, ' right'), (x, y)))
+            out.append((f'pulling on the ground at {x} {y}', [f'move {x} {y}', 'press', 'wait 60', f'move {x - 20} {y - 9}', 'wait 32', f'move {x - 200} {y - 60}', 'wait 60'], (x - 200, y - 60)))
+            break
+    skip = re.compile(place.app.get('skip', '^$'))
+    for c in place.commands:
+        if not skip.search(c) and not re.search('^(Quit|Close Auto)', c):
+            out.append((f'the command {c}', ['key Ctrl K', 'wait 32', f'type {c}', 'wait 200', 'key Enter', 'wait 50'], (600, 3)))
+    if not any(len(t) == 4 and t[3] for t in f['tiles']) or True:
+        out = [(n, s, m) for n, s, m in out if n not in place.app.get('leave', [])]
+    return out
+
+
+def sort_of(place, before, after, name):
+    """What was opened: menu, box, search, field, held, tip, more (something came and the place is still there), other, nothing."""
+    if name.startswith('pulling'):
+        return 'held'
+    if name.startswith('resting'):
+        return 'tip' if after['shown'] and not before['shown'] else 'nothing'
+    if after['menus']:
+        return 'menu'
+    if after['asking'] != '0':
+        return 'box'
+    if after['finding']:
+        return 'search'
+    clean = place.app.get('clean', []) + [f for way, l in place.ends.items() if way.startswith('a click') for f in l]
+    if any(not unlike(c, after, place.quiet) for c in clean) and unlike(before, after, place.quiet):
+        return 'other'          # it leads to another place, and that one is tried by itself
+    x, y = plain(before)['words'], plain(after)['words']
+    if after['writing'] and not before['writing'] and len(x & y) > len(x) * .6:
+        return 'field'
+    if x == y and plain(before)['chosen'] == plain(after)['chosen'] and plain(before)['lists'] == plain(after)['lists']:
+        return 'nothing'
+    return 'more' if len(x & y) > len(x) * .6 and len(y - x) else 'other'
+
+
+def free(place, opened, sort):
+    """The ways out that don't touch what is open."""
+    new = [r for _, r, *_ in opened['hands'] if r not in {h[1] for h in place.at['hands']}] + [r for _, r, _ in opened['words'] if r not in {h[1] for h in place.at['words']}]
+    new = [r for r in new if r[3] < 700]
+    if new:
+        x, y = min(r[0] for r in new), min(r[1] for r in new)
+        area = (x, y, max(r[0] + r[2] for r in new) - x, max(r[1] + r[3] for r in new) - y)
+    else:
+        area = (-99, -99, 0, 0)
+    out, things = {}, 0
+    for n, s in place.ways.items():
+        if isinstance(s, tuple):
+            if inside(area, s[1], s[2], 24):
+                continue
+            if s[2] > 44:
+                things += 1
+                if things > 2:
+                    continue
+        out[n] = s
+    if sort == 'other':
+        return {'going back there': []}
+    if sort == 'tip':         # it only has to go
+        out = {n: s for n, s in out.items() if n in ('Escape', 'Ctrl K') or n in place.app.get('ways', {})}
+    return {**out, **place.soft}
+
+
+def try_all(place, tries):
+    """tries is a list of (opener, what it opened, its sort, way, steps of the way). Each opens, leaves and compares, and the next begins by
+    coming back. When something was left behind, the rest go on in a new window."""
+    app, out = place.app, []
+
+    def leaving(sort, way, s):
+        s = s if isinstance(s, list) else hit(*s[1:])
+        if sort == 'held':
+            s = ['release', *s] if way.startswith('a click') else [*s, 'release']
+        return [*s, AWAY, 'wait 50']
+
+    while tries:
+        w, marks = Window(app), []
+        for opener, f, sort, way, s in tries:
+            w.do(place.route)
+            a = w.look()
+            go = leaving(sort, way, s)
+            w.do(opener[1])
+            b = w.look()
+            w.do(go)
+            c = w.look(True)
+            d = None
+            if way in place.soft:
+                w.do('key Esc', SIZE, AWAY, 'wait 50')
+                d = w.look()
+            marks.append((a, c, d, go, b))
+        w.do(place.route)
+        last = w.look(True)
+        w.do(tries[-1][0][1], 'close')
+        seen, now, wrong = w.go()
+
+        def say(n, kind, text, what='', more=(), pair=()):
+            opener, _, sort, way, _ = tries[n]
+            out.append(dict(app=app['name'], place=place.name, opener=opener[0], sort=sort, way=way + what, kind=kind, text=text, steps=[*place.route, *opener[1], *marks[n][3], *more], pair=pair))
+        again = len(tries)
+        if wrong and len(seen) < len(w.looks):
+            again = next((n for n, m in enumerate(marks) if (m[2] or m[1]) >= len(seen)), len(tries) - 1) + 1
+            say(again - 1, 'stops', wrong)
+        elif wrong:
+            say(len(tries) - 1, 'stops', wrong, ', then closing the window')
+        before = place.files
+        for n, (a, c, d, go, b) in enumerate(marks[:again]):
+            if c >= len(seen) or d and d >= len(seen):
+                break
+            opener, f, sort, way, s = tries[n]
+            did = opener[0].startswith('the command')        # it may change something at once, and that stays. What it opens still has to go
+            how = changed(before, seen[c]['library'] or before)
+            if how and not (did and sort == 'other'):
+                say(n, 'library', ', '.join(how[:4]))
+            before = seen[c]['library'] or before
+            good = [place.at, *place.ends.get(way, [])]
+            if sort == 'box' or isinstance(s, list) and s and s[0].startswith('key') and sort in ('menu', 'search'):
+                good.append(seen[b])            # a question waits for its answer, and a menu may keep a key to itself
+            if did:
+                good += app.get('clean', []) + [seen[b]] * (not seen[b]['menus'] and seen[b]['asking'] == '0' and not seen[b]['finding'] and not seen[b]['writing'])
+            if way in place.soft and not (way == 'losing the focus' and sort == 'menu') and seen[c]['menus'] == 0:
+                good = None         # a box may stay then. What counts is that it goes with Escape
+            for look, fine, what, more in ((c, good, '', []), (d, [place.at, *place.ends['Escape'], *(good or []), *(app.get('clean', []) + [seen[b]] * (not seen[b]['menus'] and seen[b]['asking'] == '0' and not seen[b]['finding']) if did else [])], ' and Escape', ['key Esc', SIZE, AWAY, 'wait 50'])):
+                if look is None or fine is None or sort == 'other':
+                    continue
+                g = seen[look]
+                how = [unlike(x, g, place.quiet) for x in fine]
+                if all(how):
+                    say(n, 'left', min(how, key=len), what, more, (fine[how.index(min(how, key=len))]['picture'], g['picture']))
+                elif g['picture'] and not g['notice']:
+                    spots = [paint(x['picture'], g['picture'], place.mask + frames_of(g)) for x, h in zip(fine, how) if not h and not x['notice'] and x['focus'] == g['focus']]
+                    if spots and all(spots):
+                        say(n, 'picture', f'the same words, but the picture differs at {spots[0]}', what, more, (fine[0]['picture'], g['picture']))
+                ids = {x[0] for k in ('words', 'hands', 'lists') for x in g[k]}
+                if g['focus'] != '0' and g['focus'] not in ids | {x['focus'] for x in fine}:
+                    say(n, 'keyboard', 'the keyboard is on something that isn’t there', what, more)
+            # whether the place is as it was, when one comes back
+            at = marks[n + 1][0] if n + 1 < len(marks) else last
+            if at >= len(seen):
+                break
+            how = unlike(place.at, seen[at], place.quiet)
+            if not how and at == last and not seen[at]['notice'] and not place.at['notice'] and seen[at]['focus'] == place.at['focus']:
+                spot = paint(place.at['picture'], seen[at]['picture'], place.mask + frames_of(seen[at]))
+                how = f'the same words, but the picture differs at {spot}' if spot else ''
+            if how:
+                if not did and not switch(place, opener[1]):
+                    say(n, 'after', 'coming back: ' + how, '', place.route)
+                again = n + 1
+                break
+        tries = tries[again:]
+    return out
+
+
+def switch(place, steps):
+    """Whether the same again takes it back, as with a panel that stays open until one closes it."""
+    key = (place.name, tuple(steps))
+    if key not in SWITCHES:
+        w = Window(place.app).do(place.route, steps, place.route, steps, place.route)
+        w.look()
+        seen, _, wrong = w.go()
+        SWITCHES[key] = not wrong and not unlike(place.at, seen[0], place.quiet)
+    return SWITCHES[key]
+
+
+def discover(place, some):
+    """What each of these opens, from one window. A mouse that is let go must not take away what it just opened."""
+    w, marks = Window(place.app), []
+    for name, steps, _ in some:
+        w.do(place.route)
+        a = w.look()
+        cut = next((i for i, s in enumerate(steps) if s.startswith('release')), None)
+        b = None
+        if cut is not None and not name.startswith(('writing', 'pulling')):
+            w.do(steps[:cut])
+            b = w.look()
+            w.do(steps[cut:])
+        else:
+            w.do(steps)
+        marks.append((a, b, w.look()))
+        w.do('release' if name.startswith('pulling') else [])
+    seen, _, wrong = w.go()
+    if wrong and len(some) > 1:
+        half = len(some) // 2
+        return discover(place, some[:half]) + discover(place, some[half:])
+    if wrong:
+        return [(some[0], None, 'stops', wrong)]
+    return [(o, seen[c], sort_of(place, seen[a], seen[c], o[0]), 'let go' if b is not None and seen[b]['menus'] > seen[c]['menus'] and seen[b]['menus'] > seen[a]['menus'] else '') for o, (a, b, c) in zip(some, marks)]
+
+
+def write(found, report):
+    if not report:
+        return
+    for n, f in enumerate(found):
+        for which, body in zip(('should', 'is'), f.pop('pair', ()) or ()):
+            if body:
+                f[which] = f'{report.with_suffix("")}-{n}-{which}.png'
+                Path(f[which]).write_bytes(body)
+    report.write_text(json.dumps(found, indent=1, ensure_ascii=False), encoding='utf8')
+
+
+def walk(app, names, part, jobs, report):
+    found, counts = [], {}
+    with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
+        places = list(pool.map(lambda n: learn(Place(app, n)), names))
+        app['clean'] = [p.at for p in places]
+        if part[0] == 1:
+            found += outward(app, places)
+            write([dict(f) for f in found], report)
+        batches = [(p, o[i:i + 8]) for p in places for o in [openers(p)] for i in range(0, len(o), 8)]
+        batches = [b for i, b in enumerate(batches) if i % part[1] == part[0] - 1]
+        todo = []
+        for (place, _), got in zip(batches, pool.map(lambda b: discover(*b), batches)):
+            for opener, f, sort, note in got:
+                counts[sort] = counts.get(sort, 0) + 1
+                if sort == 'stops':
+                    found.append(dict(app=app['name'], place=place.name, opener=opener[0], sort=sort, way='', kind='stops', text=note, steps=[*place.route, *opener[1]]))
+                    continue
+                if note:
+                    found.append(dict(app=app['name'], place=place.name, opener=opener[0], sort='menu', way='letting go', kind='picks', text='the menu opens with the button down and is gone when it comes up', steps=[*place.route, *opener[1]]))
+                if sort != 'nothing':
+                    todo.append((place, opener, f, sort))
+        for place in places:
+            if place.drift:
+                found.append(dict(app=app['name'], place=place.name, opener='', sort='', way='', kind='after', text='the second time there: ' + place.drift, steps=place.route * 2))
+        tries = [(place, (opener, None, sort, way, s)) for place, opener, f, sort in todo for way, s in free(place, f, sort).items()]
+        groups = []
+        for place, t in tries:
+            if not groups or groups[-1][0] is not place or len(groups[-1][1]) >= 30:
+                groups.append((place, []))
+            groups[-1][1].append(t)
+        known = re.compile(app.get('known', '^$'))
+        for n, got in enumerate(pool.map(lambda g: try_all(*g), groups)):
+            found += [f for f in got if not known.search(f['text'])]
+            write(found, report)
+            print(f'{n + 1} of {len(groups)} windows, {len(found)} findings', file=sys.stderr, flush=True)
+    print(f'{app["name"]}: {len(places)} places, {sum(counts.values())} things tried ({", ".join(f"{n} {k}" for k, n in sorted(counts.items()))}), {len(found)} findings')
+    return found
+
+
+# ---- the way out
+
+def outward(app, places):
+    """Escape closes something or goes one step out. Pressed often enough it ends on the first page, and then it does nothing."""
+    w, looks_, often = Window(app), [], 10
+    for p in places:
+        w.do(p.route)
+        looks_.append([w.look(True)] + [w.do('key Esc', AWAY, 'wait 120').look(True) for _ in range(often)])
+    seen, _, wrong = w.go()
+    say = lambda p, text, pair=(): dict(app=app['name'], place=p.name, opener='Escape, again and again', sort='', way='', kind='escape', text=text, steps=[*p.route, *['key Esc'] * often], pair=pair)
+    if wrong:
+        return [say(places[0], wrong)]
+    quiet = frozenset().union(*(p.quiet for p in places))
+    out, ends = [], []
+    for p, l in zip(places, looks_):
+        f = [seen[i] for i in l]
+        still = next((i for i in range(len(f)) if all(not unlike(f[i], g, quiet) for g in f[i:])), None)
+        if still is None or still == len(f) - 1:
+            out.append(say(p, 'it never comes to rest: ' + unlike(f[-2], f[-1], quiet), (f[-2]['picture'], f[-1]['picture'])))
+        else:
+            ends.append((p, f[-1]))
+    first = [p for p in places if p.name in app.get('first', [next(iter(app['places']))])]
+    for p, f in ends if first else ():
+        how = [unlike(q.at, f, quiet) for q in first]
+        if all(how):
+            n = how.index(min(how, key=len))
+            out.append(say(p, f'it doesn’t end on the first page, {first[n].name}: ' + how[n], (first[n].at['picture'], f['picture'])))
+    return out
+
+
+# ---- what a click leaves behind
+
+def spots_in(picture, before, colour):
+    """The middles of what is new in the colour of a mark, and no larger than one."""
+    import io
+    a, b = (Image.open(io.BytesIO(x)).convert('RGB') for x in (picture, before))
+    pa, pb, (w, h) = a.load(), b.load(), a.size
+    near = lambda c: all(abs(c[i] - colour[i]) < 26 for i in range(3))
+    same = b.size == a.size
+    left = {(x, y) for y in range(h) for x in range(w) if near(pa[x, y]) and not (same and near(pb[x, y]))}
+    out = []
+    while left:
+        todo = [left.pop()]
+        blob = list(todo)
+        while todo:
+            x, y = todo.pop()
+            for q in [(x + i, y + j) for i in (-1, 0, 1) for j in (-1, 0, 1)]:
+                if q in left:
+                    left.remove(q)
+                    todo.append(q)
+                    blob.append(q)
+        xs, ys = [q[0] for q in blob], [q[1] for q in blob]
+        if 6 <= max(xs) - min(xs) <= 60 and 6 <= max(ys) - min(ys) <= 60:
+            out.append(((min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2))
+    return out
+
+
+def try_mark(app, name, way, x, y):
+    """Click one known place. The mark has to stand there at once, and again after it was sent and one has come back."""
+    at = app['marks'][name]
+    how = at.get('ways', {}).get(way, [])
+    how = how if isinstance(how, dict) else {'steps': how}
+    there = [*Place(app, at.get('in', name)).route, *how.get('steps', []), AWAY, 'wait 300']
+    steps = [*there, *hit(x, y), AWAY, 'wait 200']
+    w = Window(app).do(there)
+    a = w.look(True)
+    b = w.do(hit(x, y), AWAY, 'wait 200').look(True)
+    then, back = at.get('then', []), how.get('back', at.get('back'))
+    c = None
+    if then and back is not None:
+        w.do(then, there, back, AWAY, 'wait 300')
+        steps += [*then, *there, *back]
+        c = w.look(True)
+    seen, _, wrong = w.go()
+    say = lambda kind, text, which=None: dict(app=app['name'], place=name, opener=f'a click at {x} {y}', sort='mark', way=way, kind=kind, text=text, steps=steps,
+                                              pair=(seen[a]['picture'], seen[which]['picture']) if which is not None else ())
+    if wrong:
+        return [say('stops', wrong)]
+    out, colour = [], tuple(at.get('colour', MARK))
+    x, y = x + at.get('stands', [0, 0])[0], y + at.get('stands', [0, 0])[1]         # a pin stands over what it is about
+    for look, when in ((None if at.get('covered') else b, 'as one clicks'), (c, 'after coming back')):
+        if look is None:
+            continue
+        found = sorted(spots_in(seen[look]['picture'], seen[a]['picture'], colour), key=lambda q: abs(q[0] - x) + abs(q[1] - y))
+        if not found:
+            out.append(say('mark', f'{when} there is no mark', look))
+        elif abs(found[0][0] - x) > at.get('off', 4) or abs(found[0][1] - y) > at.get('off', 4):
+            out.append(say('mark', f'{when} the mark stands at {found[0][0]:.0f} {found[0][1]:.0f}, but it belongs at {x} {y}', look))
+    if c is not None and not changed(seen[a]['library'], seen[c]['library']):
+        out.append(say('mark', 'nothing was saved', c))
+    return out
+
+
+def marks(app, jobs):
+    todo = [(name, way, x, y) for name, at in app.get('marks', {}).items() for way in at.get('ways', {'as it opens': []}) for x, y in (at['ways'][way].get('at', at['at']) if isinstance(at.get('ways', {}).get(way), dict) else at['at'])]
+    with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
+        found = [f for l in pool.map(lambda t: try_mark(app, *t), todo) for f in l]
+    print(f'{app["name"]}: {len(todo)} marks, {len(found)} findings')
+    return found
+
+
+# ---- the wanderer
+
+def wander(app, names, count, seed, jobs):
+    with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
+        places = list(pool.map(lambda n: learn(Place(app, n)), names))
+        spots = {(r[0] + r[2] // 2, r[1] + r[3] // 2) for p in places for _, r, *_ in p.at['hands'] if not (r[1] < 44 and r[0] > 1140)} | {(x + 30, y + 40) for p in places for x, y, *_ in p.at['tiles']}
+        spots, commands = sorted(spots), sorted({c for p in places for c in p.commands if not re.search(app.get('skip', '^$'), c) and not re.search('^(Quit|Close Auto)', c)})
+        runs = max(1, count // 200)
+        every = [(seed + i, steps_of(random.Random(seed + i), spots, commands, places, count // runs)) for i in range(runs)]
+        found = []
+        for (s, steps), wrong in zip(every, pool.map(lambda e: check_wander(app, places, e[1]), every)):
+            if not wrong:
+                continue
+            short = shrink(app, places, steps, wrong, pool)
+            found.append(dict(app=app['name'], place='wandering', opener='', sort='', way=f'seed {s}', kind=wrong[0], text=wrong[1], steps=[x for g in [*short, *(looks(places[wrong[3]]) if wrong[0] != 'stops' else ())] for x in g]))
+    print(f'{app["name"]}: {runs * (count // runs)} random steps, seeds {seed} to {seed + runs - 1}, {len(found)} findings')
+    return found
+
+
+def steps_of(r, spots, commands, places, count):
+    """Groups of steps: each is one thing a hand does, so that leaving one out leaves no button down."""
+    keys = ['Esc', 'Esc', 'Enter', 'Tab', 'Left', 'Right', 'Up', 'Down', 'Space', 'Backspace', 'Del', 'Home', 'End', 'Ctrl A', 'Ctrl Z', 'Ctrl Z', 'Ctrl Shift Z', 'Ctrl K', 'Ctrl F', 'Ctrl C', 'Ctrl V', 'Ctrl X', 'Ctrl D', 'Ctrl N', 'F1', 'F2', 'F10', *'abdefgiklmnprstv']
+    spot = lambda: r.choice(spots) if r.random() < .7 else (r.randrange(1100), r.randrange(50, 795))
+    out = []
+    while len(out) < count:
+        what = r.random()
+        x, y = spot()
+        if what < .38:
+            out.append([f'move {x} {y}', 'press', f'wait {r.choice((16, 16, 60, 350))}', 'release', f'wait {r.choice((16, 32, 100))}'])
+        elif what < .47:
+            out.append([f'move {x} {y}', 'press right', 'wait 60', 'release right', 'wait 32'])
+        elif what < .54:
+            a, b = spot()
+            out.append([f'move {x} {y}', 'press', 'wait 32', f'move {(x + a) // 2} {(y + b) // 2}', 'wait 32', f'move {a} {b}', 'wait 32', 'release', 'wait 50'])
+        elif what < .58:
+            out.append([f'move {x} {y}', 'press', 'release', 'press', 'release', 'wait 50'])
+        elif what < .76:
+            out.append([f'key {r.choice(keys)}', 'wait 32'])
+        elif what < .81:
+            out.append([f'type {r.choice(("bo", "harbour", "zq", "a b"))}', 'wait 200'])
+        elif what < .87:
+            out.append([f'move {x} {y}', f'wheel {r.choice((-300, -60, 60, 300))}', 'wait 60'])
+        elif what < .90:
+            out.append([r.choice(('back', 'forward', 'blur')), 'wait 60'])
+        elif what < .93:
+            out.append([r.choice((SMALL, SIZE, 'size 620 520')), 'wait 60'])
+        elif what < .97 and commands:
+            # a box that asks for words would take the command's name for them
+            out.append(['key Esc', 'key Esc', 'key Ctrl K', 'wait 60', f'type {r.choice(commands)}', 'wait 100', 'key Enter', 'wait 200'])
+        else:
+            out.append([*r.choice(places).route])
+    return out
+
+
+CALM = ['key Esc'] * 5 + [SIZE, AWAY, 'wait 100']
+
+
+def looks(place):
+    """Nothing open, Menu opened and closed, then Undo and Redo in one place, which has its own history. One comes there anew before each comparison,
+    as what one looks at may go away with Undo."""
+    there = [*place.route, 'wait 100']
+    return [CALM, [*hit(43, 21), 'key Esc', AWAY, 'wait 100'], there, ['key Ctrl Z', AWAY, 'wait 300'], ['key Ctrl Shift Z', AWAY, 'wait 300'], there]
+
+
+def wrongs(app, places, groups, every=10, first=0):
+    """(kind, what is wrong, after which group, in which place Undo was tried), for each. It takes the places in turn, from the
+    first one named. After every tenth step: Escape leaves nothing in the way, a menu opens and closes without a trace, and Undo and Redo lead back
+    to the same. At the end every place can be reached, with nothing open over it that isn’t always there."""
+    w, marks = Window(app), []
+    for n, g in enumerate(groups):
+        w.do(g)
+        if n % every == every - 1 or n == len(groups) - 1:
+            marks.append((n, *(w.do(l).look() for l in looks(places[(first + len(marks)) % len(places)]))))
+    ends = []
+    for p in places:
+        w.do(CALM, p.route)
+        ends.append((p, w.look()))
+    seen, _, wrong = w.go()
+    if wrong.startswith('It ends with 0 '):
+        marks = [m for m in marks if m[-1] < len(seen)]        # a random click closed the window or quit, and that is right
+    elif wrong:
+        yield 'stops', wrong.split(' after step')[0] + ': ' + wrong.split(': ', 1)[-1], next((m[0] for m in marks if m[-1] >= len(seen)), len(groups) - 1), first
+        return
+    for i, (n, a, b, at, c, d, back) in enumerate(marks):
+        where = (first + i) % len(places)
+        f = seen[a]
+        if f['menus'] or f['asking'] != '0' or f['finding']:
+            yield 'left', 'five times Escape don’t close what is open', n, where
+            continue
+        ids = {x[0] for k in ('words', 'hands', 'lists') for x in f[k]}
+        if f['focus'] != '0' and f['focus'] not in ids:
+            yield 'keyboard', 'the keyboard is on something that isn’t there', n, where
+        how = unlike(f, seen[b])
+        if how and not f['notice'] and not seen[b]['notice']:
+            yield 'left', 'after opening and closing Menu: ' + how, n, where
+        if LOG:
+            print('after Undo:', seen[c]['notice'], '| after Redo:', seen[d]['notice'], file=sys.stderr, flush=True)
+        undone, redone = (seen[x]['notice'] for x in (c, d))
+        none = lambda t: not t or t == seen[at]['notice'] or t.startswith('Nothing')
+        if not none(undone) and redone.startswith('Nothing'):
+            yield 'undo', f'Undo says: {undone} Then there is nothing to redo', n, where
+        if not none(undone) and not none(redone):
+            how = unlike(seen[at], seen[back])
+            if LOG:
+                print('Undo and Redo compared:', seen[c]['notice'], how or 'the same', file=sys.stderr, flush=True)
+            if how:
+                yield 'undo', 'Undo and Redo lead elsewhere: ' + how, n, where
+    for p, i in ends:
+        if i < len(seen) and any(seen[i][k] != p.at[k] for k in ('menus', 'asking', 'finding')):
+            yield 'left', f'something is open over {p.name}, and Escape doesn’t close it', len(groups) - 1, first
+
+
+def check_wander(app, places, groups, every=10, first=0):
+    """The first thing that is wrong, or None. What `known` in app.json names is passed over."""
+    known = re.compile(app.get('known', '^$'))
+    return next((w for w in wrongs(app, places, groups, every, first) if not known.search(w[1])), None)
+
+
+def shrink(app, places, groups, wrong, pool):
+    """The fewest groups that still go wrong in the same way."""
+    # the same words too, without what is another one each time: a number, or the name of something
+    told = lambda f: (f[0], re.sub(r'[0-9a-f-]{8,}|[0-9]+|“.*', '', f[1])[:60]) if f else None
+    same = lambda g: g and told(check_wander(app, places, g, 1000, wrong[3])) == told(wrong)
+    # the looks on the way are steps too
+    now = []
+    for n, g in enumerate(groups[:wrong[2] + 1]):
+        now += [g, *(looks(places[n // 10 % len(places)]) if n % 10 == 9 and n < wrong[2] else ())]
+    if not same(now):
+        return now
+    size = max(1, len(now) // 2)
+    while True:
+        tries = [now[:i] + now[i + size:] for i in range(0, len(now), size)]
+        good = next((t for t, ok in zip(tries, pool.map(same, tries)) if ok), None)
+        if good is not None:
+            now = good
+            size = min(size, max(1, len(now) // 2))
+        elif size == 1:
+            return now
+        else:
+            size //= 2
+
+
+def main():
+    a = argparse.ArgumentParser(usage=__doc__)
+    a.add_argument('app', type=Path)
+    a.add_argument('places', nargs='*')
+    a.add_argument('--part', default='1/1')
+    a.add_argument('--wander', type=int, default=0)
+    a.add_argument('--seed', type=int, default=None)
+    a.add_argument('--pictures', type=Path)
+    a.add_argument('--report', type=Path)
+    a.add_argument('--steps', type=Path)
+    a.add_argument('--marks', action='store_true')
+    a.add_argument('--escape', action='store_true')
+    a.add_argument('--jobs', type=int, default=3)
+    o = a.parse_args()
+    app = json.loads(o.app.read_text(encoding='utf8'))
+    names = o.places or list(app['places'])
+    with tempfile.TemporaryDirectory(prefix='walk-', dir='/dev/shm' if os.path.isdir('/dev/shm') else None) as tmp:
+        world = Path(tmp, 'world')
+        world.mkdir()
+        for c in app.get('make', []):
+            done = subprocess.run(line_for(app, world, c, app.get('begin', [SIZE, 'wait 800'])), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=60)
+            if done.returncode:
+                sys.exit(f'{app["name"]}: the library couldn’t be made with {" ".join(c)[:200]}: {done.stderr.decode(errors="replace")[-400:]}')
+        app['world'] = world
+        if o.pictures:
+            o.pictures.mkdir(parents=True, exist_ok=True)
+
+            def one(n):
+                w = Window(app).do(Place(app, n).route)
+                w.look(True)
+                seen, _, wrong = w.go()
+                if seen and seen[0]['picture']:
+                    (o.pictures / f'{n}.png').write_bytes(seen[0]['picture'])
+                return n, wrong
+            with concurrent.futures.ThreadPoolExecutor(o.jobs) as pool:
+                for n, wrong in pool.map(one, names):
+                    print(n, wrong or 'ok')
+            return
+        if o.steps:
+            w = Window(app)
+            for step in o.steps.read_text(encoding='utf8').splitlines():
+                w.look(True) if step.startswith('shot') else w.do(step)
+            w.look()
+            seen, now, wrong = w.go(o.steps.with_suffix(''))
+            for n, f in enumerate(seen):
+                if n and f['library'] and seen[n - 1]['library']:
+                    for c in changed(seen[n - 1]['library'], f['library']):
+                        print('  ', c)
+                if f['picture']:
+                    Path(f'{o.steps.with_suffix("")}-{n}.png').write_bytes(f['picture'])
+                print(n, dict(menus=f['menus'], over=f['over'], asking=f['asking'], finding=f['finding'], focus=f['focus'], notice=f['notice']))
+            print(wrong or 'ok', *changed(files(app, world), now), sep='\n')
+            return
+        if o.marks:
+            found = marks(app, o.jobs)
+        elif o.escape:
+            with concurrent.futures.ThreadPoolExecutor(o.jobs) as pool:
+                places = list(pool.map(lambda n: learn(Place(app, n)), names))
+            found = outward(app, places)
+            print(f'{app["name"]}: Escape from {len(places)} places, {len(found)} findings')
+        elif o.wander:
+            found = wander(app, names, o.wander, o.seed if o.seed is not None else random.randrange(10 ** 6), o.jobs)
+        else:
+            found = walk(app, names, tuple(map(int, o.part.split('/'))), o.jobs, o.report)
+            if app.get('marks') and o.part.startswith('1/'):
+                found += marks(app, o.jobs)
+    write(found, o.report)
+    for f in found:
+        print(f'\n{f["kind"]}: in {f["place"]}, {f["opener"]}' + (f', left by {f["way"]}' if f['way'] else '') + f'\n  {f["text"]}')
+        if f['kind'] in ('stops', 'library') or f['place'] == 'wandering':
+            print('  ' + '; '.join(f['steps']))
+    sys.exit(1 if found else 0)
+
+
+if __name__ == '__main__':
+    main()

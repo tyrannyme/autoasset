@@ -1,14 +1,16 @@
 // What must not get lost: every step a person took, and words they began.
 namespace auto.look
 
-struct Step<S> { what: str, was: S }
+pub struct Step<S> { pub what: str, pub was: S }
 /// Undo and redo. `S` is all that a step can change: keep it whole, and nothing is left behind.
 /// `undo` and `redo` say what the step was and give back how things stood.
-pub struct Steps<S> { back: Vec<Step<S>> = [], forth: Vec<Step<S>> = [], lost: Vec<Step<S>> = [], open: u64 = 0 }
+/// Save back and forth in storage order. The last entry is the next undo or redo.
+/// Restore both alongside the current state. A drag in progress ends at the saved state.
+pub struct Steps<S> { pub unlimited: bool = false, pub back: Vec<Step<S>> = [], pub forth: Vec<Step<S>> = [], lost: Vec<Step<S>> = [], open: u64 = 0 }
 /// One thing was done. `was` is how things stood before it.
 pub fn Steps.did<S: std.Clone + std.Storable>(mut s: Steps<S>, what: str, move was: S) {
     s.lost = std.mem.replace(mut s.forth,[]); s.open = 0
-    s.back.push(Step<S> { what: what.clone(), was: move was }); if s.back.len() > 500 { s.back = s.back.slice(250,s.back.len()) }
+    s.back.push(Step<S> { what: what.clone(), was: move was }); if !s.unlimited && s.back.len() > 500 { s.back = s.back.slice(250,s.back.len()) }
 }
 /// Something is changing under the hand. Call it with every change: one pull, one stay in a field and one visit to the colours are one step.
 pub fn Steps.goes<S: std.Clone + std.Storable>(mut s: Steps<S>, k: Look, what: str, move was: S) {

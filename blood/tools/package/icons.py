@@ -23,13 +23,26 @@ def finished(src):
         raise SystemExit('Finished icons come together. Supply '+' and '.join(missing)+' too')
     if (src/'icon.ico').read_bytes()[:4] != b'\0\0\1\0':
         raise SystemExit('icon.ico is no Windows icon')
-    if (src/'icon.icns').read_bytes()[:4] != b'icns':
-        raise SystemExit('icon.icns is no Mac icon')
+    check_icns((src/'icon.icns').read_bytes())
     for path in (src/'icon').iterdir():
         size = int(path.stem) if path.suffix == '.png' and path.stem.isdecimal() and path.stem[0] != '0' else 0
         if not size or path.read_bytes()[:24] != SIGN+b'\0\0\0\rIHDR'+struct.pack('>II', size, size):
             raise SystemExit(f'icon/{path.name} must be a square PNG with its size as its name, such as 256.png')
     return True
+
+
+def check_icns(data):
+    at = 8
+    if data[:4] != b'icns' or struct.unpack_from('>I', data, 4)[0] != len(data):
+        raise SystemExit('icon.icns is no Mac icon')
+    while at < len(data):
+        kind, size = struct.unpack_from('>4sI', data, at) if len(data)-at >= 8 else (b'', 0)
+        if size < 8 or at+size > len(data):
+            raise SystemExit('icon.icns is damaged')
+        # Apple's own tools write ic04 and ic05 for these sizes. A PNG under the old names is noise on the screen.
+        if kind in (b'icp4', b'icp5') and data[at+8:at+16] == SIGN:
+            raise SystemExit(f'icon.icns has a PNG in {kind.decode()}, which macOS shows as noise. Make it with iconutil')
+        at += size
 
 
 def linux(src, folder):

@@ -33,7 +33,10 @@ say() {
     hand "${out[@]}"
 }
 # wait until something stands at X,Y, where nothing was
-lit() { until tools/picture "$HOME/d.png" >/dev/null; [[ $(magick "$HOME/d.png[1x1+${1/,/+}]" -format "%[fx:u.r+u.g+u.b>0.05]" info:) == 1 ]]; do sleep .1; done; }
+lit() {
+    for _ in {1..150}; do if tools/picture "$HOME/d.png" >/dev/null && [[ $(magick "$HOME/d.png[1x1+${1/,/+}]" -format "%[fx:u.r+u.g+u.b>0.05]" info:) == 1 ]]; then return; fi; sleep .1; done
+    echo "Nothing came at $1." >&2; exit 1
+}
 # choose this folder in the computer's own dialog
 pick() {
     wl-copy "$1"; lit 1200,500; sleep .6   # it stands beside the window

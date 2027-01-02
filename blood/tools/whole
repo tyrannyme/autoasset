@@ -101,7 +101,7 @@ def extra_files():
 # Check recipes too. A build may patch a temporary extraction and discard it.
 write = re.compile(r"\b(?:sed|perl)\b.*\s-\w*i|\b(?:cp|mv|install|patch|tee|truncate)\s|>>?|\.(?:write_text|write_bytes|writeFileSync)\(|\bopen\(.*['\"](?:w|a)")
 generated = re.compile(r"\bbootstrap\.(?:sh|ps1)|AUTO_STAGE_SHARED_DX12|\bMANIFEST\.txt")
-known = re.compile(r"(?:^|[/\s\"'])(?:pkg/(?:audio|look|stage|desktop|space|wall|time|models|formats|projects|update|command|webp)/|tools/build\b|patches/blood/)")
+known = re.compile(r"(?:^|[/\s\"'])(?:pkg/(?:audio|look|stage|film|desktop|space|wall|time|models|formats|projects|update|command|webp)/|tools/build\b|patches/blood/)")
 def file_targets(source):
     # A command may read a kit tool and write an unrelated log in the same call.
     try:

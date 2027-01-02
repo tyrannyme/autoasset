@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""Check the original identities and time zones of every reachable commit and annotated tag."""
+import argparse
+from collections import deque
+import re
+import subprocess as sp
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('repo', help='complete local repository, preferably a fresh mirror')
+parser.add_argument('--name', required=True)
+parser.add_argument('--email', required=True)
+parser.add_argument('--published', action='append', default=[], metavar='ID',
+                    help='full ID of a commit or tag that went out with a local time zone and stays as it is')
+args = parser.parse_args()
+# A time zone says where somebody lives. These went out before this was checked, and published history isn't rewritten.
+LOCAL_TIME = {b'754813227e495b329f76a948c40496ab82259072', b'46de3f2432902b9a1f4cc72292d502c59e119212',
+              *(x.encode() for x in args.published)}
+git = ['git', '--no-replace-objects', '-C', args.repo]
+identity = re.compile(re.escape(f'{args.name} <{args.email}>'.encode()) + rb' -?\d+ [+-]\d{4}')
+
+
+def output(*cmd):
+    return sp.check_output([*git, *cmd], stderr=sp.DEVNULL).strip()
+
+
+def check():
+    if output('rev-parse', '--is-shallow-repository') != b'false':
+        raise SystemExit('Check a complete repository, not a shallow copy')
+    todo = deque(output('for-each-ref', '--format=%(objectname)').splitlines())
+    head = sp.run([*git, 'rev-parse', '--verify', 'HEAD'], capture_output=True)
+    if head.returncode == 0:
+        todo.append(head.stdout.strip())
+    seen = set()
+    commits = tags = 0
+    # Follow the original parent and tag headers. A mailmap, replacement,
+    # graft or nested annotated tag must not hide a published identity.
+    with sp.Popen([*git, 'cat-file', '--batch'], stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.DEVNULL) as reader:
+        try:
+            while todo:
+                oid = todo.popleft()
+                if oid in seen:
+                    continue
+                if not re.fullmatch(rb'[0-9a-f]{40}|[0-9a-f]{64}', oid):
+                    raise SystemExit('Invalid object reference')
+                seen.add(oid)
+                reader.stdin.write(oid + b'\n')
+                reader.stdin.flush()
+                meta = reader.stdout.readline().split()
+                if len(meta) != 3 or meta[0] != oid or meta[1] not in (b'commit', b'tag'):
+                    raise SystemExit('Expected a complete commit or tag at ' + oid.decode())
+                size = int(meta[2])
+                raw = reader.stdout.read(size)
+                if len(raw) != size or reader.stdout.read(1) != b'\n':
+                    raise SystemExit('Incomplete Git object')
+                fields = {}
+                for line in raw.split(b'\n\n', 1)[0].splitlines():
+                    key, _, value = line.partition(b' ')
+                    fields.setdefault(key, []).append(value)
+                if meta[1] == b'tag':
+                    tags += 1
+                    roles = (b'tagger',)
+                    if len(fields.get(b'object', [])) != 1:
+                        raise SystemExit('Invalid tag target')
+                    todo.extend(fields[b'object'])
+                else:
+                    commits += 1
+                    roles = (b'author', b'committer')
+                    todo.extend(fields.get(b'parent', []))
+                for role in roles:
+                    values = fields.get(role, [])
+                    if len(values) != 1 or not identity.fullmatch(values[0]):
+                        raise SystemExit(f'Unexpected {role.decode()} in {oid.decode()}')
+                    if not values[0].endswith(b' +0000') and oid not in LOCAL_TIME:
+                        raise SystemExit(f'The {role.decode()} time of {oid.decode()} is not in UTC')
+        finally:
+            reader.stdin.close()
+        if reader.wait() or not commits:
+            raise SystemExit('No complete history to check')
+    print(f'Checked {commits} commit(s) and {tags} annotated tag(s)')
+
+
+try:
+    check()
+except (sp.CalledProcessError, OSError):
+    raise SystemExit('Could not read Git history')

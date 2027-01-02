@@ -70,6 +70,18 @@ test "the way back says where it leads, and goes there" {
     t.open_pack(mut k,"b"); t.words = "crate"; t.open = .Some(Opened { thing: Asset { id: "1", name: "Barrel", kind: .Model, pack: "b", of: "Meadow" } }); t.run(mut k,HOME); assert t.at_rest() && !t.is_open()
 }
 fn tabs_on(t: Auto) -> Vec<u32> { let l: Vec<u32> = []; for c in all_commands(t) { if (c.id == LIBRARY || c.id == LISTS) && c.on { l.push(c.id) } }; l }
+fn says(mut t: Auto) -> str { let k = auto.look.Look { w: 960.0, h: 600.0 }; t.on(mut k,.Run { id: NEWS }); let said = if k.told is .Some(x) { x.text.clone() } else { "" }; for c in all_commands(t) { if c.id == NEWS { assert !c.off && c.tip == said } }; said }
+test "where the version stands, the last look for an update is told, also one that failed" {
+    let t = Auto { now: 7200 }
+    assert says(mut t).contains("wasn’t installed"); t.news.updates.installed = "0.2.2"; assert says(mut t) == "This is 0.2.2. It hasn’t looked yet."
+    t.news.updates.checked_at = 6900; t.news.updates.last_check = .Current; assert says(mut t) == "0.2.2 is the newest. Looked 5 minutes ago."
+    t.news.updates.last_check = .Failed { why: "The server answered 404." }; assert says(mut t) == "This is 0.2.2. The server answered 404. Looked 5 minutes ago."
+    t.news.updates.status = .Available; t.news.updates.version = "0.2.3"; assert says(mut t) == ""
+}
+test "inside a pack nothing says that only forgotten packs are shown" {
+    let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; t.run(mut k,UNSEEN); assert t.narrowed() == "Forgotten"
+    t.open_pack(mut k,"a"); assert t.narrowed() == "This pack"; t.kind = .Some(.Model); assert t.narrowed() == "3D models"
+}
 test "words typed in Lists are gone when one comes back" {
     let t = sample(); let k = auto.look.Look { w: 960.0, h: 600.0 }; t.kept.shortlists = [List { name: "Mine", items: [Item { asset: "a", name: "Harbor", pack: "a", kind: "pack" }] }]
     t.run(mut k,LISTS); assert t.bar(k).back == 0; t.words = "harb"; t.open_pack(mut k,"a"); assert t.leads() == "Lists"; t.step_back(mut k); assert t.place == LISTS && t.words == "" && t.things.len() == 1

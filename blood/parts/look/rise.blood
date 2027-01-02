@@ -51,13 +51,15 @@ fn Opened.button_of<T: Tool>(o: Opened<T>, id: u32) -> ui.Id { let d = o.scene.s
 fn Opened.rises<T: Tool>(mut o: Opened<T>) -> u64 {
     let now = o.app.look.now; let was = o.app.look.slid.clone(); let all: Vec<(u32,f32)> = []
     for c in o.app.look.commands { if c.slides is .Some(x) { all.push((c.id,x)) } }
-    if all.len() == 0 && was.len() == 0 { return 100 }
+    if all.len() == 0 && was.len() == 0 && o.app.look.rise is .None { return 100 }
     o.app.look.slid = all.clone(); let old = o.app.look.rise
     let free = o.app.look.menus.len() == 0 && !o.app.look.finding
     let to: Option<Rise> = .None
     if free {
         // it stays while the mouse is on the button, on the box, or on the way from one to the other, and as long as it is pulled
-        if old is .Some(r) { if o.scene.rect_of(r.from) is .Some(b) {
+        // and it goes with its command, also when that went while the slider only showed what a key had changed
+        let has = false; if old is .Some(r) { for c in all { if c.0 == r.id { has = true } } }
+        if has && old is .Some(r) { if o.scene.rect_of(r.from) is .Some(b) {
             let on = holds(b,o.x,o.y) || (r.up && (o.app.look.held || (if o.scene.rect_of(risen_id()) is .Some(q) { holds(ui.Rect.new(q.x-4.0,q.y-4.0,q.w+8.0,q.h+8.0),o.x,o.y) || holds(ui.Rect.new(b.x,std.num.min<f32>(q.y,b.y),b.w,std.num.max<f32>(q.y+q.h,b.y+b.h)-std.num.min<f32>(q.y,b.y)),o.x,o.y) } else { false })))
             if on || r.until > now || (o.app.look.ring && o.app.look.focus == r.from) { to = .Some(Rise { at: b, ..r }) }
         } }

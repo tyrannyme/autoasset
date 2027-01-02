@@ -33,6 +33,7 @@ parser.add_argument('out', type=Path, help='a new folder')
 for part in ('kit', 'device', 'linux', 'win64'):
     parser.add_argument(part, type=Path)
 parser.add_argument('mac', type=Path)
+parser.add_argument('encoders', type=Path, nargs='*', help='auto-ffmpeg archives, with their source')
 args = parser.parse_args()
 if args.out.exists():
     parser.error(f'{args.out} already exists')
@@ -46,6 +47,16 @@ with tempfile.TemporaryDirectory(dir=args.out.parent) as work:
         sums.append(collect(folder, source, f'small-{target}-', '.tar.zst'))
         if source.name.split('-')[-1] != args.linux.name.split('-')[-1]:
             parser.error('All helpers must name the same Flesh revision')
+    versions = {}
+    for source in args.encoders:
+        named = re.fullmatch(r'auto-ffmpeg-([a-z]+)-(linux|win64|mac-arm64|source)-(.+)\.tar\.gz', source.name)
+        if not named:
+            parser.error(f'{source.name} is no encoder archive')
+        versions.setdefault((named[1], named[3]), set()).add(named[2])
+        sums.append(collect(folder, source, f'auto-ffmpeg-{named[1]}-{named[2]}-', '.tar.gz'))
+    for (kind, version), parts in versions.items():
+        if 'source' not in parts:
+            parser.error(f'The licence asks for the source beside the {kind} encoder {version}')
     (folder / 'SHA256SUMS').write_text(''.join(line + '\n' for line in sums))
     folder.rename(args.out)
 print(args.out)

@@ -1,0 +1,14 @@
+464beb5e7bf0c311e68b45ae2f04e9cc2af88851abb4082231742a74d97b524c  https://deb.debian.org/debian/pool/main/f/ffmpeg/ffmpeg_8.1.2.orig.tar.xz
+de68ca43d0c6e09baeb86a38ed5cde86b0a84a21d6babcc569804201dc9df133  https://deb.debian.org/debian/pool/main/x/x264/x264_0.165.3223+git20250910.0480cb0.orig.tar.xz
+ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e  https://deb.debian.org/debian/pool/main/l/lame/lame_3.100.orig.tar.gz
+1412a1c760bbd05db026b6c0d1657affd6631cd0a63cddb6f73cc6d4aa616148  https://deb.debian.org/debian/pool/main/n/nasm/nasm_2.16.03.orig.tar.xz
+8940541980ef998a36cd8f6ad905e81838ea4ddf56dc479ed2bebd12711e6001  https://deb.debian.org/debian/pool/main/libv/libva/libva_2.17.0.orig.tar.gz
+f8ae41f05e2b36b4cd75d9984e3c604fc2005cc94affd2bad3f4da566d63b950  https://deb.debian.org/debian/pool/main/libv/libvpl/libvpl_2.17.0.orig.tar.xz
+2974b91062197e0527dffa3aadd8fe3bfa6681ae45f5ff9181bc0ca6479abd59  https://github.com/FFmpeg/nv-codec-headers/releases/download/n11.1.5.3/nv-codec-headers-11.1.5.3.tar.gz
+ec07ee21b820a73f5bae224e92fd3c492f52732d4885f0637f48189afdd87564  https://github.com/GPUOpen-LibrariesAndSDKs/AMF/releases/download/v1.4.36/AMF-headers-v1.4.36.tar.gz
+a6cfd199c5c567cfa4e6d991ec36690d9af801585b5db959c1494b5b15f821a5  https://deb.debian.org/debian/pool/main/libv/libvpx/libvpx_1.15.0.orig.tar.xz all
+e4ab7009bf0629fd11982d4c2aa83964cf244cffba7347ecd39019a9e38c4564  https://deb.debian.org/debian/pool/main/libw/libwebp/libwebp_1.6.0.orig.tar.gz all
+c4d91be36fc8e54deae7575241e03f4211eb102afb3fc0775fbbc1b740016705  https://deb.debian.org/debian/pool/main/libo/libogg/libogg_1.3.5.orig.tar.xz all
+0e982409a9c3fc82ee06e08205b1355e5c6aa4c36bca58146ef399621b0ce5ab  https://deb.debian.org/debian/pool/main/libv/libvorbis/libvorbis_1.3.7.orig.tar.gz all
+65c1d2f78b9f2fb20082c38cbe47c951ad5839345876e46941612ee87f9a7ce1  https://deb.debian.org/debian/pool/main/o/opus/opus_1.5.2.orig.tar.gz all
+60dd315c07f616887caa029408308a018ace66e3d142726a97db164b3b8f69fb  https://deb.debian.org/debian/pool/main/z/zlib/zlib_1.3.dfsg+really1.3.1.orig.tar.gz all

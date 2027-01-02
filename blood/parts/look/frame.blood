@@ -399,19 +399,32 @@ fn tip_box(mut v: ui.View<Do>, id: str, tip: str, much: f32) {
 }
 
 /// A field you search with. `send` makes the message from the words.
-fn search_box(mut v: ui.View<Do>, k: Look, key: str, id: u32, hint: str, text: str, w: f32, margin: f32, send: |move str| -> Do, down: u32 = 0) {
-    v.row("$key at",ui.Box { w: .Fixed(w+margin*2.0), h: .Fixed(auto.look.size.FIELD+margin*2.0), pad: ui.Insets.all(margin) }) { mut v =>
+fn search_box(mut v: ui.View<Do>, k: Look, key: str, id: u32, hint: str, text: str, w: f32, margin: f32, send: |move str| -> Do, down: u32 = 0, roomy: bool = false) {
+    let height = if roomy { auto.look.size.PAGE_ROW } else { auto.look.size.FIELD }
+    let ground = if roomy { auto.look.color.page_field() } else { auto.look.color.field() }
+    let edge = if roomy { auto.look.color.page_edge() } else { auto.look.color.line() }
+    let side: f32 = if roomy { 12.0 } else { 7.0 }
+    v.row("$key at",ui.Box { w: .Fixed(w+margin*2.0), h: .Fixed(height+margin*2.0), pad: ui.Insets.all(margin) }) { mut v =>
         let me = v.scope_id().child("box").child(key)
-        let st = v.style(ui.Style { bg: .Some(auto.look.color.field()), radius: auto.look.corner.TOOL, border_w: 1.0, border: .Some(if k.focus == me { auto.look.color.soft() } else { auto.look.color.line() }) })
-        v.row("box",ui.Box { w: .Fixed(w), h: .Fixed(auto.look.size.FIELD), align: .Center, gap: 8.0, style: st, pad: ui.Insets.xy(7.0,0.0) }) { mut v =>
+        let st = v.style(ui.Style { bg: .Some(ground), radius: auto.look.corner.TOOL, border_w: 1.0, border: .Some(if k.focus == me { auto.look.color.soft() } else { edge }) })
+        v.row("box",ui.Box { w: .Fixed(w), h: .Fixed(height), align: .Center, gap: 8.0, style: st, pad: ui.Insets.xy(side,0.0) }) { mut v =>
             icon(mut v,"i",auto.look.icon.SEARCH,auto.look.size.ICON_ROW,auto.look.color.soft())
             // with words in it, a cross takes them out again. The keyboard stays in the field
             let cross = id != 0 && text.len() > 0
-            typed(mut v,k,key,id,hint,text,w-36.0-(if cross { 24.0 } else { 0.0 }),26.0,auto.look.type.BODY,send)
+            let cap = roomy && !cross && w >= 110.0 && k.focus != me
+            let end: f32 = if cap || (roomy && cross) { 28.0 } else if cross { 24.0 } else { 0.0 }
+            let inside = w-side*2.0-auto.look.size.ICON_ROW-8.0-end
+            typed(mut v,k,key,id,hint,text,std.f32.max(1.0,inside),height,if roomy { auto.look.type.COUNT } else { auto.look.type.BODY },send)
             // On macOS a single-line field handles Down before any window shortcut.
             if down != 0 { v.on_key(.Down,ui.Mods {},Do.Run { id: down }) }
+            if cap {
+                let keycap = v.style(ui.Style { bg: .Some(auto.look.color.page_lit()), radius: auto.look.corner.KEY, border_w: 1.0, border: .Some(edge) })
+                v.row("slash",ui.Box { w: .Fixed(20.0), h: .Fixed(22.0), align: .Center, justify: .Center, style: keycap }) { mut v =>
+                    words(mut v,"key","/",auto.look.type.BODY,auto.look.color.page_hint())
+                }
+            }
             if cross {
-                let f = Face { over: .Some(auto.look.color.over(auto.look.color.field())), radii: round(auto.look.corner.KEY) }
+                let f = Face { over: .Some(auto.look.color.over(ground)), radii: round(auto.look.corner.KEY) }
                 press(mut v,k,"empty",ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), justify: .Center },f,Does { what: .Base { act: .Empty { id, words: me } }, tip: "Empty the field" }) { mut v => icon(mut v,"i",auto.look.icon.CLOSE,auto.look.size.ICON_TINY,auto.look.color.soft()) }
             }
         }

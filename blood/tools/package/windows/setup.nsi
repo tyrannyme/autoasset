@@ -21,6 +21,7 @@ Var old
 Var prior
 Var staged
 Var result
+Var broken
 !ifdef UPDATER
   Var migrated
 !endif
@@ -54,7 +55,7 @@ Section
   FileOpen $0 "$INSTDIR\current" r
   FileRead $0 $1
   FileClose $0
-  StrCmp $1 "${VER}" resume
+  StrCmp $1 "${VER}" mend
   StrCmp $old $INSTDIR 0 fail
 stage:
   ; On rollback remove only a new folder created by this installation.
@@ -116,6 +117,23 @@ launcher_ready:
     ReadEnvStr $1 "AUTO_TEST_CUT"
     StrCmp $1 "after" fail
   !endif
+  Goto resume
+mend:
+  ; Somebody who runs the setup of the version they have may want it repaired.
+  ClearErrors
+  SetOutPath "$PLUGINSDIR\mend\v${VER}"
+  File /r "windows\*.*"
+  SetOutPath "$PLUGINSDIR\mend"
+  File /oname=${COMMAND}.com "launch.com"
+  !ifdef ALIAS
+    File /oname=${ALIAS}.com "launch.com"
+  !endif
+  File "icon.ico"
+  WriteUninstaller "$PLUGINSDIR\mend\Uninstall ${NAME}.exe"
+  SetOutPath "$INSTDIR"
+  StrCpy $broken 1
+  IfErrors resume
+  ExecWait '"$PLUGINSDIR\path.exe" mend "$PLUGINSDIR\mend" "$INSTDIR"' $broken
 resume:
   ; A first upgrade comes from electron-builder's separate per-user folder.
   ; Only run the expected product's own uninstaller. Never delete that tree ourselves.
@@ -202,6 +220,9 @@ installed:
     ExecWait '"$PLUGINSDIR\path.exe" launcher "$PLUGINSDIR\launch.exe" "$INSTDIR\${ALIAS}.exe"'
   !endif
   StrCpy $result 0
+  StrCmp $broken "" finish
+  StrCmp $broken 0 finish
+  StrCpy $result 1
   Goto finish
 cut_pending:
   FileClose $0
@@ -234,7 +255,16 @@ remember:
 launch:
   ClearErrors
   ${GetOptions} "$args" "--force-run" $0
-  IfErrors +2
+  IfErrors 0 open
+  ; Updaters and scripts pass one of these. Without both, a person started
+  ; the setup and has seen nothing so far.
+  ClearErrors
+  ${GetOptions} "$args" "/S" $0
+  IfErrors 0 done_install
+  ClearErrors
+  ${GetOptions} "$args" "--updated" $0
+  IfErrors 0 done_install
+open:
   Exec '"$INSTDIR\${COMMAND}.exe"'
 done_install:
   !ifdef UPDATER

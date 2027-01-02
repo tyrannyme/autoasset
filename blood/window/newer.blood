@@ -17,6 +17,13 @@ fn Auto.go_to(mut t: Auto, spot: str) {
     t.words = s.words; t.pack = s.pack; if s.lists { t.place = LISTS; t.pack = "" }
 }
 
+/// Why there is nothing to update to: which version this is, and how the last look for a newer one ended.
+fn Auto.last_look(t: Auto) -> str {
+    let u = t.news.updates; if u.installed == "" { return "This is ${autoasset.VERSION}. This copy wasn’t installed, so it doesn’t look for updates." }
+    let when = auto.look.ago(t.now.to_u64()*1000,u.checked_at*1000)
+    match u.last_check { .Never => "This is ${u.installed}. It hasn’t looked yet.", .Failed { why } => "This is ${u.installed}. $why Looked $when.", .Current | .Offered => "${u.installed} is the newest. Looked $when." }
+}
+
 /// The person said yes to a restart, and no copy, scan or change of folders is under way.
 fn Auto.may_go(t: Auto, chored: u64) -> bool { t.news.updates.waiting && !t.copying && !t.scanning && chored == 0 }
 
@@ -24,7 +31,8 @@ fn Auto.may_go(t: Auto, chored: u64) -> bool { t.news.updates.waiting && !t.copy
 struct Renewal { news: auto.newer.Controller = auto.newer.Controller {}, goes: bool = false, spot: str = "" }
 /// True when the window should close, to come back as the new one. The swap itself waits until all is saved and shut, so
 /// the kit never hears here that it is safe.
-fn Live.renews(l: Live, mut w: auto.look.Opened<Auto>, mut r: Renewal) -> bool needs { auto.update.Transfer, std.sys.Fs } {
+fn Live.renews(l: Live, mut w: auto.look.Opened<Auto>, mut r: Renewal) -> bool needs { auto.update.Transfer, std.sys.Fs, std.sys.Clock } {
+    w.app.tool.now = std.sys.Clock.wall().ns/1000000000
     if w.app.tool.news.tick(mut w.app.look,false,"") is .Draw { w.changed() }
     if !w.app.tool.may_go(l.chored) { return false }
     let home = w.app.tool.home.clone(); r.goes = true; r.spot = w.app.tool.spot(try { std.sys.Fs.resolve(home)? } catch { _ => home.clone() }); true

@@ -54,6 +54,9 @@ In your package: `Dep { name: "auto.wall", allow_ffi: true }`, and the three of 
 - Only what is in sight is drawn, so a wall of thousands scrolls like a small one. Making the pictures is up to you: do it a few at a time.
 - **Projects:** `Projects` and `projects` are the list at the left, with its menus, its questions and its search. [The design guide](../../docs/autobody/wall.md#projects-beside-it)
   says what to give it and what it gives back, and [the library](../../examples/library/main.blood) uses all of it.
+- Set `approved` to `.Some(count)` to show To review and Approved even at zero. Handle `.Waits`, `.Approved` and `.Loose` separately.
+  No project follows the named projects. Supply its picture in `loose_cover`. Set `preview` to `.Some(ui.Size { w: 61.0, h: 42.0 })`
+  for larger project pictures. Give the page the same background with `auto.look.color.page()`.
 - [The gallery](../../examples/gallery/main.blood) has a whole library with folders, picking and undo.
 
 ## On each system

@@ -1,0 +1,13 @@
+--- a/subframe.blood
++++ b/subframe.blood
+@@ -199,7 +199,9 @@
+     let porder = read_bits(mut b, data, 4)?
+     let partitions = 1u64 << porder
+     let count = samples.len() >> porder
+-    if count <= order || count * partitions != samples.len() { fail .Malformed }
++    // Some FFmpeg streams have only warm-up samples in the first partition.
++    // It still has a Rice parameter, followed by zero residuals.
++    if count < order || count * partitions != samples.len() { fail .Malformed }
+     for part in 0..partitions {
+         let start = if part == 0 { order } else { part * count }
+         let end = (part + 1) * count
