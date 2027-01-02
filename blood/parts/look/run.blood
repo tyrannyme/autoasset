@@ -25,6 +25,8 @@ pub struct Opened<T> {
     aim: Option<Aim> = .None
     opening: ui.Id = ui.NO_KEY       // a first letter is opening this field, which comes in the next pictures
     opens: u32 = 0                   // for so many more
+    woken: ui.Id = ui.NO_KEY         // the box that was told it has the keyboard
+    entered: ui.Id = ui.NO_KEY       // the number that the press just went into
     used: Vec<ui.Id> = []            // the rows the keyboard was at last, one for each list: that's where it comes back
     into_panel: Option<ui.Id> = .None                // a key opened the panel while the keyboard was here: the next Tab goes in there
     edge: Option<(ui.Id,bool,u32)> = .None           // a list that turns to its beginning or its end, and after how many pictures the row is taken
@@ -126,6 +128,8 @@ pub fn overlays<T: Tool>(a: Both<T>, mut v: ui.View<Do>, w: f32 = 0.0) {
 }
 // A part heard the mouse move from a window drawn before: whether a button is down is said now.
 fn held_now(k: Look, t: Touch) -> Touch { let q = t; if q.hand is .Move || q.hand is .Drag { q.hand = if k.held || k.held_other { .Drag } else { .Move } }; q }
+// Only the left button changes a value. While the mouse moves it doesn't say which one is down.
+fn Look.changes(k: Look, t: Touch) -> bool { !t.right && !t.middle && (!(t.hand is .Drag) || k.held) }
 fn on<T: Tool>(mut a: Both<T>, move d: Do) {
     a.look.stirred = true
     // what went down is something else now, or gone: they didn't mean this one
@@ -141,7 +145,7 @@ fn on<T: Tool>(mut a: Both<T>, move d: Do) {
     match move d {
         .Base { act } => based(mut a,move act)
         .Run { id } => run(mut a,id)
-        .Enter { id } => { let q = a.look.draft.clone(); if q is .Some(d) { if d.id == id { if !d.ok { no_number(mut a.look,d); return }; a.look.draft = .None } }; a.tool.on(mut a.look,.Enter { id }) }
+        .Enter { id } => { let q = a.look.draft.clone(); if q is .Some(d) { if d.id == id { if !d.ok { no_number(mut a,d); return }; a.look.draft = .None } }; if a.look.typing is .Some((_,_,of)) && of == id { done_typing(mut a) }; a.tool.on(mut a.look,.Enter { id }) }
         .Row { id, n, touch } => if a.look.pull(held_now(a.look,touch)) is .Some(t) { a.tool.on(mut a.look,.Row { id, n, touch: t }) }
         // a part heard this from a window drawn before: how the fingers stand is said now
         .Touch { id, touch } => { let t = held_now(a.look,touch); if t.hand is .Wheel { t.ends = a.look.fingers is .Ended || a.look.fingers is .Cancelled; t.rolls = !(a.look.rolling is .None) }; a.tool.on(mut a.look,.Touch { id, touch: t }) }
@@ -153,7 +157,7 @@ fn on<T: Tool>(mut a: Both<T>, move d: Do) {
 pub fn hears_of<T: Tool>(mut a: Both<T>, move d: Do) { on(mut a,move d); dialogs(mut a) }
 pub fn on_with<T: Tool>(mut a: Both<T>, move d: Do, move c: ui.Cmds<Do>) -> ui.Cmds<Do> {
     on(mut a,move d); dialogs(mut a)
-    if a.look.asked is .Some(id) { a.look.asked = .None; a.look.given = id; c.focus(id) }
+    if a.look.asked is .Some(id) { a.look.asked = .None; a.look.given = id; a.look.given_at = a.look.now; c.focus(id) }
     c
 }
 // A dialog that opens takes the keyboard, and gives it back when it closes, unless the tool said where it goes.
@@ -239,17 +243,28 @@ fn based<T: Tool>(mut a: Both<T>, move act: Act) {
         }
         .Paint { me, at } => { let open = if a.look.painting is .Some(p) { p.me == me } else { false }; a.look.painting = if open { .None } else { .Some(Painting { me, at }) } }
         .Mix { id, me, to, touch, key } => mixing(mut a,id,me,to,held_now(a.look,touch),key)
-        .Hex { id, me, text } => { a.look.typing = .Some((me,text.clone())); if rgb(text) is .Some(c) { a.tool.on(mut a.look,.Write { id, text: hexed(c) }) } }
-        .Number { id, me, was, text } => {
-            let d = if a.look.draft is .Some(d) && d.me == me { d.clone() } else { Draft { me, id, text: "", was: was.clone(), good: was.clone(), ok: true } }
-            let n = number_in(text); d.text = text; d.ok = n is .Some(_); if n is .Some(s) { d.good = s.clone() }; a.look.draft = .Some(d)
+        .Hex { id, me, text } => { a.look.typing = .Some((me,text.clone(),id)); if finished(text) && rgb(text) is .Some(c) { a.tool.on(mut a.look,.Write { id, text: hexed(c) }) } }
+        .Number { id, me, was, text, least, most } => {
+            let d = if a.look.draft is .Some(d) && d.me == me { d.clone() } else { Draft { me, id, text: "", was: was.clone(), good: was.clone(), ok: true, least, most } }
+            let n = d.takes(text); d.text = text; d.ok = n is .Some(_); if n is .Some(s) { d.good = s.clone() }; a.look.draft = .Some(d)
             if n is .Some(s) { a.tool.on(mut a.look,.Write { id, text: s }) }
         }
+        .Turn { id, touch } => { let t = held_now(a.look,touch); if a.look.changes(t) { a.tool.on(mut a.look,.Touch { id, touch: t }) } }
         .Nudge { id, touch } => { for hand in [Hand.Down,Hand.Drag,Hand.Up] { let t = touch; t.hand = hand; a.tool.on(mut a.look,.Touch { id, touch: t }) } }
     }
 }
 // They left the field, or pressed Enter in it, with words in it that are no number.
-fn no_number(mut k: Look, d: Draft) { k.tell(if d.text.trim().len() == 0 { "A number has to stand here. It’s still ${d.good}." } else { "“${d.text.trim()}” isn’t a number. It’s still ${d.good}." },"",0) }
+fn no_number<T: Tool>(mut a: Both<T>, d: Draft) {
+    // "20000" went through 2000 on its way out of reach, and nobody meant that
+    let was = d.clone(); let before = d.was.clone()
+    if number_in(d.text) is .Some(_) && d.good != d.was { was.good = before.clone(); a.tool.on(mut a.look,.Write { id: d.id, text: move before }); a.look.draft = .Some(was.clone()); a.look.commands = commands(a.tool) }
+    a.look.tell(was.refusal(),"",0)
+}
+// They are done with a colour's field: three digits are one now.
+fn done_typing<T: Tool>(mut a: Both<T>) {
+    let was = a.look.typing.clone(); a.look.typing = .None; let .Some((_,text,id)) = was else { return }
+    if !finished(text) && rgb(text) is .Some(c) { a.tool.on(mut a.look,.Write { id, text: hexed(c) }) }
+}
 fn untip(mut k: Look) { if k.shown { k.warm = k.now }; k.over = ui.NO_KEY; k.shown = false }
 // Carry out row `n` of the menu at `level`.
 fn pick<T: Tool>(mut a: Both<T>, items: Vec<Item>, n: u64) {
@@ -636,7 +651,7 @@ fn Opened.key<T: Tool>(mut o: Opened<T>, key: ui.KeyIn, mods: ui.Mods) -> bool n
     // "slower" where S opens the box: too soon after it to be anything but the same word.
     if o.word_in { let first = std.mem.replace(mut o.word,""); o.word_in = false; if bare && (field || writing) && o.scene.focused() == bar.types && o.app.look.pressed_at-o.word_at < SAME_WORD { o.route_word(first) } }
     if !bare { o.word = "" }
-    if (field || writing) && !chord && !(key is .F { n: _ }) { return false }
+    if (field || writing) && ((!chord && !(key is .F { n: _ })) || edits(key,mods)) { return false }
     let last = o.app.look.holding; let_key(mut o.app)
     // a tool that gave Space a command of its own (play, in time) has it; anywhere else it is held to move the view
     let mine = false; for c in o.app.look.commands { if is_key(c.key,key,mods) || is_key(c.also,key,mods) { mine = true } }
@@ -733,8 +748,11 @@ fn Opened.send<T: Tool>(mut o: Opened<T>, ev: ui.engine.HostEvent) needs { ui.Wi
     if ev.kind == ui.engine.EV_UP { for s in o.app.look.moves.sinks { if s.held && !s.id.is_none() { if s.says is .Some(w) { if w != called(o.scene,s.id) { o.app.look.missed = true } } } } }
     let tab = ev.kind == ui.engine.EV_KEY && ev.a == 9; let from = o.scene.focused(); if tab && o.in_row(from) { o.was_at(from) }
     o.route(routed); o.app.look.missed = false; o.put_down(ev)
+    // a click into a number picks all of it, as a click beside it does. One that is already in it, or pulls over some of it, sets its own place
+    if ev.kind == ui.engine.EV_DOWN { let f = o.scene.focused(); o.entered = if f != from && o.is_number(f) { f } else { ui.NO_KEY } }
+    if ev.kind == ui.engine.EV_UP && !o.entered.is_none() { if o.scene.focused() == o.entered && std.f32.abs(o.x-o.app.look.moves.from_x) < 4.0 { o.app.look.given = o.entered }; o.entered = ui.NO_KEY }
     // Tab goes past what only the mouse can use
-    if tab { let first = o.scene.focused(); for _ in 0..64u64 { if o.takes(o.scene.focused()) { break }; o.route(ev); if o.scene.focused() == first { break } }; o.settle(); o.tabbed(from,ev.mods&2 != 0) }
+    if tab { let first = o.scene.focused(); for _ in 0..64u64 { if o.takes(o.scene.focused()) { break }; o.route(ev); if o.scene.focused() == first { break } }; o.settle(); o.tabbed(from,ev.mods&2 != 0); let f = o.scene.focused(); if f != from && o.scene.field_route(f) is .Some(_) { o.app.look.given = f } }
     o.settle()
 }
 // The first words on something. An icon is no word, and a number that runs, like a time or how far something is, says nothing about what it does.
@@ -820,7 +838,8 @@ fn Opened.settle<T: Tool>(mut o: Opened<T>) needs { ui.WindowHost, auto.desktop.
     let given = o.app.look.given; if f != given && f != o.app.look.focus && !f.is_none() { o.app.look.given = ui.NO_KEY }
     o.picks_words(); o.recalls()
     if f != o.app.look.focus || r != o.app.look.ring { o.app.look.focus = f; o.app.look.ring = r; o.fresh = true }
-    let left = o.app.look.draft.clone(); if left is .Some(d) { if f != d.me { o.app.look.draft = .None; o.fresh = true; if !d.ok { no_number(mut o.app.look,d) } } }
+    let left = o.app.look.draft.clone(); if left is .Some(d) { if f != d.me { o.app.look.draft = .None; o.fresh = true; if !d.ok { no_number(mut o.app,d); if o.app.look.draft is .Some(_) { o.app.look.draft = .None } } } }
+    if o.app.look.typing is .Some((at,_,_)) && f != at { done_typing(mut o.app); o.app.look.commands = commands(o.app.tool); o.fresh = true }
     if o.app.look.capture {
         untip(mut o.app.look)
         if o.app.look.asking != 0 || o.app.look.finding || o.app.look.menus.len() > 0 || o.app.look.is_writing() || o.scene.field_route(f) is .Some(_) {
@@ -852,6 +871,9 @@ fn Opened.is_box<T: Tool>(o: Opened<T>, id: ui.Id) -> bool {
     let d = o.scene.slab.v.decl; let .Some(n) = d.find(id) else { return false }
     for m in d.marks { if m.node == n && m.input_mask&ui.InputMask.of(.Key).bits() != 0 { return true } }
     false
+}
+fn Opened.is_number<T: Tool>(o: Opened<T>, id: ui.Id) -> bool {
+    let d = o.scene.slab.v.decl; let .Some(n) = d.find(id) else { return false }; d.find(d.id[d.parent[n.to_u64()].to_u64()].child("number")) is .Some(_)
 }
 // A field that was just given the keyboard: all its words are picked, or the next letter goes on after them.
 fn Opened.picks_words<T: Tool>(mut o: Opened<T>) needs { ui.WindowHost, auto.desktop.Desktop } {
@@ -914,6 +936,21 @@ fn goes_on(queue: Vec<ui.engine.HostEvent>, from: u64, kind: u32) -> bool {
     let i = from; while i < queue.len() && queue[i].kind == ui.engine.EV_MOVE { i += 1 }
     i == queue.len() || queue[i].kind == kind
 }
+// A box hears that it has the keyboard only together with something else that happens. After a click on the work nothing does:
+// without this it would stand there without its cursor, and the first letter would go to nobody. It can also get it only with the picture.
+fn Opened.wakes<T: Tool>(mut o: Opened<T>) needs { ui.WindowHost, auto.desktop.Desktop } {
+    let f = o.scene.focused(); if f != o.woken { o.woken = ui.NO_KEY }
+    if o.off { return }; if f != o.app.look.focus { o.settle() }; if f.is_none() { return }
+    if f == o.woken || o.app.look.writing == f || !o.is_box(f) { return }
+    // the mouse is where it was: that changes nothing else
+    o.woken = f; let inside = o.x >= 0.0 && o.y >= 0.0
+    o.route(ui.engine.HostEvent { kind: ui.engine.EV_MOVE, mods: 0, a: if inside { (o.x*16.0).to_i32() } else { -1600 }, b: if inside { (o.y*16.0).to_i32() } else { -1600 }, t_ns: o.app.look.now }); o.settle()
+}
+// The tool has just given the keyboard to something that isn't drawn yet. What is typed meanwhile waits for it, but not for long.
+fn Opened.awaits<T: Tool>(o: Opened<T>) -> bool {
+    let to = o.app.look.given; !to.is_none() && o.scene.focused() != to && std.perf.now_ns() < o.app.look.given_at+AWAITS
+}
+const AWAITS: u64 = 400000000
 // Everything lands on what was there when it happened. After a busy moment several things arrive together: what comes
 // after a click, a key or a wheel that changed something waits until that is drawn and the tool went round once more, for
 // a new page may only then know how big it is.
@@ -921,7 +958,9 @@ fn Opened.drain<T: Tool>(mut o: Opened<T>) needs { ui.WindowHost, auto.desktop.D
     if o.rests { o.rests = false; return }
     let i: u64 = 0; let n = o.queue.len()
     while i < n && !o.quit && !o.closing {
-        let ev = o.queue[i]; i += 1; let was = o.fresh; o.fresh = false; o.app.look.stirred = false; o.send(ev)
+        let ev = o.queue[i]
+        if ev.kind == ui.engine.EV_KEY || ev.kind == ui.engine.EV_TEXT { o.wakes(); if o.awaits() { o.fresh = true; break } }
+        i += 1; let was = o.fresh; o.fresh = false; o.app.look.stirred = false; o.send(ev)
         let news = o.fresh || o.app.look.stirred || o.app.look.want.len() > 0; o.fresh = o.fresh || was
         // Capture owns subsequent events regardless of layout. Drain a burst
         // such as G X 1 . 2 Enter together, including the key releases.
@@ -971,7 +1010,7 @@ pub fn Opened.show<T: Tool>(mut o: Opened<T>) needs { ui.WindowHost, auto.deskto
         let message = std.mem.replace(mut o.app.look.announcement,"")
         let _ = o.sh.a11y_announce(message,true)
     }
-    o.look_again()
+    o.look_again(); o.wakes()
     if !o.opening.is_none() {
         let id = o.opening; let given = o.app.look.given
         if o.app.look.asked is .Some(_) || !given.is_none() && given != id { o.opening = ui.NO_KEY }

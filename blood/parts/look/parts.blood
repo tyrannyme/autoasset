@@ -424,15 +424,17 @@ pub fn field(mut v: ui.View<Do>, k: Look, key: str, id: u32, hint: str, text: st
 }
 /// A number you type, or change by dragging its letter: Do.Write and Do.Touch, both with `id`. Do.Write comes only with a number:
 /// what isn't one stays in the field while they type, and leaving with it says so and keeps the last number. Escape brings back the one before. A click anywhere on it
-/// goes into it. When it has more decimals than fit, the last ones show only while someone is in it.
-pub fn value(mut v: ui.View<Do>, k: Look, key: str, id: u32, letter: str, ink: ui.Color, text: str, w: f32) {
+/// goes into it with all of it picked. When it has more decimals than fit, the last ones show only while someone is in it.
+/// `least` and `most` are how far it may go. What lies beyond is no number for it either, and it says so: don't turn it into the nearest one.
+pub fn value(mut v: ui.View<Do>, k: Look, key: str, id: u32, letter: str, ink: ui.Color, text: str, w: f32, least: f64 = -1.0e300, most: f64 = 1.0e300) {
     let t = auto.look.type.BODY; let me = v.scope_id().child(key).child("words"); let st = v.style(field_box(k,me,auto.look.corner.TOOL)); let a = std.f32.ceil(v.measure_text(letter,font(t)))+6.0
     v.row(key,ui.Box { w: .Fixed(w), h: .Fixed(auto.look.size.VALUE), align: .Center, style: st }) { mut v =>
         // the number stands at the right, as numbers do in a list
         let room = w-a-8.0; let was = text.clone(); let text = if k.draft is .Some(d) && d.me == me { d.text.clone() } else if k.focus == me { text.clone() } else { fits(mut v,text,t,room-3.0) }; let wide = std.num.min<f32>(room,v.measure_text(text,font(t))+3.0)
         v.row("l",ui.Box { w: .Fixed(a+2.0+room-wide), h: .Fill, align: .Center, pad: ui.Insets { left: 6.0 } }) { mut v => words(mut v,"t",letter,t,ink) }
         v.on_input_masked(ui.InputMask.pointer(),|move e| .Send(Do.Base { act: .Into { id, words: me, touch: touch_of(k,e), original: e.x } }))
-        typed(mut v,k,"words",id,"",text,wide,auto.look.size.VALUE,t,|move s| Do.Base { act: .Number { id, me, was: was.clone(), text: s } })
+        typed(mut v,k,"words",id,"",text,wide,auto.look.size.VALUE,t,|move s| Do.Base { act: .Number { id, me, was: was.clone(), text: s, least, most } })
+        v.spacer("number",.Fixed(0.0),.Fixed(0.0))       // a click or Tab picks all of it
     }
 }
 /// A field you search with, over a list. `w` is the panel's width.

@@ -37,10 +37,15 @@ integrate() (
     mv -fT "$cli.$$" "$cli"
     for name in @ALIASES@; do
         dst=$bin/$name
-        if { [ ! -e "$dst" ] && [ ! -L "$dst" ]; } ||
-           { [ -L "$dst" ] && [ "$(readlink "$dst")" = "$previous" ]; }; then
-            ln -sfnT "$cli" "$dst"
+        target=$(readlink "$dst" || :)
+        if [ -L "$dst" ]; then
+            # Ours from before, one that leads nowhere, or the one of the program this was once called.
+            case "$target" in "$previous" | "$data/$name/"*) ;; *) if [ -e "$dst" ]; then continue; fi ;; esac
+        elif [ -e "$dst" ] || [ "$name" != "$cmd" ]; then
+            # Somebody else's, or the old name of the command: only people who have that keep it.
+            continue
         fi
+        ln -sfnT "$cli" "$dst"
     done
     icons install -Dm644
     # An icon-theme.cache that isn't older than this folder hides every icon that came after it. A new file deeper inside

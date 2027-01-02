@@ -1,6 +1,6 @@
 namespace autoasset
 
-const VERSION: str = "0.2.2"
+const VERSION: str = "0.2.3"
 const HELP: str = r#"A fast, local, license-aware catalog of the game assets you own.
 
 Usage: autoasset [OPTIONS] [COMMAND]

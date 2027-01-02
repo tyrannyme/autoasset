@@ -39,16 +39,21 @@ priv fn wav_header(src: [u8]) -> (AudioInfo,u64,u64) fails { Error } {
             if length!=std.u64.MAX { fail .Invalid }
             length=size; start=body; known=width!=0
         }
+        // What comes after the sound doesn't matter, and some programs put it one byte off.
+        if width!=0 && length!=std.u64.MAX { break }
         pos=body+size+size%2
     }
     if width==0 || length==std.u64.MAX || (length%width!=0 && !known) { fail .Invalid }
-    (AudioInfo { sample_rate:rate,channels,frames:length/width },start,length/width*width)
+    (AudioInfo { sample_rate:rate,channels,frames:length/width },if known { start } else { 0u64 },length/width*width)
 }
-// Some programs cut a file in the middle of its last frame. Others play what is whole, but the decoder wants it exact.
+// The decoder wants every byte in its place. Files that end in the middle of a frame, or go on after the sound without its
+// filler byte, play elsewhere. So it gets such a file only up to the last whole frame. None: take it as it is.
 priv fn whole(src: [u8]) -> Option<Vec<u8>> fails { Error } {
     let (_,start,length)=wav_header(src)?
+    if start==0 { return .None }
     let size=std.bytes.load_u32_le(src,start-4).to_u64()
-    if (if size==4294967295 { src.len()-start } else { size })==length { return .None }
+    let exact=size==length || (size==4294967295 && src.len()-start==length)
+    if exact && src.len()<=start+length+length%2 { return .None }
     let out=src[0..start+length].to_vec()
     if length%2==1 { out.push(0u8) }
     for i in 0..4u64 {

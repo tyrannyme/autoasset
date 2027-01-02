@@ -63,7 +63,7 @@ def frames(text):
     for line in text.splitlines():
         w = line.split(' ')
         if w[0] == '@frame':
-            seen.append(dict(menus=int(w[2]), shown=w[3] == 'true', over=w[4], words=[], hands=[], lists=[], tiles=[], notice='', busy=False, focus='0', writing=False, finding=False, asking='0'))
+            seen.append(dict(menus=int(w[2]), shown=w[3] == 'true', over=w[4], words=[], hands=[], lists=[], tiles=[], notice='', busy=False, focus='0', drawn=True, writing=False, finding=False, asking='0'))
             continue
         if not seen or not line.startswith('@'):
             continue
@@ -73,7 +73,7 @@ def frames(text):
         elif w[0] == '@notice':
             f['notice'] = ' '.join(w[2:])
         elif w[0] == '@focus':
-            f.update(focus=w[1], writing=w[3] == 'true', finding=w[4] == 'true', asking=w[5])
+            f.update(focus=w[1], writing=w[3] == 'true', finding=w[4] == 'true', asking=w[5], drawn=w[6] == 'true')
         elif w[0] == '@word':
             f['words'].append((w[1], tuple(map(int, w[2:6])), ' '.join(w[7:])))
         elif w[0] == '@hand':
@@ -547,7 +547,7 @@ def try_all(place, tries):
                     if spots and all(spots):
                         say(n, 'picture', f'the same words, but the picture differs at {spots[0]}', what, more, (fine[0]['picture'], g['picture']))
                 ids = {x[0] for k in ('words', 'hands', 'lists') for x in g[k]}
-                if g['focus'] != '0' and g['focus'] not in ids | {x['focus'] for x in fine}:
+                if g['focus'] != '0' and not g['drawn']:
                     say(n, 'keyboard', 'the keyboard is on something that isn’t there', what, more)
             # whether the place is as it was, when one comes back
             at = marks[n + 1][0] if n + 1 < len(marks) else last
@@ -843,7 +843,7 @@ def wrongs(app, places, groups, every=10, first=0):
             yield 'left', 'five times Escape don’t close what is open', n, where
             continue
         ids = {x[0] for k in ('words', 'hands', 'lists') for x in f[k]}
-        if f['focus'] != '0' and f['focus'] not in ids:
+        if f['focus'] != '0' and not f['drawn']:
             yield 'keyboard', 'the keyboard is on something that isn’t there', n, where
         how = unlike(f, seen[b])
         if how and not f['notice'] and not seen[b]['notice']:

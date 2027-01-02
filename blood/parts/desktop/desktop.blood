@@ -23,6 +23,10 @@ pub extern service Desktop {
     fn take(host: u64, mut out: [u8]) -> i32 = "studio_take"
     fn portal(save: i32, name: [u8]) -> i32 = "studio_portal"
     fn result(mut out: [u8]) -> i32 = "studio_result"
+    fn show(path: [u8]) -> i32 = "studio_show"
+    fn trash(files: [u8]) -> i32 = "studio_trash"
+    fn trashed(mut out: [u8]) -> i32 = "studio_trashed"
+    fn put_back(files: [u8], places: [u8]) -> i32 = "studio_put_back"
     /// 1 move, 2 bottom-right resize, 3 minimize, 4 maximize/restore, 6 fullscreen.
     /// 10..17 resize left/right/top/bottom/top-left/top-right/bottom-left/bottom-right.
     /// 20 reads maximized state. Other requests return 1 if dispatched, 0 if unavailable.
@@ -67,16 +71,48 @@ pub fn send(sh: ui.Window, path: str) -> bool needs { Desktop } {
 
 /// A single copy operation with one absolute path per file, on pointer down.
 pub fn send_many(sh: ui.Window, paths: [str]) -> bool needs { Desktop } {
-    if paths.len() == 0 { return false }
+    let .Some(data) = list_of(paths) else { return false }
+    Desktop.drag_many(sh.host_handle(),data.view_of())==1
+}
+// Each path with a zero behind it.
+fn list_of(paths: [str]) -> Option<std.bytes.Bytes> {
+    if paths.len() == 0 { return .None }
     let data = std.bytes.Bytes.with_capacity(256)
     for path in paths {
-        if path.len() == 0 { return false }
-        for c in path.chars() { if c == 0 { return false } }
+        if path.len() == 0 { return .None }
+        for c in path.chars() { if c == 0 { return .None } }
         data.push_str(path)
         data.push_byte(0)
     }
-    Desktop.drag_many(sh.host_handle(),data.view_of())==1
+    .Some(move data)
 }
+
+/// Open the computer's file manager with this file or folder marked. Give its whole path. False when nothing can: say the path
+/// instead. A window script opens nothing and prints `@shown PATH`.
+pub fn show_in_folder(path: str) -> bool needs { Desktop } {
+    if !std.path.is_abs_in(std.path.host_flavor(),path) { return false }
+    if Desktop.scripted() != 0 { let line = ui.engine.shell_bytes("@shown $path"); Desktop.report(line.view_of()); return true }
+    let bytes = ui.engine.shell_bytes(path)
+    Desktop.show(bytes.view_of()) == 1
+}
+
+/// What `trash` moved, for `put_back`. `written` makes a text of it that you can save, and `trashed` reads that again another day.
+pub struct Trashed { files: std.bytes.Bytes, places: std.bytes.Bytes }
+/// Move files and folders to the person's own trash, all of them or none. Give whole paths. A folder takes along what is in it,
+/// so name only the folder. None: nothing moved, also on a disk without a trash. Nothing is ever deleted for good.
+pub fn trash(paths: [str]) -> Option<Trashed> needs { Desktop } {
+    for path in paths { if !std.path.is_abs_in(std.path.host_flavor(),path) { return .None } }
+    let .Some(files) = list_of(paths) else { return .None }
+    let size = Desktop.trash(files.view_of())
+    if size <= 0 { return .None }
+    let out = Vec.filled(size.to_u64(),0u8)
+    if Desktop.trashed(mut out) != size { return .None }
+    let places = std.bytes.Bytes.with_capacity(out.len()); for b in out { places.push_byte(b) }
+    .Some(Trashed { files: move files, places: move places })
+}
+/// Everything back to its old place, out of the trash. False when it can't: something has that name again, or the trash was
+/// emptied. Then nothing moved.
+pub fn put_back(t: Trashed) -> bool needs { Desktop } { Desktop.put_back(t.files.view_of(),t.places.view_of()) == 1 }
 
 pub enum Choice { Waiting, Cancelled, Path(str), Failed }
 pub fn choose(save: bool, name: str) -> bool needs { Desktop } {
@@ -144,3 +180,32 @@ pub fn focused(sh: ui.Window) -> bool needs { Desktop } {
 
 /// Local calendar days since 1970-01-01, from Unix milliseconds.
 pub fn day_of(ms: i64) -> i64 needs { Desktop } { Desktop.day_of(ms) }
+/// As one line, for your own file.
+pub fn Trashed.written(t: Trashed) -> str {
+    let out = std.bytes.Bytes.with_capacity(256)
+    for list in [t.files.view_of(),t.places.view_of()] {
+        for c in list {
+            if c == 0 { out.push_str("%00") } else if c == 37 { out.push_str("%25") } else if c == 10 { out.push_str("%0A") } else if c == 13 { out.push_str("%0D") } else { out.push_byte(c) }
+        }
+        out.push_str("|")
+    }
+    try { std.bytes.to_str(out.view_of())?.clone() } catch { _ => "" }
+}
+/// None when that is no such line.
+pub fn trashed(line: str) -> Option<Trashed> {
+    let parts = line.split("%00|")
+    if parts.len() != 3 || parts[2] != "" { return .None }
+    let lists: Vec<std.bytes.Bytes> = []
+    for i in 0..2u64 {
+        let out = std.bytes.Bytes.with_capacity(256)
+        let some = false
+        for path in parts[i].split("%00") {
+            if path == "" { return .None }
+            out.push_str(path.replace("%0A","\n").replace("%0D","\r").replace("%25","%")); out.push_byte(0); some = true
+        }
+        if !some { return .None }
+        lists.push(move out)
+    }
+    let places = try { lists.pop()? } catch { _ => return .None }; let files = try { lists.pop()? } catch { _ => return .None }
+    .Some(Trashed { files: move files, places: move places })
+}

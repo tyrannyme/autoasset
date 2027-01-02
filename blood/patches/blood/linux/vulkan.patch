@@ -9,3 +9,36 @@
              fprintf(stderr, "ui wgpu: no Vulkan graphics adapter; install a Vulkan driver and "
                              "loader (libvulkan.so.1)\n");
              ui_gpu_destroy(g);
+--- a/pkg/ui/linux/shell_linux.c
++++ b/pkg/ui/linux/shell_linux.c
+@@ -1076,6 +1076,16 @@
+     return blood_linux_open_kind(w, h, title, title_len, 0);
+ }
+ 
++// Whether the trouble is the card and not the screen: somebody answers there.
++static bool screen_answers(const char *wl, const char *x) {
++    struct wl_display *d = wl && wl[0] ? wl_display_connect(NULL) : NULL;
++    if (d) { wl_display_disconnect(d); return true; }
++    xcb_connection_t *c = x && x[0] ? xcb_connect(NULL, NULL) : NULL;
++    bool there = c && !xcb_connection_has_error(c);
++    if (c) xcb_disconnect(c);
++    return there;
++}
++
+ // Opens the window; with UI_WINDOW_START_HIDDEN it stays unmapped (no buffer reaches a Wayland
+ // surface, no map request an X11 one) until blood_linux_set_visible(host, 1).
+ uint64_t blood_linux_open_kind(uint64_t w, uint64_t h, const uint8_t *title, uint64_t title_len, uint64_t kind) {
+@@ -1161,7 +1171,12 @@
+         const char *wl = getenv("WAYLAND_DISPLAY");
+         const char *x = getenv("DISPLAY");
+         ok = (wl && wl[0] && open_wayland(s)) || (x && x[0] && open_x11(s));
+-        if (!ok) fprintf(stderr, "ui linux: no Wayland (WAYLAND_DISPLAY) or X11 (DISPLAY) display to open a window on\n");
++        if (!ok && screen_answers(wl, x)) {
++            extern void studio_no_card(void) __attribute__((weak));
++            if (studio_no_card) studio_no_card();
++            fprintf(stderr, "ui linux: the screen is there, but no graphics driver can draw in a window on it; install or "
++                            "update the Vulkan driver of the graphics card (mesa-vulkan-drivers, or NVIDIA's own)\n");
++        } else if (!ok) fprintf(stderr, "ui linux: no Wayland (WAYLAND_DISPLAY) or X11 (DISPLAY) display to open a window on\n");
+     }
+     if (!ok) {
+         destroy_shell(s, false);

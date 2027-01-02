@@ -172,6 +172,7 @@ enum Got {
     Scanned { why: str, gone: Vec<str>, broken: Vec<str> = [] }
     /// Something can't be read or written: it stays until someone has read it.
     Trouble { why: str }
+    InFolder { path: str }
     /// The lists or the settings were written, or could not be.
     Saved { path: str, done: bool }
 }
@@ -496,21 +497,14 @@ fn on_top(path: str, to: str, nr: u64) -> Option<str> {
     let p = autoasset.native(path).replace("\\","/"); let l = to.replace("\\","/").split("/"); let mark = "/drag/${l[l.len()-1]}/$nr/"; let from = (p.find(mark) ?? return .None)+mark.len()
     let top = p[0..from+(p[from..].find("/") ?? p.len()-from)].clone(); .Some(shown(top))
 }
-/// Shows a file in the computer's own window of files. A script has no window (`host` is 0), and opens none.
-fn reveal(host: u64, path: str, got: std.sync.Channel<Got>) needs { std.sys.Process, std.sys.Fs } {
+/// Where a file is, for the computer's own window of files: the window opens that one. A script has none (`host` is 0).
+fn reveal(host: u64, path: str, got: std.sync.Channel<Got>) needs { std.sys.Fs } {
     if host == 0 { return }
-    let win = std.os.target() is .Windows
     // Windows keeps a folder as \\?\C:\…, and there a / isn't a way into the next folder
-    let there = try { let _ = std.sys.Fs.lstat(if win { path.replace("/","\\") } else { path.clone() })?; path != "" } catch { _ => false }
+    let at = shown(path); while at.len() > 3 && (at.ends_with("/") || at.ends_with("\\")) { at = at[..at.len()-1].clone() }
+    let there = try { let _ = std.sys.Fs.lstat(if std.os.target() is .Windows { path.replace("/","\\") } else { path.clone() })?; path != "" } catch { _ => false }
     if !there { let _ = got.send(.Trouble { why: "The folder isn’t there now. Is a drive missing?" }); return }
-    let cmd = std.sys.command(if win { "explorer.exe" } else if std.os.macos() { "/usr/bin/open" } else { "dbus-send" })
-    cmd.args = if win { ["/select,",autoasset.native(path).replace("/","\\")] } else if std.os.macos() { ["-R","--",path.clone()] } else { ["--session","--dest=org.freedesktop.FileManager1","--type=method_call","/org/freedesktop/FileManager1","org.freedesktop.FileManager1.ShowItems","array:string:file://${escaped(path)}","string:"] }
-    // Explorer says 1 also when it worked
-    let done = try { let _ = std.sys.Process.run(cmd)?; true } catch { _ => false }; if !win && !done { let _ = got.send(.Trouble { why: "Your file manager can’t be opened. The folder is $path." }) }
-}
-fn escaped(s: str) -> str {
-    let out = std.bytes.Bytes.new(); for i in 0..s.len() { let b = s.byte(i); if (b >= 97 && b <= 122) || (b >= 64 && b <= 90) || (b >= 45 && b <= 57) || b == 95 || b == 126 { out.push_byte(b) } else { out.push_str("%"); out.push_str(std.enc.hex_str([b])) } }
-    out.to_str() ?? ""
+    let _ = got.send(.InFolder { path: at })
 }
 fn small(mut store: autoasset.Db, hash: str) -> Option<image.Image> needs { autoasset.Sqlite } {
     let webp = autoasset.get_thumb(mut store,std.enc.hex_decode_vec(hash) ?? []) ?? []

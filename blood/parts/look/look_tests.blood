@@ -384,3 +384,20 @@ test "the next poll cannot take a window back before a letter typed on a future 
     k.advance(tick.t_ns+1000000)
     assert k.now-k.blink == 1000000
 }
+test "keys that edit words belong to the words" {
+    let ctrl = ui.Mods { cmd: true }; let both = ui.Mods { cmd: true, shift: true }
+    for key in [ui.KeyIn.Left,.Right,.Home,.End,.Backspace,.Delete,.Up,.Down] { assert edits(key,ctrl) && edits(key,both) && edits(key,ui.Mods {}) }
+    for c in [97u32,99,118,120,121,122] { assert edits(.Char { ch: c },ctrl) && !edits(.Char { ch: c },ui.Mods {}) }
+    assert edits(.Char { ch: 'Z' },both) && !edits(.Char { ch: 'k' },ctrl) && !edits(.F { n: 2 },ui.Mods {}) && !edits(.Escape,ui.Mods {}) && !edits(.Enter,ctrl)
+}
+test "a number says how far it goes" {
+    let d = Draft { me: ui.NO_KEY, id: 1, text: "", was: "6", good: "6", ok: false, least: 1.0, most: 8192.0 }
+    assert d.takes("1") == .Some("1") && d.takes("8192") == .Some("8192") && d.takes("0") is .None && d.takes("8193") is .None && d.takes("x") is .None
+    d.text = "9000"; assert d.refusal() == "9000 is out of reach: it goes from 1 to 8192. It’s still 6."
+    d.least = -1.0e300; assert d.refusal() == "9000 is too large: it goes up to 8192. It’s still 6."
+    d.most = 1.0e300; d.least = 0.5; d.text = "0"; assert d.refusal() == "0 is too small: it starts at 0.5. It’s still 6."
+    d.text = "abc"; assert d.refusal() == "“abc” isn’t a number. It’s still 6."
+}
+test "three digits are a colour only once somebody is done" {
+    assert !finished("#36c") && finished("#3366cc") && finished("3366cc") && !finished("#3366c") && rgb("#36c") == rgb("#3366cc")
+}

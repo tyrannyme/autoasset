@@ -188,6 +188,7 @@ int32_t stage_lane_sound(const uint8_t *path, size_t n, const float *pcm, size_t
 }
 
 void stage_lane_shut(uint32_t lane);
+void stage_lane_unkeep(void);
 // Returns the length of the name that FFmpeg reads the lane by, or 0.
 int32_t stage_lane(uint32_t lane, uint64_t frame, uint8_t *name, size_t cap) {
   if (lane >= LANES || !frame || frame > 8192ull * 8192 * 2) return 0;
@@ -288,4 +289,109 @@ void stage_lane_shut(uint32_t lane) {
 #endif
   for (uint32_t i = 0; i < DEPTH; i++) drop(l->buffer[i]);
   l->used = 0;
+}
+
+// ---- the finished movie
+// Bringing a large file to the disk can take a while, and the window mustn't stand still for it: a thread does it. It may outlive
+// whoever asked, when they cancel, so what it works with is its own.
+typedef struct {
+  atomic_int refs, state;                   // 0 at it, 1 done, -1 failed
+  char path[4096];
+} Keep;
+static Keep *keep;
+static void keep_drop(Keep *k) { if (atomic_fetch_sub(&k->refs, 1) == 1) free(k); }
+#ifdef _WIN32
+static wchar_t *wide_path(const char *path) {
+  int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
+  wchar_t *w = n ? calloc(n, sizeof *w) : NULL;
+  if (w) MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, w, n);
+  return w;
+}
+static int to_disk(const char *path) {
+  wchar_t *w = wide_path(path);
+  HANDLE f = w ? CreateFileW(w, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL) : INVALID_HANDLE_VALUE;
+  int ok = f != INVALID_HANDLE_VALUE && FlushFileBuffers(f);
+  if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
+  free(w);
+  return ok;
+}
+#else
+static int to_disk(const char *path) {
+  int f = open(path, O_RDONLY | O_CLOEXEC);
+  if (f < 0) return 0;
+#ifdef __APPLE__
+  int ok = fcntl(f, F_FULLFSYNC) != -1 || !fsync(f);
+#else
+  int ok = !fsync(f);
+#endif
+  close(f);
+  return ok;
+}
+#endif
+#ifdef _WIN32
+static unsigned __stdcall keeps(void *p) {
+#else
+static void *keeps(void *p) {
+#endif
+  Keep *k = p;
+  atomic_store(&k->state, to_disk(k->path) ? 1 : -1);
+  keep_drop(k);
+  return 0;
+}
+// Ask until it isn't 0: 1 when all of the file is on the disk, -1 when that failed.
+int32_t stage_lane_keep(const uint8_t *path, size_t n) {
+  if (!keep) {
+    if (!n || n >= sizeof keep->path || !(keep = calloc(1, sizeof *keep))) return -1;
+    memcpy(keep->path, path, n);
+    atomic_init(&keep->refs, 2);
+#ifdef _WIN32
+    HANDLE t = (HANDLE)_beginthreadex(NULL, 0, keeps, keep, 0, NULL);
+    int ok = t != NULL;
+    if (t) CloseHandle(t);
+#else
+    pthread_t t;
+    int ok = !pthread_create(&t, NULL, keeps, keep);
+    if (ok) pthread_detach(t);
+#endif
+    if (!ok) { free(keep); keep = NULL; return -1; }
+    return 0;
+  }
+  int state = atomic_load(&keep->state);
+  if (state) stage_lane_unkeep();
+  return state;
+}
+// Nobody waits for it any more.
+void stage_lane_unkeep(void) {
+  if (keep) keep_drop(keep);
+  keep = NULL;
+}
+// Give a finished file its name, without ever taking another's. 1 done, 0 the name is taken, -1 this disk can't promise that.
+// With `over` the other one goes. A new name is only safe from a power cut once its folder is on the disk too.
+int32_t stage_lane_name(const uint8_t *from, size_t n, const uint8_t *to, size_t m, uint32_t over) {
+  char a[4096], b[4096];
+  if (!n || !m || n >= sizeof a || m >= sizeof b) return -1;
+  memcpy(a, from, n);
+  memcpy(b, to, m);
+  a[n] = b[m] = 0;
+#ifdef _WIN32
+  wchar_t *x = wide_path(a), *y = wide_path(b);
+  int ok = x && y && MoveFileExW(x, y, MOVEFILE_WRITE_THROUGH | (over ? MOVEFILE_REPLACE_EXISTING : 0));
+  DWORD why = GetLastError();
+  free(x);
+  free(y);
+  return ok ? 1 : !over && (why == ERROR_ALREADY_EXISTS || why == ERROR_FILE_EXISTS) ? 0 : -1;
+#else
+#if defined(__linux__)
+  int bad = over ? rename(a, b) : renameat2(AT_FDCWD, a, AT_FDCWD, b, 1);
+#else
+  int bad = over ? rename(a, b) : renamex_np(a, b, RENAME_EXCL);
+#endif
+  if (bad) return !over && errno == EEXIST ? 0 : -1;
+  char *slash = strrchr(b, '/');
+  if (slash) {
+    slash[slash == b] = 0;
+    (void)to_disk(b);
+  }
+  return 1;
+#endif
 }

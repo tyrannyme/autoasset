@@ -6,7 +6,8 @@ fn Opened.probe<T: Tool>(o: Opened<T>, only: str) needs { auto.desktop.Desktop }
     report("@frame ${k.ms()} ${k.menus.len()} ${k.shown} ${o.scene.hovered().bits}")
     if o.app.tool.bar(k).done > 0.0 { report("@busy") }
     if k.news() is .Some(t) { report("@notice ${t.until} ${std.text.replace(t.text,"\n"," ")}") }
-    report("@focus ${k.focus.bits} ${k.ring} ${k.is_writing()} ${k.finding} ${k.asking}")
+    // the last one: what the keyboard is on is there in this picture
+    report("@focus ${k.focus.bits} ${k.ring} ${k.is_writing()} ${k.finding} ${k.asking} ${d.find(k.focus) is .Some(_)}")
     if only == "lists" { for i in 0..d.id.len() { if d.kind[i] is .Scroll { o.used(i) } }; return }
     for i in 0..d.id.len() {
         o.used(i)

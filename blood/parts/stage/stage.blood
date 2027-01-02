@@ -35,6 +35,9 @@ pub extern service Card {
     fn lane_take(lane: u32, wait: u32) -> i32 = "stage_lane_take"
     fn lane_end(lane: u32) -> i32 = "stage_lane_end"
     fn lane_shut(lane: u32) = "stage_lane_shut"
+    fn lane_keep(path: [u8]) -> i32 = "stage_lane_keep"
+    fn lane_unkeep() = "stage_lane_unkeep"
+    fn lane_name(from: [u8], to: [u8], over: u32) -> i32 = "stage_lane_name"
     fn end_video() = "stage_end_video"
     fn waiting() -> u32 = "stage_waiting"
 }

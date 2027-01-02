@@ -52,6 +52,7 @@ Use [auto.newer](../newer) for the bar, dialog, progress, wake timer and restart
 For a restart button, call `u.request_restart()` on the click. In the window loop, while `u.waiting` is true,
 show “Waiting for work to finish” with a cancel action that calls `u.cancel_restart()`. The download stays ready.
 Call `u.restart_when_safe(safe,bookmark)` each time round and exit when it returns true.
+**Everything must be saved before you say it's safe.** On Linux the new version takes the place of the program at that moment, and nothing after it runs any more: no last save, no `defer`, no worker that is still joined.
 Keep `safe` false during a recording, export or drag, and while edits are unsaved or messages unsent.
 Pass the latest bookmark when the work finishes. No second click is needed.
 

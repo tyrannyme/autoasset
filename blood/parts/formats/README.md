@@ -48,7 +48,7 @@ In your package: `Dep { name: "auto.formats", allow_ffi: true }`
 `probe` says how long a sound is, `waveform` gives one track of it, and `stereo` gives left and right. All three keep the file's own
 rate. `max_frames` is your limit. More than two channels are refused, so nothing goes missing unseen.
 
-A WAV may end in the middle of a frame. Its whole frames play, and the rest of the last one is left out.
+A WAV may end in the middle of a frame. Its whole frames play, and the rest of the last one is left out. What a file holds after the sound doesn't matter.
 
 FLAC files from some encoders have no prediction errors in the first part of a block. These open directly. You can keep the original file.
 The reader still checks frame sizes, frame checksums, and the decoded sample count and audio checksum when the file supplies them.

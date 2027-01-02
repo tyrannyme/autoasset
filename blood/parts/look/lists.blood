@@ -172,7 +172,7 @@ pub fn dial(mut v: ui.View<Do>, k: Look, key: str, id: u32, turn: f32, far: f32,
         }
         v.describe_label(tip.split("|")[0]); let tip = tip.clone()
         v.on_input_masked(ui.InputMask.pointer().with(.Key),|move e| {
-            let .Key { key, repeat: _ } = e.kind else { let t = touch_of(k,e); return if t.hand is .Move || t.hand is .Leave { tipping(e,me,tip,.Below,k) } else { .Send(Do.Touch { id, touch: t }) } }
+            let .Key { key, repeat: _ } = e.kind else { let t = touch_of(k,e); return if t.hand is .Move || t.hand is .Leave { tipping(e,me,tip,.Below,k) } else { .Send(Do.Base { act: .Turn { id, touch: t } }) } }
             let (dx,dy): (f32,f32) = match key { .Left => (-2.0,0.0), .Right => (2.0,0.0), .Up => (0.0,-2.0), .Down => (0.0,2.0), _ => return .Pass }
             let t = touch_of(k,e); t.x = t.w*0.5+x+dx; t.y = t.h*0.5+y+dy
             .Send(Do.Base { act: .Nudge { id, touch: t } })

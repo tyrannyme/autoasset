@@ -87,6 +87,7 @@ int studio_activate(uint64_t host, int check) {
 #else
 #include <errno.h>
 #include <stddef.h>
+#include <stdlib.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -95,13 +96,27 @@ int studio_activate(uint64_t host, int check) {
 
 static int inbox=-1;
 static char token[TOKEN_LIMIT];
+// Whose files they are: two starts that work on the same ones are one window, from whatever program somebody starts the second.
+// A trial keeps to itself, and so does one with a home of its own.
+static unsigned long long whose(void) {
+    const char *trial=getenv("AUTO_TRIAL"), *parts[]={"HOME","XDG_DATA_HOME"};
+    unsigned long long sum=trial && *trial && strcmp(trial,"0") ? 1469598103934665603ull : 14695981039346656037ull;
+    for (int i=0;i<2;i++) {
+        const char *said=getenv(parts[i]);
+        char *real=said && *said ? realpath(said,NULL) : NULL;
+        for (const char *p=real ? real : said ? said : "";;p++) {
+            sum=(sum^(unsigned char)*p)*1099511628211ull;
+            if (!*p) break;
+        }
+        free(real);
+    }
+    return sum;
+}
 static int claim(const char *id, const char *path, size_t len) {
-    const char *display=getenv("WAYLAND_DISPLAY");
-    if (!display) display=getenv("DISPLAY");
-    if (!display) return -1;
+    if (!getenv("WAYLAND_DISPLAY") && !getenv("DISPLAY")) return -1;
     struct sockaddr_un addr={.sun_family=AF_UNIX};
-    int n=snprintf(addr.sun_path+1,sizeof addr.sun_path-1,"auto.%u.%s.%s",
-                   (unsigned)getuid(),id,display);
+    int n=snprintf(addr.sun_path+1,sizeof addr.sun_path-1,"auto.%u.%s.%016llx",
+                   (unsigned)getuid(),id,whose());
     if (n<=0 || n>=(int)sizeof addr.sun_path-1) return -1;
     socklen_t size=offsetof(struct sockaddr_un,sun_path)+1+n;
     int fd=socket(AF_UNIX,SOCK_DGRAM|SOCK_NONBLOCK|SOCK_CLOEXEC,0);

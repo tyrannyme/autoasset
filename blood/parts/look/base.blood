@@ -97,7 +97,7 @@ pub enum Act {
     Find { text: str }
     Narrow { text: str }
     Focus { id: ui.Id }
-    Number { id: u32, me: ui.Id, was: str, text: str }
+    Number { id: u32, me: ui.Id, was: str, text: str, least: f64, most: f64 }
     Empty { id: u32, words: ui.Id }
     Mark { hit: Hit }
     Take { hit: Hit }
@@ -107,6 +107,7 @@ pub enum Act {
     Nothing
     Slide { id: ui.Id, y: f32 }
     Roll { box: ui.Id, y: f32, fine: bool }
+    Turn { id: u32, touch: Touch }
     Nudge { id: u32, touch: Touch }
     Into { id: u32, words: ui.Id, touch: Touch, original: f32 }
     Paint { me: ui.Id, at: Hue }
@@ -224,6 +225,7 @@ pub struct Look {
     held_other: bool = false
     at_end: ui.Id = ui.NO_KEY        // and there goes on after the words
     given: ui.Id = ui.NO_KEY         // the program just gave this the keyboard
+    given_at: u64 = 0                // and then
     stirred: bool = false            // the last event reached the tool
     focus: ui.Id = ui.NO_KEY
     focus_rect: ui.Rect = ui.Rect.new(0.0,0.0,0.0,0.0)
@@ -283,7 +285,7 @@ pub struct Look {
     sent: Vec<str> = []              // and those it left with
     painting: Option<Painting> = .None   // the colour whose picker is open
     mixes: Option<Painting> = .None      // and what was mixed last in one that stands in a page
-    typing: Option<(ui.Id,str)> = .None  // what is typed in a colour's field, also while it isn't a colour yet
+    typing: Option<(ui.Id,str,u32)> = .None  // what is typed in a colour's field, also while it isn't a colour yet
     value: Option<ValueDrag> = .None
     x: f32 = -1.0
     y: f32 = -1.0
@@ -423,7 +425,16 @@ fn why(c: Command) -> str { if !c.off && c.away.len() == 0 { "" } else if c.firs
 fn tip_of(c: Command, name: str) -> str { let no = why(c); "${if name.len() > 0 { name } else { c.name }}|${if no.len() > 0 { no } else { c.tip }}|${if c.hold { "Hold ${c.key}" } else { c.key.clone() }}" }
 
 // A number while it is typed: `was` is how it stood before, `good` the last one that was a number.
-struct Draft { me: ui.Id, id: u32, text: str, was: str, good: str, ok: bool }
+struct Draft { me: ui.Id, id: u32, text: str, was: str, good: str, ok: bool, least: f64, most: f64 }
+fn Draft.takes(d: Draft, text: str) -> Option<str> { let s = number_in(text)?; let x = try { std.num.parse_f64(s)? } catch { _ => return .None }; if x >= d.least && x <= d.most { .Some(s) } else { .None } }
+// What is wrong with the words in it.
+fn Draft.refusal(d: Draft) -> str {
+    let t = d.text.trim(); let still = "It’s still ${d.good}."
+    if t.len() == 0 { return "A number has to stand here. $still" }; if number_in(t) is .None { return "“$t” isn’t a number. $still" }
+    let low = d.least > -1.0e299; let high = d.most < 1.0e299
+    if low && high { "$t is out of reach: it goes from ${limit_as(d.least)} to ${limit_as(d.most)}. $still" } else if low { "$t is too small: it starts at ${limit_as(d.least)}. $still" } else { "$t is too large: it goes up to ${limit_as(d.most)}. $still" }
+}
+fn limit_as(x: f64) -> str { if x == std.f64.round(x) && std.f64.abs(x) < 1.0e15 { "${x.to_i64()}" } else { "$x" } }
 fn number_in(s: str) -> Option<str> { let t = s.trim().replace(",","."); for i in 0..t.len() { let b = t.byte(i); if !(b >= 48 && b <= 57 || b == 46 || b == 45 && i == 0) { return .None } }; try { let _ = std.num.parse_f64(t)?; .Some(t) } catch { _ => .None } }
 
 // Keys, written the way they are shown
@@ -473,6 +484,15 @@ pub fn is_key(s: str, key: ui.KeyIn, mods: ui.Mods) -> bool {
         return lower(ch) == want && (!letter || m.shift == mods.shift)
     }
     k == key && mods.shift == m.shift
+}
+
+// Keys that edit words, with Ctrl or without. While somebody writes, no command of the tool gets them.
+fn edits(key: ui.KeyIn, mods: ui.Mods) -> bool {
+    match key {
+        .Left | .Right | .Up | .Down | .Home | .End | .Backspace | .Delete => true
+        .Char { ch } => { let c = lower(ch); (mods.cmd || mods.ctrl) && !mods.opt && (c == 97 || c == 99 || c == 118 || c == 120 || c == 121 || c == 122) }
+        _ => false
+    }
 }
 
 /// The last pointer position, in window points.

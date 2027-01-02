@@ -26,15 +26,6 @@ Lock {
       path: "pkg/color"
     }
     LockedDep {
-      name: "flac"
-      url: "https://github.com/anomalyco/blood.git"
-      version: "0.1.0"
-      ref: "refs/tags/v0.0.30"
-      commit: "c28f09053cb2fdabfd3bd6ee6aa8222ad3614309"
-      hash: "blake3:1f0b4fc8a96ef18c466a087a9d6ff676c9a9eedbfe8b6f2d3cebfe9a0537a81a"
-      path: "pkg/flac"
-    }
-    LockedDep {
       name: "gpu"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"

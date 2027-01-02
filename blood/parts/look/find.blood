@@ -14,7 +14,7 @@ const THINGS: u64 = 14
 // `more`: they asked for more than names. `meant`: they wrote or picked a row. Before that the first is lit, whichever it is.
 struct Finds { order: Vec<Hit> = [], lit: Option<Hit> = .None, gone: bool = false, more: bool = false, meant: bool = false, at: u64 = 0, y: f32 = 0.0 }
 
-fn Line.tall(l: Line) -> f32 { match l { .Head { name: _ } => 27.0, .Row { c: _ } | .More { c: _ } => 24.0, .Thing { f: _, framed } => if framed { auto.look.size.PICTURE_ROW } else { auto.look.size.ROW }, .None { words: _ } => 40.0 } }
+fn Line.tall(l: Line) -> f32 { match l { .Head { name: _ } => 27.0, .Row { c } => 24.0+c.under().to_f32()*16.0, .More { c: _ } => 24.0, .Thing { f: _, framed } => if framed { auto.look.size.PICTURE_ROW } else { auto.look.size.ROW }, .None { words: _ } => 40.0 } }
 fn Line.hit(l: Line) -> Option<Hit> {
     match l {
         .Row { c } => .Some(Hit { id: c.id })
@@ -23,6 +23,10 @@ fn Line.hit(l: Line) -> Option<Hit> {
         _ => .None
     }
 }
+// Why it can't be done now, as its row says it.
+fn Command.no(c: Command) -> str { if c.away.len() > 0 { c.away.clone() } else if c.off { c.first.clone() } else { "" } }
+// A reason that is too long to stand beside the name goes under it, in so many lines. The longest the kit's own updates give takes two.
+fn Command.under(c: Command) -> u64 { let n = c.no().len(); if n == 0 || n+c.name.len()+c.key.len() <= 50 { 0 } else { std.num.min<u64>(3,(n+53)/54) } }
 // Without a word the search says what can be done now. The rest is found by its name.
 fn Command.waits_here(c: Command) -> bool { c.group.len() > 0 && c.away.len() == 0 && !c.off && c.id != auto.look.SEARCH }
 // Who stood here keeps the place, and who is new comes after. Of `all`, the best first, only the first `most` are new.
@@ -163,10 +167,16 @@ fn find<T: Tool>(mut v: ui.View<Do>, k: Look, t: T, room: f32) {
                             .None { words: w } => at_ix(mut v,j,40.0,ui.Insets { left: 14.0, top: 12.0 }) { mut v => let room = W-28.0-v.measure_text("Nothing called “”.",font(auto.look.type.BODY)); let s = cut(mut v,w,auto.look.type.BODY,room); words(mut v,"h","Nothing called “$s”.",auto.look.type.BODY,auto.look.color.soft()) }
                             .Row { c } => {
                                 let off = c.away.len() > 0 || c.off
-                                found_row(mut v,k,row,Hit { id: c.id },24.0,off) { mut v, ink, faint =>
-                                    words(mut v,"t",c.name,auto.look.type.BODY,ink); v.space()
-                                    if off { let no = if c.away.len() > 0 { c.away.clone() } else { c.first.clone() }; let left = W-50.0-way-v.measure_text(c.name,font(auto.look.type.BODY))-v.measure_text(c.key,font(auto.look.type.KEY)); let s = cut(mut v,no,auto.look.type.SMALL,left); words(mut v,"w",s,auto.look.type.SMALL,faint) }
-                                    if c.key.len() > 0 { words(mut v,"k",if c.hold { "Hold ${c.key}" } else { c.key.clone() },auto.look.type.KEY,faint) }
+                                let under = c.under()
+                                found_row(mut v,k,row,Hit { id: c.id },all[j].tall(),off) { mut v, ink, faint =>
+                                    v.col("both",ui.Box { h: .Hug }) { mut v =>
+                                        v.row("top",ui.Box { h: .Fixed(20.0), align: .Center, gap: 8.0 }) { mut v =>
+                                            words(mut v,"t",c.name,auto.look.type.BODY,ink); v.space()
+                                            if off && under == 0 { let left = W-50.0-way-v.measure_text(c.name,font(auto.look.type.BODY))-v.measure_text(c.key,font(auto.look.type.KEY)); let s = cut(mut v,c.no(),auto.look.type.SMALL,left); words(mut v,"w",s,auto.look.type.SMALL,faint) }
+                                            if c.key.len() > 0 { words(mut v,"k",if c.hold { "Hold ${c.key}" } else { c.key.clone() },auto.look.type.KEY,faint) }
+                                        }
+                                        if under > 0 { let _ = lines(mut v,"why",c.no(),auto.look.type.SMALL,faint,W-32.0-way,under) }
+                                    }
                                 }
                                 row += 1
                             }

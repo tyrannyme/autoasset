@@ -18,7 +18,8 @@ static void reply(GDBusConnection *c, const char *sender, const char *path,
   gchar **uris = NULL;
   if (!code && g_variant_lookup(dict, "uris", "^as", &uris) && uris[0])
     chosen = g_filename_from_uri(uris[0], NULL, NULL);
-  status = chosen ? 1 : (code == 1 ? -1 : -2);
+  // 1 is Cancel and 2 is any other way out. GTK's dialog says 2 for Escape.
+  status = chosen ? 1 : code ? -1 : -2;
   g_strfreev(uris);
   g_variant_unref(dict);
   g_dbus_connection_signal_unsubscribe(bus, subscription);
@@ -104,10 +105,9 @@ int studio_still(void) {
 // Desktop launchers often discard stderr. Use a separate process so the
 // message needs neither Vulkan nor a running event loop in the failed app.
 #include <unistd.h>
-void studio_no_vulkan(void) {
+static void say(char *message) {
   static gint shown;
   if (isatty(STDERR_FILENO) || !g_atomic_int_compare_and_exchange(&shown, 0, 1)) return;
-  char message[] = "This window needs Vulkan. Install a Vulkan driver and the Vulkan loader (libvulkan.so.1), then open the app again.";
   char *dialogs[][6] = {
     {"kdialog", "--error", message, NULL},
     {"zenity", "--error", "--text", message, NULL},
@@ -119,4 +119,12 @@ void studio_no_vulkan(void) {
                      NULL, NULL, &status, NULL) && status == 0)
       return;
   }
+}
+void studio_no_vulkan(void) {
+  say("This window needs Vulkan. Install a Vulkan driver and the Vulkan loader (libvulkan.so.1), then open the app again.");
+}
+// The screen answers and a driver is there, but it can't draw on this screen.
+void studio_no_card(void) {
+  say("The graphics driver of this computer can't draw in a window on this screen. Install or update the Vulkan driver of your graphics card, "
+      "called mesa-vulkan-drivers on most systems, or NVIDIA's own. Then open the app again.");
 }

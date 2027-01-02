@@ -167,6 +167,8 @@ pub fn welcome(folder: str, name: str, style: str) -> bool needs { std.sys.Fs } 
     try { std.sys.Fs.write_all(file,body)? } catch {
         std.sys.IoError { kind,path:at } => {
             std.sys.Fs.close_quiet(move file)
+            // half a file would count as one that is there
+            let _ = try std.sys.Fs.remove(path)
             fail std.sys.IoError { kind, path:at.clone() }
         }
     }

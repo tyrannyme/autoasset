@@ -1,6 +1,6 @@
 Package {
     name: "autoasset"
-    version: "0.2.2"
+    version: "0.2.3"
     caps: [.Fs,.Stdio,.Net,.Env,.Clock,.Scheduler,.Process,.Random]
     deps: [Dep { name: "http", source: .Blood, caps: [.Clock,.Fs,.Net,.Process,.Random,.Scheduler] }, Dep { name: "auto.formats", allow_ffi: true }, Dep { name: "auto.command", caps: [.Fs] }, Dep { name: "auto.projects", caps: [.Env,.Fs,.Clock,.Random] }, Dep { name: "image", source: .Blood }]
     grants: [Grant { via: ["http","schedule"], source: .Blood, caps: [.Clock] }, Grant { via: ["http","tls"], source: .Blood, caps: [.Fs] }, Grant { via: ["http","tls.io"], source: .Blood, caps: [.Fs,.Net] }]

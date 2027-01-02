@@ -49,6 +49,7 @@ Run `just try news`. The program plays a request for a restart, waits for work t
 - For an installed tool, use `auto.newer.open()` once in place of the sample controller and pass an empty script. Give the controller four consecutive action numbers starting at `FIRST`. Keep these free of other commands.
 - Call `bar`, `ask` and `hears` as above. Enter chooses Download, Try again or Restart when offered. During a download or while waiting to restart, Enter closes the question and leaves the work in place. Escape always closes the question. Stop download or Cancel restart withdraws the request.
 - Call `tick_when` each turn with a short reason and the latest bookmark. Write the words after “Restarts when”, without a period. The bar and question show the reason until you pass an empty string to permit restart. Keep a reason while work is unsaved or a worker still needs the app. For a generic message use `tick(mut k,safe,bookmark)` with a boolean instead. On `.Exit` close the program. On `.Draw` call `w.changed()`. The controller schedules its own wake, including while the person does nothing.
+- **Everything must be saved before you say it's safe.** On Linux the new version takes the place of the program at that moment, and nothing after it runs any more: no last save, no `defer`, no worker that is still joined.
 - Restore the bookmark from `AUTO_REOPEN`. See [auto.update](../update) for installation, verification and the bookmark limit. A tool without a window can use `Updates.wake_in(now_ns)` for the delay in milliseconds.
 
 ## On each system

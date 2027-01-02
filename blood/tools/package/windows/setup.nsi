@@ -22,6 +22,9 @@ Var prior
 Var staged
 Var result
 Var broken
+!ifdef ALIAS
+  Var second
+!endif
 !ifdef UPDATER
   Var migrated
 !endif
@@ -49,6 +52,17 @@ Section
   File /oname=$PLUGINSDIR\path.exe "path.exe"
   ReadRegStr $old HKCU "${APP}" InstallLocation
   ReadRegStr $prior HKCU "${KEY}" DisplayVersion
+  !ifdef ALIAS
+    ; The command's old name is only for people who have it: from here, or from the program this was once called.
+    StrCpy $second 0
+    ${If} ${FileExists} "$INSTDIR\${ALIAS}.exe"
+    ${OrIf} ${FileExists} "$INSTDIR\${ALIAS}.com"
+      StrCpy $second 1
+    ${ElseIf} $old != ""
+    ${AndIf} $old != $INSTDIR
+      StrCpy $second 1
+    ${EndIf}
+  !endif
   IfFileExists "$INSTDIR\current" 0 stage
   ; Recover if a previous installer committed the pointer but stopped
   ; before finishing registration. Never overwrite the active version.
@@ -69,14 +83,18 @@ stage:
   IfFileExists "$INSTDIR\current" launcher_ready 0
   File /oname=${COMMAND}.exe "launch.exe"
   !ifdef ALIAS
-    File /oname=${ALIAS}.exe "launch.exe"
+    ${If} $second == 1
+      File /oname=${ALIAS}.exe "launch.exe"
+    ${EndIf}
   !endif
 launcher_ready:
   IfFileExists "$INSTDIR\${COMMAND}.com" +2
   File /oname=${COMMAND}.com "launch.com"
   !ifdef ALIAS
-    IfFileExists "$INSTDIR\${ALIAS}.com" +2
-    File /oname=${ALIAS}.com "launch.com"
+    ${If} $second == 1
+    ${AndIfNot} ${FileExists} "$INSTDIR\${ALIAS}.com"
+      File /oname=${ALIAS}.com "launch.com"
+    ${EndIf}
   !endif
   File "icon.ico"
   WriteUninstaller "$INSTDIR\Uninstall ${NAME}.exe"
@@ -126,7 +144,9 @@ mend:
   SetOutPath "$PLUGINSDIR\mend"
   File /oname=${COMMAND}.com "launch.com"
   !ifdef ALIAS
-    File /oname=${ALIAS}.com "launch.com"
+    ${If} $second == 1
+      File /oname=${ALIAS}.com "launch.com"
+    ${EndIf}
   !endif
   File "icon.ico"
   WriteUninstaller "$PLUGINSDIR\mend\Uninstall ${NAME}.exe"
@@ -217,7 +237,9 @@ installed:
   File /oname=$PLUGINSDIR\launch.exe "launch.exe"
   ExecWait '"$PLUGINSDIR\path.exe" launcher "$PLUGINSDIR\launch.exe" "$INSTDIR\${COMMAND}.exe"'
   !ifdef ALIAS
-    ExecWait '"$PLUGINSDIR\path.exe" launcher "$PLUGINSDIR\launch.exe" "$INSTDIR\${ALIAS}.exe"'
+    ${If} $second == 1
+      ExecWait '"$PLUGINSDIR\path.exe" launcher "$PLUGINSDIR\launch.exe" "$INSTDIR\${ALIAS}.exe"'
+    ${EndIf}
   !endif
   StrCpy $result 0
   StrCmp $broken "" finish

@@ -233,3 +233,20 @@ test "a WAV that ends in the middle of a frame plays its whole frames" {
         }
     }
 }
+test "a WAV may go on after the sound, also without the filler byte" {
+    provide { Reader } {
+        // Three frames of 24 bits make nine bytes. Then comes a chunk in its place, one byte early, or broken.
+        for (pad,tail) in [(1u64,b"acid\x04\x00\x00\x00abcd"),(0u64,b"acid\x04\x00\x00\x00abcd"),(1u64,b"LIST\xff\x00\x00\x00abcd")] {
+            let src: Vec<u8> = []
+            src.push_bytes(b"RIFF"); four(mut src,45+pad+tail.len()); src.push_bytes(b"WAVEfmt "); four(mut src,16)
+            src.push_bytes([1u8,0u8,1u8,0u8]); four(mut src,44100); four(mut src,132300); src.push_bytes([3u8,0u8,24u8,0u8])
+            src.push_bytes(b"data"); four(mut src,9); src.push_bytes([0u8,0u8,64u8, 0u8,0u8,192u8, 0u8,0u8,32u8])
+            if pad==1 { src.push(0u8) }
+            src.push_bytes(tail)
+            assert probe(.Wav,src)?.frames==3
+            let one=waveform(.Wav,src,8)?
+            assert one.len()==3 && one[0]==0.5 && one[1]== -0.5 && one[2]==0.25
+            assert stereo(.Wav,src,8)?.samples.len()==6
+        }
+    }
+}

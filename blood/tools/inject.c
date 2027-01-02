@@ -65,7 +65,7 @@ int main(int argc,char **argv) {
             org_kde_kwin_fake_input_keyboard_key(input,x,0);
         } else if (sscanf(argv[i],"hold%d",&x)==1) org_kde_kwin_fake_input_keyboard_key(input,x,1);
         else if (sscanf(argv[i],"let%d",&x)==1) org_kde_kwin_fake_input_keyboard_key(input,x,0);
-        else if (sscanf(argv[i],"w%d",&x)==1) usleep(1000*x);
+        else if (sscanf(argv[i],"w%d",&x)==1) { wl_display_flush(d); usleep(1000*x); }
         else org_kde_kwin_fake_input_button(input,argv[i][0]=='r'?273:272,strstr(argv[i],"down")!=NULL);
         if (!batch) {
             wl_display_roundtrip(d);

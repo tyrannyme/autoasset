@@ -35,6 +35,8 @@ pub fn rgb(text: str) -> Option<u32> {
     }
     .Some(n)
 }
+// Three digits are a colour only once somebody is done with them: they can be the beginning of six.
+fn finished(text: str) -> bool { let s = text.trim(); rgb(s) is .Some(_) && s.len() >= 6 }
 /// 0xd08a3c as "#d08a3c".
 pub fn hexed(c: u32) -> str { let s = "#"; for i in 0..6u32 { let d = c >> (20-i*4) & 15u32; s = "$s${["0","1","2","3","4","5","6","7","8","9","a","b","c","d","e","f"][d.to_u64()]}" }; s }
 pub fn Hue.rgb(q: Hue) -> u32 {
@@ -63,7 +65,7 @@ pub fn color(mut v: ui.View<Do>, k: Look, key: str, id: u32, name: str, c: u32, 
                 v.row("in",ui.Box { w: .Fixed(30.0), h: .Fill, align: .Center, pad: ui.Insets.all(1.0) }) { mut v =>
                     press(mut v,k,"open",ui.Box { w: .Fixed(28.0), h: .Fixed(auto.look.size.VALUE-2.0) },Face { ground: .Some(now), over: .Some(now), radii: ui.CornerRadii.new(r,0.0,0.0,r), ring: 0.0 },Does { what: .Base { act: .Paint { me, at: hue(c,Hue {}) } }, tip: "Choose a colour" }) { mut v => () }
                 }
-                let text = if k.has_focus(write) && k.typing is .Some((at,t)) { if at == write { t.clone() } else { hexed(c) } } else { hexed(c) }
+                let text = if k.has_focus(write) && k.typing is .Some((at,t,_)) { if at == write { t.clone() } else { hexed(c) } } else { hexed(c) }
                 v.spacer("g",.Fixed(7.0),.Fixed(1.0)); typed(mut v,k,"words",id,"#",text,w-102.0-30.0-7.0-7.0,auto.look.size.VALUE,auto.look.type.BODY,|move s| Do.Base { act: .Hex { id, me: write, text: s } })
             }
         }
@@ -156,6 +158,7 @@ fn field_of(mut v: ui.View<Do>, k: Look, id: u32, me: ui.Id, key: str, q: Hue, w
 }
 // What the base does with all this.
 fn mixing<T: Tool>(mut a: Both<T>, id: u32, me: ui.Id, to: Hue, touch: Touch, key: bool) {
+    if !key && !a.look.changes(touch) { return }
     let t = touch; let opened = if a.look.painting is .Some(p) { p.me == me } else { false }; if opened { a.look.painting = .Some(Painting { me, at: to }) } else { a.look.mixes = .Some(Painting { me, at: to }) }
     if key || t.hand is .Down { t.hand = .Down; a.tool.on(mut a.look,.Touch { id, touch: t }) }
     if key || t.hand is .Down || t.hand is .Drag { a.tool.on(mut a.look,.Write { id, text: hexed(to.rgb()) }) }

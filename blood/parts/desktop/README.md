@@ -47,6 +47,26 @@ In a window made with `auto.look`, `w.files()` does all of this for you: see [Yo
 - **Open and save:** `choose(false,"")` opens a file, `choose(true,"Name.txt")` saves one, `choose_folder()` picks a folder. Then ask `poll` each time round until
   it says `.Path`, `.Cancelled` or `.Failed`. Open it once your window is there, or the window can take the keyboard from it.
 
+- **Show in folder:** `show_in_folder(path)` opens the file manager with that one file marked. False means that nothing here can: say the path instead.
+- **To the trash, and back:** `trash(paths)` moves files and folders to the person's own trash, all of them or none. `put_back(t)` takes them out again, each to its old place.
+
+```blood
+namespace bin
+// Moves the files you name to the trash, and straight back.
+pub fn main() -> u8 {
+    provide { std.sys.Host, auto.desktop.Desktop } {
+        let .Some(t) = auto.desktop.trash(std.os.args()) else { std.sys.Stdio.eprintln("Nothing was moved. There may be no trash on that disk."); return 1 }
+        let line = t.written()         // keep this with your own undo: it works another day too
+        let .Some(again) = auto.desktop.trashed(line) else { return 1 }
+        if auto.desktop.put_back(again) { 0 } else { std.sys.Stdio.eprintln("They stay in the trash: something has that name again, or the trash was emptied."); 1 }
+    }
+}
+```
+
+  Nothing is ever deleted for good. On a disk or a network folder without a trash you get `.None` and everything stays. Tell the person then, and leave the files where they are.
+  Give whole paths, and name a folder without the files in it. Both calls take their time with many files: a song's ten are fine on the window's thread.
+  In tests set `AUTO_TRASH_FOLDER` to a folder of your own, which then stands in for the trash. A window script without it moves nothing, and prints `@shown PATH` instead of opening a folder.
+
 ## Copying several formats
 
 At the copy gesture save `let stamp = auto.desktop.copy_stamp(sh)`. After rendering, on the window thread,
@@ -72,6 +92,7 @@ match auto.desktop.launch("org.example.viewer",file) {     // before you open a 
 
 - In the first window ask `next_open` each time round, with room for 65,536 bytes. For each file it gives, call `raise` and open it.
 - The name has letters, digits, `.`, `-` and `_`, 64 at most. Two windows share a name only when they share their files.
+- On Linux a second start finds the open window from every program, on Wayland and X11, when it has the same home and the same `XDG_DATA_HOME`. With `AUTO_TRIAL=1` it finds only other trials.
 - Give a whole path, from the root. The other window has another folder to start from.
 - `raise` asks for the front. A system may say no and only light up the taskbar. `focused` says what came of it.
 

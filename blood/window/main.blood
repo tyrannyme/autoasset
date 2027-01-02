@@ -148,7 +148,7 @@ fn Live.waits(mut l: Live, mut w: auto.look.Opened<Auto>, seen: autoasset.Progre
     w.app.look.again(200)
 }
 fn less(mut n: u64) { if n > 0 { n -= 1 } }
-fn Live.hear(mut l: Live, mut w: auto.look.Opened<Auto>, move g: Got) needs { auto.audio.Device, ui.WindowHost, auto.stage.Card, auto.look.Fonts } {
+fn Live.hear(mut l: Live, mut w: auto.look.Opened<Auto>, move g: Got) needs { auto.desktop.Desktop, auto.audio.Device, ui.WindowHost, auto.stage.Card, auto.look.Fonts } {
     match g {
         .Skipped | .There { path: _, there: _ } | .Packs { things: _, .. } | .Found { seq: _, .. } | .Counted { seq: _, counts: _ } | .Looked { seq: _, all: _ } | .Detail { id: _, value: _ } | .Followed { now: _, .. } | .Pointed { why: _, .. } => less(mut l.asked)
         .Added { why: _, .. } | .Loose { files: _, .. } | .Removed { why: _, .. } => less(mut l.chored)
@@ -159,6 +159,7 @@ fn Live.hear(mut l: Live, mut w: auto.look.Opened<Auto>, move g: Got) needs { au
         .Brought { why, .. } => { if why != "" { l.asked = 0; l.worked = 0 } }
         .Projects { book: _, there: _ } => ()
         .Posed { seq: _, .. } | .Reach { seq: _, .. } => ()
+        .InFolder { path } => { if !auto.desktop.show_in_folder(path) { w.app.tool.trouble = "Your file manager can’t be opened. It is $path."; w.changed() }; return }
         .Stirred => { w.app.tool.asks.push(.Packs); w.app.tool.again(mut w.app.look); w.changed(); return }
         .Reframed => { w.app.tool.fresh.clear(); w.app.tool.turn += 1; w.changed(); return }
         _ => less(mut l.worked)
@@ -289,7 +290,7 @@ fn Live.round(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channel
     l.send(mut w,asks,jobs,chores)
 }
 /// A script goes on when all that was asked for has come.
-fn Live.settle(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channel<Ask>, jobs: std.sync.Channel<Job>, chores: std.sync.Channel<Chore>, got: std.sync.Channel<Got>) needs { auto.audio.Device, auto.stage.Card, auto.look.Fonts, ui.WindowHost, std.sys.Clock } {
+fn Live.settle(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channel<Ask>, jobs: std.sync.Channel<Job>, chores: std.sync.Channel<Chore>, got: std.sync.Channel<Got>) needs { auto.desktop.Desktop, auto.audio.Device, auto.stage.Card, auto.look.Fonts, ui.WindowHost, std.sys.Clock } {
     let until = std.perf.now_ns()+60000000000
     loop {
         l.send(mut w,asks,jobs,chores); let idle = true
@@ -300,7 +301,7 @@ fn Live.settle(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channe
     }
 }
 /// The window closes: what changed is still saved, and what is being copied gets there.
-fn Live.leave(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channel<Ask>, jobs: std.sync.Channel<Job>, chores: std.sync.Channel<Chore>, got: std.sync.Channel<Got>) needs { auto.audio.Device, auto.stage.Card, auto.look.Fonts, ui.WindowHost, std.sys.Clock } {
+fn Live.leave(mut l: Live, mut w: auto.look.Opened<Auto>, asks: std.sync.Channel<Ask>, jobs: std.sync.Channel<Job>, chores: std.sync.Channel<Chore>, got: std.sync.Channel<Got>) needs { auto.desktop.Desktop, auto.audio.Device, auto.stage.Card, auto.look.Fonts, ui.WindowHost, std.sys.Clock } {
     w.app.tool.asks.clear(); w.app.tool.chores.clear(); if w.app.tool.dirty { l.saved_at = 1; l.save(mut w.app.tool,2) }
     let keep: Vec<Job> = []; for j in w.app.tool.jobs { if j.changes() { keep.push(j.clone()) } }; w.app.tool.jobs = keep; l.send(mut w,asks,jobs,chores)
     let until = std.perf.now_ns()+10000000000; while w.app.tool.copying && std.perf.now_ns() < until { while got.try_recv() is .Ok(g) { l.hear(mut w,move g) }; std.sys.Clock.sleep(std.time.millis(4)) }

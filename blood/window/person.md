@@ -58,7 +58,7 @@ The main job: find the thing I own, see or hear it, get it into my project.
 | T4. See a font's letters | - | a click on it |
 | T5. Hear sounds by resting on them, or by arrow keys | - | arrow keys on the open sound; see "Left out" for hovering |
 | T6. Name, path, formats, triangles, materials, size, length, license | - | Facts, at the bottom left; its pack stands beside its name, a click leads there |
-| T7. Copy into a project folder | files | the big answer |
+| T7. Copy into a project folder, with the text of its license | files | the big answer. The line says how many files went over, and when a license isn’t known |
 | T10. Copy its path, to paste in a chat or a terminal | files | Ctrl Shift C, or Copy path: on what is picked, on an open thing, in Facts and on a right click. While someone types, it takes the first thing found. Several come one on each line. A thing that only a ZIP holds is unpacked first, with what it needs, into `unzipped` beside the catalog, and stays there; the line says so. More than 1 GB isn’t unpacked that way. A pack gives its folder |
 | T11. See a model's animations, a GIF or pictures that follow each other | the speed of pictures without times of their own: window | it plays as soon as it is open, unless the computer asks for less motion. The line over the answers has play, the needle, the animation by name and the speed. Space, Shift ← →, Home and End do what they do with sounds, ↑ ↓ go to another animation, and “At rest” is the model as it was made. New here |
 | T12. Set how loud sounds are | window | the speaker beside Play on an open sound, and in the line over the wall when one is picked. A mute lasts until the window closes. New here |
@@ -82,9 +82,11 @@ The main job: find the thing I own, see or hear it, get it into my project.
 - Copy a whole pack with its folders (About this pack). See how far a long copy is, and stop it.
 - A folder in the panel: show it, or take it out of the library.
 - Undo a copy, also a stopped one, a change of a list, and a folder taken out. Rename and delete a list.
+- See which ZIPs can’t be opened, and where they are: Kinds and folders > Folders.
+- Look for the word that was meant, when a search finds nothing.
 - Take back one copy that isn’t the last: open or pick the thing, and press “Take back” over the answers.
 
-- A newer Autoasset: the title bar says it is out. Show tells what is new, Download fetches it, Restart waits for what is being copied or read and comes back to the same place. Menu > Update Autoasset opens the same. With nothing new, that row says the version, when it last looked, and why a look failed.
+- A newer Autoasset: the title bar says it is out. Show tells what is new, Download fetches it, Restart waits for what is being copied or read, says so, and comes back to the same place. What could be undone still can be. Menu > Update Autoasset opens the same. With nothing new, that row says the version, when it last looked, and why a look failed.
 - A library of 0.1.1 comes along by itself at the first start, with its lists. A copy of the catalog from before stays beside it.
 - Opening Autoasset again brings the open window to the front.
 
