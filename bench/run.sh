@@ -3,6 +3,7 @@
 #
 #   bench/run.sh <library folder> [--exclude <relative path>]...
 #
+# It times blood/build/autoasset, which blood/window/build makes, or the program that AUTOASSET names.
 # Everything is written under bench/out/ (ignored by git). The library is only read.
 # Runs at the lowest CPU priority with 8 worker threads, inside an 8 GiB memory cap.
 set -euo pipefail
@@ -12,12 +13,12 @@ shift
 repo=$(cd "$(dirname "$0")/.." && pwd)
 out=$repo/bench/out
 home=$out/home
-bin=$repo/target/release/autoasset
+bin=${AUTOASSET:-$repo/blood/build/autoasset}
 threads=${THREADS:-8}
 mem=${MEMORY_MAX:-8G}
 port=${PORT:-7979}
 
-cargo build --release -p autoasset --manifest-path "$repo/Cargo.toml" -j "$threads"
+[[ -x $bin ]] || { echo "no program at $bin: run window/build in blood/ first" >&2; exit 1; }
 rm -rf "$out"
 mkdir -p "$out"
 
@@ -33,7 +34,7 @@ measure() {
 {
   echo "machine: $(hostname), $(lscpu | sed -n 's/^Model name: *//p'), $(nproc) threads, $(free -g | awk '/Mem:/ {print $2}') GiB RAM"
   echo "library: $lib ($(findmnt -no FSTYPE,SOURCE -T "$lib"))"
-  echo "autoasset: $(git -C "$repo" rev-parse --short HEAD), $threads worker threads, nice 19"
+  echo "program: $("$bin" --version), sha256 $(sha256sum "$bin" | cut -c1-12), $threads worker threads, nice 19"
   echo "date: $(date -Iseconds)"
 } | tee "$out/machine.txt"
 
